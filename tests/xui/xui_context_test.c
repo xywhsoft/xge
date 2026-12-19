@@ -21,9 +21,6 @@ int main(void)
 {
 	xge_desc_t tXgeDesc;
 	xui_context pContext;
-	xui_proxy_t tProxy;
-	xui_proxy_t tBadProxy;
-	xui_proxy_caps_t tCaps;
 	xui_language pCustomLanguage;
 	xui_language_text_t* pText;
 	xarray* pTextArray;
@@ -43,7 +40,6 @@ int main(void)
 	XUI_TEST_CHECK(xuiGetVirtualDpi(pContext) == 1.0f, "default virtual dpi should be 1.0");
 	tSize = xuiGetViewportSize(pContext);
 	XUI_TEST_CHECK((tSize.iW == 0) && (tSize.iH == 0), "default viewport should be empty");
-	XUI_TEST_CHECK(xuiGetProxy(pContext, &tProxy) == XUI_ERROR_NOT_INITIALIZED, "proxy should not be initialized by default");
 	XUI_TEST_CHECK(xuiGetDefaultLanguage() == XUI_LANGUAGE_EN, "default language should be English");
 	XUI_TEST_CHECK(xuiGetLanguage(pContext) == XUI_LANGUAGE_EN, "new context language should follow the default");
 	XUI_TEST_CHECK(strcmp(xuiTranslate(pContext, XUI_TR_EDIT_COPY), "Copy") == 0, "English translation failed");
@@ -70,16 +66,12 @@ int main(void)
 	XUI_TEST_CHECK(xuiGetDefaultLanguage() == XUI_LANGUAGE_ES, "process default language should change");
 	XUI_TEST_CHECK(xuiSetDefaultLanguage(XUI_LANGUAGE_EN) == XUI_OK, "restore process default language failed");
 
-	tProxy = xuiProxyXge();
-	tBadProxy = tProxy;
-	tBadProxy.drawText = NULL;
-	XUI_TEST_CHECK(xuiSetProxy(pContext, &tBadProxy) == XUI_ERROR_UNSUPPORTED, "proxy validation should reject missing required callback");
-	iRet = xuiSetProxy(pContext, &tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "xuiSetProxy failed");
-	memset(&tCaps, 0, sizeof(tCaps));
-	iRet = xuiGetProxyCaps(pContext, &tCaps);
-	XUI_TEST_CHECK((iRet == XUI_OK) && ((tCaps.iCaps & XUI_PROXY_CAP_DRAW_CONTEXT) != 0), "xuiGetProxyCaps failed");
-	XUI_TEST_CHECK(xuiSetProxy(pContext, &tProxy) == XUI_ERROR_ALREADY_INITIALIZED, "proxy should only be bound once");
+	xui_context shared = NULL;
+	XUI_TEST_CHECK(xuiCreateShared(pContext, NULL, &shared) == XUI_OK && shared, "XGE group initialized");
+	XUI_TEST_CHECK(xuiSetRenderScale(shared, 1.25f) == XUI_OK &&
+		xuiGetRenderScale(pContext) == 1.25f, "group density shared");
+	XUI_TEST_CHECK(xuiSetRenderScale(pContext, 1.0f) == XUI_OK, "restore density");
+	XUI_TEST_CHECK(xuiDestroyChecked(shared) == XUI_OK, "release sibling");
 
 	iRet = xuiSetViewportSize(pContext, 101, 60);
 	XUI_TEST_CHECK(iRet == XUI_OK, "xuiSetViewportSize failed");
@@ -123,7 +115,7 @@ int main(void)
 	tSurfaceDesc.iHeight = 64;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
 	pTarget = NULL;
-	iRet = tProxy.surfaceCreate(&tProxy, &pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pContext, &pTarget, &tSurfaceDesc);
 	if ( (iRet != XUI_OK) || (pTarget == NULL) ) {
 		xgeUnit();
 		xuiDestroy(pContext);
@@ -141,9 +133,9 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "xuiRender failed");
 	XUI_TEST_CHECK(xuiHasDamage(pContext) == 0, "xuiRender should consume damage");
 
-	tProxy.surfaceDestroy(&tProxy, pTarget);
-	xgeUnit();
+	xuiSurfaceReleaseChecked(pTarget);
 	xuiDestroy(pContext);
+	XUI_TEST_CHECK(xgeUnitChecked() == XGE_OK, "clean XGE teardown");
 	printf("xui_context_test passed\n");
 	return 0;
 }

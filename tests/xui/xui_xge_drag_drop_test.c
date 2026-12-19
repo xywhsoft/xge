@@ -4,16 +4,16 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct proxy_drop_log_t {
+typedef struct xge_drop_log_t {
 	xui_context pContext;
 	int iEnter;
 	int iDrop;
 	char sText[64];
-} proxy_drop_log_t;
+} xge_drop_log_t;
 
 static int __dropEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
-	proxy_drop_log_t* pLog = (proxy_drop_log_t*)pUser;
+	xge_drop_log_t* pLog = (xge_drop_log_t*)pUser;
 	xui_drag_event_data_t* pDrag = (xui_drag_event_data_t*)pEvent->pData;
 	size_t iSize = 0u;
 
@@ -43,13 +43,13 @@ int main(void)
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL;
 	xui_widget pTarget = NULL;
-	proxy_drop_log_t tLog;
+	xge_drop_log_t tLog;
 	const char sText[] = "native bridge payload";
 	uint32_t iEffect;
 	int iFailed = 0;
 
 #define CHECK(expr, message) do { if (!(expr)) { \
-	printf("xui_proxy_drag_drop_test failed: %s\n", message); \
+	printf("xui_xge_drag_drop_test failed: %s\n", message); \
 	iFailed = 1; goto cleanup; } } while (0)
 
 	memset(&tDesc, 0, sizeof(tDesc));
@@ -71,9 +71,9 @@ int main(void)
 	CHECK(xuiWidgetSetDropEnabled(pTarget, 1) == XUI_OK, "drop enabled");
 	CHECK(xuiWidgetSetEventCallback(pTarget, __dropEvent, &tLog) == XUI_OK,
 		"drop handler");
-	CHECK(xuiProxyXgePumpInputRect(pContext,
+	CHECK(xuiPumpInputRect(pContext,
 		(xui_rect_t){0, 0, 200, 100}) == XUI_OK, "attach bridge");
-	CHECK(xgeDataObjectCreate(&pXgeData) == XGE_OK, "xge data create");
+	CHECK(xgeDataObjectCreateOwned(&pXgeData) == XGE_OK, "xge data create");
 	CHECK(xgeDataObjectSet(pXgeData, XGE_DATA_FORMAT_TEXT_UTF8,
 		sText, sizeof(sText)) == XGE_OK, "xge data set");
 	memset(&tDrag, 0, sizeof(tDrag));
@@ -97,6 +97,6 @@ cleanup:
 	if ( pXgeData != NULL ) xgeDataObjectRelease(pXgeData);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	xgeUnit();
-	if ( !iFailed ) printf("xui_proxy_drag_drop_test passed\n");
+	if ( !iFailed ) printf("xui_xge_drag_drop_test passed\n");
 	return iFailed ? 1 : 0;
 }
