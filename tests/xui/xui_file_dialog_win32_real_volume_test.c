@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -256,7 +256,7 @@ static int row_is(xui_file_dialog dialog, const char* name, const char* path, in
 
 static int exercise(const fixture_t* f)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_file_dialog dialog = NULL;
@@ -272,9 +272,9 @@ static int exercise(const fixture_t* f)
 	REQUIRE(strlen(child) + sizeof("\\before.txt") <= MAX_PATH);
 	strcat(strcpy(before, child), "\\before.txt");
 	strcat(strcpy(after, child), "\\after.txt");
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE((engine_ready = xgeInit(&engine) == XGE_OK));
-	REQUIRE(OK(xuiCreateEx(&ui, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)));
+	REQUIRE(OK(xuiCreateEx(&ui, &context)) && OK(xuiTestRecord(context, &proxy.hooks)));
 	REQUIRE(OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(context, &root)) &&
 		OK(xuiSetRootWidget(context, root)));
 	status = FAIL;

@@ -10,7 +10,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "NumericInput UIA setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) REQUIRE(SUCCEEDED(c))
@@ -602,7 +602,7 @@ int main(void)
 		.lpszClassName = L"XUI.NumericInput.UIA.Probe"};
 	xui_numeric_input_desc_t desc = {.iSize = sizeof(desc), .fMin = 1.25f, .fMax = 9.75f,
 		.fValue = 4, .fStep = 2, .bInteger = 1, .bSpinnerVisible = 1};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	HWND window;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop;
@@ -622,8 +622,8 @@ int main(void)
 	REQUIRE(window != NULL);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context)); OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, 500, 200));
 	OK(xuiWidgetCreate(context, &root)); OK(xuiSetRootWidget(context, root));
 	OK(xuiWidgetCreate(context, &container)); OK(xuiWidgetAddChild(root, container));

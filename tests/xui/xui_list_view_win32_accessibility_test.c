@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <wchar.h>
@@ -397,7 +397,7 @@ int main(void)
 {
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.ListView.UIA.Probe"};
 	xui_list_view_desc_t desc = {.iSize = sizeof(desc), .iSelected = -1, .fItemHeight = 20};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	RECT rect;
 	MSG message;
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -406,9 +406,8 @@ int main(void)
 	HWND window = CreateWindowW(wc.lpszClassName, L"ListView accessibility probe", WS_OVERLAPPEDWINDOW,
 		20, 20, 260, 210, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window && GetClientRect(window, &rect));
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, rect.right, rect.bottom));
 	OK(xuiListViewCreate(context, &list, &desc));
 	OK(xuiSetRootWidget(context, list));

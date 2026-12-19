@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -69,7 +69,7 @@ static void on_text(xui_widget pCombo, const char* sText, void* pUser)
 
 static int pump(fixture_t* p)
 {
-	return CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK) &&
+	return CHECK(xuiPumpInput(p->pContext) == XUI_OK) &&
 	       CHECK(xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 }
 
@@ -205,7 +205,7 @@ static int frame(void* pUser)
 		{.sText = "Second", .iValue = 42, .bEnabled = 1}};
 	const xui_combobox_desc_t tDesc = {.iSize = sizeof(tDesc), .iMode = XUI_COMBOBOX_MODE_EDIT,
 		.iItemCount = 2, .arrItemData = arrItems};
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	fixture_t tFixture = {0};
 	fixture_t* p = &tFixture;
 	xui_widget pRoot = NULL;
@@ -213,10 +213,10 @@ static int frame(void* pUser)
 	(void)pUser;
 	bRan = 1;
 	p->pWindow = (HWND)xgePlatformNativeHandle();
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	if ( !CHECK(IsWindow(p->pWindow)) ||
 	     !CHECK(xuiCreate(&p->pContext) == XUI_OK) ||
-	     !CHECK(xuiSetProxy(p->pContext, &tProxy.tProxy) == XUI_OK) ||
+	     !CHECK(xuiTestRecord(p->pContext, &hooks.hooks) == XUI_OK) ||
 	     !CHECK(xuiSetViewportSize(p->pContext, WIDTH, HEIGHT) == XUI_OK) ||
 	     !CHECK(xuiWidgetCreate(p->pContext, &pRoot) == XUI_OK) ||
 	     !CHECK(xuiSetRootWidget(p->pContext, pRoot) == XUI_OK) ||

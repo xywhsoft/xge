@@ -5,7 +5,7 @@
 #include <uiautomation.h>
 #include "xui_document_ui.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1633,7 +1633,7 @@ int main(int argc, char** argv)
 		"| Later header |\n| --- |\n| Later value |\n";
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.MessageList.Selection"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_font font = NULL;
 	xui_widget root;
 	xui_message_node_t* rows;
@@ -1689,10 +1689,9 @@ int main(int argc, char** argv)
 	rows[row_count - 1].sSender = "Tail message";
 	if (mode == DOCUMENT_GRID || mode == DENSE_GRID) rows[row_count - 2] = (xui_message_node_t){.iSize = sizeof(*rows),
 		.iType = XUI_MESSAGE_NODE_AUXILIARY, .sId = "second-document", .sTitle = "Second document"};
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
-	OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, TEST_FONT_SIZE, 0));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+	OK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, TEST_FONT_SIZE, 0));
 	OK(xuiSetDefaultFont(context, font));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
@@ -1756,7 +1755,7 @@ int main(int argc, char** argv)
 	REQUIRE(GetExitCodeProcess(child.hProcess, &result));
 	CloseHandle(child.hProcess);
 	xuiDestroy(context);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

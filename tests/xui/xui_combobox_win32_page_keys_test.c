@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -59,7 +59,7 @@ static void text_changed(xui_widget pCombo, const char* sText, void* pUser)
 
 static void pump(fixture_t* p)
 {
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	CHECK(xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 }
 
@@ -337,16 +337,16 @@ done:
 	if ( pCombo != NULL ) xuiWidgetDestroy(pCombo);
 }
 
-static int scaled_metrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
+static int scaled_metrics(xui_test_hooks hooks, xui_font pFont, xui_font_metrics_t* pMetrics)
 {
-	int iRet = onFontMetrics(pProxy, pFont, pMetrics);
+	int iRet = onFontMetrics(hooks, pFont, pMetrics);
 	if ( iRet == XUI_OK ) pMetrics->fLineHeight *= xuiGetVirtualDpi(pMetricContext);
 	return iRet;
 }
 
-static int scaled_measure(xui_proxy pProxy, const xui_text_item_t* pItem, xui_vec2_t* pSize)
+static int scaled_measure(xui_test_hooks hooks, const xui_text_item_t* pItem, xui_vec2_t* pSize)
 {
-	int iRet = onTextMeasure(pProxy, pItem, pSize);
+	int iRet = onTextMeasure(hooks, pItem, pSize);
 	if ( iRet == XUI_OK ) {
 		float fScale = xuiGetVirtualDpi(pMetricContext);
 		pSize->fX *= fScale;
@@ -478,11 +478,11 @@ done:
 	} else CHECK(xuiWidgetSetInlineStyle(p->pRoot, NULL, 0) == XUI_OK);
 }
 
-static void check_open_popup_reflow(fixture_t* p, xui_proxy pProxy)
+static void check_open_popup_reflow(fixture_t* p, xui_test_hooks hooks)
 {
 	xui_font pSmall = NULL, pLarge = NULL;
-	if ( CHECK(pProxy->fontLoadFile(pProxy, &pSmall, "small.ttf", 22, 0) == XUI_OK) &&
-	     CHECK(pProxy->fontLoadFile(pProxy, &pLarge, "large.ttf", 36, 0) == XUI_OK) &&
+	if ( CHECK(hooks->fontLoadFile(hooks, &pSmall, "small.ttf", 22, 0) == XUI_OK) &&
+	     CHECK(hooks->fontLoadFile(hooks, &pLarge, "large.ttf", 36, 0) == XUI_OK) &&
 	     CHECK(xuiSetDefaultFont(p->pContext, pSmall) == XUI_OK) &&
 	     CHECK(xuiRegisterFont(p->pContext, "popup-large", pLarge) == XUI_OK) ) {
 		sCase = "editable open inherited font";
@@ -496,13 +496,13 @@ static void check_open_popup_reflow(fixture_t* p, xui_proxy pProxy)
 	}
 }
 
-static int count_owner_paint(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int count_owner_paint(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( iColor == OWNER_BG || iColor == OWNER_HOVER || iColor == OWNER_OPEN ) {
 		++iOwnerPaints;
 		iOwnerLastColor = iColor;
 	}
-	return onRectFill(pProxy, pDraw, tRect, iColor);
+	return onRectFill(hooks, pDraw, tRect, iColor);
 }
 
 static void mouse_move(fixture_t* p, int iX, int iY)
@@ -564,21 +564,21 @@ done:
 
 static int frame(void* pUser)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	fixture_t t = {0};
 	const int iMode = *(const int*)pUser;
 	bRan = 1;
 	t.pWindow = (HWND)xgePlatformNativeHandle();
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	if ( !CHECK(t.pWindow != NULL && IsWindow(t.pWindow)) || !CHECK(xuiCreate(&t.pContext) == XUI_OK) ) goto done;
 	pMetricContext = t.pContext;
-	onFontMetrics = tProxy.tProxy.fontGetMetrics;
-	onTextMeasure = tProxy.tProxy.textMeasure;
-	tProxy.tProxy.fontGetMetrics = scaled_metrics;
-	tProxy.tProxy.textMeasure = scaled_measure;
-	onRectFill = tProxy.tProxy.drawRectFill;
-	tProxy.tProxy.drawRectFill = count_owner_paint;
-	if ( CHECK(xuiSetProxy(t.pContext, &tProxy.tProxy) == XUI_OK) &&
+	onFontMetrics = hooks.hooks.fontGetMetrics;
+	onTextMeasure = hooks.hooks.textMeasure;
+	hooks.hooks.fontGetMetrics = scaled_metrics;
+	hooks.hooks.textMeasure = scaled_measure;
+	onRectFill = hooks.hooks.drawRectFill;
+	hooks.hooks.drawRectFill = count_owner_paint;
+	if ( CHECK(xuiTestRecord(t.pContext, &hooks.hooks) == XUI_OK) &&
 	     CHECK(xuiSetViewportSize(t.pContext, WIDTH, HEIGHT) == XUI_OK) &&
 	     CHECK(xuiWidgetCreate(t.pContext, &t.pRoot) == XUI_OK) &&
 	     CHECK(xuiSetRootWidget(t.pContext, t.pRoot) == XUI_OK) ) {
@@ -607,7 +607,7 @@ static int frame(void* pUser)
 			sCase = "select mode live row growth";
 			check_live_geometry(&t, 0, 2);
 		}
-		if ( iMode == 0 || iMode == 2 ) check_open_popup_reflow(&t, &tProxy.tProxy);
+		if ( iMode == 0 || iMode == 2 ) check_open_popup_reflow(&t, &hooks.hooks);
 		if ( iMode == 0 || iMode == 3 ) {
 			sCase = "select-only native mouse paint";
 			check_mouse_paint(&t, 0);

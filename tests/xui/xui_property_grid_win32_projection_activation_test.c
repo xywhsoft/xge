@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +27,7 @@ static int key(const fixture_t* f, UINT vk)
 	SendMessageW(f->window, WM_KEYDOWN, vk, packet);
 	if (vk == VK_RETURN) SendMessageW(f->window, WM_CHAR, vk, packet);
 	SendMessageW(f->window, WM_KEYUP, vk, packet | (LPARAM)0xc0000000u);
-	return OK(xuiProxyXgePumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
+	return OK(xuiPumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
 }
 
 static int add_property(xui_widget grid, int category, const char* name, const char* value, int type)
@@ -68,12 +68,12 @@ static void redirect_selection(xui_widget grid, int property, const char* id, co
 static void run(HWND window)
 {
 	fixture_t f = {.window = window};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root, editor;
 	int before, category, commits, selections, toggles;
 	const xui_property_grid_desc_t desc = {.iSize = sizeof(desc), .iEditMode = XUI_TABLE_GRID_EDIT_DISPLAY};
-	xuiTestProxyInit(&proxy);
-	REQUIRE(IsWindow(window) && OK(xuiCreate(&f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(IsWindow(window) && OK(xuiCreate(&f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)));
 	REQUIRE(OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));

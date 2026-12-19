@@ -10,11 +10,11 @@ if not defined SDK (
 )
 if not defined OUT set "OUT=%CD%\build\window-win32"
 if not exist "%SDK%\xge.dll" exit /b 1
-if not exist "%SDK%\xge.lib" exit /b 1
+if not exist "%SDK%\link.rsp" exit /b 1
 if /i "%SDK%"=="%OUT%" exit /b 1
 if not exist "%OUT%" mkdir "%OUT%" || exit /b 1
 copy /Y "%SDK%\xge.dll" "%OUT%\xge.dll" >nul || exit /b 1
-gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%OUT%\xui_window_win32_test.exe" tests\xui\xui_window_win32_test.c tests\xui\xui_test_proxy.c "%SDK%\xge.lib" -lm -luser32 -lole32
+python tests\xui\run_internal.py --sdk "%SDK%" --link gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -o "%OUT%\xui_window_win32_test.exe" tests\xui\xui_window_win32_test.c -lm -luser32 -lole32
 if errorlevel 1 exit /b 1
 "%OUT%\xui_window_win32_test.exe"
 exit /b %errorlevel%

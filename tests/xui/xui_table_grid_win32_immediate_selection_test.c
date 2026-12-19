@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -58,7 +58,7 @@ static int reject_draft(xui_widget widget, int row, int column, const char* valu
 
 static int pump(const fixture_t* f)
 {
-	return OK(xuiProxyXgePumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
+	return OK(xuiPumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
 }
 
 static int cell_point(const fixture_t* f, int row, int column, LPARAM* point)
@@ -110,7 +110,7 @@ static void redirect_selection(xui_widget widget, int row, int column, int mode,
 static void run(HWND window)
 {
 	fixture_t f = {.window = window, .value = "Original"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root, editor;
 	LPARAM text, readonly, other_text, header;
 	const xui_table_view_column_t columns[] = {
@@ -121,8 +121,8 @@ static void run(HWND window)
 		.onCount = row_count, .onCell = get_cell, .onSet = set_cell, .pAdapterUser = &f,
 		.iSelectionMode = XUI_TABLE_VIEW_SELECTION_ROW, .iEditMode = XUI_TABLE_GRID_EDIT_DISPLAY,
 		.fDefaultRowHeight = 28, .fHeaderHeight = 24};
-	xuiTestProxyInit(&proxy);
-	REQUIRE(IsWindow(window) && OK(xuiCreate(&f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(IsWindow(window) && OK(xuiCreate(&f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiTableGridCreate(f.context, &f.grid, &desc)) && OK(xuiWidgetAddChild(root, f.grid)) &&

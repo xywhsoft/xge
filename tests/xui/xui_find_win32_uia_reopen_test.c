@@ -9,7 +9,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(e) do { if (!(e)) { fprintf(stderr, "SETUP line %d: %s\n", __LINE__, #e); ExitProcess(2); } } while (0)
@@ -275,16 +275,16 @@ int main(int argc, char** argv)
 	RECT bounds;
 	REQUIRE(hwnd && GetClientRect(hwnd, &bounds));
 
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	xui_font font;
 	xui_code_find_scope scope;
 	xui_code_edit_desc_t code = {.iSize = sizeof(code), .sText = "alpha beta alpha"};
 	xui_button_desc_t button = {.iSize = sizeof(button), .sText = "Find audit control"};
-	xuiTestProxyInit(&proxy);
-	REQUIRE(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	REQUIRE(xuiSetLanguage(context, XUI_LANGUAGE_EN) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK);
 	REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK && xuiSetViewportSize(context, bounds.right, bounds.bottom) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	REQUIRE(xuiCodeEditCreate(context, &editor, &code) == XUI_OK && xuiWidgetAddChild(root, editor) == XUI_OK);
@@ -331,7 +331,7 @@ int main(int argc, char** argv)
 	if (offscreen) REQUIRE(GetForegroundWindow() != hwnd);
 	xuiDestroy(context);
 	xuiCodeFindScopeDestroy(scope);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	DestroyWindow(hwnd);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

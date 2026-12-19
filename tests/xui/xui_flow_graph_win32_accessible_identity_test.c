@@ -7,7 +7,7 @@
 #include <stdio.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 enum { WIDTH = 480, HEIGHT = 340, REMOVE_FIRST = WM_APP + 1, RESTORE_FIRST,
 	MOVE_SURVIVOR, SWAP_GRAPH, RELOAD_GRAPH, READ_STATE, REINSERT_FIRST,
@@ -352,7 +352,7 @@ int main(void)
 	HWND window;
 	HANDLE thread;
 	MSG message;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -367,11 +367,11 @@ int main(void)
 	window = CreateWindowW(cls.lpszClassName, L"FlowGraph identity probe", WS_POPUP,
 		0, 0, WIDTH, HEIGHT, NULL, NULL, cls.hInstance, NULL);
 	REQUIRE(window);
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	create_graph(&graph, 0);
 	create_graph(&replacement, 1);
 	const xui_flow_graph_desc_t canvas_desc = {.iSize = sizeof(canvas_desc), .pGraph = graph};
-	REQUIRE(xuiCreateEx(&desc, &context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	REQUIRE(xuiTestCreate(&proxy.hooks, &desc, &context) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(context, WIDTH, HEIGHT) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK);
 	REQUIRE(xuiSetRootWidget(context, root) == XUI_OK && xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
 	REQUIRE(xuiFlowGraphWidgetCreate(context, &canvas, &canvas_desc) == XUI_OK && xuiWidgetAddChild(root, canvas) == XUI_OK);

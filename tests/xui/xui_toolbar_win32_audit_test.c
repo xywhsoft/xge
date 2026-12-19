@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -8,7 +8,7 @@
 enum { WIDTH = 400, HEIGHT = 300, AXIS = 150, CROSS = 36, TOGGLE = 3, MORE = 7 };
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx;
 	xui_widget root, bar, before, after, overflow_menu;
 	HWND window;
@@ -72,7 +72,7 @@ static int shortcut(xui_widget widget, const xui_event_t* event, void* user)
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
-static int draw_begin(xui_proxy proxy, xui_draw_context* draw, xui_surface surface)
+static int draw_begin(xui_test_hooks proxy, xui_draw_context* draw, xui_surface surface)
 {
 	fixture_t* f = proxy->pUser;
 	int status = f->draw_begin(proxy, draw, surface);
@@ -80,7 +80,7 @@ static int draw_begin(xui_proxy proxy, xui_draw_context* draw, xui_surface surfa
 	return status;
 }
 
-static int draw_end(xui_proxy proxy, xui_draw_context draw)
+static int draw_end(xui_test_hooks proxy, xui_draw_context draw)
 {
 	fixture_t* f = proxy->pUser;
 	--f->draw_depth;
@@ -89,7 +89,7 @@ static int draw_end(xui_proxy proxy, xui_draw_context draw)
 
 static int pump(fixture_t* f)
 {
-	int status = xuiProxyXgePumpInput(f->ctx);
+	int status = xuiPumpInput(f->ctx);
 	return status == XUI_OK ? xuiDispatchPendingEvents(f->ctx) : status;
 }
 
@@ -219,7 +219,7 @@ static void overflow_menu_acceptance(fixture_t* f)
 		key(f, VK_TAB, 0xf, 0);
 		CHECK(xuiGetFocusWidget(f->ctx) == f->after);
 	}
-	if (target) f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, target);
+	if (target) f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, target);
 	OK(xuiToolbarSetOverflow(f->bar, 1, 24, select_more, f));
 	OK(xuiWidgetDestroyChecked(f->overflow_menu));
 }
@@ -869,7 +869,7 @@ static void style_reflow_during_drag(fixture_t* f)
 	OK(xuiWidgetSetDropEnabled(f->after, 1));
 	OK(xuiWidgetSetEventHandler(f->bar, XUI_EVENT_DRAG_BEGIN, drag_begin, f));
 	OK(xuiWidgetSetEventHandler(f->after, XUI_EVENT_DRAG_LEAVE, drag_leave, f));
-	OK(xuiDataObjectCreate(&f->drag_data));
+	OK(xuiDataObjectCreateOwned(&f->drag_data));
 	if (!f->drag_data) return;
 	const xui_rect_t bounds = xuiWidgetGetWorldRect(f->bar);
 	const xui_rect_t hit = xuiToolbarGetItemRect(f->bar, TOGGLE);
@@ -910,7 +910,7 @@ static void disable_pressed_item_reentry(fixture_t* f)
 		.iState = XUI_TOOLBAR_ITEM_ENABLED};
 	const xui_toolbar_item_t replacement = {.sText = "Replacement", .iValue = 202,
 		.iState = XUI_TOOLBAR_ITEM_ENABLED};
-	if (!f->drag_data) OK(xuiDataObjectCreate(&f->drag_data));
+	if (!f->drag_data) OK(xuiDataObjectCreateOwned(&f->drag_data));
 	if (!f->drag_data) return;
 	OK(xuiToolbarSetOrientation(f->bar, XUI_ORIENTATION_HORIZONTAL));
 	OK(resize_bar(f, 0, AXIS));
@@ -999,14 +999,14 @@ static int frame(void* user)
 	fixture_t f = {0};
 	f.window = (HWND)xgePlatformNativeHandle();
 	if (f.window) ShowWindow(f.window, SW_HIDE);
-	xuiTestProxyInit(&f.proxy);
-	f.draw_begin = f.proxy.tProxy.drawBegin;
-	f.draw_end = f.proxy.tProxy.drawEnd;
-	f.proxy.tProxy.drawBegin = draw_begin;
-	f.proxy.tProxy.drawEnd = draw_end;
+	xuiTestRecorderInit(&f.proxy);
+	f.draw_begin = f.proxy.hooks.drawBegin;
+	f.draw_end = f.proxy.hooks.onEnd;
+	f.proxy.hooks.drawBegin = draw_begin;
+	f.proxy.hooks.onEnd = draw_end;
 	if (!f.window || IsWindowVisible(f.window) || !GetClientRect(f.window, &f.client) ||
 		f.client.right <= 0 || f.client.bottom <= 0 ||
-		xuiCreate(&f.ctx) != XUI_OK || xuiSetProxy(f.ctx, &f.proxy.tProxy) != XUI_OK ||
+		xuiTestCreate(&f.proxy.hooks, NULL, &f.ctx) != XUI_OK ||
 		xuiSetViewportSize(f.ctx, WIDTH, HEIGHT) != XUI_OK || xuiWidgetCreate(f.ctx, &f.root) != XUI_OK ||
 		xuiSetRootWidget(f.ctx, f.root) != XUI_OK || !add_tab_stop(&f, &f.before, 5) ||
 		xuiToolbarCreate(f.ctx, &f.bar, &desc) != XUI_OK || xuiWidgetAddChild(f.root, f.bar) != XUI_OK ||

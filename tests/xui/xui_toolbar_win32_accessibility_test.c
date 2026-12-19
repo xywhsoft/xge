@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -327,7 +327,7 @@ int main(int argc, char** argv)
 	HANDLE thread;
 	DWORD started, result;
 	MSG message;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root = NULL;
 
 	if (argc == 2 && strcmp(argv[1], "--inject-startup-e-fail") == 0) startup_fault = FIRST_E_FAIL;
@@ -344,8 +344,8 @@ int main(int argc, char** argv)
 	window = CreateWindowW(wc.lpszClassName, L"Toolbar accessibility probe", WS_OVERLAPPEDWINDOW,
 		0, 0, 430, 270, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, 390, 200) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(context, root) == XUI_OK && xuiToolbarCreate(context, &bar, NULL) == XUI_OK);
 	CHECK(xuiWidgetAddChild(root, bar) == XUI_OK && xuiWidgetSetAccessibleName(bar, "Audit Toolbar") == XUI_OK);

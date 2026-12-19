@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <wchar.h>
@@ -397,7 +397,7 @@ int main(void)
 		.lpszClassName = L"XUI.TableView.MergedBounds"};
 	xui_table_view_desc_t desc = {.iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = COLS,
 		.fDefaultRowHeight = 24.75f, .fHeaderHeight = 24, .iScrollbarMode = XUI_SCROLLBAR_MODE_FULL};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	HWND window;
 	HANDLE thread;
@@ -410,9 +410,8 @@ int main(void)
 	window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"TableView merged bounds",
 		WS_POPUP, 20, 20, 340, 240, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window);
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, 340, 240));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

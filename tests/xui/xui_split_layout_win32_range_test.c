@@ -11,7 +11,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(e) do { if (!(e)) { \
@@ -210,10 +210,9 @@ int main(int argc, char** argv)
         WS_OVERLAPPEDWINDOW, 0, 0, 400, 390, NULL, NULL, wc.hInstance, NULL);
     RECT rect;
     REQUIRE(window && GetClientRect(window, &rect));
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
-    OK(xuiCreate(&context));
-    OK(xuiSetProxy(context, &proxy.tProxy));
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
+    OK(xuiTestCreate(&proxy.hooks, NULL, &context));
     OK(xuiSetViewportSize(context, rect.right, rect.bottom));
     xui_widget root;
     OK(xuiWidgetCreate(context, &root));

@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -8,7 +8,7 @@
 enum { WIDTH = 640, HEIGHT = 240, BLANK = -1, COMMAND = 0, MIDDLE, DISABLED, LAST };
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root, before, bar, middle_menu, disabled_menu, last_menu, submenu;
 	HWND window;
@@ -22,7 +22,7 @@ static int checks, failures, ran;
 
 static int pump(fixture_t* f)
 {
-	int status = xuiProxyXgePumpInput(f->context);
+	int status = xuiPumpInput(f->context);
 	return status == XUI_OK ? xuiDispatchPendingEvents(f->context) : status;
 }
 
@@ -127,9 +127,9 @@ static int setup(fixture_t* f)
 	f->window = (HWND)xgePlatformNativeHandle();
 	if (!f->window || !IsWindow(f->window)) return 0;
 	ShowWindow(f->window, SW_HIDE);
-	xuiTestProxyInit(&f->proxy);
+	xuiTestRecorderInit(&f->proxy);
 	if (!GetClientRect(f->window, &f->client) || f->client.right <= 0 || f->client.bottom <= 0 ||
-		xuiCreate(&f->context) != XUI_OK || xuiSetProxy(f->context, &f->proxy.tProxy) != XUI_OK ||
+		xuiTestCreate(&f->proxy.hooks, NULL, &f->context) != XUI_OK ||
 		xuiSetViewportSize(f->context, WIDTH, HEIGHT) != XUI_OK ||
 		xuiWidgetCreate(f->context, &f->root) != XUI_OK || xuiSetRootWidget(f->context, f->root) != XUI_OK ||
 		xuiWidgetCreate(f->context, &f->before) != XUI_OK ||

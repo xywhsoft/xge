@@ -6,7 +6,7 @@
 #include <stdio.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Cascader UIA line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { \
@@ -250,13 +250,12 @@ int main(void)
 	HWND window = CreateWindowW(wc.lpszClassName, L"Cascader audit", WS_OVERLAPPEDWINDOW, 0, 0,
 		size.right - size.left, size.bottom - size.top, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	const xui_cascader_desc_t desc = {.iSize = sizeof(desc), .arrItems = options, .iItemCount = sizeof(options) / sizeof(*options),
 		.sPlaceholder = "Choose a location", .fItemHeight = 28, .fColumnWidth = 120, .fPopupHeight = 60};
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

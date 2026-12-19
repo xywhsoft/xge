@@ -10,7 +10,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 enum { WIDTH = 900, HEIGHT = 620 };
 enum { OPEN_DIALOG = WM_APP + 1, EDIT_ADDRESS, GET_BOUNDS, CHECK_CANCEL, DESTROY_DIALOG,
@@ -770,7 +770,7 @@ int main(void)
 	const WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.FileDialog.UIA.Probe"};
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	xui_font font = NULL;
 	DWORD result;
@@ -797,11 +797,11 @@ int main(void)
 	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 	SetFocus(hwnd);
 	REQUIRE(GetFocus() == hwnd);
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	OK(xuiCreateEx(&desc, &context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiTestRecord(context, &proxy.hooks));
 	OK(xuiInputViewport(context, WIDTH, HEIGHT));
-	OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, "uia", 3, 16, XUI_FONT_FORMAT_TTF));
+	OK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, "uia", 3, 16, XUI_FONT_FORMAT_TTF));
 	OK(xuiSetDefaultFont(context, font));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
@@ -825,7 +825,7 @@ int main(void)
 	REQUIRE(GetExitCodeThread(thread, &result));
 	CloseHandle(thread);
 	OK(xuiDestroyChecked(context));
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	DestroyWindow(hwnd);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

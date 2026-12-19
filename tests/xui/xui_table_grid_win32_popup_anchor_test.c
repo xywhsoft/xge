@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -59,7 +59,7 @@ static void enter(const fixture_t* f, unsigned bits)
 	SendMessageW(f->window, message, VK_RETURN, key);
 	/* SendMessage bypasses TranslateMessage. Include its usual character packet. */
 	if (message == WM_KEYDOWN) SendMessageW(f->window, WM_CHAR, '\r', key);
-	CHECK(OK(xuiProxyXgePumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context)));
+	CHECK(OK(xuiPumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context)));
 }
 
 static int near_pixel(float a, float b)
@@ -85,7 +85,7 @@ static void check_placement(xui_widget popup, xui_rect_t world, xui_rect_t cell,
 static void run(HWND window)
 {
 	fixture_t f = {.window = window, .value = "Original"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root, editor, popup;
 	xui_rect_t cell, viewport;
 	const xui_table_view_column_t columns[] = {
@@ -96,13 +96,13 @@ static void run(HWND window)
 		.onCount = row_count, .onCell = get_cell, .onSet = set_cell, .pAdapterUser = &f,
 		.onChange = changed, .pChangeUser = &f, .iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL,
 		.fDefaultRowHeight = 38, .fHeaderHeight = 26};
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE(window != NULL && IsWindow(window) && OK(xuiCreate(&f.context)) &&
-		OK(xuiSetProxy(f.context, &proxy.tProxy)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)));
+		OK(xuiTestRecord(f.context, &proxy.hooks)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)));
 	REQUIRE(OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiTableGridCreate(f.context, &f.grid, &desc)) &&
 		OK(xuiWidgetAddChild(root, f.grid)) && OK(xuiWidgetSetRect(f.grid, (xui_rect_t){154, 50, 310, 200})) &&
-		OK(xuiLayout(f.context)) && OK(xuiProxyXgePumpInput(f.context)) && OK(xuiDispatchPendingEvents(f.context)));
+		OK(xuiLayout(f.context)) && OK(xuiPumpInput(f.context)) && OK(xuiDispatchPendingEvents(f.context)));
 	f.table = xuiTableGridGetTableView(f.grid);
 	REQUIRE(f.table && OK(xuiTableViewSetSelectedCell(f.table, EDIT_ROW, 0)) && OK(xuiSetFocusWidget(f.context, f.table)));
 	enter(&f, 1u);

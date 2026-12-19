@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <wchar.h>
@@ -110,7 +110,7 @@ int main(void)
 	HANDLE thread;
 	DWORD started, result;
 	MSG message;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL, bar = NULL;
 
@@ -122,8 +122,8 @@ int main(void)
 	window = CreateWindowW(wc.lpszClassName, L"StatusBar accessibility probe", WS_OVERLAPPEDWINDOW,
 		0, 0, 400, 245, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 		xuiSetViewportSize(context, 360, 180) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiSetRootWidget(context, root) == XUI_OK && xuiStatusBarCreate(context, &bar, NULL) == XUI_OK &&
 		xuiWidgetAddChild(root, bar) == XUI_OK && xuiWidgetSetRect(bar, (xui_rect_t){20, 80, 300, 28}) == XUI_OK &&

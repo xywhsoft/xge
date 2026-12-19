@@ -9,7 +9,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "TagInput UIA setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) REQUIRE(SUCCEEDED(c))
@@ -171,7 +171,7 @@ int main(void)
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.TagInput.UIA.Probe"};
 	xui_tag_input_desc_t desc = {.iSize = sizeof(desc), .iMaxTags = 8};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	HWND window;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop;
@@ -190,8 +190,8 @@ int main(void)
 		0, 0, 530, 245, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window != NULL);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context)); OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, 500, 200));
 	OK(xuiWidgetCreate(context, &root)); OK(xuiSetRootWidget(context, root));
 	OK(xuiTagInputCreate(context, &tag_input, &desc)); OK(xuiWidgetAddChild(root, tag_input));

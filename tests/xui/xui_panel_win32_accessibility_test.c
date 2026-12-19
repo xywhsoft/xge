@@ -6,7 +6,7 @@
 #include <uiautomation.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -132,7 +132,7 @@ static DWORD WINAPI clientThread(void* raw)
 int main(void)
 {
 	panel_fixture_t fixture = {0};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	const xui_panel_desc_t panelDesc = {.iSize = sizeof(panelDesc), .sTitle = "Panel focus audit", .bClipClient = 1};
 	const xui_button_desc_t headerDesc = {.iSize = sizeof(headerDesc), .sText = "Header action"};
@@ -156,9 +156,8 @@ int main(void)
 	SetFocus(window);
 	CHECK(GetFocus() == window);
 
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&fixture.context));
-	OK(xuiSetProxy(fixture.context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &fixture.context));
 	OK(xuiSetViewportSize(fixture.context, 360, 180));
 	OK(xuiWidgetCreate(fixture.context, &root));
 	OK(xuiSetRootWidget(fixture.context, root));

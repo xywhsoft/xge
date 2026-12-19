@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -68,7 +68,7 @@ static void selected(xui_widget pWidget, int iIndex, int iValue, void* pUser)
 
 static void pump(fixture_t* p)
 {
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	CHECK(xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 }
 
@@ -214,7 +214,7 @@ static void check_destroy_on_end(fixture_t* p)
 
 static int frame(void* pUser)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pRoot = NULL;
 	fixture_t tFixture = {0};
 	const char* arrItems[] = {"First", "Second"};
@@ -226,9 +226,9 @@ static int frame(void* pUser)
 	CHECK(tFixture.pWindow != NULL && IsWindow(tFixture.pWindow));
 	int iImeMode = xgeImeSetMode(XGE_IME_MODE_COMPOSITION);
 	CHECK(iImeMode == XGE_OK || iImeMode == XGE_ERROR_UNSUPPORTED);
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	int iRet = xuiCreate(&tFixture.pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(tFixture.pContext, &tProxy.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(tFixture.pContext, &hooks.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiSetViewportSize(tFixture.pContext, WIDTH, HEIGHT);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(tFixture.pContext, &pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiSetRootWidget(tFixture.pContext, pRoot);

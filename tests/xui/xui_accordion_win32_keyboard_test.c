@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -35,7 +35,7 @@ static void selected(xui_widget pWidget, int iIndex, int iId, void* pUser)
 
 static void pump(accordion_fixture_t* pFixture)
 {
-	OK(xuiProxyXgePumpInput(pFixture->pContext));
+	OK(xuiPumpInput(pFixture->pContext));
 	OK(xuiDispatchPendingEvents(pFixture->pContext));
 }
 
@@ -247,7 +247,7 @@ static int frame(void* pUser)
 		{.sTitle = "First", .iId = 11}, {.sTitle = "Second", .iId = 22}, {.sTitle = "Third", .iId = 33}
 	};
 	xui_accordion_desc_t tDesc = {.iSize = sizeof(tDesc), .arrSections = arrSections, .iSectionCount = 3};
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pRedirect = NULL;
 	accordion_fixture_t tFixture = {0};
 	clear_fixture_t arrClear[2] = {0};
@@ -266,9 +266,9 @@ static int frame(void* pUser)
 	SetFocus(tFixture.pWindow);
 	CHECK(GetFocus() == tFixture.pWindow);
 	if ( iFailures != 0 ) goto done;
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	iRet = xuiCreate(&tFixture.pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(tFixture.pContext, &tProxy.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(tFixture.pContext, &hooks.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiSetViewportSize(tFixture.pContext, WIDTH, HEIGHT);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(tFixture.pContext, &tFixture.pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiSetRootWidget(tFixture.pContext, tFixture.pRoot);
@@ -277,7 +277,7 @@ static int frame(void* pUser)
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(tFixture.pAccordion, (xui_rect_t){0, 0, WIDTH, HEIGHT});
 	if ( iRet == XUI_OK ) iRet = xuiWidgetAddChild(tFixture.pRoot, tFixture.pAccordion);
 	if ( iRet == XUI_OK ) iRet = xuiLayout(tFixture.pContext);
-	if ( iRet == XUI_OK ) iRet = xuiProxyXgePumpInput(tFixture.pContext);
+	if ( iRet == XUI_OK ) iRet = xuiPumpInput(tFixture.pContext);
 	if ( iRet == XUI_OK ) iRet = xuiAccordionSetSelect(tFixture.pAccordion, selected, &tFixture);
 	CHECK(iRet == XUI_OK);
 	CHECK(xuiGetFocusWidget(tFixture.pContext) == NULL);

@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -13,7 +13,7 @@ enum { WIDTH = COLS * CELL_W + 2 * INSET, HEIGHT = ROWS * CELL_H + 2 * INSET };
 static HWND window;
 static xui_context context;
 static xui_widget terminal;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static int checks, guards, regressions, ran;
 
 #define REQUIRE(c) do { ++checks; if (!(c)) { \
@@ -26,7 +26,7 @@ static int pump(void)
 {
 	RECT client;
 	return GetClientRect(window, &client) &&
-		OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
+		OK(xuiPumpInputRect(context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
 		OK(xuiDispatchPendingEvents(context));
 }
 
@@ -138,8 +138,8 @@ static void audit_drag_autoscroll(void)
 	EXPECT(scroll_offset() == 0 && GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
 	EXPECT(selection_range("release at oldest scrollback", 0, 4, 10, 0,
 		"00\nline01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\n"));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy),
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy),
 		"00\nline01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\n") == 0);
 
 	REQUIRE(OK(xuiTerminalSetScrollOffset(terminal, 8 * CELL_H)) &&
@@ -203,13 +203,13 @@ static void audit_combining_selection(void)
 		mouse(WM_MOUSEMOVE, 1, 0) && mouse(WM_LBUTTONUP, 1, 0));
 	EXPECT(GetCapture() == NULL && xuiGetPointerCapture(context) == NULL);
 	EXPECT(selection_range("one accented cell", 0, 0, 0, 1, accented));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), accented) == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy), accented) == 0);
 
 	REQUIRE(mouse(WM_LBUTTONDOWN, 2, 0) && mouse(WM_MOUSEMOVE, 1, 0) && mouse(WM_LBUTTONUP, 1, 0));
 	EXPECT(selection_range("reverse drag of adjacent cell", 0, 1, 0, 2, "X"));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "X") == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy), "X") == 0);
 
 	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 1) && mouse(WM_MOUSEMOVE, 2, 1) && mouse(WM_LBUTTONUP, 2, 1));
 	EXPECT(selection_range("wide accented cell", 1, 0, 1, 2, wide));
@@ -236,8 +236,8 @@ static void audit_output_replaces_selection(void)
 	EXPECT(selection_range("after switching to alternate", -1, 0, -1, 0, ""));
 	REQUIRE(mouse(WM_LBUTTONUP, 6, 0) && GetCapture() == NULL);
 	EXPECT(selection_range("after the old button release", -1, 0, -1, 0, ""));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "copy sentinel") == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy), "copy sentinel") == 0);
 	REQUIRE(output("\x1b[?1049l") && screen_and_history("first!\nmove!!\nthird!\nfooter"));
 
 	REQUIRE(load_rows() && output("\x1b[r\x1b[4;1H\r\nfifth") && scroll_offset() == CELL_H &&
@@ -250,8 +250,8 @@ static void audit_output_replaces_selection(void)
 	EXPECT(selection_range("after erasing history", -1, 0, -1, 0, ""));
 	REQUIRE(mouse(WM_LBUTTONUP, 6, 0) && GetCapture() == NULL &&
 		screen_and_history("move!!\nthird!\nfooter\nfifth"));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "copy sentinel") == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy), "copy sentinel") == 0);
 
 done:
 	return;
@@ -270,8 +270,8 @@ static int frame(void* user)
 	REQUIRE(window && IsWindow(window));
 	SetFocus(window);
 	REQUIRE(GetFocus() == window && GetClientRect(window, &client) && client.right >= WIDTH && client.bottom >= HEIGHT);
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiTestRecord(context, &proxy.hooks)) &&
 		OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiTerminalCreate(context, &terminal, &term)) &&
 		OK(xuiWidgetAddChild(root, terminal)) && OK(xuiSetViewportSize(context, client.right, client.bottom)) &&
@@ -283,9 +283,9 @@ static int frame(void* user)
 		GetCapture() == NULL && xuiGetPointerCapture(context) == NULL && selection("before LF", 3, "footer"));
 	REQUIRE(output("\x1b[3;1H\r\nfresh!") && screen_and_history("first!\nmove!!\nthird!\nfresh!\nfooter"));
 	EXPECT(selection("completed selection after LF", 4, "footer"));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	printf("Ctrl+Shift+C after LF: '%s'\n", xuiTestProxyGetClipboardText(&proxy));
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "footer") == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	printf("Ctrl+Shift+C after LF: '%s'\n", xuiTestRecorderGetClipboardText(&proxy));
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy), "footer") == 0);
 
 	REQUIRE(load_rows() && mouse(WM_LBUTTONDOWN, 6, 3) && mouse(WM_MOUSEMOVE, 0, 3) &&
 		GetCapture() == window && xuiGetPointerCapture(context) == terminal && selection("before scroll up", 3, "footer"));
@@ -304,9 +304,9 @@ static int frame(void* user)
 		mouse(WM_LBUTTONUP, 0, 1) && selection("before scroll down", 2, "third!"));
 	REQUIRE(output("\x1b[2T") && screen_and_history("first!\nmove!!\n\n\nthird!"));
 	EXPECT(selection("completed reverse selection after two-row scroll down", 4, "third!"));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	printf("Ctrl+Shift+C after scroll down: '%s'\n", xuiTestProxyGetClipboardText(&proxy));
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "third!") == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	printf("Ctrl+Shift+C after scroll down: '%s'\n", xuiTestRecorderGetClipboardText(&proxy));
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy), "third!") == 0);
 
 	REQUIRE(load_rows() && output("\x1b[r\x1b[1;1H") &&
 		OK(xuiTerminalSetSelectionRange(terminal, 3, 2, 2, 0)));
@@ -316,8 +316,8 @@ static int frame(void* user)
 	REQUIRE(load_rows() && OK(xuiTerminalSetSelectionRange(terminal, 2, 0, 2, 6)));
 	REQUIRE(output("\x1b[T") && screen_and_history("\nfirst!\nmove!!\nfooter"));
 	EXPECT(selection_range("discarded row must not select replacement text", -1, 0, -1, 0, ""));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "copy sentinel")) && copy_key());
-	EXPECT(strcmp(xuiTestProxyGetClipboardText(&proxy), "copy sentinel") == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "copy sentinel")) && copy_key());
+	EXPECT(strcmp(xuiTestRecorderGetClipboardText(&proxy), "copy sentinel") == 0);
 
 	REQUIRE(load_rows() && OK(xuiTerminalSetSelectionRange(terminal, 2, 4, 3, 6)));
 	REQUIRE(output("\x1b[T") && screen_and_history("\nfirst!\nmove!!\nfooter"));

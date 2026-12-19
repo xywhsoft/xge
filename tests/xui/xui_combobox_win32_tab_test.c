@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -33,7 +33,7 @@ static void selected(xui_widget pWidget, int iIndex, int iValue, void* pUser)
 
 static void pump(fixture_t* p)
 {
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	CHECK(xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 }
 
@@ -146,16 +146,16 @@ done:
 static int frame(void* pUser)
 {
 	fixture_t t = {0};
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	const xui_input_desc_t tInput = {.iSize = sizeof(tInput)};
 	int iRet;
 	(void)pUser;
 	bRan = 1;
 	t.pWindow = (HWND)xgePlatformNativeHandle();
 	CHECK(t.pWindow != NULL && IsWindow(t.pWindow));
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	iRet = xuiCreate(&t.pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(t.pContext, &tProxy.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(t.pContext, &hooks.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiSetViewportSize(t.pContext, WIDTH, HEIGHT);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(t.pContext, &t.pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiSetRootWidget(t.pContext, t.pRoot);

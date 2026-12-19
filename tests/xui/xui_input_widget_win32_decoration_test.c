@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -47,7 +47,7 @@ static void change(xui_widget pWidget, const char* sText, void* pUser)
 
 static void pump(fixture_t* p)
 {
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	CHECK(xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 }
 
@@ -110,7 +110,7 @@ static int frame(void* pUser)
 {
 	fixture_t tFixture = {0};
 	xui_widget pRoot = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_input_desc_t tInput = {.iSize = sizeof(tInput), .sText = "seed"};
 	xui_input_decoration_desc_t tAction = {.iSize = sizeof(tAction), .iKind = XUI_INPUT_DECORATION_TEXT,
 		.iVisibleMode = XUI_INPUT_DECORATION_VISIBLE_ALWAYS, .sText = "Go", .fWidth = 30,
@@ -122,9 +122,9 @@ static int frame(void* pUser)
 	tOther.onClick = NULL;
 	tFixture.pWindow = (HWND)xgePlatformNativeHandle();
 	CHECK(tFixture.pWindow != NULL && IsWindow(tFixture.pWindow));
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	int iRet = xuiCreate(&tFixture.pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(tFixture.pContext, &tProxy.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(tFixture.pContext, &hooks.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiSetViewportSize(tFixture.pContext, WIDTH, HEIGHT);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(tFixture.pContext, &pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiSetRootWidget(tFixture.pContext, pRoot);

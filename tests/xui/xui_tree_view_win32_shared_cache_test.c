@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "xui_tree_view_cache_probe.h"
 
 #include <stdio.h>
@@ -409,10 +409,9 @@ int main(int argc, char** argv)
     CHECK(window && f.replacement);
     SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)&f);
     SetWindowLongPtrW(f.replacement, GWLP_USERDATA, (LONG_PTR)&f);
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
-    OK(xuiCreate(&f.context));
-    OK(xuiSetProxy(f.context, &proxy.tProxy));
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
+    OK(xuiTestCreate(&proxy.hooks, NULL, &f.context));
     OK(xuiSetViewportSize(f.context, client_rect.fW, client_rect.fH));
     xui_widget root;
     OK(xuiWidgetCreate(f.context, &root));

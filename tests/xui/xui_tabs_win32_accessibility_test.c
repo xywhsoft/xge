@@ -7,7 +7,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Tabs UIA line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) REQUIRE(SUCCEEDED(c))
@@ -20,7 +20,7 @@ static xui_context context;
 static xui_widget tabs, external, content[5];
 static int checks, failures, remove_on_focus = -1;
 
-static int sync_ime(xui_proxy proxy, int enabled)
+static int sync_ime(xui_test_hooks proxy, int enabled)
 {
 	(void)proxy;
 	(void)enabled;
@@ -245,7 +245,7 @@ int main(void)
 		.lpszClassName = L"XUI.Tabs.UIA.Probe"};
 	xui_tabs_desc_t desc = {.iSize = sizeof(desc), .arrItems = titles, .iItemCount = 5, .iSelected = 0,
 		.bScrollable = 1, .fTabWidth = 105};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	HWND window;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop;
@@ -263,9 +263,9 @@ int main(void)
 		0, 0, 520, 300, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window != NULL);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	xuiTestProxyInit(&proxy);
-	proxy.tProxy.imeSetEnabled = sync_ime;
-	OK(xuiCreate(&context)); OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	proxy.hooks.imeSetEnabled = sync_ime;
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, 480, 245)); OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root)); OK(xuiTabsCreate(context, &tabs, &desc));
 	OK(xuiWidgetAddChild(root, tabs)); OK(xuiWidgetSetRect(tabs, (xui_rect_t){14, 18, 380, 164}));

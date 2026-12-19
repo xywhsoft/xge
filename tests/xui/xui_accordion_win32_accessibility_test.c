@@ -6,7 +6,7 @@
 #include <uiautomation.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +31,7 @@ typedef struct fixture {
 	xui_widget accordion;
 	xui_widget clip;
 	xui_widget popup;
-	xui_test_proxy_state_t* proxy;
+	xui_test_recorder_t* proxy;
 	xui_layout_stats_t stats;
 	int measures;
 	int select_count;
@@ -742,7 +742,7 @@ int main(int argc, char** argv)
 	const int inProcess = argc == 2 && strcmp(argv[1], "--in-process") == 0;
 	CHECK(argc == 1 || inProcess);
 	fixture f = {0};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	WNDCLASSW wc = {.lpfnWndProc = windowProc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.Accordion.UIA.Probe"};
 	wchar_t desktopName[64];
@@ -762,10 +762,9 @@ int main(int argc, char** argv)
 	SetFocus(window);
 	CHECK(GetFocus() == window);
 
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	f.proxy = &proxy;
-	OK(xuiCreate(&f.context));
-	OK(xuiSetProxy(f.context, &proxy.tProxy));
+	OK(xuiTestCreate(&proxy.hooks, NULL, &f.context));
 	OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(f.context, &root));
 	OK(xuiSetRootWidget(f.context, root));

@@ -10,7 +10,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "ColorPicker UIA line %d: %s\n", __LINE__, #expr); ExitProcess(1); } } while (0)
 #define HR(expr) do { HRESULT hr = (expr); if (FAILED(hr)) { fprintf(stderr, "ColorPicker UIA line %d: %08lx (%s)\n", __LINE__, (unsigned long)hr, #expr); ExitProcess(1); } } while (0)
@@ -773,7 +773,7 @@ static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_nam
 {
 	xui_color_picker_desc_t desc = {.iSize = sizeof(desc), .iColor = 0xff000080u,
 		.arrPalette = initial_palette, .iPaletteCount = 2, .bAlphaEnabled = 1};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	HWND window;
 	HANDLE thread;
@@ -785,8 +785,8 @@ static void run_scenario(const WNDCLASSW* wc, int scenario, wchar_t* desktop_nam
 	window = CreateWindowW(wc->lpszClassName, L"ColorPicker accessibility probe", WS_OVERLAPPEDWINDOW,
 		0, 0, 780, 550, NULL, NULL, wc->hInstance, NULL);
 	CHECK(window != NULL);
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 		xuiSetViewportSize(context, 740, 470) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiSetRootWidget(context, root) == XUI_OK && xuiColorPickerCreate(context, &picker, &desc) == XUI_OK &&
 		xuiWidgetAddChild(root, picker) == XUI_OK && xuiWidgetSetRect(picker, (xui_rect_t){20, 20, 200, 30}) == XUI_OK &&

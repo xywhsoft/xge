@@ -6,7 +6,7 @@
 #include <uiautomation.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -230,14 +230,13 @@ static HANDLE startClient(HWND window, wchar_t* desktopName)
 	return child.hProcess;
 }
 
-static void makeFixture(fixture* f, HWND window, xui_test_proxy_state_t* proxy)
+static void makeFixture(fixture* f, HWND window, xui_test_recorder_t* proxy)
 {
 	xui_widget root, content;
 	xui_dock_window_info_t info;
 	POINT origin = {0};
-	xuiTestProxyInit(proxy);
-	OK(xuiCreate(&f->context));
-	OK(xuiSetProxy(f->context, &proxy->tProxy));
+	xuiTestRecorderInit(proxy);
+	OK(xuiTestCreate(&proxy->hooks, NULL, &f->context));
 	OK(xuiSetViewportSize(f->context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(f->context, &root));
 	OK(xuiSetRootWidget(f->context, root));
@@ -276,7 +275,7 @@ int main(int argc, char** argv)
 		return runClient((HWND)(UINT_PTR)strtoull(argv[2], NULL, 10));
 	CHECK(argc == 1);
 	fixture f = {0};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	WNDCLASSW wc = {.lpfnWndProc = windowProc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"XUI.DockPanel.UIA.Probe"};
 	wchar_t desktopName[64];
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());

@@ -4,7 +4,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,7 +183,7 @@ static void changed(xui_widget widget, int property, const char* id, const char*
 	commit_seen = 1;
 }
 
-static int ime_during_commit(xui_proxy proxy, int enabled)
+static int ime_during_commit(xui_test_hooks proxy, int enabled)
 {
 	// onChange runs under the commit guard; IME sync can reenter after editing is cleared.
 	if (commit_seen && !xuiPropertyGridIsEditing(property_grid)) {
@@ -1020,7 +1020,7 @@ int main(int argc, char** argv)
 {
 	const WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.PropertyGrid.UIA.Audit"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	const xui_property_grid_desc_t desc = {.iSize = sizeof(desc), .iEditMode = XUI_TABLE_GRID_EDIT_DISPLAY};
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -1050,11 +1050,10 @@ int main(int argc, char** argv)
 	HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"PropertyGrid UIA audit",
 		WS_POPUP, x, y, 420, 320, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
-	xuiTestProxyInit(&proxy);
-	proxy_ime = proxy.tProxy.imeSetEnabled;
-	proxy.tProxy.imeSetEnabled = ime_during_commit;
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	proxy_ime = proxy.hooks.imeSetEnabled;
+	proxy.hooks.imeSetEnabled = ime_during_commit;
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, 420, 320));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

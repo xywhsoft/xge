@@ -10,7 +10,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "ComboBox UIA line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { \
@@ -35,7 +35,7 @@ static const xui_combobox_item_t replacement[] = {
 };
 static xui_context context;
 static xui_widget root, combo, menu;
-static xui_test_proxy_state_t* host_proxy;
+static xui_test_recorder_t* host_proxy;
 static int commits, list_events, reopen_on_select, menu_focus_events, owner_value_events;
 
 static void on_select(xui_widget widget, int index, int value, void* user)
@@ -59,14 +59,13 @@ static void on_event(xui_context ctx, xui_widget widget, const xui_accessibility
 	if (widget == combo && event->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) ++owner_value_events;
 }
 
-static void setup(xui_test_proxy_state_t* proxy)
+static void setup(xui_test_recorder_t* proxy)
 {
 	const xui_combobox_desc_t desc = {.iSize=sizeof(desc), .arrItemData=options,
 		.iItemCount=sizeof(options)/sizeof(*options), .iSelected=FIRST,
 		.sPlaceholder="Choose a value", .fItemHeight=25, .fPopupMaxHeight=160};
-	xuiTestProxyInit(proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy->tProxy));
+	xuiTestRecorderInit(proxy);
+	OK(xuiTestCreate(&proxy->hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
@@ -90,7 +89,7 @@ static xui_accessible_node_t node(xui_widget widget, int index)
 
 static int run_model(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	setup(&proxy);
 	OK(xuiComboBoxOpen(combo));
 	OK(xuiLayout(context));
@@ -781,14 +780,14 @@ static DWORD WINAPI run_host(void* user)
 		size.right-size.left, size.bottom-size.top, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
 	trace("host setting up fixture and binding native accessibility");
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	setup(&proxy);
 	if (remote) OK(xuiComboBoxSetPopupMaxHeight(combo, 72));
 	if (fixture->reflow) {
 		xui_font small = NULL, large = NULL;
 		host_proxy = &proxy;
-		OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &small, "small.ttf", 12, 0));
-		OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &large, "large.ttf", 32, 0));
+		OK(proxy.hooks.fontLoadFile(&proxy.hooks, &small, "small.ttf", 12, 0));
+		OK(proxy.hooks.fontLoadFile(&proxy.hooks, &large, "large.ttf", 32, 0));
 		OK(xuiSetDefaultFont(context, small));
 		OK(xuiRegisterFont(context, "audit-large", large));
 		OK(xuiComboBoxSetMode(combo, XUI_COMBOBOX_MODE_EDIT));

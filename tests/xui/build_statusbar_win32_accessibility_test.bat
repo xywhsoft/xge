@@ -8,10 +8,10 @@ if not defined SDK_DIR (
     set "SDK_DIR=build"
 )
 if not exist "%SDK_DIR%\xge.dll" exit /b 1
-if not exist "%SDK_DIR%\xge.lib" exit /b 1
+if not exist "%SDK_DIR%\link.rsp" exit /b 1
 
 set "TEST=%SDK_DIR%\xui_statusbar_win32_accessibility_test.exe"
-gcc -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 -Isrc/xui/accessibility @config/includes.rsp -o "%TEST%" tests\xui\xui_statusbar_win32_accessibility_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lm -luser32 -lole32 -loleaut32 -luuid
+python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link gcc -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter -Isrc/xui/accessibility -o "%TEST%" tests\xui\xui_statusbar_win32_accessibility_test.c -lm -luser32 -lole32 -loleaut32 -luuid
 if errorlevel 1 exit /b 1
 "%TEST%"
 exit /b %errorlevel%

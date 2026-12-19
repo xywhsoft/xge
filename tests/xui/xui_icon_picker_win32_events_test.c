@@ -8,7 +8,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "icon-events line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) do { HRESULT hr_ = (c); if (FAILED(hr_)) { fprintf(stderr, "icon-events line %d: %08lx: %s\n", __LINE__, (unsigned long)hr_, #c); ExitProcess(2); } } while (0)
@@ -765,10 +765,10 @@ int main(int argc, char** argv)
 		0, 0, 650, 450, NULL, NULL, wc.hInstance, NULL);
 	RECT bounds;
 	CHECK(window && GetClientRect(window, &bounds));
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, bounds.right, bounds.bottom) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiIconCategoryCreate(context, "event-icons", NULL, &category) == XUI_OK);

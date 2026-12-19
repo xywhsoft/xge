@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -10,7 +10,7 @@
 enum { WIDTH = 560, HEIGHT = 360, KEEP = 0, TOGGLE = 1, COMMAND = 3, TOGGLE_VALUE = 17 };
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget owner, menu, child, leaf;
 	HWND window;
@@ -46,9 +46,8 @@ static int setup(fixture_t* f)
 		{.iType = XUI_MENU_ITEM_SEPARATOR},
 		{.sText = "Run", .iType = XUI_MENU_ITEM_NORMAL, .iState = XUI_MENU_ITEM_ENABLED},
 	};
-	xuiTestProxyInit(&f->proxy);
-	OK(xuiCreate(&f->context));
-	OK(xuiSetProxy(f->context, &f->proxy.tProxy));
+	xuiTestRecorderInit(&f->proxy);
+	OK(xuiTestCreate(&f->proxy.hooks, NULL, &f->context));
 	OK(xuiInputViewport(f->context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(f->context, &f->owner));
 	OK(xuiWidgetSetRect(f->owner, (xui_rect_t){0, 0, WIDTH, HEIGHT}));
@@ -75,7 +74,7 @@ static int key(fixture_t* f, int code, UINT vk)
 			((vk >= VK_END && vk <= VK_DOWN) ? 0x100u : 0u);
 		SendMessageW(f->window, WM_KEYDOWN, vk, 1 | (scan << 16));
 		SendMessageW(f->window, WM_KEYUP, vk, 1 | (scan << 16) | 0xc0000000u);
-		OK(xuiProxyXgePumpInput(f->context));
+		OK(xuiPumpInput(f->context));
 	} else {
 		OK(xuiInputKeyDown(f->context, code, 0));
 		OK(xuiInputKeyUp(f->context, code, 0));
@@ -108,7 +107,7 @@ static int mouse_row(fixture_t* f, int index, int down)
 		CHECK(GetClientRect(f->window, &client) && client.right > 0 && client.bottom > 0);
 		SendMessageW(f->window, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0,
 			MAKELPARAM(MulDiv(x, client.right, WIDTH), MulDiv(y, client.bottom, HEIGHT)));
-		OK(xuiProxyXgePumpInput(f->context));
+		OK(xuiPumpInput(f->context));
 	} else {
 		if (down) OK(xuiInputPointerDown(f->context, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
 		else OK(xuiInputPointerUp(f->context, x, y, XUI_POINTER_BUTTON_LEFT, 0));

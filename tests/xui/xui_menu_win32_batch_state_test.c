@@ -5,7 +5,7 @@
 #include <windowsx.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -334,10 +334,9 @@ int main(int argc, char** argv)
 		0, 0, WIDTH, HEIGHT, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
 
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiInputViewport(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &owner));
 	OK(xuiWidgetSetRect(owner, (xui_rect_t){0, 0, WIDTH, HEIGHT}));

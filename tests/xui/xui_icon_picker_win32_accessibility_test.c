@@ -7,7 +7,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "IconPicker UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr = (c); if (FAILED(hr)) { fprintf(stderr, "IconPicker UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr, #c); ExitProcess(1); } } while (0)
@@ -499,7 +499,7 @@ int main(int argc, char** argv)
 	audit_focus = argc == 2 && strcmp(argv[1], "--focus-dispatch") == 0;
 	cache = cache || audit_focus;
 	CHECK(argc == 1 || large || cache || selection_cost);
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	xui_icon_picker_desc_t desc = {.iSize = sizeof(desc), .sPlaceholder = "Select an icon",
 		.iVisibleRows = 2, .iVisibleColumns = 3};
@@ -512,8 +512,8 @@ int main(int argc, char** argv)
 	window = CreateWindowW(wc.lpszClassName, L"IconPicker accessibility probe", WS_OVERLAPPEDWINDOW,
 		0, 0, 650, 450, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL && GetClientRect(window, &client_rect));
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, client_rect.right, client_rect.bottom) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiIconCategoryCreate(context, "source", NULL, &source) == XUI_OK);

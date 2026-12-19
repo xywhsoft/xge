@@ -10,7 +10,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Input UIA setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
 #define HR(c) REQUIRE(SUCCEEDED(c))
@@ -1292,7 +1292,7 @@ int main(int argc, char** argv)
 		.lpszClassName = L"XUI.Input.UIA.Probe"};
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop = NULL;
 	wchar_t desktop_name[64];
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_font font = NULL;
 	xui_widget root;
 	HWND window;
@@ -1337,10 +1337,9 @@ int main(int argc, char** argv)
 	REQUIRE(window);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
-	OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "input-test.ttf", 16, 0));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+	OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "input-test.ttf", 16, 0));
 	OK(xuiSetDefaultFont(context, font));
 	OK(xuiSetViewportSize(context, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT));
 	OK(xuiTestSurfaceCreate(&proxy, &target, SCROLL_VIEWPORT_WIDTH, SCROLL_VIEWPORT_HEIGHT,
@@ -1397,8 +1396,8 @@ int main(int argc, char** argv)
 	} else REQUIRE(GetExitCodeThread(thread, &result) && !result);
 	CloseHandle(thread);
 	xuiDestroy(context);
-	proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.surfaceDestroy(&proxy.hooks, target);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

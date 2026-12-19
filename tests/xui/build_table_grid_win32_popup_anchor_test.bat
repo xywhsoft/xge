@@ -9,7 +9,7 @@ if not defined SDK_DIR (
     set "SDK_DIR=build"
 )
 if not exist "%SDK_DIR%\xge.dll" exit /b 1
-if not exist "%SDK_DIR%\xge.lib" exit /b 1
+if not exist "%SDK_DIR%\link.rsp" exit /b 1
 
 if not defined OUT_DIR set "OUT_DIR=%TEMP%\xui-table-grid-popup-anchor-%RANDOM%-%RANDOM%"
 if exist "%OUT_DIR%" (
@@ -23,7 +23,7 @@ set "TEMP=%OUT_DIR%"
 set "TMPDIR=%OUT_DIR%"
 
 set "TEST=xui_table_grid_win32_popup_anchor_test.exe"
-gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%OUT_DIR%\%TEST%" tests\xui\xui_table_grid_win32_popup_anchor_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -Wl,--no-insert-timestamp -lgdi32 -luser32 -lm
+python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link gcc -std=c11 -O2 -Wall -Wextra -Werror -o "%OUT_DIR%\%TEST%" tests\xui\xui_table_grid_win32_popup_anchor_test.c -Wl,--no-insert-timestamp -lgdi32 -luser32 -lm
 if errorlevel 1 exit /b 1
 pushd "%OUT_DIR%" || exit /b 1
 "%TEST%"

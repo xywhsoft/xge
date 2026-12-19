@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -33,7 +33,7 @@ static void on_click(xui_widget widget, int layer, int frame, int button, int mo
 
 static int pump(xui_context context)
 {
-	return OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(context));
 }
 
@@ -424,14 +424,14 @@ static int run(HWND window, int menu_only, int focus_only)
 {
 	const xui_timeline_view_desc_t desc = {.iSize=sizeof(desc), .iFrameCount=LAST + 1,
 		.fLayerHeaderWidth=HEADER, .fFrameWidth=CELL, .fRowHeight=20, .fRulerHeight=24};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root, timeline;
 	int calls = 0, checks = 0, failures = 0, status = 2, before, access_status, playhead_status;
 	float scroll;
 
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &proxy.tProxy)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&context)) && OK(xuiTestRecord(context, &proxy.hooks)));
 	REQUIRE(OK(xuiInputViewport(context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(context, &root)) &&
 		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiTimeLineViewCreate(context, &timeline, &desc)) && OK(xuiWidgetAddChild(root, timeline)) &&

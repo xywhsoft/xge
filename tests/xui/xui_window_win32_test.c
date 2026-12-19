@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -22,7 +22,7 @@ static int checks, failures, ran;
 
 static void pump(window_fixture_t* f)
 {
-	OK(xuiProxyXgePumpInput(f->context));
+	OK(xuiPumpInput(f->context));
 	OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -123,7 +123,7 @@ static int frame(void* user)
 {
 	(void)user;
 	window_fixture_t f = {0};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root = NULL, child = NULL;
 	const xui_rect_t rect = {60, 60, 280, 190};
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
@@ -136,9 +136,9 @@ static int frame(void* user)
 	if (failures) goto done;
 	SetFocus(f.host);
 	CHECK(GetFocus() == f.host);
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	OK(xuiCreateEx(&desc, &f.context));
-	OK(xuiSetProxy(f.context, &proxy.tProxy));
+	OK(xuiTestRecord(f.context, &proxy.hooks));
 	OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(f.context, &root));
 	OK(xuiSetRootWidget(f.context, root));

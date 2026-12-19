@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -13,7 +13,7 @@ enum { HOST_X = 260, HOST_Y = 120 };
 static HWND window;
 static xui_context context;
 static xui_widget terminal;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static int ran, failures, regressions, checks;
 static int selection_events, selection_start, selection_end;
 
@@ -26,7 +26,7 @@ static int pump(void)
 {
 	RECT client;
 	return GetClientRect(window, &client) &&
-		OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
+		OK(xuiPumpInputRect(context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
 		OK(xuiDispatchPendingEvents(context));
 }
 
@@ -147,8 +147,8 @@ static int frame(void* user)
 	REQUIRE(window && IsWindow(window));
 	SetFocus(window);
 	REQUIRE(GetFocus() == window);
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiTestRecord(context, &proxy.hooks)) &&
 		OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiTerminalCreate(context, &terminal, &term)) &&
 		OK(xuiWidgetAddChild(root, terminal)));
@@ -158,11 +158,11 @@ static int frame(void* user)
 	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 1) && GetCapture() == window && xuiGetPointerCapture(context) == terminal);
 	REQUIRE(mouse(WM_MOUSEMOVE, 6, 1) && mouse(WM_LBUTTONUP, 6, 1) &&
 		GetCapture() == NULL && xuiGetPointerCapture(context) == NULL && selection("second"));
-	REQUIRE(copy_key() && strcmp(xuiTestProxyGetClipboardText(&proxy), "second") == 0);
+	REQUIRE(copy_key() && strcmp(xuiTestRecorderGetClipboardText(&proxy), "second") == 0);
 	REQUIRE(fit_client(WIDTH + 1) && xuiTerminalGetColumns(terminal) == 12 && selection("second"));
 	REQUIRE(fit_client(NARROW) && xuiTerminalGetColumns(terminal) == 7 && xuiTerminalGetRows(terminal) == 4);
 	REQUIRE(copy_key());
-	copied = xuiTestProxyGetClipboardText(&proxy);
+	copied = xuiTestRecorderGetClipboardText(&proxy);
 	selection_size = xuiTerminalGetSelectionText(terminal, NULL, 0);
 	if (selection_size != 0 || strcmp(copied, "second") != 0) {
 		printf("completed selection after native resize: copied '%s' instead of retaining 'second' on the clipboard (%d bytes selected)\n",
@@ -184,8 +184,8 @@ static int frame(void* user)
 		++regressions;
 	} else puts("active selection after native resize: XUI capture released; old mouse-up did not create a selection");
 	REQUIRE(mouse(WM_LBUTTONDOWN, 0, 2) && mouse(WM_MOUSEMOVE, 6, 2) && mouse(WM_LBUTTONUP, 6, 2) && selection("second"));
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "fresh copy sentinel")) && copy_key() &&
-		strcmp(xuiTestProxyGetClipboardText(&proxy), "second") == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "fresh copy sentinel")) && copy_key() &&
+		strcmp(xuiTestRecorderGetClipboardText(&proxy), "second") == 0);
 
 	REQUIRE(OK(xuiTerminalResize(terminal, 7, 4)) && selection("second"));
 	REQUIRE(!OK(xuiTerminalResize(terminal, 0, 4)) && selection("second"));
@@ -211,8 +211,8 @@ static int frame(void* user)
 	REQUIRE(OK(xuiTerminalGetScrollSnapshot(terminal, &scroll)));
 	printf("height shrink: viewport offset %.0f (expected 3)\n", scroll.fScrollY);
 	if (scroll.fScrollY != 3.0f) ++regressions;
-	REQUIRE(OK(xuiTestProxySetClipboardText(&proxy, "height copy sentinel")) && copy_key());
-	copied = xuiTestProxyGetClipboardText(&proxy);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&proxy, "height copy sentinel")) && copy_key());
+	copied = xuiTestRecorderGetClipboardText(&proxy);
 	printf("height shrink: copied '%s' (expected 'keep-B')\n", copied);
 	if (strcmp(copied, "keep-B") != 0 || !selection("keep-B")) ++regressions;
 

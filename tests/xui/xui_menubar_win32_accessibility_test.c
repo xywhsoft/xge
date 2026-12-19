@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1535,7 +1535,7 @@ int main(int argc, char** argv)
 	HANDLE child;
 	DWORD started, result;
 	MSG message;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root = NULL;
 	int offscreen = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 32;
 
@@ -1547,8 +1547,8 @@ int main(int argc, char** argv)
 	window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"MenuBar UIA probe",
 		WS_POPUP, offscreen, 0, 420, 240, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, 420, 240) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(context, root) == XUI_OK && xuiMenuBarCreate(context, &bar, NULL) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &bar_clip) == XUI_OK && xuiWidgetAddChild(root, bar_clip) == XUI_OK);

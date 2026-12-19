@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,7 +61,7 @@ typedef struct probe {
 	probe_wire* wire;
 	HANDLE worker, mapping;
 	DWORD started;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_toast toast;
 	xui_msgtip tip;
@@ -636,8 +636,8 @@ static void setup(probe* p)
 	CHECK(p->wire->hwnd && IsWindow(p->wire->hwnd));
 	ShowWindow(p->wire->hwnd, SW_SHOWNOACTIVATE);
 	CHECK(IsWindowVisible(p->wire->hwnd));
-	xuiTestProxyInit(&p->proxy);
-	CHECK(xuiCreate(&p->context) == XUI_OK && xuiSetProxy(p->context, &p->proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&p->proxy);
+	CHECK(xuiTestCreate(&p->proxy.hooks, NULL, &p->context) == XUI_OK &&
 		xuiSetViewportSize(p->context, WIDTH, HEIGHT) == XUI_OK && xuiWidgetCreate(p->context, &p->root) == XUI_OK &&
 		xuiSetRootWidget(p->context, p->root) == XUI_OK && xuiWidgetSetLayoutType(p->root, XUI_LAYOUT_MANUAL) == XUI_OK);
 	CHECK(xuiButtonCreate(p->context, &p->before, NULL) == XUI_OK && xuiWidgetAddChild(p->root, p->before) == XUI_OK &&
@@ -666,7 +666,7 @@ static void setup(probe* p)
 
 static void pump(probe* p)
 {
-	CHECK(xuiProxyXgePumpInput(p->context) == XUI_OK && xuiDispatchPendingEvents(p->context) == XUI_OK);
+	CHECK(xuiPumpInput(p->context) == XUI_OK && xuiDispatchPendingEvents(p->context) == XUI_OK);
 }
 
 static void key(probe* p, UINT vk, unsigned scan)

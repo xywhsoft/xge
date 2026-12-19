@@ -8,7 +8,7 @@
 #include <string.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Cascader events line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -823,10 +823,9 @@ int main(int argc, char** argv)
 	HWND window = CreateWindowA(window_class, "Cascader event provider", WS_OVERLAPPEDWINDOW,
 		0, 0, size.right - size.left, size.bottom - size.top, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window);
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiWidgetSetAccessibleName(root, "Cascader audit root"));

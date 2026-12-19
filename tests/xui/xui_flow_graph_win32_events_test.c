@@ -9,7 +9,7 @@
 #include <string.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -879,11 +879,11 @@ static int run_provider(wchar_t* name, BOOL in_popup, test_mode mode)
 			WIDTH - 130, 8, 120, 24, window, NULL, cls.hInstance, NULL);
 		REQUIRE(native_control);
 	}
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	OK(xuiCreateEx(&desc, &context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiTestRecord(context, &proxy.hooks));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	xui_widget root, parent, popup = NULL;
 	OK(xuiWidgetCreate(context, &root));

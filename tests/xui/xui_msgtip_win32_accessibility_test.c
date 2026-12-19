@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <wchar.h>
@@ -175,7 +175,7 @@ static DWORD WINAPI client_thread(void* user)
 int main(void)
 {
 	WNDCLASSW wc = {0};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_widget root = NULL;
 	xui_font font = NULL;
@@ -190,13 +190,13 @@ int main(void)
 	HWND window = CreateWindowW(wc.lpszClassName, L"MsgTip accessibility probe", WS_OVERLAPPEDWINDOW,
 		0, 0, WIDTH + 40, HEIGHT + 70, NULL, NULL, wc.hInstance, NULL);
 	CHECK(window != NULL);
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreateEx(&desc, &context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, &desc, &context) == XUI_OK);
 	CHECK(xuiInputViewport(context, WIDTH, HEIGHT) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(context, root) == XUI_OK && xuiInputCreate(context, &invoker, NULL) == XUI_OK);
 	CHECK(xuiWidgetAddChild(root, invoker) == XUI_OK && xuiWidgetSetFocusable(invoker, 1) == XUI_OK);
 	CHECK(xuiSetFocusWidget(context, invoker) == XUI_OK);
-	CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, "tip", 3, 16, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, "tip", 3, 16, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiMsgTipCreate(context, &tip, NULL) == XUI_OK);
 	CHECK(xuiWidgetSetAccessibleDescription(xuiMsgTipGetWidget(tip), "MsgTip audit marker") == XUI_OK);
 	CHECK(xuiInternalNativeAccessibilityBind(context, window, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
@@ -214,7 +214,7 @@ int main(void)
 	CloseHandle(thread);
 	xuiMsgTipDestroy(tip);
 	xuiDestroy(context);
-	(void)proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	(void)proxy.hooks.fontDestroy(&proxy.hooks, font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

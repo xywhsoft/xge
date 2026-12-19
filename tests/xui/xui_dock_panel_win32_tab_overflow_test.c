@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -22,7 +22,7 @@ static int checks, failures, ran, setup_failed;
 
 static int pump(const fixture* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context)) && OK(xuiLayout(f->context));
 }
 
@@ -98,7 +98,7 @@ static int frame(void* user)
 		"Wide document with a long title 6", "Wide document with a long title 7",
 		"Wide document with a long title 8"};
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	fixture f = {0};
 	xui_widget root = NULL;
 	xui_dock_pane_info_t initial, scrolled;
@@ -108,8 +108,8 @@ static int frame(void* user)
 	ran = 1;
 	f.window = (HWND)xgePlatformNativeHandle();
 	REQUIRE(f.window && IsWindow(f.window));
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiDockPanelCreate(f.context, &f.dock, NULL)) && OK(xuiWidgetAddChild(root, f.dock)) &&

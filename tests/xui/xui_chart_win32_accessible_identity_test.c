@@ -10,7 +10,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 enum { WIDTH = 420, HEIGHT = 300, WARM = 32, EDIT = WM_APP + 1, REBUILD,
 	STALE_LOCAL, VISIBLE, WARM_NOOP, REENTRANT_FOCUS, RESIZE_TAIL, TAIL_MATRIX, TAIL_FOCUS, DESTROY_CHART,
@@ -25,7 +25,7 @@ enum { FLUSH_SELECTION, CLIP_SELECTION, CLEAR_SELECTION_FOCUS, FOCUS_LEGEND, SEL
 enum { LARGE_SERIES = 100000 };
 static xui_context context;
 static xui_widget chart;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static uint64_t old_point, old_legend;
 static int checks, failures, focus_rebuilds, rebuild_armed;
 static int transition_reentry, transition_calls;
@@ -105,7 +105,7 @@ static void rebuild(void)
 	set_points("Replacement point", 3);
 }
 
-static int rebuild_during_focus(xui_proxy test_proxy, int enabled)
+static int rebuild_during_focus(xui_test_hooks test_proxy, int enabled)
 {
 	(void)test_proxy;
 	if (enabled && rebuild_armed) {
@@ -933,11 +933,11 @@ int main(int argc, char** argv)
 	xui_font font;
 	xui_context_desc_t context_desc = {.iSize = sizeof(context_desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_chart_desc_t chart_desc = {.iSize = sizeof(chart_desc)};
-	xuiTestProxyInit(&proxy);
-	proxy.tProxy.imeSetEnabled = rebuild_during_focus;
-	xuiTestProxyEnableFrameClock(&proxy, 1);
-	REQUIRE(xuiCreateEx(&context_desc, &context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	proxy.hooks.imeSetEnabled = rebuild_during_focus;
+	xuiTestRecorderEnableFrameClock(&proxy, 1);
+	REQUIRE(xuiTestCreate(&proxy.hooks, &context_desc, &context) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK);
 	REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK && xuiSetViewportSize(context, WIDTH, HEIGHT) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	REQUIRE(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
@@ -992,7 +992,7 @@ int main(int argc, char** argv)
 	REQUIRE(GetExitCodeProcess(child.hProcess, &status));
 	CloseHandle(child.hProcess);
 	REQUIRE(xuiDestroyChecked(context) == XUI_OK);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

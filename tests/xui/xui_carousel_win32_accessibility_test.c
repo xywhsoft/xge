@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Carousel UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr = (c); if (FAILED(hr)) { fprintf(stderr, "Carousel UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr, #c); ExitProcess(1); } } while (0)
@@ -404,7 +404,7 @@ int main(int argc, char** argv)
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.Carousel.UIA.Probe"};
 	xui_carousel_desc_t desc = {.iSize = sizeof(desc), .iPageCount = 3, .bShowIndicators = 1};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	HWND window;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
@@ -425,8 +425,8 @@ int main(int argc, char** argv)
 	CHECK(window != NULL);
 	if (content)
 		CHECK(SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 		xuiSetViewportSize(context, 360, 180) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiSetRootWidget(context, root) == XUI_OK && xuiCarouselCreate(context, &carousel, &desc) == XUI_OK &&
 		xuiWidgetAddChild(root, carousel) == XUI_OK && xuiWidgetSetRect(carousel, (xui_rect_t){20, 20, 300, 140}) == XUI_OK &&

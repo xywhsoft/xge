@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -43,7 +43,7 @@ static int tap(fixture_t* f, UINT key, unsigned scan)
 	LPARAM params = (LPARAM)((scan << 16) | 1u);
 	SendMessageW(f->window, WM_KEYDOWN, key, params);
 	SendMessageW(f->window, WM_KEYUP, key, params | (LPARAM)0xc0000000u);
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -126,14 +126,14 @@ cleanup:
 static int frame(void* user)
 {
 	(void)user;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	fixture_t f = {.window = (HWND)xgePlatformNativeHandle()};
 	ran = 1;
 	REQUIRE(f.window && IsWindow(f.window));
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)));
 	folder_target(&f, REMOVED_SELECTION);

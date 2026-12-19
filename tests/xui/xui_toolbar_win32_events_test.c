@@ -8,7 +8,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "toolbar events line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -504,13 +504,12 @@ static DWORD WINAPI run_provider(void* raw)
     RECT bounds;
     CHECK(window && GetClientRect(window, &bounds));
     const xui_toolbar_desc_t desc = {.iSize = sizeof(desc), .pItems = command_items, .iItemCount = COUNT(command_items)};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_font font = NULL;
     xui_widget root = NULL;
-    xuiTestProxyInit(&proxy);
-    OK(xuiCreate(&context));
-    OK(xuiSetProxy(context, &proxy.tProxy));
-    OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0));
+    xuiTestRecorderInit(&proxy);
+    OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+    OK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0));
     OK(xuiSetDefaultFont(context, font));
     OK(xuiSetViewportSize(context, bounds.right, bounds.bottom));
     OK(xuiWidgetCreate(context, &root));
@@ -559,7 +558,7 @@ static DWORD WINAPI run_provider(void* raw)
     CloseHandle(child.hProcess);
     xuiInternalNativeAccessibilityDetach(context);
     OK(xuiDestroyChecked(context));
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     DestroyWindow(window);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();

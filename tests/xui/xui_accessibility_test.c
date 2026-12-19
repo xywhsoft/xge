@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +11,7 @@ typedef struct test_t {
 	xui_widget pRoot;
 	xui_widget pWidget;
 	xui_widget pOther;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	const char* sCase;
 	int iFailures;
 	int iActions;
@@ -212,9 +212,9 @@ static int run_case(const char* sName)
 	int iRet;
 	memset(&s, 0, sizeof(s));
 	s.sCase = sName;
-	xuiTestProxyInit(&s.tProxy);
+	xuiTestRecorderInit(&s.hooks);
 	if (xuiCreate(&s.pContext) != XUI_OK) return 1;
-	(void)xuiSetProxy(s.pContext, &s.tProxy.tProxy);
+	(void)xuiTestRecord(s.pContext, &s.hooks.hooks);
 	(void)xuiSetViewportSize(s.pContext, 600, 400);
 	(void)xuiWidgetCreate(s.pContext, &s.pRoot);
 	(void)xuiSetRootWidget(s.pContext, s.pRoot);

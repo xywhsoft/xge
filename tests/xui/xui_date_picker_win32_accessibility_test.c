@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "DatePicker UIA line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) do { HRESULT hr = (c); if (FAILED(hr)) { fprintf(stderr, "DatePicker UIA line %d: HRESULT %08lx: %s\n", __LINE__, (unsigned long)hr, #c); ExitProcess(1); } } while (0)
@@ -895,7 +895,7 @@ int main(int argc, char** argv)
 	}
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.DatePicker.UIA.Probe"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	HWND window;
 	HDESK original = GetThreadDesktop(GetCurrentThreadId()), desktop;
@@ -958,8 +958,8 @@ int main(int argc, char** argv)
 		window = CreateWindowW(wc.lpszClassName, L"DatePicker accessibility probe", WS_OVERLAPPEDWINDOW,
 			0, 0, 780, 550, NULL, NULL, wc.hInstance, NULL);
 		CHECK(window != NULL);
-		xuiTestProxyInit(&proxy);
-		CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+		xuiTestRecorderInit(&proxy);
+		CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 			xuiSetViewportSize(context, 740, 470) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK &&
 			xuiSetRootWidget(context, root) == XUI_OK && xuiDatePickerCreate(context, &picker, &desc) == XUI_OK &&
 			xuiWidgetAddChild(root, picker) == XUI_OK && xuiWidgetSetRect(picker, (xui_rect_t){20, 20, 200, 30}) == XUI_OK &&

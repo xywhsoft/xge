@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -75,7 +75,7 @@ static int validate(xui_widget widget, int row, int column, const char* value, i
 
 static int pump(const fixture_t* f)
 {
-	return OK(xuiProxyXgePumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
+	return OK(xuiPumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
 }
 
 static void key(const fixture_t* f, UINT vk, unsigned flags)
@@ -113,7 +113,7 @@ static int create_button(fixture_t* f, xui_widget root, xui_widget* button, int 
 static void run(HWND window)
 {
 	fixture_t f = {.window = window, .values = {"Label", "Hidden", "Original", "false"}};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root, editor;
 	int col;
 	const xui_table_view_column_t columns[COLS] = {
@@ -127,9 +127,9 @@ static void run(HWND window)
 		.onChange = changed, .pChangeUser = &f, .onValidate = validate, .pValidateUser = &f,
 		.iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL,
 		.fDefaultRowHeight = 26, .fHeaderHeight = 24};
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE(window != NULL && IsWindow(window) && OK(xuiCreate(&f.context)) &&
-		OK(xuiSetProxy(f.context, &proxy.tProxy)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)));
+		OK(xuiTestRecord(f.context, &proxy.hooks)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)));
 	REQUIRE(OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && create_button(&f, root, &f.before, 8));
 	REQUIRE(OK(xuiTableGridCreate(f.context, &f.grid, &desc)) && OK(xuiWidgetAddChild(root, f.grid)) &&

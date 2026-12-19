@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -13,7 +13,7 @@ enum { WIDTH = COLS * CELL_W + 2 * INSET, HEIGHT = ROWS * CELL_H + 2 * INSET };
 static HWND window;
 static xui_context context;
 static xui_widget terminal;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static char input[256];
 static size_t input_size;
 static int ran, guards, failures, checks;
@@ -26,7 +26,7 @@ static int pump(void)
 {
 	RECT client;
 	return GetClientRect(window, &client) &&
-		OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
+		OK(xuiPumpInputRect(context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
 		OK(xuiDispatchPendingEvents(context));
 }
 
@@ -90,8 +90,8 @@ static int frame(void* user)
 	REQUIRE(window && IsWindow(window));
 	SetFocus(window);
 	REQUIRE(GetFocus() == window && GetClientRect(window, &client));
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiTestRecord(context, &proxy.hooks)) &&
 		OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiTerminalCreate(context, &terminal, &term)) &&
 		OK(xuiWidgetAddChild(root, terminal)) && OK(xuiSetViewportSize(context, client.right, client.bottom)) &&

@@ -7,9 +7,9 @@ if not defined runtime (
     set "runtime=%CD%\build"
 )
 if not exist "%runtime%\xge.dll" exit /b 1
-if not exist "%runtime%\xge.lib" exit /b 1
+if not exist "%runtime%\link.rsp" exit /b 1
 set "out=%runtime%\xui_date_picker_win32_accessibility_test.exe"
-gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%out%" tests/xui/xui_date_picker_win32_accessibility_test.c tests/xui/xui_test_proxy.c "%runtime%\xge.lib" -lm -luser32 -lole32 -loleaut32
+python tests\xui\run_internal.py --sdk "%runtime%" --link gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -o "%out%" tests/xui/xui_date_picker_win32_accessibility_test.c -lm -luser32 -lole32 -loleaut32
 if errorlevel 1 exit /b 1
 "%out%"
 if errorlevel 1 exit /b 1

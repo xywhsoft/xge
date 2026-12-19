@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -23,7 +23,7 @@ typedef struct {
 	HWND window;
 	xui_context context;
 	xui_widget root, list;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_message_list_metrics_t metrics;
 	int sizes, moves, capture_changes, activations;
 	int size_ok, capture_at_size;
@@ -78,7 +78,7 @@ static int pump(fixture* f)
 {
 	RECT client;
 	return GetClientRect(f->window, &client) &&
-		OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
+		OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -203,8 +203,8 @@ static void gesture(fixture* f, int mixed, int reverse, HWND steal)
 	REQUIRE(length > 0 && length < (int)sizeof(expected));
 	bytes = xuiMessageListGetSelectedText(f->list, selected, sizeof(selected));
 	CHECK(bytes == length + 1 && memcmp(selected, expected, (size_t)length + 1) == 0);
-	REQUIRE(OK(xuiTestProxySetClipboardText(&f->proxy, "copy sentinel")) && copy_key(f));
-	CHECK(strcmp(xuiTestProxyGetClipboardText(&f->proxy), expected) == 0);
+	REQUIRE(OK(xuiTestRecorderSetClipboardText(&f->proxy, "copy sentinel")) && copy_key(f));
+	CHECK(strcmp(xuiTestRecorderGetClipboardText(&f->proxy), expected) == 0);
 	printf("  expected %d selected bytes, returned %d including NUL; capture during WM_SIZE=%d\n",
 		length, bytes, f->capture_at_size);
 done:
@@ -237,9 +237,9 @@ static void run_case(HWND window, int mixed)
 	if (mixed) nodes[1].sText = middle;
 	SetFocus(window);
 	REQUIRE(GetFocus() == window);
-	xuiTestProxyInit(&f.proxy);
-	REQUIRE(OK(xuiCreateEx(&ctx, &f.context)) && OK(xuiSetProxy(f.context, &f.proxy.tProxy)) &&
-		OK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &font, NULL, 0, 16, 0)) &&
+	xuiTestRecorderInit(&f.proxy);
+	REQUIRE(OK(xuiCreateEx(&ctx, &f.context)) && OK(xuiTestRecord(f.context, &f.proxy.hooks)) &&
+		OK(f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &font, NULL, 0, 16, 0)) &&
 		OK(xuiSetDefaultFont(f.context, font)) && OK(xuiWidgetCreate(f.context, &f.root)) &&
 		OK(xuiSetRootWidget(f.context, f.root)) && OK(xuiWidgetSetLayoutType(f.root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiMessageListCreate(f.context, &f.list, &list)) && OK(xuiWidgetAddChild(f.root, f.list)) &&
@@ -269,7 +269,7 @@ done:
 	if (other) DestroyWindow(other);
 	if (f.context) CHECK(OK(xuiDestroyChecked(f.context)));
 	for (int i = 0; i < 2; ++i) if (docs[i]) xuiDocumentRelease(docs[i]);
-	if (font) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, font);
+	if (font) f.proxy.hooks.fontDestroy(&f.proxy.hooks, font);
 }
 
 static int frame(void* user)

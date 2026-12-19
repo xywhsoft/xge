@@ -9,7 +9,7 @@
 #include <string.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Setup line %d: %s\n", __LINE__, #c); ExitProcess(2); } } while (0)
@@ -521,14 +521,14 @@ int main(int argc, char** argv)
 	HWND window = CreateWindowExW(ex_style, wc.lpszClassName, L"TimelineView native event host", style,
 		x, y, bounds.right - bounds.left, bounds.bottom - bounds.top, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
 	const xui_context_desc_t ctx = {.iSize = sizeof(ctx), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	const xui_timeline_view_desc_t desc = {.iSize = sizeof(desc), .iFrameCount = FRAMES,
 		.fLayerHeaderWidth = 100, .fFrameWidth = 10, .fRowHeight = 20, .fRulerHeight = 24};
 	xui_widget root;
 	OK(xuiCreateEx(&ctx, &context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiTestRecord(context, &proxy.hooks));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

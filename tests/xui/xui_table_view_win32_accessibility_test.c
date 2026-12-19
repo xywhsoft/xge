@@ -5,7 +5,7 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -193,7 +193,7 @@ static bool merge_owner_drop(const void* owner)
 }
 
 /* The input proxy runs synchronously after the widget focus changes. */
-static int set_ime(xui_proxy proxy, int enabled)
+static int set_ime(xui_test_hooks proxy, int enabled)
 {
 	if (handoff && xuiGetFocusWidget(context) == table) {
 		int action = handoff;
@@ -1727,7 +1727,7 @@ int main(int argc, char** argv)
 	DWORD started, result;
 	wchar_t desktop_name[64];
 	HDESK previous = NULL, desktop = NULL;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	xui_table_view_row_t rows[3] = {[2] = {.bDisabled = 1}};
 	xui_table_view_desc_t desc = {.iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = COLS,
@@ -1818,13 +1818,12 @@ int main(int argc, char** argv)
 			snprintf(names[row][col], sizeof(names[row][col]), "Adapter cell %d:%d", row, col);
 			snprintf(replacement_names[row][col], sizeof(replacement_names[row][col]), "Replacement %d:%d", row, col);
 		}
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	if (audit_mode == ACTION_REENTRY) {
-		proxy_set_ime = proxy.tProxy.imeSetEnabled;
-		proxy.tProxy.imeSetEnabled = set_ime;
+		proxy_set_ime = proxy.hooks.imeSetEnabled;
+		proxy.hooks.imeSetEnabled = set_ime;
 	}
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, client.right, client.bottom));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

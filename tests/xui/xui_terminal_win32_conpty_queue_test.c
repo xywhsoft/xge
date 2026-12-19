@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <inttypes.h>
@@ -41,7 +41,7 @@ static const char unlimited_end[] = "R149:UNLIMITED-END";
 static const char paste_text[] = "R155 paste \xc3\xa9\xe7\x95\x8c abcdefghijklmnopqrstuvwxyz 0123456789!";
 static const WCHAR paste_expected[] = L"R155 paste \u00e9\u754c abcdefghijklmnopqrstuvwxyz 0123456789!";
 static char screen[8192];
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static int result = 1;
 static HANDLE child_input, child_output;
 
@@ -128,7 +128,7 @@ static int child_check_paste(const char* event_name)
 	return ok;
 }
 
-static int pressure_clipboard(xui_proxy proxy, char* text, int capacity)
+static int pressure_clipboard(xui_test_hooks proxy, char* text, int capacity)
 {
 	const int stride = sizeof(paste_text) - 1;
 	const int bytes = PASTE_BLOCKS * stride;
@@ -302,7 +302,7 @@ static int same_queue(xui_terminal_stats_t first, xui_terminal_stats_t second)
 
 static int pump(xui_context context, RECT client)
 {
-	return OK(xuiProxyXgePumpInputRect(context,
+	return OK(xuiPumpInputRect(context,
 		(xui_rect_t){0, 0, (float)client.right, (float)client.bottom})) &&
 		OK(xuiDispatchPendingEvents(context));
 }
@@ -312,7 +312,7 @@ static int paste_shortcut(xui_context context)
 	HWND window = (HWND)xgePlatformNativeHandle();
 	RECT client;
 	BYTE saved[256], state[256] = {0};
-	if (!GetClientRect(window, &client) || !OK(xuiTestProxySetClipboardText(&proxy, paste_text)) ||
+	if (!GetClientRect(window, &client) || !OK(xuiTestRecorderSetClipboardText(&proxy, paste_text)) ||
 		!GetKeyboardState(saved)) return 0;
 	state[VK_CONTROL] = state[VK_LCONTROL] = state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
 	if (!SetKeyboardState(state)) return 0;
@@ -619,7 +619,7 @@ static int check_resize(xui_context context, xui_widget terminal, xui_terminal_s
 					REQUIRE(mouse(context, terminal, WM_MOUSEMOVE, 14) && selection(terminal, moved) &&
 						mouse(context, terminal, WM_LBUTTONUP, 15) && selection(terminal, expected) &&
 						OK(xuiTerminalCopySelection(terminal)) &&
-						!strcmp(xuiTestProxyGetClipboardText(&proxy), expected));
+						!strcmp(xuiTestRecorderGetClipboardText(&proxy), expected));
 					printf("selection: height resize retained capture and %s text; copied [%s]\n",
 						test->pressure ? "scrolled history" : "live-to-history", expected);
 				} else {
@@ -716,8 +716,8 @@ static int frame(void* user)
 	REQUIRE(window && IsWindowUnicode(window));
 	SetFocus(window);
 	REQUIRE(GetFocus() == window && GetClientRect(window, &client));
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiSetProxy(context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&ctx, &context)) && OK(xuiTestRecord(context, &proxy.hooks)) &&
 		OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiTerminalCreate(context, &terminal, &term)) &&
 		OK(xuiWidgetAddChild(root, terminal)) && OK(xuiSetViewportSize(context, client.right, client.bottom)) &&

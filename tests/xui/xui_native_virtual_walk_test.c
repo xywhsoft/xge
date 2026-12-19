@@ -8,7 +8,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Native virtual walk line %d: %s\n", __LINE__, #c); ExitProcess(1); } } while (0)
 #define HR(c) CHECK(SUCCEEDED(c))
@@ -178,11 +178,10 @@ int main(void)
 	CHECK(window != NULL);
 	xui_context context;
 	xui_widget root, list, child;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	for (int i = 0; i < ITEM_COUNT; ++i) snprintf(names[i], sizeof(names[i]), "Virtual item %d", i);
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, 400, 240));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

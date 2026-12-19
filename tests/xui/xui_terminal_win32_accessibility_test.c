@@ -5,7 +5,7 @@
 #include <uiautomation.h>
 #include "xui_accessibility_text_internal.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -533,14 +533,14 @@ int main(int argc, char** argv)
 		NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
 	ShowWindow(window, SW_SHOWNOACTIVATE);
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
 	xui_widget root;
 	const xui_context_desc_t ctx = {.iSize = sizeof(ctx), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	const xui_terminal_desc_t desc = {.iSize = sizeof(desc), .iColumns = clipped ? 16 : 12, .iRows = clipped ? 4 : 3,
 		.iScrollbackLimit = 16, .fCellWidth = 8, .fCellHeight = 16, .fPadding = 2};
 	OK(xuiCreateEx(&ctx, &context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiTestRecord(context, &proxy.hooks));
 	OK(xuiSetViewportSize(context, clipped ? 320 : 300, clipped ? 200 : 160));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

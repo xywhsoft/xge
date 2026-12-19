@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -88,7 +88,7 @@ static void key(fixture_t* p, UINT iKey, unsigned iScan, unsigned iFlags)
 	/* SendMessage does not call TranslateMessage. Supply the corresponding character. */
 	if ( iMessage == WM_KEYDOWN && iKey == VK_SPACE )
 		SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((iScan << 16) | iFlags));
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	CHECK(xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 }
 
@@ -497,7 +497,7 @@ static void check_release_focus(fixture_t* p, xui_widget root)
 		if (delayed) {
 			SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((scan << 16) | KEY_FIRST));
 			SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((scan << 16) | KEY_REPEAT));
-			CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+			CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 		}
 		int start = -1, end = -1;
 		CHECK(!strcmp(xuiInputGetText(p->pOutside), "Outside"));
@@ -535,7 +535,7 @@ static void check_external_focus(fixture_t* p, xui_widget pRoot)
 	/* TranslateMessage may post the character after an already queued key-up. */
 	open_for_external_focus(p);
 	SendMessageW(p->pWindow, WM_KEYDOWN, VK_SPACE, (LPARAM)((iSpaceScan << 16) | KEY_FIRST));
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
 	CHECK(p->iSelections == 1 && xuiGetFocusWidget(p->pContext) == p->pOutside);
 	SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)KEY_FIRST);
@@ -543,10 +543,10 @@ static void check_external_focus(fixture_t* p, xui_widget pRoot)
 	xge_input_event_t tSynthetic = {.iSize=sizeof(tSynthetic), .iType=XGE_EVENT_TEXT,
 		.iCodepoint=' ', .iScanCode=(int)iSpaceScan};
 	CHECK(xgeInputEventPost(&tSynthetic) == XGE_OK);
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside   ") == 0);
 	SendMessageW(p->pWindow, WM_CHAR, ' ', (LPARAM)((iSpaceScan << 16) | KEY_FIRST));
-	CHECK(xuiProxyXgePumpInput(p->pContext) == XUI_OK);
+	CHECK(xuiPumpInput(p->pContext) == XUI_OK);
 	CHECK(strcmp(xuiInputGetText(p->pOutside), "Outside   ") == 0);
 	key(p, VK_SPACE, iSpaceScan, KEY_FIRST);
 	key(p, VK_SPACE, iSpaceScan, KEY_RELEASE);
@@ -603,7 +603,7 @@ static void check_mode(fixture_t* p, xui_widget pRoot, int iMode)
 
 static int frame(void* pUser)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pRoot = NULL;
 	fixture_t tFixture = {0};
 	int iRet;
@@ -611,15 +611,15 @@ static int frame(void* pUser)
 	bRan = 1;
 	tFixture.pWindow = (HWND)xgePlatformNativeHandle();
 	CHECK(tFixture.pWindow != NULL && IsWindow(tFixture.pWindow));
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	iRet = xuiCreate(&tFixture.pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(tFixture.pContext, &tProxy.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(tFixture.pContext, &hooks.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiSetViewportSize(tFixture.pContext, WIDTH, HEIGHT);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(tFixture.pContext, &pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiSetRootWidget(tFixture.pContext, pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetDefaultAction(pRoot, default_action, &tFixture);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCancelAction(pRoot, cancel_action, &tFixture);
-	if ( iRet == XUI_OK ) iRet = xuiProxyXgePumpInput(tFixture.pContext);
+	if ( iRet == XUI_OK ) iRet = xuiPumpInput(tFixture.pContext);
 	CHECK(iRet == XUI_OK);
 	if ( iFailures == 0 ) {
 		check_mode(&tFixture, pRoot, XUI_COMBOBOX_MODE_SELECT);

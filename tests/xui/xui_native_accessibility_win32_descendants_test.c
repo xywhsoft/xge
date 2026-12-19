@@ -12,7 +12,7 @@ int main(void) { return 0; }
 #include "xui_native_accessibility_internal.h"
 #if XUI_ENABLE_DOCUMENT_VIEW
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #endif
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -559,13 +559,13 @@ int main(int argc, char** argv)
     REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
     REQUIRE(xuiWidgetSetAccessibleName(root, "Native navigation test") == XUI_OK);
 #if XUI_ENABLE_DOCUMENT_VIEW
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_font font = NULL;
     if (mode == NAV_DOCUMENT || mode == NAV_SOURCE || mode == NAV_METADATA || mode == NAV_EDITOR) {
         xui_document_transaction t;
-        xuiTestProxyInit(&proxy);
-        REQUIRE(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-        REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
+        xuiTestRecorderInit(&proxy);
+        REQUIRE(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
+        REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK);
         REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
         xui_doc_desc_t create = {.iSize = sizeof(create), .iProfile = XUI_DOCUMENT_MARKDOWN};
         REQUIRE(xuiDocumentCreate((mode == NAV_DOCUMENT || mode == NAV_EDITOR) ? NULL : &create, &document) == XUI_OK);
@@ -642,7 +642,7 @@ int main(int argc, char** argv)
 #if XUI_ENABLE_DOCUMENT_VIEW
     if (document) {
         xuiDocumentRelease(document);
-        proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+        proxy.hooks.fontDestroy(&proxy.hooks, font);
     }
 #endif
     DestroyWindow(window);

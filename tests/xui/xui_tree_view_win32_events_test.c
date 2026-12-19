@@ -10,7 +10,7 @@
 #include <wchar.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(e) do { if (!(e)) { fprintf(stderr, "TreeView events setup line %d: %s\n", __LINE__, #e); ExitProcess(2); } } while (0)
@@ -644,13 +644,13 @@ int main(int argc, char** argv)
         WS_OVERLAPPEDWINDOW, x, y, 500, 370, NULL, NULL, wc.hInstance, NULL);
     RECT rect;
     REQUIRE(window && GetClientRect(window, &rect));
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_font font;
     xui_widget root;
     const xui_button_desc_t button = {.iSize = sizeof(button), .sText = "Tree audit control"};
-    xuiTestProxyInit(&proxy);
-    OK(xuiCreate(&context)); OK(xuiSetProxy(context, &proxy.tProxy));
-    OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0));
+    xuiTestRecorderInit(&proxy);
+    OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+    OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0));
     OK(xuiSetDefaultFont(context, font)); OK(xuiSetViewportSize(context, rect.right, rect.bottom));
     OK(xuiWidgetCreate(context, &root)); OK(xuiSetRootWidget(context, root));
     OK(xuiButtonCreate(context, &control, &button)); OK(xuiWidgetAddChild(root, control));
@@ -687,7 +687,7 @@ int main(int argc, char** argv)
     CloseHandle(child.hProcess);
     REQUIRE(GetForegroundWindow() != window);
     OK(xuiDestroyChecked(context));
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     DestroyWindow(window);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();

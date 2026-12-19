@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -23,7 +23,7 @@ static int checks, failures, ran, setup_failed;
 
 static int pump(fixture* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, f->width, f->height})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, f->width, f->height})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -438,7 +438,7 @@ static int frame(void* user)
 	const probe_options* options = user;
 	const int mode = options->mode, region = options->region;
 	fixture f = {.width = WIDTH, .height = HEIGHT};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root = NULL, document = NULL;
 	int document_id = -1, document_pane = -1, nested_pane = -1;
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
@@ -451,8 +451,8 @@ static int frame(void* user)
 	REQUIRE(f.window && IsWindow(f.window));
 	SetFocus(f.window);
 	REQUIRE(GetFocus() == f.window);
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiDockPanelCreate(f.context, &f.dock, NULL)) && OK(xuiWidgetAddChild(root, f.dock)) &&

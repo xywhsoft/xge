@@ -9,13 +9,13 @@ if not defined SDK_DIR (
     set "SDK_DIR=%CD%\build"
 )
 if not exist "%SDK_DIR%\xge.dll" exit /b 1
-if not exist "%SDK_DIR%\xge.lib" exit /b 1
+if not exist "%SDK_DIR%\link.rsp" exit /b 1
 if not defined OUT_DIR set "OUT_DIR=%TEMP%\xui-file-dialog-navigation-enter-%RANDOM%-%RANDOM%"
 if exist "%OUT_DIR%" exit /b 1
 mkdir "%OUT_DIR%" || exit /b 1
 copy /b "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dll" >nul || exit /b 1
 set "TEST=%OUT_DIR%\xui_file_dialog_win32_navigation_enter_test.exe"
-gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 "-I%SDK_DIR%/source/include" @config/includes.rsp tests\xui\xui_file_dialog_win32_navigation_enter_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -o "%TEST%" -Wl,--no-insert-timestamp -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -loleaut32 -lwinmm -lavrt -ladvapi32
+python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type "-I%SDK_DIR%/source/include" tests\xui\xui_file_dialog_win32_navigation_enter_test.c -o "%TEST%" -Wl,--no-insert-timestamp -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -loleaut32 -lwinmm -lavrt -ladvapi32
 if errorlevel 1 exit /b 1
 if /i "%~3"=="/build-only" exit /b 0
 cd /d "%OUT_DIR%" || exit /b 1

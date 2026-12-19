@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <windows.h>
 #include <stdio.h>
@@ -9,7 +9,7 @@ enum { WIDTH = 360, HEIGHT = 270 };
 static HWND window;
 static xui_context ui;
 static xui_widget canvas, viewport;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static int checks, failures, ran;
 
 #define FAIL(expr) do { ++failures; \
@@ -21,7 +21,7 @@ static int checks, failures, ran;
 static void mouse(UINT message, WPARAM buttons, POINT at)
 {
 	SendMessageW(window, message, buttons, MAKELPARAM(at.x, at.y));
-	OK(xuiProxyXgePumpInput(ui));
+	OK(xuiPumpInput(ui));
 	OK(xuiDispatchPendingEvents(ui));
 }
 
@@ -71,7 +71,7 @@ static void expect_view(float x, float y, float sx, float sy, int marks, const c
 static void expect_point(float x, float y)
 {
 	float actualX, actualY;
-	xuiTestProxyGetLastPoint(&proxy, &actualX, &actualY);
+	xuiTestRecorderGetLastPoint(&proxy, &actualX, &actualY);
 	CHECK(actualX == x && actualY == y);
 }
 
@@ -172,8 +172,8 @@ static int frame(void* user)
 	ShowWindow(window, SW_HIDE);
 	RECT client;
 	REQUIRE(GetClientRect(window, &client) && client.right == WIDTH && client.bottom == HEIGHT);
-	xuiTestProxyInit(&proxy);
-	REQUIRE(xuiCreate(&ui) == XUI_OK && xuiSetProxy(ui, &proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(xuiTestCreate(&proxy.hooks, NULL, &ui) == XUI_OK &&
 		xuiSetViewportSize(ui, WIDTH, HEIGHT) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(ui, &root) == XUI_OK && xuiSetRootWidget(ui, root) == XUI_OK &&
 		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
@@ -181,7 +181,7 @@ static int frame(void* user)
 		xuiWidgetSetRect(canvas, (xui_rect_t){12, 16, 180, 140}) == XUI_OK);
 	viewport = xuiCanvasGetViewportWidget(canvas);
 	REQUIRE(viewport != NULL && xuiWidgetSetPadding(viewport, (xui_thickness_t){5, 7, 9, 11}) == XUI_OK &&
-		xuiRenderPrepare(ui) == XUI_OK && xuiProxyXgePumpInput(ui) == XUI_OK);
+		xuiRenderPrepare(ui) == XUI_OK && xuiPumpInput(ui) == XUI_OK);
 	ran = 1;
 	test_wheel(0);
 	test_wheel(1);

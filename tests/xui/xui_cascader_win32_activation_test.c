@@ -6,7 +6,7 @@
 #include <stdio.h>
 
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 enum { WIDTH = 320, HEIGHT = 200 };
 #define KEY_FIRST 1u
@@ -16,7 +16,7 @@ enum { WIDTH = 320, HEIGHT = 200 };
 typedef struct fixture_t {
 	HWND pWindow;
 	HANDLE pWorker;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext;
 	xui_widget pOwner, pPanel;
 	DWORD iStarted;
@@ -108,7 +108,7 @@ static void key(fixture_t* p, UINT iKey, unsigned iScan, unsigned iFlags)
 	SendMessageW(p->pWindow, iMessage, iKey, iParam);
 	/* SendMessage bypasses TranslateMessage. */
 	if ( iMessage == WM_KEYDOWN && iKey == VK_SPACE ) SendMessageW(p->pWindow, WM_CHAR, ' ', iParam);
-	REQUIRE(xuiProxyXgePumpInput(p->pContext) == XUI_OK && xuiDispatchPendingEvents(p->pContext) == XUI_OK);
+	REQUIRE(xuiPumpInput(p->pContext) == XUI_OK && xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 }
 
 static void expect_state(fixture_t* p, const char* sStep, int bOpen, int iLeaf, int iChanges)
@@ -212,8 +212,8 @@ static void setup(fixture_t* p)
 	xui_widget pRoot;
 	p->pWindow = (HWND)xgePlatformNativeHandle();
 	REQUIRE(p->pWindow != NULL && IsWindow(p->pWindow));
-	xuiTestProxyInit(&p->tProxy);
-	REQUIRE(xuiCreate(&p->pContext) == XUI_OK && xuiSetProxy(p->pContext, &p->tProxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&p->hooks);
+	REQUIRE(xuiTestCreate(&p->hooks.hooks, NULL, &p->pContext) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(p->pContext, WIDTH, HEIGHT) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(p->pContext, &pRoot) == XUI_OK && xuiSetRootWidget(p->pContext, pRoot) == XUI_OK);
 	REQUIRE(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
@@ -231,7 +231,7 @@ static int frame(void* pUser)
 	fixture_t* p = pUser;
 	REQUIRE(GetTickCount() - p->iStarted < 20000);
 	if ( p->pContext == NULL ) setup(p);
-	REQUIRE(xuiProxyXgePumpInput(p->pContext) == XUI_OK && xuiDispatchPendingEvents(p->pContext) == XUI_OK);
+	REQUIRE(xuiPumpInput(p->pContext) == XUI_OK && xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 	REQUIRE(xuiLayout(p->pContext) == XUI_OK);
 	if ( p->pWorker == NULL ) {
 		p->pWorker = CreateThread(NULL, 0, accessibility, p, 0, NULL);

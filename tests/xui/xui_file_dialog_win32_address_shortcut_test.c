@@ -1,5 +1,5 @@
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -38,7 +38,7 @@ static void on_result(xui_file_dialog dialog, int code, const char* path, void* 
 
 static int pump(const fixture_t* f)
 {
-	int status = xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT});
+	int status = xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT});
 	if (status == XUI_OK) status = xuiDispatchPendingEvents(f->context);
 	if (status != XUI_OK) fprintf(stderr, "input pump: %d\n", status);
 	return status == XUI_OK;
@@ -153,14 +153,14 @@ cleanup:
 static int frame(void* user)
 {
 	(void)user;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root;
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	fixture_t f = {.window = (HWND)xgePlatformNativeHandle()};
 	ran = 1;
 	REQUIRE(f.window && IsWindow(f.window));
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreateEx(&desc, &f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)));
 	address_shortcut(&f, 0, 1);

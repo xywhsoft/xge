@@ -10,7 +10,7 @@
 #include <string.h>
 
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 enum { WIDTH = 420, HEIGHT = 300, TRACKS = 12, FRAMES = 1000000, START = 70 };
 enum { FOCUS_ONLY = WM_APP + 1, BLUR, NODE_COUNT, ACTIVE, SCROLL_STATE, MOVE,
@@ -649,13 +649,13 @@ static DWORD WINAPI run_host(void* user)
 		42, 37, WIDTH, HEIGHT, NULL, NULL, wc.hInstance, NULL);
 	REQUIRE(window);
 	xui_widget root;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	const xui_context_desc_t ctx = {.iSize = sizeof(ctx), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	const xui_timeline_view_desc_t desc = {.iSize = sizeof(desc), .iFrameCount = FRAMES,
 		.fLayerHeaderWidth = 100, .fFrameWidth = 10, .fRowHeight = 20, .fRulerHeight = 24};
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	OK(xuiCreateEx(&ctx, &context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	OK(xuiTestRecord(context, &proxy.hooks));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));
