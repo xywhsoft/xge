@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from run_internal import recorder_flags
 
 
 def main():
@@ -22,13 +23,13 @@ def main():
     if len(sources) - len(selected) != len(consumers):
         raise RuntimeError("Production build did not select all five text consumers")
     subprocess.run(
-        [cc, "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
+        [cc, "-Wa,-mbig-obj", "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
          "-Wno-unused-function", "-Wno-cast-function-type", "-DXGE_DEBUGMODE=0",
          "-D" + shaping, "@config/includes.rsp", "-o", str(out),
-         "tests/xui/xui_text_consumer_display_test.c", "tests/xui/xui_test_proxy.c",
+         "tests/xui/xui_text_consumer_display_test.c", *recorder_flags(),
          "single/xge.c", *selected, "-lm", "-lws2_32", "-liphlpapi", "-lgdi32",
          "-luser32", "-lshell32", "-lole32", "-loleaut32", "-luuid", "-limm32",
-         "-lwinmm", "-lavrt", "-ldwrite"],
+         "-lwinmm", "-lavrt", "-ldwrite", "-lcomctl32", "-lopengl32"],
         cwd=root, check=True,
     )
     return subprocess.run([str(out)], cwd=root).returncode

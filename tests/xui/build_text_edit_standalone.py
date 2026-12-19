@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from run_internal import recorder_flags
 
 
 WRAPS = {
@@ -11,7 +12,7 @@ WRAPS = {
     "lifetime": ("xuiWidgetDestroy", "xrtFree"),
 }
 TEXT_EDIT = "src/xui/core/xui_text_edit.c"
-NATIVE_PROXY = "src/xui/core/xui_proxy_xge.c"
+XGE_RENDERER = "src/xui/core/xui_xge.c"
 CONTROLS = ("CHECKBOX", "FIND", "INPUT", "MENU", "POPUP", "SCROLLBAR",
             "SCROLL_FRAME", "SCROLL_VIEW", "TEXT_EDIT", "WINDOW")
 
@@ -40,9 +41,8 @@ def main():
          *selection, "--sources-only"],
         cwd=root, env=env, text=True,
     ).split()
-    if sources.count(TEXT_EDIT) != 1 or sources.count(NATIVE_PROXY) != 1:
-        raise RuntimeError("Expected one TextEdit and one native proxy in the selected XUI sources")
-    sources[sources.index(NATIVE_PROXY)] = "tests/xui/xui_test_draw.c"
+    if sources.count(TEXT_EDIT) != 1 or sources.count(XGE_RENDERER) != 1:
+        raise RuntimeError("Expected one TextEdit and one XGE renderer in the selected XUI sources")
     if test == "display":
         # The white-box display test already includes TextEdit's implementation.
         sources.remove(TEXT_EDIT)
@@ -52,7 +52,8 @@ def main():
              "-DXGE_BUILD_PROFILE=XGE_PROFILE_UI_MIN", *["-D" + define for define in defines],
              "@config/includes.rsp"]
     if windows:
-        libraries = ["ws2_32", "iphlpapi", "gdi32", "user32", "ole32", "oleaut32", "uuid"]
+        flags += ["-Wa,-mbig-obj"]
+        libraries = ["shell32", "imm32", "winmm", "avrt", "dwrite", "opengl32", "comctl32", "ws2_32", "iphlpapi", "gdi32", "user32", "ole32", "oleaut32", "uuid"]
     else:
         flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-no-pie"]
         libraries = ["dl", "pthread"]
@@ -62,7 +63,7 @@ def main():
     # All wrapped callers must be linked into the executable, not a shared SDK.
     subprocess.run(
         [cc, *flags, "-o", str(out), f"tests/xui/{stem}_test.c",
-         "tests/xui/xui_test_proxy.c", "tests/xui/xui_test_xrt_impl.c", *sources,
+         *recorder_flags(), "single/xge.c", *sources,
          *[f"-Wl,--wrap={symbol}" for symbol in WRAPS[test]],
          "-lm", *["-l" + name for name in libraries]],
         cwd=root, env=env, check=True,

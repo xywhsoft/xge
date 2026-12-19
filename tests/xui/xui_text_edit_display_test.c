@@ -1,4 +1,4 @@
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #ifdef XUI_TEXT_EDIT_TEST_NATIVE
 #include "xge.h"
 #endif
@@ -17,7 +17,7 @@ void* __wrap_xrtMalloc(size_t size)
 }
 #define CHECK(e) do { checks++; if (!(e)) { failures++; printf("FAIL %d: %s\n", __LINE__, #e); } } while (0)
 
-static int shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* out)
+static int shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* out)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int size = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -41,7 +41,7 @@ static int shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_sha
     for (i = 0; i < count; i++) out->fWidth += out->pClusters[i].fAdvance;
     return XUI_OK;
 }
-static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int draw_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int size = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -59,7 +59,7 @@ static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item
 static void run_case(const char* raw, int width, int wrap, const char* first,
     const char* second, float firstWidth, int joined)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget edit = NULL;
     xui_font font = NULL;
@@ -71,12 +71,12 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
     xui_rect_t content;
     int i, before, next, direct, length = (int)strlen(raw);
     xui_vec2_t measured;
-    xuiTestProxyInit(&proxy);
-    originalShape = proxy.tProxy.textShape; proxy.tProxy.textShape = shape;
-    originalDraw = proxy.tProxy.drawText; proxy.tProxy.drawText = draw_text;
+    xuiTestRecorderInit(&proxy);
+    originalShape = proxy.hooks.textShape; proxy.hooks.textShape = shape;
+    originalDraw = proxy.hooks.drawText; proxy.hooks.drawText = draw_text;
     CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "display.ttf", 20, 0) == XUI_OK);
+    CHECK(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "display.ttf", 20, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiSetViewportSize(context, width, 160) == XUI_OK);
     desc.iSize = sizeof(desc); desc.pFont = font; desc.sText = raw; desc.bWordWrap = wrap;
@@ -92,7 +92,7 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
     CHECK(fabsf(data->pLines[0].fW - firstWidth) < 0.001f);
     CHECK(strcmp(xuiTextEditGetText(edit), raw) == 0);
     CHECK(xuiTestSurfaceCreate(&proxy, &surface, width, 160, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
-    CHECK(proxy.tProxy.drawBegin(&proxy.tProxy, &draw, surface) == XUI_OK);
+    CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, surface) == XUI_OK);
     draws = 0;
     CHECK(__xuiTextEditCacheRender(edit, draw, 0, NULL) == XUI_OK);
     CHECK(draws == (second != NULL ? 2 : 1));
@@ -133,11 +133,11 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
         CHECK(measured.fX == 0.0f);
         CHECK(xuiTextEditSetSelection(edit, 2, 4) == XUI_OK);
         CHECK(xuiTextEditCopy(edit) == XUI_OK);
-        CHECK(strcmp(xuiTestProxyGetClipboardText(&proxy), "\xC2\xAD") == 0);
+        CHECK(strcmp(xuiTestRecorderGetClipboardText(&proxy), "\xC2\xAD") == 0);
     }
     CHECK(xuiTextEditSetSelection(edit, 0, length) == XUI_OK);
     CHECK(xuiTextEditCopy(edit) == XUI_OK);
-    CHECK(strcmp(xuiTestProxyGetClipboardText(&proxy), raw) == 0);
+    CHECK(strcmp(xuiTestRecorderGetClipboardText(&proxy), raw) == 0);
     CHECK(xuiTextEditSetSelection(edit, length, length) == XUI_OK);
     CHECK(__xuiTextEditInsertText(edit, data, "!", 1) == XUI_OK);
     CHECK(xuiTextEditUndo(edit) == XUI_OK);
@@ -172,26 +172,26 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
     CHECK(strcmp(xuiTextEditGetText(edit), raw) == 0);
     CHECK(__xuiTextEditImeRect(edit, NULL).fH > 0);
     CHECK(data->tTextLayout.pLayout == normal);
-    CHECK(proxy.tProxy.drawEnd(&proxy.tProxy, draw) == XUI_OK);
+    CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
 cleanup:
     xuiDestroy(context);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, surface);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 static void fontless_case(void)
 {
     static const char raw[] = "ab\xC2\xAD" "cd\r\nE\rF\nG\vH\fI\xC2\x85" "J\xE2\x80\xA8" "K\xE2\x80\xA9";
     const xui_context_desc_t config = {.iSize=sizeof(config), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget edit = NULL;
     xui_font font = NULL;
     xui_text_edit_desc_t desc = {0};
     xui_text_edit_data_t* data;
     int start, end, i, offsets[9][2];
-    xuiTestProxyInit(&proxy);
+    xuiTestRecorderInit(&proxy);
     CHECK(xuiCreateEx(&config, &context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    CHECK(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
     CHECK(xuiGetDefaultFont(context) == NULL);
     CHECK(xuiSetViewportSize(context, 100, 300) == XUI_OK);
     desc.iSize = sizeof(desc); desc.sText = raw; desc.bWordWrap = 1;
@@ -202,14 +202,14 @@ static void fontless_case(void)
     CHECK(xuiTextEditSetSelection(edit, 2, 4) == XUI_OK);
     CHECK(xuiTextEditGetSelection(edit, &start, &end) == XUI_OK && start == 2 && end == 4);
     CHECK(xuiTextEditCopy(edit) == XUI_OK);
-    CHECK(strcmp(xuiTestProxyGetClipboardText(&proxy), "\xC2\xAD") == 0);
+    CHECK(strcmp(xuiTestRecorderGetClipboardText(&proxy), "\xC2\xAD") == 0);
     data = __xuiTextEditGetData(edit);
     CHECK(data->tTextLayout.pLayout == NULL && data->fContentWidth == 0);
     for (i = 0; i < 9; i++) {
         offsets[i][0] = data->pLines[i].iStart;
         offsets[i][1] = data->pLines[i].iEnd;
     }
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "display.ttf", 20, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "display.ttf", 20, 0) == XUI_OK);
     CHECK(xuiTextEditSetFont(edit, font) == XUI_OK);
     CHECK(xuiTextEditGetLineCount(edit) == 9);
     CHECK(data->tTextLayout.pLayout != NULL && data->pLines[0].fW == 40);
@@ -222,7 +222,7 @@ static void fontless_case(void)
     CHECK(xuiTextEditGetSelection(edit, &start, &end) == XUI_OK && start == 2 && end == 4);
     CHECK(strcmp(xuiTextEditGetText(edit), raw) == 0);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 static void check_long_wrap(xui_context context, xui_widget edit, xui_font font, bool cached)
 {
@@ -249,10 +249,10 @@ static void check_long_wrap(xui_context context, xui_widget edit, xui_font font,
     xuiTextLayoutDestroy(reference);
 }
 
-static void long_wrap_case(xui_proxy native, const char* fontPath)
+static void long_wrap_case(bool native, const char* fontPath)
 {
-    xui_test_proxy_state_t mock;
-    xui_proxy proxy = native;
+    xui_test_recorder_t mock;
+    xui_test_hooks proxy = NULL;
     xui_context context = NULL;
     xui_widget edit = NULL;
     xui_font font = NULL;
@@ -262,14 +262,15 @@ static void long_wrap_case(xui_proxy native, const char* fontPath)
     memcpy(raw + 4095, "ffi", 3);
     memset(raw + sizeof(raw) - 15, ' ', 14);
     raw[sizeof(raw) - 1] = '\0';
-    if (proxy == NULL) {
-        xuiTestProxyInit(&mock);
-        proxy = &mock.tProxy;
+    if (!native) {
+        xuiTestRecorderInit(&mock);
+        proxy = &mock.hooks;
         originalShape = proxy->textShape; proxy->textShape = shape;
     }
     CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, proxy) == XUI_OK);
-    CHECK(proxy->fontLoadFile(proxy, &font, fontPath, 20, native ? XUI_FONT_FORMAT_TTF : 0) == XUI_OK);
+    if (!native) CHECK(xuiTestRecord(context, proxy) == XUI_OK);
+    CHECK((native ? xuiContextXgeLoadFont(context, &font, fontPath, 20, XUI_FONT_FORMAT_TTF) :
+        proxy->fontLoadFile(proxy, &font, fontPath, 20, 0)) == XUI_OK);
     if (!font) { xuiDestroy(context); return; }
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiSetViewportSize(context, 177, 160) == XUI_OK);
@@ -278,45 +279,44 @@ static void long_wrap_case(xui_proxy native, const char* fontPath)
     CHECK(xuiWidgetSetPadding(edit, (xui_thickness_t){0, 0, 0, 0}) == XUI_OK);
     CHECK(xuiSetRootWidget(context, edit) == XUI_OK);
     CHECK(xuiLayout(context) == XUI_OK);
-    check_long_wrap(context, edit, font, true);
+    check_long_wrap(context, edit, font, XGE_ENABLE_HARFBUZZ != 0);
     CHECK(xuiSetViewportSize(context, 341, 160) == XUI_OK);
     CHECK(xuiLayout(context) == XUI_OK);
-    check_long_wrap(context, edit, font, true);
+    check_long_wrap(context, edit, font, XGE_ENABLE_HARFBUZZ != 0);
     CHECK(xuiTextEditSetSelection(edit, 4095, 4095) == XUI_OK);
     CHECK(__xuiTextEditInsertText(edit, __xuiTextEditGetData(edit), "office ", 7) == XUI_OK);
-    check_long_wrap(context, edit, font, true);
+    check_long_wrap(context, edit, font, XGE_ENABLE_HARFBUZZ != 0);
     CHECK(xuiTextEditUndo(edit) == XUI_OK);
     CHECK(strcmp(xuiTextEditGetText(edit), raw) == 0);
-    check_long_wrap(context, edit, font, true);
+    check_long_wrap(context, edit, font, XGE_ENABLE_HARFBUZZ != 0);
     CHECK(xuiTextEditRedo(edit) == XUI_OK);
-    check_long_wrap(context, edit, font, true);
+    check_long_wrap(context, edit, font, XGE_ENABLE_HARFBUZZ != 0);
     xui_text_edit_data_t* data = __xuiTextEditGetData(edit);
     CHECK(xuiSetFocusWidget(context, edit) == XUI_OK);
     CHECK(xuiTextEditSetSelection(edit, 4099, 4100) == XUI_OK);
     CHECK(xuiInputImeComposition(context, "a", 1, 0, 1) == XUI_OK);
     CHECK(xuiDispatchPendingEvents(context) == XUI_OK && data->bImeActive);
-    CHECK(xuiTextEditGetLineCount(edit) > 0 && data->tWrapText.tChunks.bValid);
+    CHECK(xuiTextEditGetLineCount(edit) > 0 && (data->tWrapText.tChunks.bValid != 0) == (XGE_ENABLE_HARFBUZZ != 0));
     CHECK(xuiTextEditDeleteSelection(edit) == XUI_OK);
     CHECK(data->tWrapText.tChunks.iPreparation == 0);
     CHECK(xuiInputImeComposition(context, "", 0, 0, 0) == XUI_OK);
     CHECK(xuiDispatchPendingEvents(context) == XUI_OK && !data->bImeActive);
-    check_long_wrap(context, edit, font, true);
+    check_long_wrap(context, edit, font, XGE_ENABLE_HARFBUZZ != 0);
     const int tail = (int)strlen(xuiTextEditGetText(edit));
     CHECK(xuiTextEditSetSelection(edit, tail, tail) == XUI_OK);
     CHECK(__xuiTextEditInsertText(edit, __xuiTextEditGetData(edit), "\xE4\xBD\xA0", 3) == XUI_OK);
     check_long_wrap(context, edit, font, false);
     xuiDestroy(context);
-    proxy->fontDestroy(proxy, font);
+    CHECK(xuiFontReleaseChecked(font) == XUI_OK);
 }
 
 #ifdef XUI_TEXT_EDIT_TEST_NATIVE
 static int native_frame(void* user)
 {
-    xui_proxy_t proxy = xuiProxyXge();
     int status = xgeBegin();
     CHECK(status == XGE_OK);
     if (status == XGE_OK) {
-        long_wrap_case(&proxy, (const char*)user);
+        long_wrap_case(true, (const char*)user);
         CHECK(xgeEnd() == XGE_OK);
     }
     xgeQuit();
@@ -351,7 +351,7 @@ int main(int argc, char** argv)
     run_case("a\n", 100, 1, "a", "", 10, 0);
     run_case("\xE4\xBD\xA0\xE5\xA5\xBD", 100, 1, "\xE4\xBD\xA0\xE5\xA5\xBD", NULL, 20, 2);
     fontless_case();
-    long_wrap_case(NULL, "display.ttf");
+    long_wrap_case(false, "display.ttf");
     printf("TextEdit display: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
