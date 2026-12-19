@@ -23,7 +23,7 @@ typedef struct visits_t {
 } visits_t;
 
 typedef struct fixture_t {
-	xui_proxy_t proxy;
+
 	xui_context context;
 	xui_surface target;
 	xui_font font;
@@ -57,8 +57,7 @@ static int row_icon(xui_widget widget, int index, xui_draw_context draw, xui_rec
 	xui_rect_t icon = {rect.fX + 4, rect.fY, 10, rect.fH};
 	(void)widget;
 	visit(&f->paint, index);
-	int result = f->proxy.drawRectFill(&f->proxy, draw, icon,
-		(state & XUI_LIST_ITEM_SELECTED) ? selectedIconColor : iconColor);
+	int result = xuiDrawBox(draw, icon, 0, (state & XUI_LIST_ITEM_SELECTED) ? selectedIconColor : iconColor, 0, 0);
 	return result == XUI_OK ? f->handleRows : result;
 }
 
@@ -66,7 +65,7 @@ static int clear(xui_widget widget, xui_draw_context draw, uint32_t state, void*
 {
 	fixture_t* f = user;
 	(void)state;
-	return f->proxy.drawRectFill(&f->proxy, draw, xuiWidgetGetContentRect(widget), XUI_COLOR_WHITE);
+	return xuiDrawBox(draw, xuiWidgetGetContentRect(widget), 0, XUI_COLOR_WHITE, 0, 0);
 }
 
 static void select_row(xui_widget widget, int index, void* user)
@@ -114,7 +113,7 @@ static int render(fixture_t* f, int readback)
 	if (result == XUI_OK) result = xuiUpdate(f->context, 0.016f);
 	if (result == XUI_OK) result = xuiRender(f->context, f->target, NULL, 0);
 	if (readback && result == XUI_OK) {
-		result = f->proxy.surfaceReadRGBA(&f->proxy, f->target, g_pixels, SIDE * 4);
+		result = xuiSurfaceReadRGBA(f->target, g_pixels, SIDE * 4);
 		if (result == XUI_OK) ++g_readbacks;
 	}
 	return result;
@@ -168,7 +167,7 @@ static int check_visits(fixture_t* f, int first, int last)
 
 static void run_case(void)
 {
-	fixture_t f = {.proxy = xuiProxyXge()};
+	fixture_t f = {0};
 	const int sizes[] = {100, 1000000};
 	xui_surface_desc_t target = {.iWidth = SIDE, .iHeight = SIDE, .iKind = XUI_SURFACE_KIND_TEXTURE,
 		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET};
@@ -181,10 +180,10 @@ static void run_case(void)
 	xui_rect_t world, row;
 	int x, y, count;
 
-	REQUIRE(f.proxy.surfaceCreate(&f.proxy, &f.target, &target));
-	REQUIRE(f.proxy.fontLoadFile(&f.proxy, &f.font, "C:/Windows/Fonts/segoeui.ttf", 12, XUI_FONT_FORMAT_TTF));
 	REQUIRE(xuiCreate(&f.context));
-	REQUIRE(xuiSetProxy(f.context, &f.proxy));
+	REQUIRE(xuiSurfaceCreate(f.context, &f.target, &target));
+	REQUIRE(xuiContextXgeLoadFont(f.context, &f.font, "C:/Windows/Fonts/segoeui.ttf", 12, XUI_FONT_FORMAT_TTF));
+
 	REQUIRE(xuiInputViewport(f.context, SIDE, SIDE));
 	REQUIRE(xuiInputDpi(f.context, g_dpi));
 	REQUIRE(xuiGetInteractionPolicy(f.context, &policy));
@@ -351,8 +350,8 @@ static void run_case(void)
 
 cleanup:
 	if (f.context) xuiDestroy(f.context);
-	if (f.font) f.proxy.fontDestroy(&f.proxy, f.font);
-	if (f.target) f.proxy.surfaceDestroy(&f.proxy, f.target);
+	if (f.font) xuiFontReleaseChecked(f.font);
+	if (f.target) xuiSurfaceReleaseChecked(f.target);
 }
 
 static int frame(void* user)

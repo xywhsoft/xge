@@ -42,13 +42,13 @@ static int frame(void* user)
 {
     (void)user;
     if (!context) {
-        xui_proxy_t proxy = xuiProxyXge(); xui_webview_desc_t desc = {0}; char folder[MAX_PATH];
+        xui_webview_desc_t desc = {0}; char folder[MAX_PATH];
         DWORD length = GetTempPathA(MAX_PATH, folder);
         window = (HWND)xgePlatformNativeHandle();
         CHECK(window && length && length < MAX_PATH - 48);
         snprintf(folder + length, MAX_PATH - length, "xui-webview-basic-%lu", (unsigned long)GetCurrentProcessId());
         CHECK(xuiCreate(&context) == XUI_OK);
-        CHECK(xuiSetProxy(context, &proxy) == XUI_OK);
+
         CHECK(xuiInputViewport(context, 640, 480) == XUI_OK);
         CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
         CHECK(xuiSetRootWidget(context, root) == XUI_OK);

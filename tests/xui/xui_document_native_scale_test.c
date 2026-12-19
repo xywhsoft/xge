@@ -12,7 +12,7 @@ static unsigned caret_outside;
 #define CHECK(e) do { if (!(e)) { fprintf(stderr,"native scale line %d: %s\n",__LINE__,#e); exit(1); } } while (0)
 enum { W=800, H=600, SAMPLES=64, WARMUP=4, INPUTS=SAMPLES+WARMUP };
 static xui_context context;
-static xui_proxy_t proxy;
+
 static xui_font font;
 static xui_surface target;
 static const char* destination;
@@ -120,7 +120,7 @@ static void draw_frame(void)
     const xui_rect_i_t damage={0,0,W,H};
     CHECK(xgeBegin()==XGE_OK);
     CHECK(xuiLayout(context)==XUI_OK && xuiUpdate(context,.016f)==XUI_OK);
-    CHECK(proxy.surfaceClear(&proxy,target,XUI_COLOR_WHITE)==XUI_OK);
+    CHECK(xuiSurfaceClear(target, XUI_COLOR_WHITE)==XUI_OK);
     CHECK(xuiRender(context,target,&damage,1)==XUI_OK);
     glFinish();CHECK(xgeEnd()==XGE_OK && !editor_errors);
 }
@@ -139,7 +139,6 @@ static void exact_source(xui_document d,const char* expected,size_t bytes)
     CHECK(xuiDocumentSnapshotCopySource(snapshot,actual,bytes+1,&length)==XUI_OK && length==bytes);
     CHECK(!memcmp(actual,expected,bytes));free(actual);xuiDocumentSnapshotRelease(snapshot);
 }
-
 
 static void diagnose_caret(xui_document d,xui_widget editor,unsigned mib,unsigned mode,size_t expected)
 {
@@ -204,7 +203,7 @@ static void editor_case(unsigned mib,unsigned mode)
     CHECK(xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_REDO)==XUI_OK);draw_frame();exact_source(d,expected,bytes+INPUTS);diagnose_caret(d,editor,mib,mode,offset+INPUTS);
     {
         unsigned char* pixels=malloc(W*H*4);char path[1024];unsigned ink=0;CHECK(pixels);
-        CHECK(proxy.surfaceReadRGBA(&proxy,target,pixels,W*4)==XUI_OK);
+        CHECK(xuiSurfaceReadRGBA(target, pixels, W*4)==XUI_OK);
         for(unsigned i=0;i<W*H;i++)if(pixels[4*i]<160 && pixels[4*i+1]<160 && pixels[4*i+2]<160)ink++;
         CHECK(ink>1000);snprintf(path,sizeof(path),"%s/editor-%uMiB-%s.png",destination,mib,name);
         CHECK(xgeImageSavePNG(path,W,H,pixels,W*4)==XGE_OK);free(pixels);
@@ -218,13 +217,13 @@ static int frame(void* user)
 {
     xui_surface_desc_t surface={0};(void)user;
     printf("Actual XGE GL context: vendor=%s renderer=%s version=%s\n",glGetString(GL_VENDOR),glGetString(GL_RENDERER),glGetString(GL_VERSION));
-    proxy=xuiProxyXge();CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy,&font,font_path,18,0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &font, font_path, 18, 0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
     CHECK(xuiInputViewport(context,W,H)==XUI_OK);
     surface.iWidth=W;surface.iHeight=H;surface.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    CHECK(proxy.surfaceCreate(&proxy,&target,&surface)==XUI_OK);core_samples();
+    CHECK(xuiSurfaceCreate(context, &target, &surface)==XUI_OK);core_samples();
     for(unsigned mib=1;mib<=10;mib+=9)for(unsigned mode=XUI_DOC_VISUAL;mode<=XUI_DOC_LIVE_MARKDOWN;mode++)editor_case(mib,mode);
-    proxy.surfaceDestroy(&proxy,target);xuiDestroy(context);proxy.fontDestroy(&proxy,font);
+    xuiSurfaceReleaseChecked(target);xuiDestroy(context);xuiFontReleaseChecked(font);
     printf("Native scale acceptance: Rich/100KiB core plus six actual 1/10MiB Editor cases passed; rich8ms=%s markdown50ms=%s; timings diagnostic under current machine load\n",
         rich_p95<=8?"within":"exceeded",markdown_p95<=50?"within":"exceeded");
     xgeQuit();return XGE_OK;

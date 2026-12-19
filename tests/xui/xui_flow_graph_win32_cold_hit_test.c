@@ -59,7 +59,7 @@ static LARGE_INTEGER frequency, start;
 
 static int pump(void)
 {
-	return OK(xuiProxyXgePumpInputRect(ctx, (xui_rect_t){0, 0, W, H})) && OK(xuiDispatchPendingEvents(ctx));
+	return OK(xuiPumpInputRect(ctx, (xui_rect_t){0, 0, W, H})) && OK(xuiDispatchPendingEvents(ctx));
 }
 
 static int mouse(UINT message, int x, int y)
@@ -267,12 +267,12 @@ static void run(void)
 	xui_widget root = NULL, clip = NULL;
 	xui_flow_graph replacement = NULL;
 	const xui_context_desc_t cd = {.iSize = sizeof(cd), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_proxy_t proxy = xuiProxyXge();
+
 	hwnd = xgePlatformNativeHandle();
 	REQUIRE(IsWindow(hwnd) && QueryPerformanceFrequency(&frequency) && fill());
 	SetFocus(hwnd);
 	const xui_flow_graph_desc_t gd = {.iSize = sizeof(gd), .pGraph = graph};
-	REQUIRE(OK(xuiCreateEx(&cd, &ctx)) && OK(xuiSetProxy(ctx, &proxy)) && OK(xuiSetViewportSize(ctx, W, H)) &&
+	REQUIRE(OK(xuiCreateEx(&cd, &ctx)) && OK(xuiSetViewportSize(ctx, W, H)) &&
 		OK(xuiWidgetCreate(ctx, &root)) && OK(xuiSetRootWidget(ctx, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiWidgetCreate(ctx, &clip)) && OK(xuiWidgetAddChild(root, clip)) &&

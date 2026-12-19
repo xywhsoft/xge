@@ -21,7 +21,7 @@ static int g_has_navigation_token;
 static int g_result = 1;
 #ifdef XUI_WEBVIEW_PROBE_XGE
 static xui_context g_context;
-static xui_proxy_t g_proxy;
+
 static xui_font g_font;
 static xui_surface g_target;
 static xui_widget g_native_editor;
@@ -219,15 +219,14 @@ static int probe_setup_xui(void)
 {
     xui_widget root, label; xui_label_desc_t caption = {0};
     xui_text_edit_desc_t edit = {0}; xui_surface_desc_t surface = {0};
-    g_proxy = xuiProxyXge();
-    if (xuiCreate(&g_context) != XUI_OK || xuiSetProxy(g_context, &g_proxy) != XUI_OK ||
-        g_proxy.fontLoadFile(&g_proxy, &g_font, "C:\\Windows\\Fonts\\segoeui.ttf", 16, XUI_FONT_FORMAT_TTF) != XUI_OK ||
+    if (xuiCreate(&g_context) != XUI_OK ||
+        xuiContextXgeLoadFont(g_context, &g_font, "C:\\Windows\\Fonts\\segoeui.ttf", 16, XUI_FONT_FORMAT_TTF) != XUI_OK ||
         xuiSetDefaultFont(g_context, g_font) != XUI_OK ||
         xuiInputViewport(g_context, 640, 480) != XUI_OK) return 0;
     surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
     surface.iWidth = 640; surface.iHeight = 480;
     surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    if (g_proxy.surfaceCreate(&g_proxy, &g_target, &surface) != XUI_OK ||
+    if (xuiSurfaceCreate(g_context, &g_target, &surface) != XUI_OK ||
         xuiWidgetCreate(g_context, &root) != XUI_OK ||
         xuiSetRootWidget(g_context, root) != XUI_OK ||
         xuiWidgetSetRect(root, (xui_rect_t){0,0,640,480}) != XUI_OK) return 0;
@@ -255,28 +254,27 @@ static int xge_frame(void* user)
         if (FAILED(hr)) { probe_fail("XGE environment", hr); return XGE_ERROR; }
     }
     if (++frames > 1800) { probe_fail("XGE timeout", HRESULT_FROM_WIN32(ERROR_TIMEOUT)); return XGE_ERROR; }
-    xuiProxyXgePumpInputRect(g_context, (xui_rect_t){0,0,320,480});
+    xuiPumpInputRect(g_context, (xui_rect_t){0,0,320,480});
     xuiDispatchPendingEvents(g_context);
     if (xuiLayout(g_context) != XUI_OK || xuiUpdate(g_context, .016f) != XUI_OK) {
         probe_fail("XUI update", E_FAIL); return XGE_ERROR;
     }
     if (xgeBegin() != XGE_OK) { probe_fail("XGE begin", E_FAIL); return XGE_ERROR; }
     xgeClear(0xffedf0f5);
-    if (g_proxy.surfaceClear(&g_proxy, g_target, XUI_COLOR_WHITE) != XUI_OK) {
+    if (xuiSurfaceClear(g_target, XUI_COLOR_WHITE) != XUI_OK) {
         probe_fail("XUI clear", E_FAIL); return XGE_ERROR;
     }
     if (xuiRender(g_context, g_target, &damage, 1) != XUI_OK) {
         probe_fail("XUI render", E_FAIL); return XGE_ERROR;
     }
-    if (g_proxy.surfaceDraw(&g_proxy, g_target, (xui_rect_t){0,0,640,480},
-            (xui_rect_t){0,0,640,480}, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE) != XUI_OK) {
+    if (xuiContextXgeDrawSurface(g_context, g_target, (xui_rect_t){0,0,640,480}, (xui_rect_t){0,0,640,480}, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE) != XUI_OK) {
         probe_fail("XUI composite", E_FAIL); return XGE_ERROR;
     }
     if (xgeEnd() != XGE_OK) { probe_fail("XGE end", E_FAIL); return XGE_ERROR; }
     if (!g_xui_captured) {
         unsigned char* pixels = malloc(640u * 480u * 4u); unsigned dark = 0, x, y;
         if (!pixels) { probe_fail("XUI pixels allocation", E_OUTOFMEMORY); return XGE_ERROR; }
-        if (g_proxy.surfaceReadRGBA(&g_proxy, g_target, pixels, 640 * 4) == XUI_OK) {
+        if (xuiSurfaceReadRGBA(g_target, pixels, 640 * 4) == XUI_OK) {
             for (y = 0; y < 480; y++) for (x = 0; x < 320; x++) {
                 const unsigned char* p = pixels + ((size_t)y * 640 + x) * 4;
                 if (p[0] < 100 && p[1] < 100 && p[2] < 100) dark++;
@@ -325,8 +323,8 @@ int main(void)
     xgeRun(xge_frame, NULL);
     probe_close();
     if (g_context) xuiDestroy(g_context);
-    if (g_proxy.surfaceDestroy && g_target) g_proxy.surfaceDestroy(&g_proxy, g_target);
-    if (g_proxy.fontDestroy && g_font) g_proxy.fontDestroy(&g_proxy, g_font);
+    if (g_target) xuiSurfaceReleaseChecked(g_target);
+    if (g_font) xuiFontReleaseChecked(g_font);
     xgeUnit(); CoUninitialize();
     return g_result;
 #else

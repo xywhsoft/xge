@@ -35,7 +35,7 @@ static int native_frame(void* unused)
     window = (HWND)xgePlatformNativeHandle(); REQUIRE(window && IsWindow(window));
     if (!phase) {
         ShowWindow(window,SW_HIDE);
-        REQUIRE(xuiProxyXgePumpInputRect(app.context,(xui_rect_t){0,0,W,H}) == XUI_OK);
+        REQUIRE(xuiPumpInputRect(app.context,(xui_rect_t){0,0,W,H}) == XUI_OK);
         REQUIRE(mark_saved(app.rich_doc) == XUI_OK && mark_saved(app.md_doc) == XUI_OK);
         REQUIRE(xuiSetFocusWidget(app.context,app.markdown) == XUI_OK);
         before_revision = xuiDocumentGetRevision(app.md_doc);
@@ -85,8 +85,11 @@ int main(int argc,char** argv)
     if (app.discard_box) xuiMsgBoxDestroy(app.discard_box);
     xuiDocumentRelease(app.pending_open);
     xuiDestroy(app.context); xuiDocumentRelease(app.rich_doc); xuiDocumentRelease(app.md_doc);
-    if (app.proxy.surfaceDestroy) app.proxy.surfaceDestroy(&app.proxy,app.target);
-    if (app.proxy.fontDestroy) { app.proxy.fontDestroy(&app.proxy,app.mono); app.proxy.fontDestroy(&app.proxy,app.italic); app.proxy.fontDestroy(&app.proxy,app.bold); app.proxy.fontDestroy(&app.proxy,app.font); }
+    if (app.target) xuiSurfaceReleaseChecked(app.target);
+    if (app.mono) xuiFontReleaseChecked(app.mono);
+    if (app.italic) xuiFontReleaseChecked(app.italic);
+    if (app.bold) xuiFontReleaseChecked(app.bold);
+    if (app.font) xuiFontReleaseChecked(app.font);
     xgeFontFallbackClear(); xgeUnit();
     if (r == XGE_OK && succeeded && app.result == XUI_OK) {
         printf("Native WM_CHAR/WM_CLOSE: Unicode before close, saved-state recheck, cancel/reopen/discard, shared preview and native window lifetime passed (%u checks).\n",checks);

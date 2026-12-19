@@ -124,7 +124,7 @@ static int replace_editor_in_preview(xui_widget widget, const xui_code_input_eve
 
 static int pump(const fixture* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -148,13 +148,13 @@ static int reset(fixture* f, int action)
 		OK(xuiCodeSelectionAdd(f->selection, &secondary)) && original_selection(f);
 }
 
-static int render(xui_proxy proxy, xui_context context, xui_surface image,
+static int render(xui_context context, xui_surface image,
 	unsigned char out[HEIGHT][WIDTH][4])
 {
 	const xui_rect_i_t full = {0, 0, WIDTH, HEIGHT};
-	return OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) &&
+	return OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) &&
 		OK(xuiRender(context, image, &full, 1)) &&
-		OK(proxy->surfaceReadRGBA(proxy, image, &out[0][0][0], WIDTH * 4));
+		OK(xuiSurfaceReadRGBA(image, &out[0][0][0], WIDTH * 4));
 }
 
 static int pixel_delta(int bottom)
@@ -179,17 +179,16 @@ static int frame(void* user)
 	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
 		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xui_code_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial};
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_surface image = NULL;
 	xui_widget root = NULL;
 	xui_font font = NULL;
 	fixture f = {.window = (HWND)xgePlatformNativeHandle()};
 	REQUIRE(IsWindow(f.window));
 	ShowWindow(f.window, SW_HIDE);
-	REQUIRE(!IsWindowVisible(f.window) && proxy.surfaceReadRGBA &&
-		OK(proxy.fontLoadFile(&proxy, &font, user, 16.0f, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)) && OK(xuiCreateEx(&options, &f.context)) &&
-		OK(xuiSetProxy(f.context, &proxy)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
+	REQUIRE(!IsWindowVisible(f.window) &&
+		OK(xuiCreateEx(&options, &f.context)) && OK(xuiContextXgeLoadFont(f.context, &font, user, 16.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(f.context, &image, &surface)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
 		OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	desc.pFont = font;
@@ -204,18 +203,18 @@ static int frame(void* user)
 	for (int wrap = 0; wrap < 2; ++wrap) {
 		printf("wrap=%d\n", wrap);
 		REQUIRE(OK(xuiCodeEditSetWordWrap(f.edit, wrap)) && reset(&f, REJECT) &&
-			OK(xuiLayout(f.context)) && render(&proxy, f.context, image, reference));
+			OK(xuiLayout(f.context)) && render(f.context, image, reference));
 		xui_rect_t last;
 		REQUIRE(OK(xuiCodeEditGetOffsetRect(f.edit, LAST_START, &last)) && last.fY > 20 && last.fY < HEIGHT);
 		if (!wrap) first_bottom = last.fY;
 		else REQUIRE(last.fY > first_bottom);
 		const uint64_t version = xuiCodeDocumentGetVersion(f.document);
 		REQUIRE(post_ime(&f, XGE_EVENT_IME_UPDATE, "WWWW", START, END) &&
-			render(&proxy, f.context, image, pixels));
+			render(f.context, image, pixels));
 		const int preedit = pixel_delta(last.fY - 2);
 		CHECK(preedit > 0 && text_is(&f, initial) && original_selection(&f));
 		REQUIRE(post_ime(&f, XGE_EVENT_IME_COMMIT, "X", START, END) &&
-			post_ime(&f, XGE_EVENT_IME_END, "", -1, -1) && render(&proxy, f.context, image, pixels));
+			post_ime(&f, XGE_EVENT_IME_END, "", -1, -1) && render(f.context, image, pixels));
 		const int rejected = pixel_delta(last.fY - 2);
 		printf("pixel delta: preedit=%d rejected=%d\n", preedit, rejected);
 		CHECK(rejected == 0);
@@ -230,9 +229,9 @@ static int frame(void* user)
 		REQUIRE(reset(&f, REJECT) && post_ime(&f, XGE_EVENT_IME_COMMIT, "X", START, END));
 		CHECK(f.previews == 1 && f.preview_ok && f.commits == 0 && original_selection(&f) && text_is(&f, initial));
 
-		REQUIRE(reset(&f, CONSUME) && render(&proxy, f.context, image, reference) &&
-			post_ime(&f, XGE_EVENT_IME_UPDATE, "WWWW", START, END) && render(&proxy, f.context, image, pixels));
-		REQUIRE(post_ime(&f, XGE_EVENT_IME_COMMIT, "X", -1, -1) && render(&proxy, f.context, image, pixels));
+		REQUIRE(reset(&f, CONSUME) && render(f.context, image, reference) &&
+			post_ime(&f, XGE_EVENT_IME_UPDATE, "WWWW", START, END) && render(f.context, image, pixels));
+		REQUIRE(post_ime(&f, XGE_EVENT_IME_COMMIT, "X", -1, -1) && render(f.context, image, pixels));
 		CHECK(f.previews == 1 && f.preview_ok && f.commits == 0 && original_selection(&f) && text_is(&f, initial));
 		CHECK(pixel_delta(last.fY - 2) == 0);
 
@@ -297,8 +296,8 @@ static int frame(void* user)
 		!xuiCodeDocumentCanUndo(xuiCodeEditGetDocument(f.replacement)));
 cleanup:
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }

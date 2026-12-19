@@ -11,7 +11,7 @@
 enum { WIDTH = 640, HEIGHT = 480 };
 static const char* destination;
 static const char* font_paths[4];
-static xui_proxy_t proxy;
+
 static xui_context context;
 static xui_doc_font_set_t fonts;
 static xui_surface target;
@@ -45,11 +45,11 @@ static void draw(xui_document_renderer r, unsigned char* rgba, const char* name)
     CHECK(xuiDocumentRendererGetCaretRect(r,&hit,&caret)==XUI_OK);
     CHECK(isfinite(caret.x) && isfinite(caret.y) && caret.height>0 && caret.y>=0 && caret.y<size.height);
     geometry_checks++;
-    CHECK(proxy.surfaceClear(&proxy,target,XUI_COLOR_RGBA(255,255,255,255))==XUI_OK);
-    CHECK(proxy.drawBegin(&proxy,&draw_context,target)==XUI_OK);
+    CHECK(xuiSurfaceClear(target, XUI_COLOR_RGBA(255,255,255,255))==XUI_OK);
+    CHECK(xuiDrawBegin(target, &draw_context)==XUI_OK);
     CHECK(xuiDocumentRendererDraw(r,draw_context,20,20,(xui_rect_t){0,0,WIDTH,HEIGHT},NULL,0)==XUI_OK);
-    CHECK(proxy.drawEnd(&proxy,draw_context)==XUI_OK);
-    CHECK(proxy.surfaceReadRGBA(&proxy,target,rgba,WIDTH*4)==XUI_OK);
+    CHECK(xuiDrawReleaseChecked(draw_context)==XUI_OK);
+    CHECK(xuiSurfaceReadRGBA(target, rgba, WIDTH*4)==XUI_OK);
     for(unsigned i=0;i<WIDTH*HEIGHT;i++) {
         unsigned char* p=rgba+4*i;
         CHECK(p[3]==255);
@@ -134,18 +134,18 @@ static int frame(void* unused)
     CHECK(glGetString(GL_VERSION) && glGetString(GL_RENDERER));
     printf("Actual XGE GL context: vendor=%s renderer=%s version=%s\n",
         glGetString(GL_VENDOR),glGetString(GL_RENDERER),glGetString(GL_VERSION));
-    proxy=xuiProxyXge();CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy,&fonts.normal,font_paths[0],18,0)==XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy,&fonts.bold,font_paths[1],18,0)==XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy,&fonts.italic,font_paths[2],18,0)==XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy,&fonts.monospace,font_paths[3],17,0)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &fonts.normal, font_paths[0], 18, 0)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &fonts.bold, font_paths[1], 18, 0)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &fonts.italic, font_paths[2], 18, 0)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &fonts.monospace, font_paths[3], 17, 0)==XUI_OK);
     fonts.boldItalic=fonts.bold;CHECK(xuiSetDefaultFont(context,fonts.normal)==XUI_OK);
     surface.iWidth=WIDTH;surface.iHeight=HEIGHT;surface.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    CHECK(proxy.surfaceCreate(&proxy,&target,&surface)==XUI_OK);
+    CHECK(xuiSurfaceCreate(context, &target, &surface)==XUI_OK);
     document_flow(XUI_DOCUMENT_RICH);document_flow(XUI_DOCUMENT_MARKDOWN);
-    proxy.surfaceDestroy(&proxy,target);xuiDestroy(context);
-    proxy.fontDestroy(&proxy,fonts.normal);proxy.fontDestroy(&proxy,fonts.bold);
-    proxy.fontDestroy(&proxy,fonts.italic);proxy.fontDestroy(&proxy,fonts.monospace);
+    xuiSurfaceReleaseChecked(target);xuiDestroy(context);
+    xuiFontReleaseChecked(fonts.normal);xuiFontReleaseChecked(fonts.bold);
+    xuiFontReleaseChecked(fonts.italic);xuiFontReleaseChecked(fonts.monospace);
     xgeQuit();return XGE_OK;
 }
 int main(int argc,char** argv)

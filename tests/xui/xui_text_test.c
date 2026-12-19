@@ -62,7 +62,7 @@ int main(void)
 {
 	xge_desc_t tXgeDesc;
 	xui_context pContext;
-	xui_proxy_t tProxy;
+
 	xui_font pFont;
 	xui_text_layout pLayout;
 	xui_text_layout_desc_t tDesc;
@@ -97,17 +97,14 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XGE_OK, "xgeInit failed");
 	iXgeReady = 1;
 
-	tProxy = xuiProxyXge();
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pContext != NULL), "xuiCreate failed");
-	iRet = xuiSetProxy(pContext, &tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "xuiSetProxy failed");
-	iRet = tProxy.fontLoadFile(&tProxy, &pFont, sFontPath, 18.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pContext, &pFont, sFontPath, 18.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pFont != NULL), "font load failed");
-	iRet = tProxy.fontGetMetrics(&tProxy, pFont, &tMetrics);
+	iRet = xuiFontGetMetrics(pFont, &tMetrics);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tMetrics.fLineHeight > 0.0f), "font metrics failed");
 
-	iRet = tProxy.textMeasure(&tProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText="alpha beta", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tMeasure);
+	iRet = xuiTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText="alpha beta", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tMeasure);
 	XUI_TEST_CHECK(iRet == XUI_OK, "text measure failed");
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
@@ -136,16 +133,16 @@ int main(void)
 	tSurfaceDesc.iWidth = 256;
 	tSurfaceDesc.iHeight = 128;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = tProxy.surfaceCreate(&tProxy, &pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pContext, &pTarget, &tSurfaceDesc);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pTarget != NULL), "target create failed");
-	iRet = tProxy.surfaceClear(&tProxy, pTarget, XUI_COLOR_RGBA(0, 0, 0, 0));
+	iRet = xuiSurfaceClear(pTarget, XUI_COLOR_RGBA(0, 0, 0, 0));
 	XUI_TEST_CHECK(__xuiTextTestStatusAllowed(iRet), "target clear failed");
 	iRet = xuiTextLayoutDraw(pLayout, pTarget, (xui_rect_t){0.0f, 0.0f, 240.0f, 96.0f}, XUI_COLOR_WHITE, XUI_TEXT_CLIP);
 	XUI_TEST_CHECK(__xuiTextTestStatusAllowed(iRet), "layout draw failed");
 	xuiTextLayoutDestroy(pLayout);
 	pLayout = NULL;
 
-	iRet = tProxy.textMeasure(&tProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText="ab", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tMeasure);
+	iRet = xuiTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText="ab", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tMeasure);
 	XUI_TEST_CHECK(iRet == XUI_OK, "char measure failed");
 	tDesc.sText = "abcd";
 	tDesc.fMaxWidth = tMeasure.fX + 0.5f;
@@ -192,10 +189,10 @@ cleanup:
 		xuiTextLayoutDestroy(pLayout);
 	}
 	if ( pTarget != NULL ) {
-		tProxy.surfaceDestroy(&tProxy, pTarget);
+		xuiSurfaceReleaseChecked(pTarget);
 	}
 	if ( pFont != NULL ) {
-		tProxy.fontDestroy(&tProxy, pFont);
+		xuiFontReleaseChecked(pFont);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

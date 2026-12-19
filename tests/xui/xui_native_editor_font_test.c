@@ -16,12 +16,12 @@ typedef struct ink_span_t {
 	int pixels;
 } ink_span_t;
 
-static int snapshot(xui_context context, xui_proxy proxy, xui_surface target, ink_span_t* span)
+static int snapshot(xui_context context, xui_surface target, ink_span_t* span)
 {
 	unsigned char rgba[WIDTH * HEIGHT * 4];
 	int left = WIDTH, right = -1;
 	int status = xuiRender(context, target, NULL, 0);
-	if (status == XUI_OK) status = proxy->surfaceReadRGBA(proxy, target, rgba, WIDTH * 4);
+	if (status == XUI_OK) status = xuiSurfaceReadRGBA(target, rgba, WIDTH * 4);
 	if (status != XUI_OK) return status;
 	*span = (ink_span_t){0};
 	for (int y = 0; y < HEIGHT; ++y) for (int x = 0; x < WIDTH; ++x) {
@@ -77,7 +77,7 @@ static const editor_t editors[] = {
 	{"Terminal", create_terminal, xuiTerminalSetFont}
 };
 
-static void run_case(const editor_t* editor, float dpi, xui_proxy proxy, xui_font small, xui_font large)
+static void run_case(const editor_t* editor, float dpi, xui_context resources, xui_font small, xui_font large)
 {
 	xui_context_desc_t desc = {0};
 	xui_context context = NULL;
@@ -94,8 +94,8 @@ static void run_case(const editor_t* editor, float dpi, xui_proxy proxy, xui_fon
 	++failures; goto cleanup; } } while (0)
 	xuiContextDescDefault(&desc);
 	desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
-	TRY(xuiCreateEx(&desc, &context));
-	TRY(xuiSetProxy(context, proxy));
+	TRY(xuiCreateShared(resources, &desc, &context));
+
 	TRY(xuiSetDefaultFont(context, small));
 	TRY(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	TRY(xuiInputViewport(context, WIDTH, HEIGHT));
@@ -105,20 +105,20 @@ static void run_case(const editor_t* editor, float dpi, xui_proxy proxy, xui_fon
 	TRY(editor->create(context, &widget));
 	TRY(xuiWidgetAddChild(root, widget));
 	TRY(xuiWidgetSetRect(widget, (xui_rect_t){12, 12, 440, 116}));
-	TRY(proxy->surfaceCreate(proxy, &target, &surface));
-	TRY(snapshot(context, proxy, target, &initial));
+	TRY(xuiSurfaceCreate(context, &target, &surface));
+	TRY(snapshot(context, target, &initial));
 
 	TRY(xuiGetTheme(context, &theme));
 	theme.pFont = large;
 	TRY(xuiSetTheme(context, &theme));
-	TRY(snapshot(context, proxy, target, &expanded));
+	TRY(snapshot(context, target, &expanded));
 
 	TRY(editor->set_font(widget, large));
 	TRY(xuiSetDefaultFont(context, small));
-	TRY(snapshot(context, proxy, target, &pinned));
+	TRY(snapshot(context, target, &pinned));
 
 	TRY(editor->set_font(widget, NULL));
-	TRY(snapshot(context, proxy, target, &restored));
+	TRY(snapshot(context, target, &restored));
 
 	printf("%s dpi=%.2f: glyph span %d -> %d -> %d -> %d, ink pixels %d/%d/%d/%d\n",
 		editor->name, dpi, initial.width, expanded.width, pinned.width, restored.width,
@@ -131,27 +131,30 @@ static void run_case(const editor_t* editor, float dpi, xui_proxy proxy, xui_fon
 	}
 cleanup:
 	if (context != NULL) xuiDestroy(context);
-	if (target != NULL) (void)proxy->surfaceDestroy(proxy, target);
+	if (target != NULL) (void)xuiSurfaceReleaseChecked(target);
 #undef TRY
 }
 
 static int frame(void* user)
 {
-	xui_proxy_t proxy = xuiProxyXge();
+
+	xui_context context = NULL;
 	xui_font small = NULL, large = NULL;
 	int* result = (int*)user;
 	*result = xgeBegin();
 	if (*result == XGE_OK) {
-		*result = proxy.fontLoadFile(&proxy, &small, font_path, 14.0f, XUI_FONT_FORMAT_TTF);
-		if (*result == XUI_OK) *result = proxy.fontLoadFile(&proxy, &large, font_path, 24.0f, XUI_FONT_FORMAT_TTF);
+		*result = xuiCreate(&context);
+		if (*result == XUI_OK) *result = xuiContextXgeLoadFont(context, &small, font_path, 14.0f, XUI_FONT_FORMAT_TTF);
+		if (*result == XUI_OK) *result = xuiContextXgeLoadFont(context, &large, font_path, 24.0f, XUI_FONT_FORMAT_TTF);
 		if (*result == XUI_OK) {
 			for (size_t i = 0; i < sizeof(editors) / sizeof(editors[0]); ++i) {
-				run_case(&editors[i], 1.0f, &proxy, small, large);
-				run_case(&editors[i], 1.5f, &proxy, small, large);
+				run_case(&editors[i], 1.0f, context, small, large);
+				run_case(&editors[i], 1.5f, context, small, large);
 			}
 		}
-		if (large != NULL) (void)proxy.fontDestroy(&proxy, large);
-		if (small != NULL) (void)proxy.fontDestroy(&proxy, small);
+		if (large != NULL) (void)xuiFontReleaseChecked(large);
+		if (small != NULL) (void)xuiFontReleaseChecked(small);
+		if (context) xuiDestroy(context);
 		int end = xgeEnd();
 		if (*result == XGE_OK) *result = end;
 	}

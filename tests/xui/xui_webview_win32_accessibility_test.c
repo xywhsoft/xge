@@ -230,9 +230,9 @@ static int frame(void* argument)
         const xui_context_desc_t create = {.iSize = sizeof(create), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
         const xui_button_desc_t action = {.iSize = sizeof(action), .sText = "XUI native fixture button"};
         const xui_webview_desc_t browser = {.iSize = sizeof(browser), .onEvent = on_webview};
-        xui_proxy_t proxy = xuiProxyXge();
+
         window = (HWND)xgePlatformNativeHandle();
-        REQUIRE(window && xuiCreateEx(&create, &context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+        REQUIRE(window && xuiCreateEx(&create, &context) == XUI_OK &&
             xuiSetViewportSize(context, WIDTH, HEIGHT) == XUI_OK &&
             xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
             xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
@@ -242,7 +242,7 @@ static int frame(void* argument)
             xuiWidgetSetRect(webview, (xui_rect_t){32, 54, 240, 120}) == XUI_OK &&
             SetWindowSubclass(window, observe, 1, 0) && xuiWebViewInitializeAsync(webview) == XUI_OK);
     }
-    REQUIRE(++frames <= 2400 && !page_failed && xuiProxyXgePumpInput(context) == XUI_OK &&
+    REQUIRE(++frames <= 2400 && !page_failed && xuiPumpInput(context) == XUI_OK &&
         xuiLayout(context) == XUI_OK && xuiUpdate(context, .016f) == XUI_OK);
     if (!client && navigated) REQUIRE((client = spawn(L"--client", window, desktop)) != NULL);
     if (client && WaitForSingleObject(client, 0) == WAIT_OBJECT_0) {

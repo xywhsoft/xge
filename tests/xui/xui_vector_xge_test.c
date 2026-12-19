@@ -14,7 +14,7 @@ typedef struct xui_vector_xge_test_t {
 static int __xuiVectorXgeFrame(void* pUser)
 {
 	xui_vector_xge_test_t* pTest = (xui_vector_xge_test_t*)pUser;
-	xui_proxy_t tProxy;
+
 	xui_surface_desc_t tSurfaceDesc;
 	xui_path_style_t tStyle;
 	xui_context pContext = NULL;
@@ -31,17 +31,15 @@ static int __xuiVectorXgeFrame(void* pUser)
 
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	tProxy = xuiProxyXge();
 	iRet = xuiCreate(&pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pContext, &tProxy);
 	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 	tSurfaceDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
 	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	tSurfaceDesc.iWidth = TEST_W;
 	tSurfaceDesc.iHeight = TEST_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-	if ( iRet == XUI_OK ) iRet = tProxy.surfaceCreate(&tProxy, &pSurface, &tSurfaceDesc);
-	if ( iRet == XUI_OK ) iRet = tProxy.surfaceClear(&tProxy, pSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
+	if ( iRet == XUI_OK ) iRet = xuiSurfaceCreate(pContext, &pSurface, &tSurfaceDesc);
+	if ( iRet == XUI_OK ) iRet = xuiSurfaceClear(pSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
 	if ( iRet == XUI_OK ) iRet = xuiPainterBegin(pContext, pSurface, &pPainter);
 	if ( iRet == XUI_OK ) iRet = xuiPathCreate(&pPath);
 	if ( iRet == XUI_OK ) iRet = xuiPathMoveTo(pPath, 2.0f, 2.0f);
@@ -68,7 +66,7 @@ static int __xuiVectorXgeFrame(void* pUser)
 		pPainter = NULL;
 		if ( iRet == XUI_OK ) iRet = iEndRet;
 	}
-	if ( iRet == XUI_OK ) iRet = tProxy.surfaceReadRGBA(&tProxy, pSurface, arrPixels, TEST_W * 4);
+	if ( iRet == XUI_OK ) iRet = xuiSurfaceReadRGBA(pSurface, arrPixels, TEST_W * 4);
 	iLeft = ((16 * TEST_W) + 8) * 4;
 	iRight = ((16 * TEST_W) + 24) * 4;
 	iIconPixels = 0;
@@ -93,7 +91,7 @@ static int __xuiVectorXgeFrame(void* pUser)
 		iRet = XUI_ERROR_BACKEND_FAILED;
 	}
 	if ( pPath != NULL ) xuiPathDestroy(pPath);
-	if ( pSurface != NULL ) tProxy.surfaceDestroy(&tProxy, pSurface);
+	if ( pSurface != NULL ) xuiSurfaceReleaseChecked(pSurface);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	pTest->iResult = iRet;
 	if ( xgeEnd() != XGE_OK && pTest->iResult == XUI_OK ) pTest->iResult = XUI_ERROR_BACKEND_FAILED;

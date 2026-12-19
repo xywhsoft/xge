@@ -71,21 +71,6 @@ static ime_calls platform_ime;
 
 /* The standalone HWND has no XGE window backend. Keep XUI caret geometry,
  * but do not forward IME state or placement requests to that backend. */
-static int no_platform_ime(xui_proxy proxy, int enabled)
-{
-	(void)proxy;
-	(void)enabled;
-	++platform_ime.enabled;
-	return XUI_ERROR_UNSUPPORTED;
-}
-
-static int no_platform_ime_rect(xui_proxy proxy, xui_rect_t rect)
-{
-	(void)proxy;
-	(void)rect;
-	++platform_ime.rect;
-	return XUI_ERROR_UNSUPPORTED;
-}
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
@@ -580,7 +565,7 @@ int main(int argc, char** argv)
 	wchar_t desktop_name[64];
 	char font_path[MAX_PATH];
 	xui_context_desc_t ui = {0};
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_font font = NULL;
 	xui_widget root = NULL;
 	HWND window;
@@ -616,10 +601,8 @@ int main(int argc, char** argv)
 	xuiContextDescDefault(&ui);
 	ui.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
 	STATUS(xuiCreateEx(&ui, &context));
-	proxy.imeSetEnabled = no_platform_ime;
-	proxy.imeSetCandidateRect = no_platform_ime_rect;
-	STATUS(xuiSetProxy(context, &proxy));
-	STATUS(proxy.fontLoadFile(&proxy, &font, font_path, FONT_PX, XUI_FONT_FORMAT_TTF));
+
+	STATUS(xuiContextXgeLoadFont(context, &font, font_path, FONT_PX, XUI_FONT_FORMAT_TTF));
 	STATUS(xuiSetDefaultFont(context, font));
 	STATUS(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	STATUS(xuiWidgetCreate(context, &root));
@@ -653,7 +636,7 @@ int main(int argc, char** argv)
 	elapsed = GetTickCount64() - started;
 	CloseHandle(thread);
 	xuiDestroy(context);
-	proxy.fontDestroy(&proxy, font);
+	xuiFontReleaseChecked(font);
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();

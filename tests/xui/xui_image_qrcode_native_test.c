@@ -25,19 +25,19 @@ static uint32_t pixel(int x, int y)
 	return XUI_COLOR_RGBA(p[0], p[1], p[2], p[3]);
 }
 
-static int read_frame(xui_context context, xui_proxy proxy, xui_surface target)
+static int read_frame(xui_context context, xui_surface target)
 {
 	int status = xuiRender(context, target, NULL, 0);
-	if (status == XUI_OK) status = proxy->surfaceReadRGBA(proxy, target, g_pixels, SIDE * 4);
+	if (status == XUI_OK) status = xuiSurfaceReadRGBA(target, g_pixels, SIDE * 4);
 	if (status == XUI_OK) ++g_frames;
 	return status;
 }
 
 static int clear(xui_widget widget, xui_draw_context draw, uint32_t state, void* user)
 {
-	xui_proxy proxy = user;
+	(void)user;
 	(void)state;
-	return proxy->drawRectFill(proxy, draw, xuiWidgetGetContentRect(widget), XUI_COLOR_WHITE);
+	return xuiDrawBox(draw, xuiWidgetGetContentRect(widget), 0, XUI_COLOR_WHITE, 0, 0);
 }
 
 static void accessible_image(xui_widget widget, xui_widget parent, const char* value)
@@ -74,7 +74,7 @@ static void run_case(float dpi)
 	static const uint32_t red = XUI_COLOR_RGBA(255, 0, 0, 255);
 	static const uint32_t green = XUI_COLOR_RGBA(0, 255, 0, 255);
 	static const uint32_t black = XUI_COLOR_RGBA(0, 0, 0, 255);
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_context context = NULL;
 	xui_widget root = NULL, parent = NULL, image = NULL, qr = NULL, first = NULL, last = NULL;
 	xui_surface target = NULL, atlas = NULL, logo = NULL, whiteLogo = NULL;
@@ -91,18 +91,18 @@ static void run_case(float dpi)
 	}
 	memset(logoPixels, 0, sizeof(logoPixels));
 	for (x = 3; x < (int)sizeof(logoPixels); x += 4) logoPixels[x] = 255;
-	REQUIRE(proxy.surfaceCreate(&proxy, &target, &targetDesc));
-	REQUIRE(proxy.surfaceCreateRGBA(&proxy, &atlas, 12, 8, atlasPixels, 12 * 4, 0));
-	REQUIRE(proxy.surfaceCreateRGBA(&proxy, &logo, 8, 8, logoPixels, 8 * 4, 0));
-	memset(logoPixels, 255, sizeof(logoPixels));
-	REQUIRE(proxy.surfaceCreateRGBA(&proxy, &whiteLogo, 8, 8, logoPixels, 8 * 4, 0));
 	REQUIRE(xuiCreate(&context));
-	REQUIRE(xuiSetProxy(context, &proxy));
+	REQUIRE(xuiSurfaceCreate(context, &target, &targetDesc));
+	REQUIRE(xuiContextXgeCreateSurfaceRGBA(context, &atlas, 12, 8, atlasPixels, 12 * 4, 0));
+	REQUIRE(xuiContextXgeCreateSurfaceRGBA(context, &logo, 8, 8, logoPixels, 8 * 4, 0));
+	memset(logoPixels, 255, sizeof(logoPixels));
+	REQUIRE(xuiContextXgeCreateSurfaceRGBA(context, &whiteLogo, 8, 8, logoPixels, 8 * 4, 0));
+
 	REQUIRE(xuiInputViewport(context, SIDE, SIDE));
 	REQUIRE(xuiInputDpi(context, dpi));
 	REQUIRE(xuiWidgetCreate(context, &root));
 	REQUIRE(xuiSetRootWidget(context, root));
-	REQUIRE(xuiWidgetSetCacheRenderCallback(root, clear, &proxy));
+	REQUIRE(xuiWidgetSetCacheRenderCallback(root, clear, NULL));
 	REQUIRE(xuiWidgetCreate(context, &first));
 	REQUIRE(xuiWidgetAddChild(root, first));
 	REQUIRE(xuiWidgetSetRect(first, (xui_rect_t){1, 1, 4, 4}));
@@ -123,7 +123,7 @@ static void run_case(float dpi)
 	REQUIRE(xuiWidgetSetFocusable(last, 1));
 	REQUIRE(xuiLayout(context));
 	CHECK(xuiGetVirtualDpi(context) == dpi);
-	REQUIRE(read_frame(context, &proxy, target));
+	REQUIRE(read_frame(context, target));
 	{
 		xui_rect_t r = xuiImageGetDrawRect(image);
 		CHECK(r.fX == 0 && r.fY == -7 && r.fW == 47 && r.fH == 47);
@@ -145,11 +145,11 @@ static void run_case(float dpi)
 	REQUIRE(xuiInputPointerUp(context, 50, 38, XUI_POINTER_BUTTON_LEFT, 0));
 	REQUIRE(xuiDispatchPendingEvents(context));
 	REQUIRE(xuiImageSetSource(image, (xui_rect_t){1, 2, 4, 4}));
-	REQUIRE(read_frame(context, &proxy, target));
+	REQUIRE(read_frame(context, target));
 	CHECK(pixel(26, 21) == green && pixel(52, 41) == green);
 	accessible_image(image, parent, NULL);
 	REQUIRE(xuiWidgetSetVisible(parent, 0));
-	REQUIRE(read_frame(context, &proxy, target));
+	REQUIRE(read_frame(context, target));
 	CHECK(pixel(26, 21) == XUI_COLOR_WHITE && xuiHitTest(context, 52, 41, 0) != image);
 
 	REQUIRE(xuiQrCodeCreate(context, &qr, &qrDesc));
@@ -175,7 +175,7 @@ static void run_case(float dpi)
 		for (style = 0; style < 3; ++style) {
 			xui_surface icon = style == 0 ? NULL : (style == 1 ? logo : whiteLogo);
 			REQUIRE(xuiQrCodeSetIcon(qr, icon, (xui_rect_t){0}, 120));
-			REQUIRE(read_frame(context, &proxy, target));
+			REQUIRE(read_frame(context, target));
 			if (style == 0) {
 				for (y = 7; y < 226; ++y) for (x = 9; x < 230; ++x) {
 					int inside = x >= left && x < left + side * step && y >= top && y < top + side * step;
@@ -212,10 +212,10 @@ static void run_case(float dpi)
 
 cleanup:
 	if (context) xuiDestroy(context);
-	if (whiteLogo) proxy.surfaceDestroy(&proxy, whiteLogo);
-	if (logo) proxy.surfaceDestroy(&proxy, logo);
-	if (atlas) proxy.surfaceDestroy(&proxy, atlas);
-	if (target) proxy.surfaceDestroy(&proxy, target);
+	if (whiteLogo) xuiSurfaceReleaseChecked(whiteLogo);
+	if (logo) xuiSurfaceReleaseChecked(logo);
+	if (atlas) xuiSurfaceReleaseChecked(atlas);
+	if (target) xuiSurfaceReleaseChecked(target);
 }
 
 static int frame(void* user)

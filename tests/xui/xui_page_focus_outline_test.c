@@ -6,7 +6,7 @@
 enum { WIDTH = 400, HEIGHT = 64 };
 #define FOCUS_COLOR XUI_COLOR_RGBA(0, 255, 0, 255)
 
-static int check_outline(xui_context context, xui_proxy proxy, xui_surface target,
+static int check_outline(xui_context context, xui_surface target,
 	const char* stage, int expected, int* failed)
 {
 	xui_rect_i_t damage = {0, 0, WIDTH, HEIGHT};
@@ -15,7 +15,7 @@ static int check_outline(xui_context context, xui_proxy proxy, xui_surface targe
 	int result = xuiRender(context, target, &damage, 1);
 
 	if ( result != XUI_OK ) return result;
-	result = proxy->surfaceReadRGBA(proxy, target, pixels, WIDTH * 4);
+	result = xuiSurfaceReadRGBA(target, pixels, WIDTH * 4);
 	if ( result != XUI_OK ) return result;
 	/* All other paint is grayscale, so this also detects an antialiased outline. */
 	for ( size_t i = 0; i < sizeof(pixels); i += 4 ) {
@@ -31,7 +31,7 @@ static int check_outline(xui_context context, xui_proxy proxy, xui_surface targe
 
 static int run_cases(int* failed)
 {
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_context context = NULL;
 	xui_widget root, page;
 	xui_surface target = NULL;
@@ -51,9 +51,9 @@ static int run_cases(int* failed)
 #define CHECK(expr) do { if ( !(expr) ) { \
 	printf("interaction failed: %s\n", #expr); result = XUI_ERROR_INVALID_STATE; goto cleanup; } } while (0)
 #define INPUT(expr) do { TRY(expr); TRY(xuiDispatchPendingEvents(context)); } while (0)
-#define IMAGE(name, focused) TRY(check_outline(context, &proxy, target, name, focused, failed))
+#define IMAGE(name, focused) TRY(check_outline(context, target, name, focused, failed))
 	TRY(xuiCreate(&context));
-	TRY(xuiSetProxy(context, &proxy));
+
 	TRY(xuiInputViewport(context, WIDTH, HEIGHT));
 	TRY(xuiWidgetCreate(context, &root));
 	TRY(xuiSetRootWidget(context, root));
@@ -64,7 +64,7 @@ static int run_cases(int* failed)
 		XUI_COLOR_RGBA(190, 190, 190, 255), XUI_COLOR_RGBA(135, 135, 135, 255),
 		XUI_COLOR_RGBA(90, 90, 90, 255), XUI_COLOR_WHITE, XUI_COLOR_RGBA(75, 75, 75, 255)));
 	TRY(xuiPageSetFocusColor(page, FOCUS_COLOR));
-	TRY(proxy.surfaceCreate(&proxy, &target, &surface_desc));
+	TRY(xuiSurfaceCreate(context, &target, &surface_desc));
 	TRY(xuiLayout(context));
 	index = xuiPageGetItemCount(page) - 1;
 	TRY(xuiPageGetItemInfo(page, index, &next));
@@ -96,7 +96,7 @@ static int run_cases(int* failed)
 
 cleanup:
 	if ( context != NULL ) xuiDestroy(context);
-	if ( target != NULL ) proxy.surfaceDestroy(&proxy, target);
+	if ( target != NULL ) xuiSurfaceReleaseChecked(target);
 	return result;
 #undef IMAGE
 #undef INPUT

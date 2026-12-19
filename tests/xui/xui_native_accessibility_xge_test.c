@@ -21,7 +21,7 @@ typedef struct native_probe {
     HWND window;HANDLE worker,phase_ready,phase_read;DWORD started;LONG command,finished;
     LONG block_allocations,denied_allocations;
     xui_context context;xui_widget root,rich,source;xui_document rich_document,md_document;
-    xui_proxy_t proxy;xui_doc_font_set_t fonts;xui_surface target;
+    xui_doc_font_set_t fonts;xui_surface target;
     unsigned frames;const char* image;
 } native_probe;
 static void request(native_probe* p,LONG command)
@@ -113,11 +113,10 @@ static void setup(native_probe* p)
     p->window=(HWND)xgePlatformNativeHandle();CHECK(p->window && IsWindow(p->window));ShowWindow(p->window,SW_HIDE);
     CHECK(!IsWindowVisible(p->window));
     printf("Actual XGE GL: vendor=%s renderer=%s version=%s\n",glGetString(GL_VENDOR),glGetString(GL_RENDERER),glGetString(GL_VERSION));
-    CHECK(glGetString(GL_VERSION));p->proxy=xuiProxyXge();
-    CHECK(xuiCreate(&p->context)==XUI_OK);CHECK(xuiSetProxy(p->context,&p->proxy)==XUI_OK);
-    CHECK(p->proxy.fontLoadFile(&p->proxy,&p->fonts.normal,"C:\\Windows\\Fonts\\segoeui.ttf",18,XUI_FONT_FORMAT_TTF)==XUI_OK);
-    CHECK(p->proxy.fontLoadFile(&p->proxy,&p->fonts.bold,"C:\\Windows\\Fonts\\segoeuib.ttf",18,XUI_FONT_FORMAT_TTF)==XUI_OK);
-    CHECK(p->proxy.fontLoadFile(&p->proxy,&p->fonts.monospace,"C:\\Windows\\Fonts\\consola.ttf",17,XUI_FONT_FORMAT_TTF)==XUI_OK);
+    CHECK(glGetString(GL_VERSION));
+    CHECK(xuiCreate(&p->context)==XUI_OK);CHECK(xuiContextXgeLoadFont(p->context, &p->fonts.normal, "C:\\Windows\\Fonts\\segoeui.ttf", 18, XUI_FONT_FORMAT_TTF)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(p->context, &p->fonts.bold, "C:\\Windows\\Fonts\\segoeuib.ttf", 18, XUI_FONT_FORMAT_TTF)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(p->context, &p->fonts.monospace, "C:\\Windows\\Fonts\\consola.ttf", 17, XUI_FONT_FORMAT_TTF)==XUI_OK);
     p->fonts.italic=p->fonts.normal;p->fonts.boldItalic=p->fonts.bold;
     CHECK(xuiSetDefaultFont(p->context,p->fonts.normal)==XUI_OK);CHECK(xuiSetViewportSize(p->context,WIDTH,HEIGHT)==XUI_OK);
     CHECK(xuiWidgetCreate(p->context,&p->root)==XUI_OK);CHECK(xuiSetRootWidget(p->context,p->root)==XUI_OK);
@@ -140,12 +139,12 @@ static void setup(native_probe* p)
     CHECK(xuiWidgetSetAccessibleName(p->source,"Native Markdown editor")==XUI_OK);
     CHECK(xuiWidgetSetRect(p->source,(xui_rect_t){420,20,360,440})==XUI_OK);CHECK(xuiWidgetAddChild(p->root,p->source)==XUI_OK);
     surface.iWidth=WIDTH;surface.iHeight=HEIGHT;surface.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    CHECK(p->proxy.surfaceCreate(&p->proxy,&p->target,&surface)==XUI_OK);
+    CHECK(xuiSurfaceCreate(p->context, &p->target, &surface)==XUI_OK);
 }
 static void capture(native_probe* p)
 {
     unsigned char* pixels=malloc(WIDTH*HEIGHT*4);unsigned left=0,right=0;CHECK(pixels);
-    CHECK(p->proxy.surfaceReadRGBA(&p->proxy,p->target,pixels,WIDTH*4)==XUI_OK);
+    CHECK(xuiSurfaceReadRGBA(p->target, pixels, WIDTH*4)==XUI_OK);
     for(int y=20;y<460;y++)for(int x=20;x<780;x++) {
         unsigned char* pixel=pixels+((size_t)y*WIDTH+x)*4;
         if(pixel[3]>200 && (pixel[0]<200 || pixel[1]<200 || pixel[2]<200)) {
@@ -206,7 +205,7 @@ static int frame(void* user)
 {
     native_probe* p=user;xui_rect_i_t damage={0,0,WIDTH,HEIGHT};LONG command;
     CHECK(GetTickCount()-p->started<60000);if(!p->context)setup(p);
-    CHECK(xgeBegin()==XGE_OK);CHECK(xuiProxyXgePumpInput(p->context)==XUI_OK);
+    CHECK(xgeBegin()==XGE_OK);CHECK(xuiPumpInput(p->context)==XUI_OK);
     command=InterlockedExchange(&p->command,0);
     if(command==COMMAND_UNDO) {
         CHECK(xuiDocumentUndo(p->md_document,NULL)==XUI_OK);CHECK(SetEvent(p->phase_ready));
@@ -214,7 +213,7 @@ static int frame(void* user)
     if(command==COMMAND_LIVE || command==COMMAND_LIVE_GUARDED)
         switch_live(p,command==COMMAND_LIVE_GUARDED);
     CHECK(xuiLayout(p->context)==XUI_OK);CHECK(xuiUpdate(p->context,.016f)==XUI_OK);
-    CHECK(p->proxy.surfaceClear(&p->proxy,p->target,XUI_COLOR_WHITE)==XUI_OK);
+    CHECK(xuiSurfaceClear(p->target, XUI_COLOR_WHITE)==XUI_OK);
     CHECK(xuiRender(p->context,p->target,&damage,1)==XUI_OK);CHECK(xgeEnd()==XGE_OK);p->frames++;
     if(command==COMMAND_LIVE)read_at_phase(p);
     if(!p->worker){p->worker=CreateThread(NULL,0,client_thread,p,0,NULL);CHECK(p->worker);}
@@ -229,7 +228,7 @@ int main(int argc,char** argv)
     desc.iWidth=WIDTH;desc.iHeight=HEIGHT;desc.sTitle="Document native UIA acceptance";desc.iFlags=XGE_INIT_OFFSCREEN;desc.iRunMode=XGE_RUN_GAME_LOOP;
     CHECK(xgeInit(&desc)==XGE_OK);CHECK(xgeRun(frame,&p)==XGE_OK);CHECK(p.worker && WaitForSingleObject(p.worker,10000)==WAIT_OBJECT_0);
     CHECK(GetExitCodeThread(p.worker,&result) && result==0);CloseHandle(p.worker);CloseHandle(p.phase_ready);CloseHandle(p.phase_read);
-    p.proxy.surfaceDestroy(&p.proxy,p.target);xuiDestroy(p.context);xuiDocumentRelease(p.rich_document);xuiDocumentRelease(p.md_document);
-    p.proxy.fontDestroy(&p.proxy,p.fonts.normal);p.proxy.fontDestroy(&p.proxy,p.fonts.bold);p.proxy.fontDestroy(&p.proxy,p.fonts.monospace);xgeUnit();
+    xuiSurfaceReleaseChecked(p.target);xuiDestroy(p.context);xuiDocumentRelease(p.rich_document);xuiDocumentRelease(p.md_document);
+    xuiFontReleaseChecked(p.fonts.normal);xuiFontReleaseChecked(p.fonts.bold);xuiFontReleaseChecked(p.fonts.monospace);xgeUnit();
     puts("Native XGE automatic UIA integration including TextPattern passed; physical reader acceptance remains incomplete.");return 0;
 }

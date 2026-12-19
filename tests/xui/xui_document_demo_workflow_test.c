@@ -72,7 +72,7 @@ static int capture_dialog(const char* name)
     xui_rect_i_t damage = {0,0,W,H}; uint64_t source, preview; char path[1024]; int r;
     r = xuiLayout(app.context);
     if (r == XUI_OK) r = xuiUpdate(app.context, .016f);
-    if (r == XUI_OK) r = app.proxy.surfaceClear(&app.proxy, app.target, XUI_COLOR_WHITE);
+    if (r == XUI_OK) r = xuiSurfaceClear(app.target, XUI_COLOR_WHITE);
     if (r == XUI_OK) r = xuiRender(app.context, app.target, &damage, 1);
     snprintf(path, sizeof(path), "%s/%s", destination, name);
     if (r == XUI_OK) r = capture_async(&app, path, &source, &preview);
@@ -205,7 +205,7 @@ static int close_workflow(void)
 {
     xui_document_prepare pending = NULL;
     uint64_t revision = xuiDocumentGetRevision(app.rich_doc);
-    REQUIRE(xuiProxyXgePumpInputRect(app.context, (xui_rect_t){0,0,W,H}) == XUI_OK);
+    REQUIRE(xuiPumpInputRect(app.context, (xui_rect_t){0,0,W,H}) == XUI_OK);
     if (!strcmp(close_mode, "clean")) {
         REQUIRE(!xuiDocumentIsDirty(app.rich_doc) && !xuiDocumentIsDirty(app.md_doc));
         REQUIRE(xgeRequestQuit() == 0 && app.close_requested);
@@ -227,7 +227,7 @@ static int close_workflow(void)
     }
     REQUIRE(xgeRequestQuit() == 0 && app.close_requested);
     REQUIRE(!app.close_box);
-    REQUIRE(xuiProxyXgePumpInputRect(app.context, (xui_rect_t){0,0,W,H}) == XUI_OK);
+    REQUIRE(xuiPumpInputRect(app.context, (xui_rect_t){0,0,W,H}) == XUI_OK);
     REQUIRE(xuiDispatchPendingEvents(app.context) == XUI_OK);
     if (!pending) REQUIRE(xuiDocumentIsDirty(app.rich_doc) && xuiDocumentGetRevision(app.rich_doc) == revision + 1);
     REQUIRE(service_close(&app) == XUI_OK && app.close_box && xuiMsgBoxIsOpen(app.close_box));
@@ -344,8 +344,11 @@ int main(int argc, char** argv)
     if (app.close_box) xuiMsgBoxDestroy(app.close_box);
     xuiDocumentRelease(app.pending_open);
     xuiDestroy(app.context); xuiDocumentRelease(app.rich_doc); xuiDocumentRelease(app.md_doc);
-    if (app.proxy.surfaceDestroy) app.proxy.surfaceDestroy(&app.proxy, app.target);
-    if (app.proxy.fontDestroy) { app.proxy.fontDestroy(&app.proxy, app.mono); app.proxy.fontDestroy(&app.proxy, app.italic); app.proxy.fontDestroy(&app.proxy, app.bold); app.proxy.fontDestroy(&app.proxy, app.font); }
+    if (app.target) xuiSurfaceReleaseChecked(app.target);
+    if (app.mono) xuiFontReleaseChecked(app.mono);
+    if (app.italic) xuiFontReleaseChecked(app.italic);
+    if (app.bold) xuiFontReleaseChecked(app.bold);
+    if (app.font) xuiFontReleaseChecked(app.font);
     xgeFontFallbackClear(); xgeUnit();
     if (r == XUI_OK) printf("Native demo workflow %s/%s: %u pointer/key/callback, file/dialog/close and shared-preview checks passed.\n", argv[2], close_mode, workflow_checks);
     return r == XUI_OK ? 0 : 1;

@@ -61,7 +61,7 @@ static int make_popup(fixture_t* f, xui_widget owner, int modal, xui_widget* pop
 
 static int pump(const fixture_t* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 

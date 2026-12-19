@@ -9,7 +9,7 @@
 enum { WIDTH = 540, HEIGHT = 360, GAP = 256 };
 static Display* sender;
 static xui_context context;
-static xui_proxy_t proxy;
+
 static xui_widget prev, view, next;
 static xui_font font;
 static xui_document document;
@@ -55,9 +55,8 @@ static int initial(const char* family)
     memcpy(out, first, sizeof(first) - 1); out += sizeof(first) - 1;
     for (int i = 0; i < GAP; ++i) { memcpy(out, gap, sizeof(gap) - 1); out += sizeof(gap) - 1; }
     memcpy(out, last, sizeof(last) - 1); out += sizeof(last) - 1;
-    proxy = xuiProxyXge();
-    REQUIRE(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK);
-    REQUIRE(proxy.fontLoadFile(&proxy, &font, family, 16, 0) == XUI_OK);
+    REQUIRE(xuiCreate(&context) == XUI_OK);
+    REQUIRE(xuiContextXgeLoadFont(context, &font, family, 16, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK && xuiSetViewportSize(context, WIDTH, HEIGHT) == XUI_OK);
     REQUIRE(xuiDocumentCreate(&model, &document) == XUI_OK);
     REQUIRE(xuiDocumentLoadMarkdown(document, source, (size_t)(out - source)) == XUI_OK);
@@ -89,7 +88,7 @@ static int frame(void* family)
         int result = initial(family);
         if (result != XGE_OK) return result;
     }
-    REQUIRE(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
+    REQUIRE(xuiPumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
     REQUIRE(xuiDispatchPendingEvents(context) == XUI_OK && xuiUpdate(context, 0) == XUI_OK);
     double x, y;
     xui_doc_range_t current;
@@ -141,7 +140,7 @@ int main(int argc, char** argv)
         result = xgeRun(frame, argv[1]);
         if (context) xuiDestroy(context);
         if (document) xuiDocumentRelease(document);
-        if (font) proxy.fontDestroy(&proxy, font);
+        if (font) xuiFontReleaseChecked(font);
         xgeUnit();
     }
     XCloseDisplay(sender);

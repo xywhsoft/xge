@@ -25,7 +25,7 @@ static int checks, failures, result = 2;
 
 static int pump(const fixture* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -286,7 +286,7 @@ static void run(void)
 {
 	fixture f = {.host = xgePlatformNativeHandle()};
 	menu_probe probe = {0};
-	xui_proxy_t proxy = xuiProxyXge();
+
 	const xui_context_desc_t context_desc = {.iSize = sizeof(context_desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_widget root = NULL;
 	xui_workflow raw = NULL, shared = NULL, retained = NULL;
@@ -301,7 +301,7 @@ static void run(void)
 	xui_flow_graph graph = xuiWorkflowGetGraph(raw), replacement = xuiWorkflowGetGraph(shared);
 	const xui_workflow_desc_t desc = {.iSize = sizeof(desc), .pWorkflow = raw};
 	REQUIRE(graph && replacement && graph != replacement);
-	REQUIRE(OK(xuiCreateEx(&context_desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&context_desc, &f.context)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiWorkflowWidgetCreate(f.context, &f.workflow, &desc)) && OK(xuiWidgetAddChild(root, f.workflow)) &&

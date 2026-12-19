@@ -21,7 +21,7 @@ static float last;
 
 static void pump(void)
 {
-	OK(xuiProxyXgePumpInput(context));
+	OK(xuiPumpInput(context));
 	OK(xuiDispatchPendingEvents(context));
 }
 

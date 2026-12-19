@@ -15,7 +15,7 @@ static HWND window;
 
 static int pump(xui_context context)
 {
-	int result = xuiProxyXgePumpInput(context);
+	int result = xuiPumpInput(context);
 	return result == XUI_OK ? xuiDispatchPendingEvents(context) : result;
 }
 
@@ -35,9 +35,9 @@ static int key(xui_context context, UINT vk, UINT scan, int shift, int ctrl)
 	return pump(context);
 }
 
-static int setup(xui_context* context, xui_widget* root, xui_proxy proxy)
+static int setup(xui_context* context, xui_widget* root)
 {
-	return xuiCreate(context) == XUI_OK && xuiSetProxy(*context, proxy) == XUI_OK &&
+	return xuiCreate(context) == XUI_OK &&
 		xuiSetViewportSize(*context, WIDTH, HEIGHT) == XUI_OK &&
 		xuiWidgetCreate(*context, root) == XUI_OK && xuiSetRootWidget(*context, *root) == XUI_OK &&
 		pump(*context) == XUI_OK;
@@ -59,13 +59,13 @@ static int tab_stop(xui_context context, xui_widget parent, xui_widget* widget, 
 
 static void page_keyboard(void)
 {
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_context context = NULL;
 	xui_widget root, before, page, after;
 	xui_page_desc_t desc = {.iSize = sizeof(desc), .iPageCount = 4};
 	int started = failures;
 
-	REQUIRE(setup(&context, &root, &proxy));
+	REQUIRE(setup(&context, &root));
 	REQUIRE(tab_stop(context, root, &before, NULL));
 	REQUIRE(xuiPageCreate(context, &page, &desc) == XUI_OK && xuiWidgetAddChild(root, page) == XUI_OK);
 	REQUIRE(tab_stop(context, root, &after, NULL));
@@ -86,13 +86,13 @@ cleanup:
 
 static void carousel_keyboard(void)
 {
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_context context = NULL;
 	xui_widget root, carousel, first, second, survivor, after;
 	xui_carousel_desc_t desc = {.iSize = sizeof(desc), .iPageCount = 2};
 	int old_keys = 0, new_keys = 0, survivor_keys = 0, started = failures;
 
-	REQUIRE(setup(&context, &root, &proxy));
+	REQUIRE(setup(&context, &root));
 	REQUIRE(xuiCarouselCreate(context, &carousel, &desc) == XUI_OK && xuiWidgetAddChild(root, carousel) == XUI_OK);
 	REQUIRE(tab_stop(context, xuiCarouselGetPageWidget(carousel, 0), &first, &old_keys));
 	REQUIRE(tab_stop(context, xuiCarouselGetPageWidget(carousel, 1), &second, &new_keys));
@@ -138,13 +138,13 @@ static int select_on_focus(xui_widget widget, const xui_event_t* event, void* us
 
 static void carousel_keyboard_capture(void)
 {
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_context context = NULL;
 	xui_widget root, carousel;
 	xui_carousel_desc_t desc = {.iSize = sizeof(desc), .iPageCount = 4};
 	int started = failures, changes;
 
-	REQUIRE(setup(&context, &root, &proxy));
+	REQUIRE(setup(&context, &root));
 	REQUIRE(xuiCarouselCreate(context, &carousel, &desc) == XUI_OK &&
 		xuiWidgetAddChild(root, carousel) == XUI_OK &&
 		xuiWidgetSetRect(carousel, (xui_rect_t){20, 20, 300, 140}) == XUI_OK && xuiLayout(context) == XUI_OK);
@@ -188,7 +188,7 @@ cleanup:
 static void carousel_idle_updates(void)
 {
 	enum { WARMUP = 1000, TICKS = 200000, TRIALS = 3 };
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_context context = NULL;
 	xui_widget root, carousel;
 	xui_carousel_desc_t desc = {.iSize = sizeof(desc), .iPageCount = 4};
@@ -196,7 +196,7 @@ static void carousel_idle_updates(void)
 	uint32_t revision;
 	int trial, tick;
 
-	REQUIRE(setup(&context, &root, &proxy));
+	REQUIRE(setup(&context, &root));
 	REQUIRE(xuiCarouselCreate(context, &carousel, &desc) == XUI_OK &&
 		xuiWidgetAddChild(root, carousel) == XUI_OK && xuiLayout(context) == XUI_OK);
 	for (tick = 0; tick < WARMUP; ++tick) REQUIRE(xuiUpdate(context, 0.016f) == XUI_OK);
@@ -246,7 +246,7 @@ static int click(xui_context context, xui_widget carousel, int x, int y)
 }
 
 typedef struct slide_paint_t {
-	xui_proxy proxy;
+
 	uint32_t color;
 } slide_paint_t;
 
@@ -254,7 +254,7 @@ static int paint_slide(xui_widget widget, xui_draw_context draw, uint32_t state,
 {
 	slide_paint_t* paint = user;
 	(void)state;
-	return paint->proxy->drawRectFill(paint->proxy, draw, xuiWidgetGetContentRect(widget), paint->color);
+	return xuiDrawBox(draw, xuiWidgetGetContentRect(widget), 0, paint->color, 0, 0);
 }
 
 static int add_slide_marker(xui_context context, xui_widget carousel, int index,
@@ -269,12 +269,12 @@ static int add_slide_marker(xui_context context, xui_widget carousel, int index,
 		xuiCarouselAddPageChild(carousel, index, *widget) == XUI_OK;
 }
 
-static int snapshot(xui_context context, xui_proxy proxy, xui_surface target, unsigned char* pixels)
+static int snapshot(xui_context context, xui_surface target, unsigned char* pixels)
 {
 	xui_rect_i_t full = {0, 0, WIDTH, HEIGHT};
-	return proxy->surfaceClear(proxy, target, XUI_COLOR_RGBA(0, 0, 0, 0)) == XUI_OK &&
+	return xuiSurfaceClear(target, XUI_COLOR_RGBA(0, 0, 0, 0)) == XUI_OK &&
 		xuiRender(context, target, &full, 1) == XUI_OK &&
-		proxy->surfaceReadRGBA(proxy, target, pixels, WIDTH * 4) == XUI_OK;
+		xuiSurfaceReadRGBA(target, pixels, WIDTH * 4) == XUI_OK;
 }
 
 static void carousel_draw_hit(void)
@@ -282,8 +282,8 @@ static void carousel_draw_hit(void)
 	static unsigned char pixels[WIDTH * HEIGHT * 4];
 	const xui_thickness_t pads[] = {{0, 0, 0, 0}, {37, 31, 5, 4}, {5, 4, 37, 31}};
 	const float scales[] = {1.0f, 1.5f, 1.5f};
-	xui_proxy_t proxy = xuiProxyXge();
-	slide_paint_t paints[] = {{&proxy, XUI_COLOR_RGBA(255, 140, 0, 255)}, {&proxy, XUI_COLOR_RGBA(0, 255, 255, 255)}};
+
+	slide_paint_t paints[] = {{XUI_COLOR_RGBA(255, 140, 0, 255)}, {XUI_COLOR_RGBA(0, 255, 255, 255)}};
 	xui_context context = NULL;
 	xui_widget root, carousel, first, second;
 	xui_surface target = NULL;
@@ -294,7 +294,7 @@ static void carousel_draw_hit(void)
 		.fArrowSize = 22, .fIndicatorSize = 12, .fIndicatorGap = 10, .fIndicatorBottom = 20};
 	int x, y, started;
 
-	REQUIRE(setup(&context, &root, &proxy));
+	REQUIRE(setup(&context, &root));
 	REQUIRE(xuiCarouselCreate(context, &carousel, &desc) == XUI_OK && xuiWidgetAddChild(root, carousel) == XUI_OK);
 	REQUIRE(xuiWidgetSetRect(carousel, (xui_rect_t){30, 32, 310, 230}) == XUI_OK);
 	REQUIRE(xuiCarouselSetColors(carousel, XUI_COLOR_RGBA(30, 30, 30, 255), XUI_COLOR_RGBA(255, 0, 255, 255),
@@ -302,12 +302,12 @@ static void carousel_draw_hit(void)
 		XUI_COLOR_RGBA(255, 0, 0, 255), XUI_COLOR_RGBA(0, 255, 0, 255)) == XUI_OK);
 	REQUIRE(add_slide_marker(context, carousel, 0, &first, &paints[0]));
 	REQUIRE(add_slide_marker(context, carousel, 1, &second, &paints[1]));
-	REQUIRE(proxy.surfaceCreate(&proxy, &target, &surface) == XUI_OK);
+	REQUIRE(xuiSurfaceCreate(context, &target, &surface) == XUI_OK);
 	for (size_t i = 0; i < sizeof(pads) / sizeof(pads[0]); ++i) {
 		xui_accessible_node_t indicator = {.iSize = sizeof(indicator)};
 		int ax = -1, ay = -1, dx = -1, dy = -1, started = failures;
 		REQUIRE(xuiInputDpi(context, scales[i]) == XUI_OK && xuiWidgetSetPadding(carousel, pads[i]) == XUI_OK &&
-			xuiLayout(context) == XUI_OK && snapshot(context, &proxy, target, pixels));
+			xuiLayout(context) == XUI_OK && snapshot(context, target, pixels));
 		int arrow = color_center(pixels, 255, 0, 255, &ax, &ay);
 		int dot = color_center(pixels, 0, 255, 0, &dx, &dy);
 		CHECK(arrow && click(context, carousel, ax, ay) && xuiCarouselGetCurrent(carousel) == 1);
@@ -321,20 +321,20 @@ static void carousel_draw_hit(void)
 			ax, ay, dx, dy, scales[i], pads[i].fLeft, pads[i].fTop, pads[i].fRight, pads[i].fBottom, failures - started);
 	}
 	started = failures;
-	REQUIRE(snapshot(context, &proxy, target, pixels));
+	REQUIRE(snapshot(context, target, pixels));
 	CHECK(color_center(pixels, 255, 140, 0, &x, &y) && !color_center(pixels, 0, 255, 255, &x, &y));
-	REQUIRE(xuiCarouselSetCurrent(carousel, 1, 0) == XUI_OK && snapshot(context, &proxy, target, pixels));
+	REQUIRE(xuiCarouselSetCurrent(carousel, 1, 0) == XUI_OK && snapshot(context, target, pixels));
 	CHECK(!color_center(pixels, 255, 140, 0, &x, &y) && color_center(pixels, 0, 255, 255, &x, &y));
-	REQUIRE(xuiWidgetSetVisible(second, 0) == XUI_OK && snapshot(context, &proxy, target, pixels));
+	REQUIRE(xuiWidgetSetVisible(second, 0) == XUI_OK && snapshot(context, target, pixels));
 	CHECK(!color_center(pixels, 0, 255, 255, &x, &y) && xuiCarouselGetCurrent(carousel) == 1);
-	REQUIRE(xuiWidgetSetVisible(second, 1) == XUI_OK && snapshot(context, &proxy, target, pixels));
+	REQUIRE(xuiWidgetSetVisible(second, 1) == XUI_OK && snapshot(context, target, pixels));
 	CHECK(color_center(pixels, 0, 255, 255, &x, &y));
-	REQUIRE(xuiWidgetRemoveFromParent(second) == XUI_OK && snapshot(context, &proxy, target, pixels));
+	REQUIRE(xuiWidgetRemoveFromParent(second) == XUI_OK && snapshot(context, target, pixels));
 	CHECK(!color_center(pixels, 0, 255, 255, &x, &y) && xuiCarouselGetCurrent(carousel) == 1);
 	printf("Carousel rendered slide transition and active-child lifetime: %s\n", failures == started ? "passed" : "failed");
 
 cleanup:
-	if (target) proxy.surfaceDestroy(&proxy, target);
+	if (target) xuiSurfaceReleaseChecked(target);
 	if (context) xuiDestroy(context);
 }
 

@@ -148,7 +148,7 @@ static void complex_case(unsigned kind, unsigned mode)
         unsigned char* pixels = malloc(W*H*4);
         char path[1024];
         CHECK(pixels);
-        CHECK(proxy.surfaceReadRGBA(&proxy, target, pixels, W*4) == XUI_OK);
+        CHECK(xuiSurfaceReadRGBA(target, pixels, W*4) == XUI_OK);
         snprintf(path, sizeof(path), "%s/%s-mode-%u.png", destination, label, mode);
         CHECK(xgeImageSavePNG(path, W, H, pixels, W*4) == XGE_OK);
         free(pixels);
@@ -161,19 +161,18 @@ static int complex_frame(void* user)
 {
     xui_surface_desc_t surface = {0}; (void)user;
     printf("Complex actual XGE GL: %s / %s / %s\n", glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
-    proxy = xuiProxyXge();
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy, &font, font_path, 18, 0) == XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy, &large_font, font_path, 32, 0) == XUI_OK);
+    CHECK(xuiCreate(&context) == XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &font, font_path, 18, 0) == XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &large_font, font_path, 32, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiInputViewport(context, W, H) == XUI_OK);
     surface.iWidth = W; surface.iHeight = H;
     surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    CHECK(proxy.surfaceCreate(&proxy, &target, &surface) == XUI_OK);
+    CHECK(xuiSurfaceCreate(context, &target, &surface) == XUI_OK);
     for (unsigned kind = 0; kind < 2; kind++)
         for (unsigned mode = XUI_DOC_VISUAL; mode <= XUI_DOC_LIVE_MARKDOWN; mode++)
             complex_case(kind, mode);
-    proxy.surfaceDestroy(&proxy, target); xuiDestroy(context);
-    proxy.fontDestroy(&proxy, large_font); proxy.fontDestroy(&proxy, font);
+    xuiSurfaceReleaseChecked(target); xuiDestroy(context);
+    xuiFontReleaseChecked(large_font); xuiFontReleaseChecked(font);
     xgeQuit(); return XGE_OK;
 }
 

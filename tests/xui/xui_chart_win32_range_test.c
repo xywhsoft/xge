@@ -33,7 +33,7 @@ static void count_errors(xui_context ui, const xui_error_info_t* error, void* us
 
 static int pump(fixture_t* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->ui));
 }
 
@@ -227,11 +227,11 @@ static void run(HWND window)
 {
 	fixture_t f = {.window = window};
 	xui_context_desc_t config;
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_widget root = NULL;
 	xuiContextDescDefault(&config);
 	config.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
-	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) && OK(xuiSetProxy(f.ui, &proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) &&
 		OK(xuiSetViewportSize(f.ui, WIDTH, HEIGHT)) && OK(xuiSetVirtualDpi(f.ui, 1)) &&
 		OK(xuiWidgetCreate(f.ui, &root)) && OK(xuiSetRootWidget(f.ui, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiChartCreate(f.ui, &f.chart, NULL)) &&

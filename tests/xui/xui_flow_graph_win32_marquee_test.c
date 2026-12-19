@@ -126,7 +126,7 @@ static void on_accessible_event(xui_context context, xui_widget widget,
 
 static int pump(const fixture* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -606,7 +606,7 @@ cleanup:
 static void run(void)
 {
 	fixture f = {.host = xgePlatformNativeHandle()};
-	xui_proxy_t proxy = xuiProxyXge();
+
 	const xui_context_desc_t context_desc = {.iSize = sizeof(context_desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_widget root = NULL;
 	xui_widget parent;
@@ -617,7 +617,7 @@ static void run(void)
 	SetFocus(f.host);
 	REQUIRE(GetFocus() == f.host && (scale_nodes ? add_scale_graph(&f) : add_graph(&f)));
 	const xui_flow_graph_desc_t canvas_desc = {.iSize = sizeof(canvas_desc), .pGraph = f.graph};
-	REQUIRE(OK(xuiCreateEx(&context_desc, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&context_desc, &f.context)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	parent = root;

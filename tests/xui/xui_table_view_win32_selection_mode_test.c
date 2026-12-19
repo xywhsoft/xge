@@ -62,7 +62,7 @@ static void on_select(xui_widget widget, int row, int column, int mode, void* us
 
 static void pump_input(void)
 {
-	OK(xuiProxyXgePumpInput(ui));
+	OK(xuiPumpInput(ui));
 	OK(xuiDispatchPendingEvents(ui));
 }
 
@@ -220,6 +220,8 @@ static int frame(void* user)
 		.iSelectionMode = XUI_TABLE_VIEW_SELECTION_ROW, .iSelectedRow = -1, .iSelectedColumn = -1};
 	CHECK(window && IsWindow(window));
 	ShowWindow(window, SW_HIDE);
+	SetFocus(window);
+	CHECK(GetFocus() == window);
 	OK(xuiCreate(&ui));
 	OK(xuiSetViewportSize(ui, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(ui, &root));

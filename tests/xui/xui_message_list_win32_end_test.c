@@ -32,7 +32,7 @@ static int at_end_pixel(float offset, float end)
 
 static int pump(xui_context context)
 {
-	return OK(xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(context, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(context));
 }
 
@@ -212,7 +212,7 @@ static int frame(void* user)
 	xui_widget root = NULL, host = NULL, list = NULL;
 	xui_font font = NULL;
 	xui_surface target = NULL;
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_message_node_t* rows = calloc(ROWS, sizeof(*rows));
 	xui_message_list_metrics_t metrics = {.iSize = sizeof(metrics)};
 	const xui_message_list_desc_t desc = {.iSize = sizeof(desc), .bAutoScroll = 1};
@@ -235,8 +235,8 @@ static int frame(void* user)
 			.sText = "message body"};
 	}
 	rows[TAIL].sId = "stream";
-	REQUIRE(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &proxy)) &&
-		OK(proxy.fontLoadFile(&proxy, &font, font_path, 16, XUI_FONT_FORMAT_TTF)) &&
+	REQUIRE(OK(xuiCreate(&context)) &&
+		OK(xuiContextXgeLoadFont(context, &font, font_path, 16, XUI_FONT_FORMAT_TTF)) &&
 		OK(xuiSetDefaultFont(context, font)) && OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) &&
 		OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiWidgetCreate(context, &host)) &&
@@ -290,7 +290,7 @@ static int frame(void* user)
 	printf("oversized append: scroll=%.3f end=%.3f\n", appended, expected);
 	CHECK(appended > before && at_end_pixel(appended, expected));
 	CHECK(row_id(list, TAIL) == tail_id && row_id(list, reading_index) == reading_id && events.selects == 1);
-	REQUIRE(OK(proxy.surfaceCreate(&proxy, &target, &surface)) &&
+	REQUIRE(OK(xuiSurfaceCreate(context, &target, &surface)) &&
 		OK(xuiMessageListSetNodeRenderer(list, on_render, &events)) && OK(xuiRender(context, target, &full, 1)));
 	CHECK(events.rendered > 0 && events.rendered <= 8 && events.last_rendered == TAIL);
 	printf("virtual paint: %d row callbacks of %d, last=%d; stable IDs=%llu/%llu\n", events.rendered,
@@ -322,9 +322,9 @@ static int frame(void* user)
 	}
 	nested_mixed_keys(window, context, root);
 cleanup:
-	if (target) proxy.surfaceDestroy(&proxy, target);
+	if (target) xuiSurfaceReleaseChecked(target);
 	if (context && !OK(xuiDestroyChecked(context))) ++setup_failures;
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (font) xuiFontReleaseChecked(font);
 	free(rows);
 	xgeQuit();
 	return XGE_OK;

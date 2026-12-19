@@ -29,13 +29,27 @@ typedef struct {
     unsigned activations;
 } fixture;
 
-static int clipboard_set(xui_proxy proxy, const char* value)
+int __wrap_xuiClipboardSetText(xui_context context, const char* value)
 {
     size_t bytes = strlen(value);
-    (void)proxy;
+    (void)context;
     REQUIRE(bytes < sizeof(copied));
     memcpy(copied, value, bytes + 1);
     return XUI_OK;
+}
+
+int __wrap_xuiClipboardSetItems(xui_context context, const xui_clipboard_item_t* items, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        if (!strcmp(items[i].sFormat, XUI_CLIPBOARD_FORMAT_TEXT_UTF8)) {
+            REQUIRE(items[i].iDataSize < sizeof(copied));
+            memcpy(copied, items[i].pData, items[i].iDataSize);
+            copied[items[i].iDataSize] = 0;
+            return XUI_OK;
+        }
+    }
+    (void)context;
+    return XUI_ERROR_UNSUPPORTED;
 }
 
 static void activate(xui_widget view, xui_doc_node_id node, const char* target, void* user)
@@ -47,7 +61,7 @@ static void activate(xui_widget view, xui_doc_node_id node, const char* target, 
 
 static void pump(const fixture* f)
 {
-    REQUIRE(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
+    REQUIRE(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
     REQUIRE(xuiDispatchPendingEvents(f->context) == XUI_OK);
 }
 
@@ -156,7 +170,7 @@ static void create_view(fixture* f, int disable_selection)
 static int frame(void* user)
 {
     fixture f = {.window = (HWND)xgePlatformNativeHandle()};
-    xui_proxy_t proxy = xuiProxyXge();
+
     xui_doc_desc_t document = {.iSize = sizeof(document), .iProfile = XUI_DOCUMENT_MARKDOWN};
     xui_font font = NULL;
     POINT two, jitter, nine, seventeen, outside, none = {-1, 0};
@@ -166,10 +180,8 @@ static int frame(void* user)
     SetFocus(f.window);
     REQUIRE(GetFocus() == f.window);
     REQUIRE(xuiCreate(&f.context) == XUI_OK);
-    proxy.clipboardSetText = clipboard_set;
-    proxy.clipboardSetItems = NULL;
-    REQUIRE(xuiSetProxy(f.context, &proxy) == XUI_OK);
-    REQUIRE(proxy.fontLoadFile(&proxy, &font, user, 18, 0) == XUI_OK);
+
+    REQUIRE(xuiContextXgeLoadFont(f.context, &font, user, 18, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(f.context, font) == XUI_OK);
     REQUIRE(xuiDocumentCreate(&document, &f.document) == XUI_OK);
     REQUIRE(xuiDocumentLoadMarkdown(f.document, markdown, sizeof(markdown) - 1) == XUI_OK);
@@ -200,7 +212,7 @@ static int frame(void* user)
 
     xuiDestroy(f.context);
     xuiDocumentRelease(f.document);
-    proxy.fontDestroy(&proxy, font);
+    xuiFontReleaseChecked(font);
     xgeQuit();
     return XGE_OK;
 }

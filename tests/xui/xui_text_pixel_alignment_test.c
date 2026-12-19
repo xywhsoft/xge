@@ -26,7 +26,7 @@ static const char* font_path(void)
 	return NULL;
 }
 
-static int render(xui_proxy proxy, xui_font font, const xui_text_item_t* item,
+static int render(xui_context context, xui_font font, const xui_text_item_t* item,
 	int width, uint32_t align, unsigned char* pixels)
 {
 	xui_surface_desc_t desc = {0};
@@ -38,30 +38,27 @@ static int render(xui_proxy proxy, xui_font font, const xui_text_item_t* item,
 	desc.iWidth = WIDTH;
 	desc.iHeight = HEIGHT;
 	desc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	result = proxy->surfaceCreate(proxy, &surface, &desc);
-	if ( result == XGE_OK ) result = proxy->surfaceClear(proxy, surface, 0);
-	if ( result == XGE_OK ) result = proxy->drawBegin(proxy, &draw, surface);
-	if ( result == XGE_OK ) result = proxy->drawText(proxy, draw, item,
-		(xui_rect_t){8, 2, width, 32}, XUI_COLOR_WHITE,
-		XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP | align);
+	result = xuiSurfaceCreate(context, &surface, &desc);
+	if ( result == XGE_OK ) result = xuiSurfaceClear(surface, 0);
+	if ( result == XGE_OK ) result = xuiDrawBegin(surface, &draw);
+	if ( result == XGE_OK ) result = xuiDrawText(draw, item, (xui_rect_t){8, 2, width, 32}, XUI_COLOR_WHITE, XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP | align);
 	if ( draw != NULL ) {
-		int end_result = proxy->drawEnd(proxy, draw);
+		int end_result = xuiDrawReleaseChecked(draw);
 		if ( result == XGE_OK ) result = end_result;
 	}
-	if ( result == XGE_OK ) result = proxy->surfaceReadRGBA(proxy, surface,
-		pixels, WIDTH * 4);
-	if ( surface != NULL ) proxy->surfaceDestroy(proxy, surface);
+	if ( result == XGE_OK ) result = xuiSurfaceReadRGBA(surface, pixels, WIDTH * 4);
+	if ( surface != NULL ) xuiSurfaceReleaseChecked(surface);
 	(void)font;
 	return result;
 }
 
-static int compare_alignment(xui_proxy proxy, xui_font font,
+static int compare_alignment(xui_context context, xui_font font,
 	const xui_text_item_t* item, int width, const char* label)
 {
 	unsigned char left[WIDTH * HEIGHT * 4];
 	unsigned char right[WIDTH * HEIGHT * 4];
-	int result = render(proxy, font, item, width, XUI_TEXT_ALIGN_LEFT, left);
-	if ( result == XGE_OK ) result = render(proxy, font, item, width,
+	int result = render(context, font, item, width, XUI_TEXT_ALIGN_LEFT, left);
+	if ( result == XGE_OK ) result = render(context, font, item, width,
 		XUI_TEXT_ALIGN_RIGHT, right);
 	if ( result != XGE_OK || memcmp(left, right, sizeof(left)) != 0 ) {
 		printf("FAIL %s tight clipped left/right pixels differ: %d\n", label, result);
@@ -75,7 +72,7 @@ static int run_test(void* user)
 	static const char* candidates[] = {
 		"A", "B", "M", "W", "AV", "xui", "Hello", "right edge"
 	};
-	xui_proxy_t proxy;
+
 	xui_font font = NULL;
 	xui_text_shape_t shape = {0};
 	xui_text_item_t item = {0};
@@ -85,13 +82,14 @@ static int run_test(void* user)
 	int result;
 	int i;
 
-	proxy = xuiProxyXge();
-	result = proxy.fontLoadFile(&proxy, &font, path, 12.0f, XUI_FONT_FORMAT_TTF);
+	xui_context context = NULL;
+	result = xuiCreate(&context);
+	if ( result == XUI_OK ) result = xuiContextXgeLoadFont(context, &font, path, 12.0f, XUI_FONT_FORMAT_TTF);
 	for ( i = 0; result == XGE_OK &&
 	     i < (int)(sizeof(candidates) / sizeof(candidates[0])); i++ ) {
 		item = (xui_text_item_t){sizeof(item), font, candidates[i], -1,
 			XUI_TEXT_SHAPE_DEFAULT};
-		result = proxy.textShape(&proxy, &item, &shape);
+		result = xuiTextShape(context, &item, &shape);
 		if ( result != XGE_OK ) break;
 		width = (int)ceilf(shape.fWidth);
 		if ( shape.fWidth > 0.0f && (float)width - shape.fWidth >= 0.5f )
@@ -106,23 +104,24 @@ static int run_test(void* user)
 	}
 	item = (xui_text_item_t){sizeof(item), font, text, -1,
 		XUI_TEXT_SHAPE_DEFAULT};
-	if ( compare_alignment(&proxy, font, &item, width, "direct") != 0 ) {
+	if ( compare_alignment(context, font, &item, width, "direct") != 0 ) {
 		result = XGE_ERROR_RESOURCE_FAILED;
 		goto done;
 	}
 	item.iFlags |= XUI_TEXT_SHAPE_RETAIN_PAINT;
-	result = proxy.textShape(&proxy, &item, &shape);
+	result = xuiTextShape(context, &item, &shape);
 	if ( result != XGE_OK ) goto done;
 	item.iFlags = XUI_TEXT_SHAPE_DEFAULT | XUI_TEXT_SHAPE_RANGE;
 	item.iRangeStart = 0;
 	item.iRangeEnd = (int)strlen(text);
 	item.pShape = &shape;
-	if ( compare_alignment(&proxy, font, &item, width, "retained range") != 0 )
+	if ( compare_alignment(context, font, &item, width, "retained range") != 0 )
 		result = XGE_ERROR_RESOURCE_FAILED;
 
 done:
 	xuiTextShapeFree(&shape);
-	if ( font != NULL ) proxy.fontDestroy(&proxy, font);
+	if ( font != NULL ) xuiFontReleaseChecked(font);
+	if ( context != NULL ) xuiDestroy(context);
 	xgeQuit();
 	if ( result == XGE_OK )
 		printf("PASS pixel-aligned clipped text: %s at 12 px\n", text);

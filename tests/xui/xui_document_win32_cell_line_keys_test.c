@@ -17,7 +17,7 @@ static void key(xui_context context, HWND window, UINT message, UINT vk, unsigne
     unsigned flags = message == WM_KEYUP ? 0xc0000001u : 1u;
     REQUIRE(GetFocus() == window);
     SendMessageW(window, message, vk, (LPARAM)((scan << 16) | flags));
-    REQUIRE(xuiProxyXgePumpInput(context) == XUI_OK);
+    REQUIRE(xuiPumpInput(context) == XUI_OK);
     REQUIRE(xuiDispatchPendingEvents(context) == XUI_OK);
 }
 
@@ -133,7 +133,7 @@ static int frame(void* user)
         "| --- | --- | --- |\n| West | Middle | East |\n";
     static const unsigned lengths[][3] = {{4, 6, 5}, {4, 6, 4}};
     HWND window = (HWND)xgePlatformNativeHandle();
-    xui_proxy_t proxy = xuiProxyXge();
+
     xui_doc_desc_t doc_desc = {.iSize = sizeof(doc_desc), .iProfile = XUI_DOCUMENT_MARKDOWN,
         .iMarkdownDialect = XUI_MD_GFM};
     xui_doc_editor_desc_t editor_desc = {.iSize = sizeof(editor_desc), .iMode = XUI_DOC_VISUAL};
@@ -148,8 +148,8 @@ static int frame(void* user)
     SetFocus(window);
     REQUIRE(GetFocus() == window);
     REQUIRE(xuiCreate(&context) == XUI_OK);
-    REQUIRE(xuiSetProxy(context, &proxy) == XUI_OK);
-    REQUIRE(proxy.fontLoadFile(&proxy, &font, font_path, 18, 0) == XUI_OK);
+
+    REQUIRE(xuiContextXgeLoadFont(context, &font, font_path, 18, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
     REQUIRE(xuiDocumentCreate(&doc_desc, &document) == XUI_OK);
     REQUIRE(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1) == XUI_OK);
@@ -162,7 +162,7 @@ static int frame(void* user)
     REQUIRE(xuiSetRootWidget(context, editor) == XUI_OK);
     REQUIRE(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 480, 240}) == XUI_OK);
     REQUIRE(xuiLayout(context) == XUI_OK);
-    REQUIRE(xuiProxyXgePumpInput(context) == XUI_OK);
+    REQUIRE(xuiPumpInput(context) == XUI_OK);
     REQUIRE(xuiSetFocusWidget(context, editor) == XUI_OK);
     REQUIRE(xuiGetFocusWidget(context) == editor);
     REQUIRE(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
@@ -189,7 +189,7 @@ static int frame(void* user)
     }
     replace_cell_selection(context, window, editor, document, leaves[0][1], markdown);
     xuiDestroy(context);
-    proxy.fontDestroy(&proxy, font);
+    xuiFontReleaseChecked(font);
     xuiDocumentRelease(document);
     xgeQuit();
     return XGE_OK;

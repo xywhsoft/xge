@@ -28,7 +28,7 @@ static int checks, failures, ran, provider_reentry_only, removed_column_only;
 
 static void pump(void)
 {
-	OK(xuiProxyXgePumpInput(ui));
+	OK(xuiPumpInput(ui));
 	OK(xuiDispatchPendingEvents(ui));
 }
 
@@ -438,7 +438,7 @@ static int record_row_paint(xui_widget widget, int row, int column, const xui_ta
 	return 0;
 }
 
-static void fractional_rows(xui_proxy proxy)
+static void fractional_rows(void)
 {
 	static int merged;
 	xui_table_view_row_t prefix = {.fHeight = 24.75f};
@@ -461,12 +461,12 @@ static void fractional_rows(xui_proxy proxy)
 	float offset = 6 * 24.75f - view.fH;
 	OK(xuiTableViewSetOffset(table, 0, offset));
 	OK(xuiTableViewSetCellRenderer(table, record_row_paint, &paint));
-	OK(proxy->surfaceCreate(proxy, &target, &surface));
+	OK(xuiSurfaceCreate(ui, &target, &surface));
 	if (target) {
 		OK(xuiRender(ui, target, &full, 1));
 		printf("bottom-edge virtual row: renderer calls=%d top=%d expected=%d\n", paint.calls, paint.top, view.fH - 1);
 		CHECK(paint.calls == 1 && paint.top == view.fH - 1);
-		proxy->surfaceDestroy(proxy, target);
+		xuiSurfaceReleaseChecked(target);
 	}
 	OK(xuiTableViewSetCellRenderer(table, NULL, NULL));
 	fractional_row_hit("last viewport pixel", offset, 6, 0, view.fH - 1, 6);
@@ -533,7 +533,7 @@ static int frame(void* user)
 {
 	(void)user;
 	xui_widget root, clip;
-	xui_proxy_t proxy = xuiProxyXge();
+
 	RECT client;
 	xui_table_view_desc_t desc = {.iSize = sizeof(desc),
 		.arrColumns = columns, .iColumnCount = sizeof(columns) / sizeof(columns[0]),
@@ -544,7 +544,7 @@ static int frame(void* user)
 	REQUIRE(window && IsWindow(window));
 	ShowWindow(window, SW_HIDE);
 	REQUIRE(GetClientRect(window, &client) && client.right == WIDTH && client.bottom == HEIGHT);
-	REQUIRE(xuiCreate(&ui) == XUI_OK && xuiSetProxy(ui, &proxy) == XUI_OK &&
+	REQUIRE(xuiCreate(&ui) == XUI_OK &&
 		xuiSetViewportSize(ui, WIDTH, HEIGHT) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(ui, &root) == XUI_OK && xuiSetRootWidget(ui, root) == XUI_OK &&
 		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
@@ -568,7 +568,7 @@ static int frame(void* user)
 	keyboard_edges();
 	keyboard_merges();
 	headers(clip);
-	fractional_rows(&proxy);
+	fractional_rows();
 	keyboard_provider_reentry(root);
 	removed_column_keyboard();
 done:

@@ -23,7 +23,7 @@ typedef struct fixture_t {
 	HWND window;
 	xui_context ui;
 	xui_widget chart, parent;
-	xui_proxy_t proxy;
+
 	xui_surface target;
 	int menus;
 	int selection_events;
@@ -51,7 +51,7 @@ static int context_menu(xui_widget widget, const xui_chart_hit_t* hit, float x, 
 
 static int pump(fixture_t* f)
 {
-	return OK(xuiProxyXgePumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->ui)) && (mode == PROJECTION || OK(xuiUpdate(f->ui, 0)));
 }
 
@@ -86,9 +86,9 @@ static int key(fixture_t* f, UINT vk, int repeats)
 static int read_pixels(fixture_t* f)
 {
 	const xui_rect_i_t full = {0, 0, WIDTH, HEIGHT};
-	return OK(f->proxy.surfaceClear(&f->proxy, f->target, outside)) &&
+	return OK(xuiSurfaceClear(f->target, outside)) &&
 		OK(xuiRender(f->ui, f->target, &full, 1)) &&
-		OK(f->proxy.surfaceReadRGBA(&f->proxy, f->target, pixels, WIDTH * 4));
+		OK(xuiSurfaceReadRGBA(f->target, pixels, WIDTH * 4));
 }
 
 static uint32_t color_at(POINT at)
@@ -555,7 +555,7 @@ cleanup:
 
 static void run(HWND window, float scale)
 {
-	fixture_t f = {.window = window, .proxy = xuiProxyXge()};
+	fixture_t f = {.window = window};
 	xui_widget root = NULL;
 	int series = -1;
 	xui_context_desc_t config;
@@ -563,7 +563,7 @@ static void run(HWND window, float scale)
 		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xuiContextDescDefault(&config);
 	config.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
-	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) && OK(xuiSetProxy(f.ui, &f.proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) &&
 		OK(xuiSetViewportSize(f.ui, WIDTH, HEIGHT)) && OK(xuiSetVirtualDpi(f.ui, scale)) &&
 		OK(xuiWidgetCreate(f.ui, &root)) && OK(xuiSetRootWidget(f.ui, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
@@ -575,7 +575,7 @@ static void run(HWND window, float scale)
 		OK(xuiWidgetSetRect(f.chart, (xui_rect_t){14, 10, 300, 212})));
 	REQUIRE(OK(xuiChartSetLegendVisible(f.chart, 0)) && OK(xuiChartSetTooltipVisible(f.chart, 0)) &&
 		OK(xuiChartSetContextMenu(f.chart, context_menu, &f)) &&
-		OK(xuiLayout(f.ui)) && OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)) && pump(&f));
+		OK(xuiLayout(f.ui)) && OK(xuiSurfaceCreate(f.ui, &f.target, &surface)) && pump(&f));
 	printf("Chart Win32 %.2fx\n", scale);
 	if (mode == MARKER_BOUNDS) {
 		marker_bounds(&f);
@@ -607,7 +607,7 @@ static void run(HWND window, float scale)
 	gestures(&f);
 cleanup:
 	if (f.ui) CHECK(OK(xuiDestroyChecked(f.ui)));
-	if (f.target) f.proxy.surfaceDestroy(&f.proxy, f.target);
+	if (f.target) xuiSurfaceReleaseChecked(f.target);
 }
 
 static int frame(void* user)

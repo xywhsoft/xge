@@ -8,7 +8,7 @@
 #define CHECK(e) do {if(!(e)){fprintf(stderr,"ASCII script public line %d: %s\n",__LINE__,#e);exit(2);}}while(0)
 int main(void)
 {
-    xui_proxy_t p=xuiProxyXge();xui_context c;xui_font normal,bold;
+    xui_context c;xui_font normal,bold;
     unsigned profile;int errors=0;xge_font_t native={0};xge_glyph_run_t run={0};
     CHECK(xgeFontLoad(&native,"tests/xge/data/xge_ascii_script_fixture.ttf",40)==XGE_OK);
     const struct {const char* context;int offset,bytes,glyph;float width;uint32_t script;} inputs[]={
@@ -34,9 +34,9 @@ int main(void)
         xgeGlyphRunFree(&run);
     }
     xgeFontFree(&native);
-    CHECK(xuiCreate(&c)==XUI_OK && xuiSetProxy(c,&p)==XUI_OK &&
-        p.fontLoadFile(&p,&normal,"tests/xge/data/xge_ascii_script_fixture.ttf",40,0)==XUI_OK &&
-        p.fontLoadFile(&p,&bold,"tests/xge/data/xge_ascii_script_fixture.ttf",40,0)==XUI_OK && xuiSetDefaultFont(c,normal)==XUI_OK);
+    CHECK(xuiCreate(&c)==XUI_OK &&
+        xuiContextXgeLoadFont(c, &normal, "tests/xge/data/xge_ascii_script_fixture.ttf", 40, 0)==XUI_OK &&
+        xuiContextXgeLoadFont(c, &bold, "tests/xge/data/xge_ascii_script_fixture.ttf", 40, 0)==XUI_OK && xuiSetDefaultFont(c,normal)==XUI_OK);
     for(profile=0;profile<2;profile++){
         xui_document d;xui_document_snapshot s;xui_document_renderer r;
         uint64_t paragraph,first,last;xui_doc_rect_t a,z;
@@ -68,5 +68,5 @@ int main(void)
         errors+=fabs(a.x-12)>.001 || fabs(z.x-48)>.001;
         xuiDocumentSnapshotRelease(s);xuiDocumentRendererRelease(r);xuiDocumentRelease(d);
     }
-    xuiDestroy(c);p.fontDestroy(&p,normal);p.fontDestroy(&p,bold);return errors?1:0;
+    xuiDestroy(c);xuiFontReleaseChecked(normal);xuiFontReleaseChecked(bold);return errors?1:0;
 }

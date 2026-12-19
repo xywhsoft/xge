@@ -23,7 +23,7 @@ static void popup_blend(int rgb[3], uint32_t color)
 	}
 }
 
-static int popup_image(xui_context context, xui_proxy proxy, xui_surface target,
+static int popup_image(xui_context context, xui_surface target,
 	xui_widget outer, xui_widget inner, int outerOpen, int innerOpen, int color,
 	int border, int quadrant, int cache, float dpi, const char* stage)
 {
@@ -32,7 +32,7 @@ static int popup_image(xui_context context, xui_proxy proxy, xui_surface target,
 	int x, y, c, i, result;
 	result = xuiDispatchPendingEvents(context);
 	if (result == XUI_OK) result = xuiRender(context, target, NULL, 0);
-	if (result == XUI_OK) result = proxy->surfaceReadRGBA(proxy, target, pixels, SIDE * 4);
+	if (result == XUI_OK) result = xuiSurfaceReadRGBA(target, pixels, SIDE * 4);
 	if (result != XUI_OK) return result;
 	rects[0] = xuiPopupGetPopupRect(outer);
 	rects[1] = xuiPopupGetPopupRect(inner);
@@ -66,7 +66,7 @@ static int popup_image(xui_context context, xui_proxy proxy, xui_surface target,
 
 static int popup_case(float dpi, int quadrant, int cache, int border)
 {
-	xui_proxy_t proxy = xuiProxyXge();
+
 	xui_context context = NULL;
 	xui_widget root = NULL, parent = NULL, owner = NULL, outer = NULL, inner = NULL;
 	xui_widget modalFocus = NULL;
@@ -79,9 +79,9 @@ static int popup_case(float dpi, int quadrant, int cache, int border)
 #define TRY(expr) do { result = (expr); if (result != XUI_OK) { printf("popup call failed: %s = %d\n", #expr, result); goto cleanup; } } while (0)
 #define CHECK(expr) do { if (!(expr)) { printf("popup interaction failed line %d: %s\n", __LINE__, #expr); result = XUI_ERROR_INVALID_STATE; goto cleanup; } } while (0)
 #define INPUT(expr) do { TRY(expr); TRY(xuiDispatchPendingEvents(context)); } while (0)
-#define IMAGE(stage, o, n, color) TRY(popup_image(context, &proxy, target, outer, inner, o, n, color, border, quadrant, cache, dpi, stage))
+#define IMAGE(stage, o, n, color) TRY(popup_image(context, target, outer, inner, o, n, color, border, quadrant, cache, dpi, stage))
 	TRY(xuiCreate(&context));
-	TRY(xuiSetProxy(context, &proxy));
+
 	TRY(xuiSetViewportSize(context, SIDE, SIDE));
 	TRY(xuiInputViewport(context, SIDE, SIDE));
 	TRY(xuiSetVirtualDpi(context, dpi));
@@ -94,7 +94,7 @@ static int popup_case(float dpi, int quadrant, int cache, int border)
 	TRY(xuiWidgetSetRect(parent, (xui_rect_t){-5, 7, 64, 64}));
 	TRY(xuiWidgetSetRect(owner, (xui_rect_t){x + 5, y - 7, 8, 6}));
 	TRY(xuiWidgetSetFocusable(owner, 1));
-	TRY(xuiWidgetSetCacheRenderCallback(root, white_background, &proxy));
+	TRY(xuiWidgetSetCacheRenderCallback(root, white_background, NULL));
 	policy = xuiWidgetGetCachePolicy(root);
 	policy.iPolicy = (cache & 1) ? XUI_CACHE_POLICY_SUBTREE : XUI_CACHE_POLICY_SELF;
 	TRY(xuiWidgetSetCachePolicy(root, &policy));
@@ -125,7 +125,7 @@ static int popup_case(float dpi, int quadrant, int cache, int border)
 	surface.iWidth = surface.iHeight = SIDE;
 	surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-	TRY(proxy.surfaceCreate(&proxy, &target, &surface));
+	TRY(xuiSurfaceCreate(context, &target, &surface));
 	TRY(xuiLayout(context));
 	TRY(xuiSetFocusWidget(context, owner));
 	IMAGE("closed", 0, 0, 0);
@@ -163,7 +163,7 @@ static int popup_case(float dpi, int quadrant, int cache, int border)
 	IMAGE("owner-hidden", 0, 0, 2);
 cleanup:
 	if (context != NULL) xuiDestroy(context);
-	if (target != NULL) proxy.surfaceDestroy(&proxy, target);
+	if (target != NULL) xuiSurfaceReleaseChecked(target);
 #undef TRY
 #undef CHECK
 #undef INPUT

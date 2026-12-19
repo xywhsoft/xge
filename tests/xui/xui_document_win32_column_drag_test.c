@@ -65,7 +65,7 @@ static table_fixture make_table(void)
 
 static void pump(const fixture* f)
 {
-    REQUIRE(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
+    REQUIRE(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
     REQUIRE(xuiDispatchPendingEvents(f->context) == XUI_OK);
 }
 
@@ -267,7 +267,7 @@ static int frame(void* user)
         "release at last move", "stationary click", "native capture loss",
         "read-only transition", "document rebind"};
     fixture f = {.window = (HWND)xgePlatformNativeHandle()};
-    xui_proxy_t proxy = xuiProxyXge();
+
     xui_font font = NULL;
     xui_document initial = NULL;
     xui_doc_editor_desc_t desc = {.iSize = sizeof(desc), .iMode = XUI_DOC_VISUAL};
@@ -276,8 +276,8 @@ static int frame(void* user)
     SetFocus(f.window);
     REQUIRE(GetFocus() == f.window);
     REQUIRE(xuiCreate(&f.context) == XUI_OK);
-    REQUIRE(xuiSetProxy(f.context, &proxy) == XUI_OK);
-    REQUIRE(proxy.fontLoadFile(&proxy, &font, user, 18, 0) == XUI_OK);
+
+    REQUIRE(xuiContextXgeLoadFont(f.context, &font, user, 18, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(f.context, font) == XUI_OK);
     REQUIRE(xuiDocumentCreate(NULL, &initial) == XUI_OK);
     desc.tView.iSize = sizeof(desc.tView);
@@ -298,7 +298,7 @@ static int frame(void* user)
     scenario = "resize with reverse cell selection";
     resize_with_rectangle(&f);
     xuiDestroy(f.context);
-    proxy.fontDestroy(&proxy, font);
+    xuiFontReleaseChecked(font);
     xgeQuit();
     return XGE_OK;
 }

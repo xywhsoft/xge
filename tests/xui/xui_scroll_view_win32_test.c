@@ -20,7 +20,7 @@ static int checks, failures, ran, focus_case, target_x, redirect_while_arranging
 
 static void pump(void)
 {
-	OK(xuiProxyXgePumpInput(ui));
+	OK(xuiPumpInput(ui));
 	OK(xuiDispatchPendingEvents(ui));
 }
 

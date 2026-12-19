@@ -39,10 +39,10 @@ static int expect_color(const unsigned char pixel[4], uint32_t expected)
 	return 0;
 }
 
-static int read_display(xui_context ui, xui_proxy proxy, xui_surface target)
+static int read_display(xui_context ui, xui_surface target)
 {
-	return OK(proxy->surfaceClear(proxy, target, outside)) && OK(xuiRender(ui, target, &full, 1)) &&
-		OK(proxy->surfaceReadRGBA(proxy, target, display, WIDTH * 4));
+	return OK(xuiSurfaceClear(target, outside)) && OK(xuiRender(ui, target, &full, 1)) &&
+		OK(xuiSurfaceReadRGBA(target, display, WIDTH * 4));
 }
 
 static int matches_view(xui_rect_t view, int sx, int sy, int small)
@@ -69,7 +69,7 @@ static int matches_view(xui_rect_t view, int sx, int sy, int small)
 static int mouse(xui_context ui, HWND window, UINT message, WPARAM buttons, int x, int y)
 {
 	SendMessageW(window, message, buttons, MAKELPARAM(x, y));
-	return OK(xuiProxyXgePumpInput(ui)) && OK(xuiDispatchPendingEvents(ui));
+	return OK(xuiPumpInput(ui)) && OK(xuiDispatchPendingEvents(ui));
 }
 
 static int set_accessible_offset(xui_widget bar, int verticalAxis, double offset)
@@ -90,13 +90,13 @@ static void test_scale(HWND window, float scale)
 	xui_context ui = NULL;
 	xui_widget root = NULL, canvas = NULL, viewport = NULL;
 	xui_surface target = NULL;
-	xui_proxy_t proxy = xuiProxyXge();
+
 	const xui_canvas_desc_t desc = {.iSize = sizeof(desc), .fCanvasWidth = BACKING_W, .fCanvasHeight = BACKING_H,
 		.iPolicyX = XUI_SCROLLBAR_POLICY_HIDDEN, .iPolicyY = XUI_SCROLLBAR_POLICY_HIDDEN,
 		.bPenEnabled = 1, .fPenWidth = 7, .iPenColor = ink, .iBackgroundColor = outside};
 	const xui_surface_desc_t targetDesc = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
 		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
-	REQUIRE(OK(xuiCreate(&ui)) && OK(xuiSetProxy(ui, &proxy)) && OK(xuiSetViewportSize(ui, WIDTH, HEIGHT)) &&
+	REQUIRE(OK(xuiCreate(&ui)) && OK(xuiSetViewportSize(ui, WIDTH, HEIGHT)) &&
 		OK(xuiSetVirtualDpi(ui, scale)) && OK(xuiWidgetCreate(ui, &root)) && OK(xuiSetRootWidget(ui, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiCanvasCreate(ui, &canvas, &desc)) && OK(xuiWidgetAddChild(root, canvas)) &&
@@ -104,41 +104,41 @@ static void test_scale(HWND window, float scale)
 		OK(xuiCanvasSetColors(canvas, outside, 0, ink)));
 	viewport = xuiCanvasGetViewportWidget(canvas);
 	REQUIRE(viewport && OK(xuiWidgetSetPadding(viewport, (xui_thickness_t){3, 5, 7, 9})) &&
-		OK(xuiLayout(ui)) && OK(proxy.surfaceCreate(&proxy, &target, &targetDesc)));
+		OK(xuiLayout(ui)) && OK(xuiSurfaceCreate(ui, &target, &targetDesc)));
 	const xui_rect_t content = xuiWidgetGetContentRect(viewport), world = xuiWidgetGetWorldRect(viewport);
 	const xui_rect_t view = {world.fX + content.fX, world.fY + content.fY, content.fW, content.fH};
 	REQUIRE(view.fX > 0 && view.fY > 0 && view.fW >= 48 && view.fH >= 40 &&
 		view.fX + view.fW < WIDTH && view.fY + view.fH < HEIGHT);
 	REQUIRE(OK(xuiCanvasClear(canvas, paper)) && OK(xuiCanvasDrawRectFill(canvas, stripeX, vertical)) &&
 		OK(xuiCanvasDrawRectFill(canvas, stripeY, horizontal)));
-	REQUIRE(OK(xuiCanvasSetOffset(canvas, 12.25f, 9.25f)) && read_display(ui, &proxy, target));
+	REQUIRE(OK(xuiCanvasSetOffset(canvas, 12.25f, 9.25f)) && read_display(ui, target));
 	REQUIRE(matches_view(view, 12, 9, 0));
-	REQUIRE(OK(xuiCanvasSetOffset(canvas, 12.5f, 9.5f)) && read_display(ui, &proxy, target));
+	REQUIRE(OK(xuiCanvasSetOffset(canvas, 12.5f, 9.5f)) && read_display(ui, target));
 	REQUIRE(matches_view(view, 13, 10, 0));
-	REQUIRE(read_display(ui, &proxy, target) && matches_view(view, 13, 10, 0));
+	REQUIRE(read_display(ui, target) && matches_view(view, 13, 10, 0));
 	xui_render_stats_t stats = {0};
 	REQUIRE(OK(xuiGetRenderStats(ui, &stats)) && stats.iUpdatedCaches == 0);
 
 	const int px = view.fX + 8, py = view.fY + 21;
-	REQUIRE(OK(xuiProxyXgePumpInput(ui)) && mouse(ui, window, WM_LBUTTONDOWN, MK_LBUTTON, px, py));
+	REQUIRE(OK(xuiPumpInput(ui)) && mouse(ui, window, WM_LBUTTONDOWN, MK_LBUTTON, px, py));
 	REQUIRE(xuiGetPointerCapture(ui) == viewport && GetCapture() == window);
 	REQUIRE(OK(xuiCanvasSetOffset(canvas, 13.25f, 10.25f)) && xuiGetPointerCapture(ui) == viewport);
 	const int draws = xuiCanvasGetDrawCount(canvas);
 	REQUIRE(mouse(ui, window, WM_MOUSEMOVE, MK_LBUTTON, px + 15, py) &&
 		xuiCanvasGetDrawCount(canvas) == draws + 1);
-	REQUIRE(OK(xuiCanvasSetOffset(canvas, 13.5f, 10.5f)) && read_display(ui, &proxy, target));
+	REQUIRE(OK(xuiCanvasSetOffset(canvas, 13.5f, 10.5f)) && read_display(ui, target));
 	REQUIRE(xuiGetPointerCapture(ui) == NULL);
 	REQUIRE(mouse(ui, window, WM_MOUSEMOVE, MK_LBUTTON, px + 22, py) &&
 		mouse(ui, window, WM_LBUTTONUP, 0, px + 22, py) && GetCapture() == NULL &&
 		xuiCanvasGetDrawCount(canvas) == draws + 1);
 	xui_surface surface = xuiCanvasGetSurface(canvas);
-	REQUIRE(surface && OK(proxy.surfaceReadRGBA(&proxy, surface, backing, BACKING_W * 4)));
+	REQUIRE(surface && OK(xuiSurfaceReadRGBA(surface, backing, BACKING_W * 4)));
 	REQUIRE(expect_color(backing[31][21], ink));
 	REQUIRE(expect_color(backing[31][31], ink));
 	REQUIRE(expect_color(backing[31][43], paper));
-	REQUIRE(read_display(ui, &proxy, target) && expect_color(display[py - 1][px - 1], ink) &&
+	REQUIRE(read_display(ui, target) && expect_color(display[py - 1][px - 1], ink) &&
 		expect_color(display[py - 1][px + 9], ink) && expect_color(display[py - 1][px + 21], paper));
-	REQUIRE(OK(xuiCanvasSetCanvasSize(canvas, 19, 17)) && read_display(ui, &proxy, target));
+	REQUIRE(OK(xuiCanvasSetCanvasSize(canvas, 19, 17)) && read_display(ui, target));
 	REQUIRE(matches_view(view, 0, 0, 1));
 	REQUIRE(OK(xuiCanvasSetCanvasSize(canvas, BACKING_W, BACKING_H)) &&
 		OK(xuiCanvasSetScrollbarPolicy(canvas, XUI_SCROLLBAR_POLICY_ALWAYS, XUI_SCROLLBAR_POLICY_ALWAYS)) &&
@@ -151,7 +151,7 @@ static void test_scale(HWND window, float scale)
 	printf("Canvas GPU %.2fx: clip, fractional scroll, idle cache, pen, resize and accessible offsets passed\n", scale);
 done:
 	if (ui) xuiDestroy(ui);
-	if (target) proxy.surfaceDestroy(&proxy, target);
+	if (target) xuiSurfaceReleaseChecked(target);
 }
 
 static int frame(void* user)

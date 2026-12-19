@@ -19,7 +19,7 @@ static int checks, failures, ran;
 
 static void pump(void)
 {
-	OK(xuiProxyXgePumpInput(ui));
+	OK(xuiPumpInput(ui));
 	OK(xuiDispatchPendingEvents(ui));
 }
 

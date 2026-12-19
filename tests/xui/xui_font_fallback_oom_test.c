@@ -19,18 +19,20 @@ static void same_live(const xmemdebugsnapshot* before)
 
 int main(void)
 {
-    xui_proxy_t proxy = xuiProxyXge();
+
+    xui_context context=NULL;
     xui_font source, full, sized;
     xmemdebugsnapshot before;
     xui_vec2_t expected, actual;
     unsigned i, failures = 0;
     CHECK(xrtMemDebugEnable(true));
+    CHECK(xuiCreate(&context)==XUI_OK);
     CHECK(xgeFontFallbackSet("tests/xge/data/xge_opentype_fixture.ttf", 40) == XGE_OK);
-    CHECK(proxy.fontLoadFile(&proxy, &source, "tests/xge/data/xge_fallback_no_i.ttf", 40, 0) == XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy, &full, "tests/xge/data/xge_opentype_fixture.ttf", 60, 0) == XUI_OK);
-    CHECK(proxy.textMeasure(&proxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=full, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &expected) == XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &source, "tests/xge/data/xge_fallback_no_i.ttf", 40, 0) == XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &full, "tests/xge/data/xge_opentype_fixture.ttf", 60, 0) == XUI_OK);
+    CHECK(xuiTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=full, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &expected) == XUI_OK);
     /* Warm the existing source's shaping cache before the allocation baseline. */
-    CHECK(proxy.textMeasure(&proxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=source, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &actual) == XUI_OK);
+    CHECK(xuiTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=source, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &actual) == XUI_OK);
     for (i = 0; i < 32; i++) {
         int result;
         bool fired;
@@ -38,7 +40,7 @@ int main(void)
         xrtClearError();
         xrtMemDebugSnapshot(&before);
         CHECK(xrtMemDebugFailAfter(i));
-        result = proxy.fontCreateSized(&proxy, &sized, source, 60);
+        result = xuiFontCreateSized(source, &sized, 60);
         fired = xrtMemDebugFailTriggered();
         xrtMemDebugFailClear();
         xrtClearError();
@@ -48,21 +50,22 @@ int main(void)
             failures++;
         } else {
             CHECK(result == XUI_OK && sized != NULL);
-            CHECK(proxy.textMeasure(&proxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=sized, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &actual) == XUI_OK);
+            CHECK(xuiTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=sized, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &actual) == XUI_OK);
             CHECK(fabsf(actual.fX - expected.fX) < .001f);
-            proxy.fontDestroy(&proxy, sized);
+            xuiFontReleaseChecked(sized);
             same_live(&before);
             break;
         }
         /* A failed construction must leave the caller's source usable. */
-        CHECK(proxy.textMeasure(&proxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=source, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &actual) == XUI_OK);
+        CHECK(xuiTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=source, .sText="ffi", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &actual) == XUI_OK);
         CHECK(actual.fX > 0 && actual.fX < expected.fX);
     }
     CHECK(i < 32 && failures == 3);
-    proxy.fontDestroy(&proxy, source);
-    proxy.fontDestroy(&proxy, full);
+    xuiFontReleaseChecked(source);
+    xuiFontReleaseChecked(full);
     xgeFontFallbackClear();
     xrtClearError();
+    xuiDestroy(context);
     xrtMemDebugSnapshot(&before);
     CHECK(before.LiveCount == 0 && before.LiveBytes == 0 &&
         before.InvalidFreeCount == 0 && before.DoubleFreeCount == 0);

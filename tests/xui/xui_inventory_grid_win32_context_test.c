@@ -40,7 +40,7 @@ static void on_select(xui_widget grid, int slot, void* user)
 
 static int pump(const fixture_t* f)
 {
-	return OK(xuiProxyXgePumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
+	return OK(xuiPumpInput(f->context)) && OK(xuiDispatchPendingEvents(f->context));
 }
 
 static int send_key(const fixture_t* f, UINT vk, uint32_t mods, int repeats)

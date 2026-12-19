@@ -76,7 +76,7 @@ static int copied_dib_matches(void)
 int main(void)
 {
     xge_desc_t xge = {0};
-    xui_proxy_t proxy = {0};
+
     xui_context context = NULL;
     xui_font font = NULL;
     xui_document document = NULL;
@@ -105,11 +105,8 @@ int main(void)
     owner = CreateWindowExA(0, "STATIC", "XUI DIB paste test", WS_POPUP,
         0, 0, 0, 0, NULL, NULL, GetModuleHandleA(NULL), NULL);
     CHECK(owner != NULL);
-    proxy = xuiProxyXge();
     CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy) == XUI_OK &&
-        proxy.fontLoadFile(&proxy, &font,
-            "C:\\Windows\\Fonts\\segoeui.ttf", 14, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &font, "C:\\Windows\\Fonts\\segoeui.ttf", 14, XUI_FONT_FORMAT_TTF) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     desc.iSize = sizeof(desc); desc.tView.iSize = sizeof(desc.tView);
@@ -176,7 +173,7 @@ done:
     xuiDocumentSnapshotRelease(snapshot);
     if (context) xuiDestroy(context);
     xuiDocumentRelease(document);
-    if (font && proxy.fontDestroy) proxy.fontDestroy(&proxy, font);
+    if (font) xuiFontReleaseChecked(font);
     if (xge_ready) xgeUnit();
     if (failed) return 1;
     puts("Document VISUAL Win32 CF_DIBV5 paste/copy, resource, Undo and Redo passed");

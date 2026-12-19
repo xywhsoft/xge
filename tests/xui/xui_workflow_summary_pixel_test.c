@@ -12,7 +12,7 @@ static const char changed[] = "\xE6\x96\x87"; /* U+6587, same byte length, diffe
 static unsigned char actual[HEIGHT][WIDTH][4], reference[HEIGHT][WIDTH][4];
 
 typedef struct {
-	xui_proxy_t proxy;
+
 	xui_context context;
 	xui_font font;
 	xui_surface target;
@@ -26,9 +26,9 @@ typedef struct {
 static int capture(fixture* f, void* pixels)
 {
 	const xui_rect_i_t damage = {0, 0, WIDTH, HEIGHT};
-	xui_proxy p = &f->proxy;
-	return OK(xuiUpdate(f->context, 0)) && OK(p->surfaceClear(p, f->target, 0)) &&
-		OK(xuiRender(f->context, f->target, &damage, 1)) && OK(p->surfaceReadRGBA(p, f->target, pixels, WIDTH * 4));
+
+	return OK(xuiUpdate(f->context, 0)) && OK(xuiSurfaceClear(f->target, 0)) &&
+		OK(xuiRender(f->context, f->target, &damage, 1)) && OK(xuiSurfaceReadRGBA(f->target, pixels, WIDTH * 4));
 }
 
 static int compare(const char* label, int expect_difference)
@@ -100,15 +100,15 @@ static int render_cases(void* unused)
 		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	const char* font_path = "apps/mapedit/res/fonts/Consolas-with-Yahei_Nerd_Font.ttf";
 	const char* ids[] = {"a", "b", "c"};
-	fixture f = {.proxy = xuiProxyXge()};
+	fixture f = {0};
 	xvalue* schema = NULL;
 	xui_widget widget = NULL;
 	int status = xgeBegin(), passed = 0;
 	REQUIRE(status == XGE_OK);
-	REQUIRE(OK(xuiCreateEx(&context_desc, &f.context)) && OK(xuiSetProxy(f.context, &f.proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&context_desc, &f.context)) &&
 		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
-		OK(f.proxy.fontLoadFile(&f.proxy, &f.font, font_path, 12, XUI_FONT_FORMAT_TTF)) &&
-		OK(xuiSetDefaultFont(f.context, f.font)) && OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)));
+		OK(xuiContextXgeLoadFont(f.context, &f.font, font_path, 12, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSetDefaultFont(f.context, f.font)) && OK(xuiSurfaceCreate(f.context, &f.target, &surface)));
 	REQUIRE(OK(xuiWorkflowCreate(&f.workflow)) && OK(xuiWorkflowConfigSchemaCreate(&schema)));
 	for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); ++i) {
 		const xui_workflow_config_field_desc_t field = {.iSize = sizeof(field), .sId = ids[i], .sTitle = ids[i],
@@ -131,8 +131,8 @@ done:
 	if (schema) xrtValueRelease(schema);
 	if (f.context) xuiDestroy(f.context);
 	if (f.workflow) xuiWorkflowDestroy(f.workflow);
-	if (f.target) f.proxy.surfaceDestroy(&f.proxy, f.target);
-	if (f.font) f.proxy.fontDestroy(&f.proxy, f.font);
+	if (f.target) xuiSurfaceReleaseChecked(f.target);
+	if (f.font) xuiFontReleaseChecked(f.font);
 	if (status == XGE_OK) status = xgeEnd();
 	printf("Workflow summary raster: %d/6 checks passed (backend status %d)\n", passed, status);
 	xgeQuit();

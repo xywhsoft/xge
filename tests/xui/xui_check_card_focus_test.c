@@ -24,15 +24,15 @@ static uint32_t rgba(const unsigned char* p)
 	return XUI_COLOR_RGBA(p[0], p[1], p[2], p[3]);
 }
 
-static void sample(xui_context ui, xui_proxy proxy, xui_surface target, const char* phase,
+static void sample(xui_context ui, xui_surface target, const char* phase,
 	int is_checked, int show_ring, uint32_t fill)
 {
 	const xui_rect_i_t damage = {0, 0, WIDTH, HEIGHT};
 	unsigned char pixels[HEIGHT][WIDTH][4];
 	uint32_t edge, center;
-	REQUIRE(proxy->surfaceClear(proxy, target, 0) == XUI_OK &&
+	REQUIRE(xuiSurfaceClear(target, 0) == XUI_OK &&
 		xuiRender(ui, target, &damage, 1) == XUI_OK &&
-		proxy->surfaceReadRGBA(proxy, target, pixels, WIDTH * 4) == XUI_OK);
+		xuiSurfaceReadRGBA(target, pixels, WIDTH * 4) == XUI_OK);
 	/* Center of the inset left stroke and a separate point inside the fill. */
 	edge = rgba(pixels[42][14]);
 	center = rgba(pixels[42][80]);
@@ -51,15 +51,15 @@ static void focus_cases(void)
 	xui_context ui = NULL;
 	xui_widget root = NULL, card = NULL;
 	xui_surface target = NULL;
-	xui_proxy_t proxy = xuiProxyXge();
+
 	const xui_surface_desc_t surface_desc = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
 		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	const xui_check_card_desc_t card_desc = {.iSize = sizeof(card_desc), .fFocusWidth = 3,
 		.iFocusColor = ring, .iBackgroundColor = normal, .iHoverBackgroundColor = hover,
 		.iActiveBackgroundColor = active, .iCheckedBackgroundColor = checked};
 
-	REQUIRE(xuiCreate(&ui) == XUI_OK && xuiSetProxy(ui, &proxy) == XUI_OK &&
-		xuiInputViewport(ui, WIDTH, HEIGHT) == XUI_OK && proxy.surfaceCreate(&proxy, &target, &surface_desc) == XUI_OK);
+	REQUIRE(xuiCreate(&ui) == XUI_OK &&
+		xuiInputViewport(ui, WIDTH, HEIGHT) == XUI_OK && xuiSurfaceCreate(ui, &target, &surface_desc) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(ui, &root) == XUI_OK && xuiSetRootWidget(ui, root) == XUI_OK &&
 		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK &&
 		xuiWidgetSetRect(root, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK &&
@@ -71,32 +71,32 @@ static void focus_cases(void)
 		int changes = xuiCheckCardGetChangeCount(card);
 		REQUIRE(xuiCheckCardSetChecked(card, i) == XUI_OK && xuiSetFocusWidget(ui, NULL) == XUI_OK &&
 			xuiInputPointerMove(ui, 170, 42, 0) == XUI_OK && xuiDispatchPendingEvents(ui) == XUI_OK);
-		sample(ui, &proxy, target, "idle", i, 0, idle);
+		sample(ui, target, "idle", i, 0, idle);
 		REQUIRE(xuiInputPointerMove(ui, 80, 42, 0) == XUI_OK && xuiDispatchPendingEvents(ui) == XUI_OK);
-		sample(ui, &proxy, target, "unfocused hover", i, 0, hover);
+		sample(ui, target, "unfocused hover", i, 0, hover);
 		REQUIRE(xuiInputKeyDown(ui, XUI_KEY_TAB, 0) == XUI_OK && xuiInputKeyUp(ui, XUI_KEY_TAB, 0) == XUI_OK &&
 			xuiDispatchPendingEvents(ui) == XUI_OK && xuiGetFocusWidget(ui) == card);
-		sample(ui, &proxy, target, "Tab focus while hovered", i, 1, hover);
+		sample(ui, target, "Tab focus while hovered", i, 1, hover);
 		REQUIRE(xuiInputKeyDown(ui, XUI_KEY_SPACE, 0) == XUI_OK);
-		sample(ui, &proxy, target, "Space held", i, 1, active);
+		sample(ui, target, "Space held", i, 1, active);
 		REQUIRE(xuiInputKeyDown(ui, XUI_KEY_ESCAPE, 0) == XUI_OK && xuiInputKeyUp(ui, XUI_KEY_ESCAPE, 0) == XUI_OK &&
 			xuiInputKeyUp(ui, XUI_KEY_SPACE, 0) == XUI_OK);
-		sample(ui, &proxy, target, "after Escape cancels Space", i, 1, hover);
+		sample(ui, target, "after Escape cancels Space", i, 1, hover);
 		REQUIRE(xuiInputPointerDown(ui, 80, 42, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
 			xuiDispatchPendingEvents(ui) == XUI_OK);
-		sample(ui, &proxy, target, "left button held", i, 1, active);
+		sample(ui, target, "left button held", i, 1, active);
 		REQUIRE(xuiInputPointerMove(ui, 170, 42, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
 			xuiInputPointerUp(ui, 170, 42, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
 			xuiDispatchPendingEvents(ui) == XUI_OK &&
 			xuiCheckCardGetChecked(card) == i && xuiCheckCardGetChangeCount(card) == changes);
-		sample(ui, &proxy, target, "focused after outside release", i, 1, idle);
+		sample(ui, target, "focused after outside release", i, 1, idle);
 		REQUIRE(xuiWidgetSetEnabled(root, 0) == XUI_OK);
-		sample(ui, &proxy, target, "disabled by ancestor", i, 0, idle);
+		sample(ui, target, "disabled by ancestor", i, 0, idle);
 		REQUIRE(xuiWidgetSetEnabled(root, 1) == XUI_OK);
 	}
 cleanup:
 	if (ui != NULL) xuiDestroy(ui);
-	if (target != NULL) proxy.surfaceDestroy(&proxy, target);
+	if (target != NULL) xuiSurfaceReleaseChecked(target);
 }
 
 static int frame(void* user)

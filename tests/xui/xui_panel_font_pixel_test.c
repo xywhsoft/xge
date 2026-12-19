@@ -11,7 +11,7 @@ enum { WIDTH = 360, HEIGHT = 250, STRIDE = WIDTH * 4 };
 typedef unsigned (*damage_fault_proc)(size_t, unsigned);
 static unsigned char aOld[HEIGHT][STRIDE], aExpected[HEIGHT][STRIDE], aFirst[HEIGHT][STRIDE];
 
-static bool checkFirstFrame(xui_proxy pProxy, xui_font pOld, xui_font pNew,
+static bool checkFirstFrame(xui_context resources, xui_font pOld, xui_font pNew,
 	damage_fault_proc onFault, bool bClear)
 {
 	xui_context pContext = NULL;
@@ -23,23 +23,23 @@ static bool checkFirstFrame(xui_proxy pProxy, xui_font pOld, xui_font pNew,
 	const xui_surface_desc_t tTarget = {.iKind = XUI_SURFACE_KIND_TEXTURE,
 		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iWidth = WIDTH, .iHeight = HEIGHT,
 		.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET};
-	assert(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, pProxy) == XUI_OK);
+	assert(xuiCreateShared(resources, NULL, &pContext) == XUI_OK);
 	assert(xuiInputViewport(pContext, WIDTH, HEIGHT) == XUI_OK);
 	assert(xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK);
 	assert(xuiPanelCreate(pContext, &pPanel, &tPanel) == XUI_OK);
 	assert(xuiWidgetSetRect(pPanel, (xui_rect_t){20, 30, 240, 160}) == XUI_OK);
 	assert(xuiWidgetAddChild(pRoot, pPanel) == XUI_OK);
-	assert(pProxy->surfaceCreate(pProxy, &pTarget, &tTarget) == XUI_OK);
-	assert(pProxy->surfaceClear(pProxy, pTarget, 0) == XUI_OK);
+	assert(xuiSurfaceCreate(pContext, &pTarget, &tTarget) == XUI_OK);
+	assert(xuiSurfaceClear(pTarget, 0) == XUI_OK);
 	assert(xuiSetDefaultFont(pContext, pNew) == XUI_OK);
 
 	/* Clean reference, then seed the same target with fully rendered old pixels. */
 	assert(xuiPanelSetFont(pPanel, bClear ? NULL : pNew) == XUI_OK);
 	assert(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK);
-	assert(pProxy->surfaceReadRGBA(pProxy, pTarget, aExpected, STRIDE) == XUI_OK);
+	assert(xuiSurfaceReadRGBA(pTarget, aExpected, STRIDE) == XUI_OK);
 	assert(xuiPanelSetFont(pPanel, pOld) == XUI_OK);
 	assert(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK);
-	assert(pProxy->surfaceReadRGBA(pProxy, pTarget, aOld, STRIDE) == XUI_OK);
+	assert(xuiSurfaceReadRGBA(pTarget, aOld, STRIDE) == XUI_OK);
 	assert(!xuiHasDamage(pContext));
 
 	if ( onFault != NULL ) {
@@ -59,7 +59,7 @@ static bool checkFirstFrame(xui_proxy pProxy, xui_font pOld, xui_font pNew,
 
 	/* No retry, prepare, layout, extra invalidation, or supplied render rects. */
 	assert(xuiRender(pContext, pTarget, NULL, 0) == XUI_OK);
-	assert(pProxy->surfaceReadRGBA(pProxy, pTarget, aFirst, STRIDE) == XUI_OK);
+	assert(xuiSurfaceReadRGBA(pTarget, aFirst, STRIDE) == XUI_OK);
 	unsigned iHeaderChanges = 0, iMismatched = 0, iOutsideChanges = 0;
 	for ( int y = 0; y < HEIGHT; ++y ) {
 		for ( int x = 0; x < WIDTH; ++x ) {
@@ -78,7 +78,7 @@ static bool checkFirstFrame(xui_proxy pProxy, xui_font pOld, xui_font pNew,
 		bPass ? "PASS" : "FAIL", bClear, onFault != NULL, iSet, iHits, iDamage, bFullDamage,
 		bPublished, iHeaderChanges, iOutsideChanges, iMismatched);
 	assert(xuiDestroyChecked(pContext) == XUI_OK);
-	pProxy->surfaceDestroy(pProxy, pTarget);
+	xuiSurfaceReleaseChecked(pTarget);
 	return bPass;
 }
 
@@ -92,14 +92,17 @@ typedef struct pixel_run_t {
 static int renderFrame(void* pUser)
 {
 	pixel_run_t* pRun = pUser;
-	xui_proxy_t tProxy = xuiProxyXge();
+
+	xui_context pContext = NULL;
+	assert(xuiCreate(&pContext) == XUI_OK);
 	xui_font pOld = NULL, pNew = NULL;
-	assert(tProxy.fontLoadFile(&tProxy, &pOld, pRun->sFont, 12.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
-	assert(tProxy.fontLoadFile(&tProxy, &pNew, pRun->sFont, 24.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
-	bool bReplace = checkFirstFrame(&tProxy, pOld, pNew, pRun->onFault, false);
-	bool bClear = checkFirstFrame(&tProxy, pOld, pNew, pRun->onFault, true);
-	tProxy.fontDestroy(&tProxy, pNew);
-	tProxy.fontDestroy(&tProxy, pOld);
+	assert(xuiContextXgeLoadFont(pContext, &pOld, pRun->sFont, 12.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	assert(xuiContextXgeLoadFont(pContext, &pNew, pRun->sFont, 24.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	bool bReplace = checkFirstFrame(pContext, pOld, pNew, pRun->onFault, false);
+	bool bClear = checkFirstFrame(pContext, pOld, pNew, pRun->onFault, true);
+	xuiFontReleaseChecked(pNew);
+	xuiFontReleaseChecked(pOld);
+	xuiDestroy(pContext);
 	pRun->bRan = true;
 	pRun->bPass = bReplace && bClear;
 	xgeQuit();
