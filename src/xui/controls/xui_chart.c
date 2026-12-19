@@ -1418,6 +1418,17 @@ static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xu
 				c1.fY += (b.fY - before.fY) / 6.0f;
 				c2.fX -= (after.fX - a.fX) / 6.0f;
 				c2.fY -= (after.fY - a.fY) / 6.0f;
+				/* Uneven sample spacing can pull a tangent outside its own span. */
+				if ( pSeries->bAreaFill ) {
+					float mid = (a.fX + b.fX) * 0.5f;
+					if ( a.fX <= b.fX ) {
+						c1.fX = fminf(c1.fX, mid);
+						c2.fX = fmaxf(c2.fX, mid);
+					} else {
+						c1.fX = fmaxf(c1.fX, mid);
+						c2.fX = fminf(c2.fX, mid);
+					}
+				}
 				/* Bound chord error by the cubic's second derivative, up to 32 steps. */
 				float u = hypotf(a.fX - 2*c1.fX + c2.fX, a.fY - 2*c1.fY + c2.fY);
 				float v = hypotf(c1.fX - 2*c2.fX + b.fX, c1.fY - 2*c2.fY + b.fY);
@@ -3617,6 +3628,20 @@ XUI_API int xuiChartGetColors(xui_widget pWidget, uint32_t* pBackground, uint32_
 	return XUI_OK;
 }
 
+/* A filled series must define a single band to the baseline. Either X
+ * direction is valid, including vertical runs. Reversals need a fill rule. */
+static int __xuiChartAreaOrdered(const xui_chart_point_t* points, int count)
+{
+	int direction = 0;
+	for ( int i = 1; i < count; ++i ) {
+		if ( points[i].x == points[i - 1].x ) continue;
+		int step = points[i].x > points[i - 1].x ? 1 : -1;
+		if ( direction && step != direction ) return 0;
+		direction = step;
+	}
+	return 1;
+}
+
 XUI_API int xuiChartSetXAxis(xui_widget pWidget, int iAxisType)
 {
 	xui_chart_data_t* pData;
@@ -3624,6 +3649,13 @@ XUI_API int xuiChartSetXAxis(xui_widget pWidget, int iAxisType)
 	pData = __xuiChartGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iXAxisType == iAxisType ) return XUI_OK;
+	if ( iAxisType == XUI_CHART_AXIS_VALUE ) {
+		for ( int i = 0; i < pData->iSeriesCount; ++i ) {
+			xui_chart_series_t* series = &pData->arrSeries[i];
+			if ( series->bAreaFill && !__xuiChartAreaOrdered(series->pPoints, series->iCount) )
+				return XUI_ERROR_UNSUPPORTED;
+		}
+	}
 	pData->iXAxisType = iAxisType;
 	pData->bDataRangeValid = 0;
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -4105,6 +4137,8 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 		}
 	}
 	if ( bSame ) return XUI_OK;
+	if ( pSeries->bAreaFill && pData->iXAxisType == XUI_CHART_AXIS_VALUE &&
+	     !__xuiChartAreaOrdered(pPoints, iCount) ) return XUI_ERROR_UNSUPPORTED;
 	pNew = NULL;
 	if ( iCount > 0 ) {
 		if ( (size_t)iCount > (size_t)-1 / sizeof(xui_chart_point_t) ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -4238,6 +4272,8 @@ XUI_API int xuiChartSetSeriesAreaFill(xui_widget pWidget, int iSeries, int bEnab
 	if ( (pData == NULL) || (iSeries < 0) || (iSeries >= pData->iSeriesCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pSeries = &pData->arrSeries[iSeries];
 	if ( pSeries->iType != XUI_CHART_SERIES_LINE ) return XUI_ERROR_UNSUPPORTED;
+	if ( bEnabled && !pSeries->bAreaFill && pData->iXAxisType == XUI_CHART_AXIS_VALUE &&
+	     !__xuiChartAreaOrdered(pSeries->pPoints, pSeries->iCount) ) return XUI_ERROR_UNSUPPORTED;
 	bAreaFill = bEnabled ? 1 : 0;
 	iAreaColor = (iColor != 0u) ? iColor : __xuiChartColorWithAlphaScale(pSeries->iColor, 0.18f);
 	if ( pSeries->bAreaFill == bAreaFill && pSeries->iAreaColor == iAreaColor ) return XUI_OK;
