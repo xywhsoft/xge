@@ -52,7 +52,7 @@ def main():
         objects = []
         recompile = set()
         if disabled & optional_proxy:
-            recompile.add("src/xui/core/xui_proxy_xge.c")
+            recompile.add("src/xui/core/xui_xge.c")
         if "XUI_ENABLE_RADIO_GROUP" in disabled and "XUI_ENABLE_RADIO" not in disabled:
             recompile.add("src/xui/controls/xui_radio.c")
         for source in report["sources"]:
