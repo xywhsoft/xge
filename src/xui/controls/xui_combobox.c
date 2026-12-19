@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_COMBOBOX
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_combobox_internal.h"
 #include "xui_native_accessibility_internal.h"
 
@@ -39,6 +40,7 @@ typedef struct xui_combobox_data_t {
 	int iMaxLength;
 	int bSyncingInput;
 	int bUpdating;
+	float fRadius;
 	float fItemHeight;
 	float fPopupHeight;
 	float fPopupMaxHeight;
@@ -1683,22 +1685,6 @@ static int __xuiComboBoxLayoutComplete(xui_widget pWidget, xui_rect_t tContentRe
 	return XUI_OK;
 }
 
-static int __xuiComboBoxDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( __xuiComboBoxAlpha(iColor) == 0 ) {
-		return XUI_OK;
-	}
-	return (pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_OK;
-}
-
-static int __xuiComboBoxDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || (__xuiComboBoxAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor) : XUI_OK;
-}
-
 static int __xuiComboBoxDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int bOpen, uint32_t iColor)
 {
 	float fCx;
@@ -1786,10 +1772,13 @@ static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		iBorder = tResolved.iHoverBorderColor;
 		iButton = tResolved.iButtonHoverColor;
 	}
-	iRet = __xuiComboBoxDrawRectFill(pProxy, pDraw, tRect, iBackground);
+	/* Embedded editors share the enclosing control's rectangular content area. */
+	float fRadius = pWidget->pInternalOwner ? 0.0f :
+		xuiInternalStyleRadius(pWidget, "combobox.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, iBackground, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	tButton = pData->tButtonRect;
-	iRet = __xuiComboBoxDrawRectFill(pProxy, pDraw, tButton, iButton);
+	iRet = xuiInternalFillBoxPart(pProxy, pDraw, tRect, tButton, fRadius, iButton);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iMode == XUI_COMBOBOX_MODE_EDIT ) {
 		sText = "";
@@ -1805,7 +1794,7 @@ static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	}
 	iRet = __xuiComboBoxDrawChevron(pProxy, pDraw, tButton, (iState & XUI_COMBOBOX_STATE_OPEN) != 0, iArrow);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiComboBoxDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	return xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, 0, tResolved.fBorderWidth, iBorder);
 }
 
 static void __xuiComboBoxDefaultLayout(xui_layout_t* pLayout)
@@ -2070,6 +2059,7 @@ static void __xuiComboBoxRegisterStyleProperties(xui_context pContext, xui_widge
 
 	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
 	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
 	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
 	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
@@ -2898,6 +2888,18 @@ XUI_API int xuiComboBoxGetColors(xui_widget pWidget, uint32_t* pText, uint32_t* 
 	if ( pOpenBackground != NULL ) *pOpenBackground = pData->iOpenBackgroundColor;
 	if ( pDisabledBackground != NULL ) *pDisabledBackground = pData->iDisabledBackgroundColor;
 	return XUI_OK;
+}
+
+XUI_API int xuiComboBoxSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_combobox_data_t* pData = __xuiComboBoxGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiComboBoxGetRadius(xui_widget pWidget)
+{
+	xui_combobox_data_t* pData = __xuiComboBoxGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 XUI_API int xuiComboBoxSetBorderColors(xui_widget pWidget, uint32_t iBorder, uint32_t iHoverBorder, uint32_t iFocusBorder)

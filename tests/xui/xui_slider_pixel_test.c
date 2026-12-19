@@ -339,8 +339,8 @@ int main(void)
 							g_body_count = 0;
 							pixel_paint(&f, slider, 0);
 							PIXEL_CHECK(g_body_count == 1);
-							if (track.fW >= track.fH) pixel_rect(g_body, track.fX + 1.5f, (float)track.fY, track.fW - 3.0f, (float)track.fH);
-							else pixel_rect(g_body, (float)track.fX, track.fY + 1.5f, (float)track.fW, track.fH - 3.0f);
+							/* Both the native silhouette and the rectangular test fallback use the full track. */
+							pixel_rect(g_body, track.fX, track.fY, track.fW, track.fH);
 						}
 						PIXEL_CHECK(xuiSliderGetChangeCount(slider) == slider_changes && xuiRangeSliderGetChangeCount(range) == range_changes);
 					}

@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_BUTTON
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #include "xui_text_internal.h"
 
@@ -51,6 +52,7 @@ typedef struct xui_button_data_t {
 	xui_surface pIconSurface;
 	xui_rect_t tIconSrc;
 	int iIconPlacement;
+	float fRadius;
 	float fIconSize;
 	float fIconGap;
 	xui_nine_patch_t arrPatch[XUI_BUTTON_VISUAL_COUNT];
@@ -952,36 +954,6 @@ static xui_rect_t __xuiButtonLayoutBadge(xui_widget pWidget, xui_button_data_t* 
 	return xuiInternalRectFromFloatNearest(fX - fSize * 0.5f, fY - fSize * 0.5f, fSize, fSize);
 }
 
-static int __xuiButtonDrawDefaultBackground(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, const xui_button_visual_t* pVisual)
-{
-	int iRet;
-
-	iRet = XUI_OK;
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pVisual == NULL) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
-		return XUI_OK;
-	}
-	if ( __xuiButtonColorAlpha(pVisual->iFillColor) != 0 ) {
-		if ( pProxy->drawRectFill != NULL ) {
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tRect, pVisual->iFillColor);
-		}
-	}
-	if ( (iRet == XUI_OK) && (pVisual->fBorderWidth > 0.0f) && (__xuiButtonColorAlpha(pVisual->iBorderColor) != 0) ) {
-		if ( pProxy->drawRectStroke != NULL ) {
-			iRet = pProxy->drawRectStroke(pProxy, pDraw, tRect, pVisual->fBorderWidth, pVisual->iBorderColor);
-		}
-	}
-	return iRet;
-}
-
-static int __xuiButtonDrawFocusRing(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, const xui_button_visual_t* pVisual)
-{
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pVisual == NULL) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ||
-	     (pVisual->fBorderWidth <= 0.0f) || (__xuiButtonColorAlpha(pVisual->iBorderColor) == 0) ) {
-		return XUI_OK;
-	}
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, tRect, pVisual->fBorderWidth, pVisual->iBorderColor) : XUI_OK;
-}
-
 static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_button_data_t* pData;
@@ -1029,17 +1001,23 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		return XUI_OK;
 	}
 	iPatch = __xuiButtonPatchIndex(pData, iRenderState);
+	float fRadius = 0.0f;
 	if ( iPatch >= 0 ) {
 		iRet = __xuiButtonDrawNinePatch(pProxy, pDraw, &pData->arrPatch[iPatch], tRect);
 	} else {
-		iRet = __xuiButtonDrawDefaultBackground(pProxy, pDraw, tRect, &tResolved.arrVisual[iVisual]);
+		const xui_button_visual_t* pVisual = &tResolved.arrVisual[iVisual];
+		fRadius = xuiInternalStyleRadius(pWidget, "button.radius", pData->fRadius);
+		iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, pVisual->iFillColor,
+			pVisual->fBorderWidth, pVisual->iBorderColor);
 	}
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
 	if ( ((iRenderState & XUI_WIDGET_STATE_FOCUS) != 0) &&
 	     ((iRenderState & XUI_WIDGET_STATE_DISABLED) == 0) ) {
-		iRet = __xuiButtonDrawFocusRing(pProxy, pDraw, tRect, &tResolved.arrVisual[XUI_BUTTON_VISUAL_FOCUS]);
+		const xui_button_visual_t* pFocus = &tResolved.arrVisual[XUI_BUTTON_VISUAL_FOCUS];
+		iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, 0,
+			pFocus->fBorderWidth, pFocus->iBorderColor);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
@@ -1436,6 +1414,7 @@ static void __xuiButtonRegisterStyleProperties(xui_context pContext, xui_widget_
 
 	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	__xuiButtonRegisterStyleProperty(pContext, pType, "button.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
 	__xuiButtonRegisterStyleProperty(pContext, pType, "button.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiButtonRegisterStyleProperty(pContext, pType, "text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiButtonRegisterStyleProperty(pContext, pType, "text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
@@ -2031,6 +2010,18 @@ XUI_API int xuiButtonGetStateVisual(xui_widget pWidget, uint32_t iState, uint32_
 	if ( pBorderWidth != NULL ) *pBorderWidth = pData->arrVisual[iIndex].fBorderWidth;
 	if ( pBorderColor != NULL ) *pBorderColor = pData->arrVisual[iIndex].iBorderColor;
 	return XUI_OK;
+}
+
+XUI_API int xuiButtonSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_button_data_t* pData = __xuiButtonGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiButtonGetRadius(xui_widget pWidget)
+{
+	xui_button_data_t* pData = __xuiButtonGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 XUI_API int xuiButtonSetBorder(xui_widget pWidget, float fBorderWidth, uint32_t iBorderColor)

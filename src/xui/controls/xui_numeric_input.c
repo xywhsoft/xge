@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_NUMERIC_INPUT
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_numeric_input_internal.h"
 #include "xui_pointer_press_internal.h"
@@ -37,6 +38,7 @@ typedef struct xui_numeric_input_data_t {
 	double fMin;
 	double fMax;
 	double fValue;
+	float fRadius;
 	float fStep;
 	float fSpinnerWidth;
 	int iPrecision;
@@ -352,24 +354,6 @@ static void __xuiNumericInputResolve(xui_widget pWidget, const xui_numeric_input
 	pResolved->pFont = __xuiNumericInputStyleFont(pWidget, pResolved->pFont);
 	if ( pResolved->fBorderWidth < 0.0f ) pResolved->fBorderWidth = 0.0f;
 	if ( pResolved->fSpinnerWidth < 0.0f ) pResolved->fSpinnerWidth = 0.0f;
-}
-
-static int __xuiNumericInputDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( (__xuiNumericInputAlpha(iColor) == 0) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
-		return XUI_OK;
-	}
-	tRect = xuiInternalSnapRect(tRect);
-	return (pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_OK;
-}
-
-static int __xuiNumericInputDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || (__xuiNumericInputAlpha(iColor) == 0) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
-		return XUI_OK;
-	}
-	tRect = xuiInternalStrokeCenterRectInside(tRect, fWidth, NULL);
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, tRect, xuiInternalSnapSize(fWidth), iColor) : XUI_OK;
 }
 
 static int __xuiNumericInputDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
@@ -1311,7 +1295,7 @@ static uint32_t __xuiNumericInputState(xui_widget pWidget, xui_numeric_input_dat
 	return iState;
 }
 
-static int __xuiNumericInputDrawSpinnerButton(xui_widget pWidget, xui_draw_context pDraw, xui_proxy pProxy, xui_numeric_input_data_t* pData, const xui_numeric_input_data_t* pResolved, int iButton)
+static int __xuiNumericInputDrawSpinnerButton(xui_widget pWidget, xui_draw_context pDraw, xui_proxy pProxy, xui_numeric_input_data_t* pData, const xui_numeric_input_data_t* pResolved, xui_rect_t tBox, int iButton)
 {
 	xui_rect_t tRect;
 	uint32_t iFill;
@@ -1329,7 +1313,7 @@ static int __xuiNumericInputDrawSpinnerButton(xui_widget pWidget, xui_draw_conte
 	} else if ( iEnabled && (pData->iHoverButton == iButton) ) {
 		iFill = pResolved->iSpinnerHoverColor;
 	}
-	iRet = __xuiNumericInputDrawRectFill(pProxy, pDraw, tRect, iFill);
+	iRet = xuiInternalFillBoxPart(pProxy, pDraw, tBox, tRect, pResolved->fRadius, iFill);
 	if ( iRet != XUI_OK ) return iRet;
 	iIcon = iEnabled ? pResolved->iSpinnerIconColor : pResolved->iSpinnerDisabledIconColor;
 	return __xuiNumericInputDrawArrow(pProxy, pDraw, tRect, iButton == XUI_NUMERIC_INPUT_BUTTON_UP, iIcon);
@@ -1380,12 +1364,15 @@ static int __xuiNumericInputCacheRender(xui_widget pWidget, xui_draw_context pDr
 		iBackground = tResolved.iHoverBackgroundColor;
 		iBorder = tResolved.iHoverBorderColor;
 	}
-	iRet = __xuiNumericInputDrawRectFill(pProxy, pDraw, tRect, iBackground);
+	/* Embedded editors share the enclosing control's rectangular content area. */
+	tResolved.fRadius = pWidget->pInternalOwner ? 0.0f :
+		xuiInternalStyleRadius(pWidget, "numeric_input.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, tResolved.fRadius, iBackground, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->tSpinnerRect.fW > 0 && pData->tSpinnerRect.fH > 0 ) {
-		iRet = __xuiNumericInputDrawSpinnerButton(pWidget, pDraw, pProxy, pData, &tResolved, XUI_NUMERIC_INPUT_BUTTON_UP);
+		iRet = __xuiNumericInputDrawSpinnerButton(pWidget, pDraw, pProxy, pData, &tResolved, tRect, XUI_NUMERIC_INPUT_BUTTON_UP);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiNumericInputDrawSpinnerButton(pWidget, pDraw, pProxy, pData, &tResolved, XUI_NUMERIC_INPUT_BUTTON_DOWN);
+		iRet = __xuiNumericInputDrawSpinnerButton(pWidget, pDraw, pProxy, pData, &tResolved, tRect, XUI_NUMERIC_INPUT_BUTTON_DOWN);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pData->tSpinnerRect.fH > 2 ) {
 			iRet = __xuiNumericInputDrawLine(pProxy, pDraw, pData->tSpinnerRect.fX, pData->tSpinnerRect.fY + 1.0f, pData->tSpinnerRect.fX, pData->tSpinnerRect.fY + pData->tSpinnerRect.fH - 1.0f, tResolved.iSpinnerBorderColor);
@@ -1396,7 +1383,7 @@ static int __xuiNumericInputCacheRender(xui_widget pWidget, xui_draw_context pDr
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	iRet = __xuiNumericInputDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, tResolved.fRadius, 0, tResolved.fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	return XUI_OK;
 }
@@ -1623,6 +1610,7 @@ static void __xuiNumericInputRegisterStyleProperties(xui_context pContext, xui_w
 	uint32_t iLayoutDirty;
 
 	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
 	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.placeholder.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
@@ -2252,6 +2240,18 @@ XUI_API int xuiNumericInputGetExtendedColors(xui_widget pWidget, uint32_t* pPlac
 	if ( pSelection != NULL ) *pSelection = pData->iSelectionColor;
 	if ( pCursor != NULL ) *pCursor = pData->iCursorColor;
 	return XUI_OK;
+}
+
+XUI_API int xuiNumericInputSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiNumericInputGetRadius(xui_widget pWidget)
+{
+	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 XUI_API int xuiNumericInputSetBorderWidth(xui_widget pWidget, float fBorderWidth)

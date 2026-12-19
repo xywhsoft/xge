@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_SLIDER
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_slider_common.h"
 
 #include <float.h>
@@ -75,7 +76,7 @@ static int __xuiSliderDescValid(const xui_slider_desc_t* pDesc)
 	     !isfinite(pDesc->fPageStep) || pDesc->fPageStep < 0.0f ) return 0;
 	if ( !__xuiSliderMetricValid(pDesc->fTrackSize, 0.0f) ||
 	     !__xuiSliderMetricValid(pDesc->fKnobSize, 0.0f) ||
-	     !__xuiSliderMetricValid(pDesc->fTrackRadius, -1.0f) ) return 0;
+	     (!xuiInternalRadiusValid(pDesc->fTrackRadius) || !__xuiSliderMetricValid(pDesc->fTrackRadius, XUI_RADIUS_CAPSULE)) ) return 0;
 	return __xuiSliderOrientationValid(pDesc->iOrientation);
 }
 
@@ -257,15 +258,11 @@ static void __xuiSliderResolve(xui_widget pWidget, const xui_slider_data_t* pDat
 	(void)__xuiSliderStyleColor(pWidget, "slider.disabled.color", &pResolved->iDisabledColor);
 	(void)__xuiSliderStyleFloat(pWidget, "slider.track.size", &pResolved->fTrackSize);
 	(void)__xuiSliderStyleFloat(pWidget, "slider.knob.size", &pResolved->fKnobSize);
-	(void)__xuiSliderStyleFloat(pWidget, "slider.track.radius", &pResolved->fTrackRadius);
 	if ( pResolved->fTrackSize <= 0.0f ) {
 		pResolved->fTrackSize = 4.0f;
 	}
 	if ( pResolved->fKnobSize <= 0.0f ) {
 		pResolved->fKnobSize = 14.0f;
-	}
-	if ( pResolved->fTrackRadius < -1.0f ) {
-		pResolved->fTrackRadius = -1.0f;
 	}
 }
 
@@ -762,49 +759,6 @@ static int __xuiSliderDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, x
 	return pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
 }
 
-static int __xuiSliderDrawTrackFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fRadius, uint32_t iColor)
-{
-	xui_rect_t tBody;
-	float fMaxRadius;
-	float fCX0;
-	float fCY0;
-	float fCX1;
-	float fCY1;
-	int iRet;
-
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiSliderColorAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	fMaxRadius = __xuiSliderMinFloat(tRect.fW, tRect.fH) * 0.5f;
-	if ( fRadius < 0.0f ) fRadius = fMaxRadius;
-	if ( fRadius > fMaxRadius ) fRadius = fMaxRadius;
-	if ( (fRadius <= 0.0f) || (pProxy->drawCircleFill == NULL) ) {
-		return __xuiSliderDrawRectFill(pProxy, pDraw, tRect, iColor);
-	}
-	if ( tRect.fW >= tRect.fH ) {
-		tBody = xuiInternalRectFromFloatNearest(tRect.fX + fRadius, tRect.fY,
-			tRect.fW - fRadius * 2.0f, tRect.fH);
-		fCX0 = tRect.fX + fRadius;
-		fCY0 = tRect.fY + tRect.fH * 0.5f;
-		fCX1 = tRect.fX + tRect.fW - fRadius;
-		fCY1 = fCY0;
-	} else {
-		tBody = xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY + fRadius,
-			tRect.fW, tRect.fH - fRadius * 2.0f);
-		fCX0 = tRect.fX + tRect.fW * 0.5f;
-		fCY0 = tRect.fY + fRadius;
-		fCX1 = fCX0;
-		fCY1 = tRect.fY + tRect.fH - fRadius;
-	}
-	if ( (tBody.fW > 0.0f) && (tBody.fH > 0.0f) ) {
-		iRet = __xuiSliderDrawRectFill(pProxy, pDraw, tBody, iColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	iRet = pProxy->drawCircleFill(pProxy, pDraw, fCX0, fCY0, fRadius, iColor);
-	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawCircleFill(pProxy, pDraw, fCX1, fCY1, fRadius, iColor);
-}
-
 static int __xuiSliderDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	float fRadius;
@@ -887,14 +841,10 @@ static int __xuiSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	iFillColor = __xuiSliderFillForState(&tResolved, iStateId);
 	iKnobColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledKnobColor : tResolved.iKnobColor;
 	iBorderColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiSliderColorWithAlpha(tResolved.iKnobBorderColor, 105) : tResolved.iKnobBorderColor;
-	fTrackRadius = (tResolved.fTrackRadius >= 0.0f) ? tResolved.fTrackRadius :
-		(__xuiSliderMinFloat(tGeometry.tTrack.fW, tGeometry.tTrack.fH) * 0.5f);
-	iRet = __xuiSliderDrawTrackFill(pProxy, pDraw, tTrack, fTrackRadius, iTrackColor);
+	fTrackRadius = xuiInternalStyleRadius(pWidget, "slider.track.radius", tResolved.fTrackRadius);
+	iRet = xuiInternalDrawBox(pProxy, pDraw, tTrack, fTrackRadius, iTrackColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiSliderDrawTrackFill(pProxy, pDraw, tFill,
-		__xuiSliderMinFloat(fTrackRadius,
-			__xuiSliderMinFloat(tGeometry.tFill.fW, tGeometry.tFill.fH) * 0.5f),
-		iFillColor);
+	iRet = xuiInternalFillBoxPart(pProxy, pDraw, tTrack, tFill, fTrackRadius, iFillColor);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiSliderDrawCircleFill(pProxy, pDraw, tKnob, iKnobColor);
 	if ( iRet == XUI_OK ) {
@@ -1048,7 +998,7 @@ static int __xuiSliderInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	pData->fPageStep = (pDesc != NULL && pDesc->fPageStep > 0.0f) ? pDesc->fPageStep : 0.0f;
 	pData->fTrackSize = (pDesc != NULL && pDesc->fTrackSize > 0.0f) ? pDesc->fTrackSize : 4.0f;
 	pData->fKnobSize = (pDesc != NULL && pDesc->fKnobSize > 0.0f) ? pDesc->fKnobSize : 14.0f;
-	pData->fTrackRadius = (pDesc != NULL && pDesc->fTrackRadius >= 0.0f) ? pDesc->fTrackRadius : -1.0f;
+	pData->fTrackRadius = pDesc != NULL ? pDesc->fTrackRadius : 0.0f;
 	pData->iTrackColor = (pDesc != NULL && pDesc->iTrackColor != 0) ? pDesc->iTrackColor : XUI_COLOR_RGBA(218, 230, 242, 255);
 	pData->iFillColor = iFill;
 	pData->iFillHoverColor = __xuiSliderLighten(iFill, 12);
@@ -1347,11 +1297,12 @@ XUI_API int xuiSliderSetMetrics(xui_widget pWidget, float fTrackSize, float fKno
 	int iRet;
 	if ( (pData == NULL) || !__xuiSliderMetricValid(fTrackSize, 0.0f) ||
 	     !__xuiSliderMetricValid(fKnobSize, 0.0f) ||
-	     !__xuiSliderMetricValid(fTrackRadius, -1.0f) ) return XUI_ERROR_INVALID_ARGUMENT;
+	     !xuiInternalRadiusValid(fTrackRadius) || !__xuiSliderMetricValid(fTrackRadius, XUI_RADIUS_CAPSULE) ) return XUI_ERROR_INVALID_ARGUMENT;
 	fTrackSize = (fTrackSize > 0.0f) ? fTrackSize : 4.0f;
 	fKnobSize = (fKnobSize > 0.0f) ? fKnobSize : 14.0f;
-	if ( pData->fTrackSize == fTrackSize && pData->fKnobSize == fKnobSize &&
-	     pData->fTrackRadius == fTrackRadius ) return XUI_OK;
+	if ( pData->fTrackSize == fTrackSize && pData->fKnobSize == fKnobSize ) {
+		return xuiInternalSetRadius(pWidget, &pData->fTrackRadius, fTrackRadius);
+	}
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;

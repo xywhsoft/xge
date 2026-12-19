@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_INPUT
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_accessibility_text_internal.h"
 #include "xui_edit_internal.h"
 #include "xui_native_accessibility_internal.h"
@@ -130,6 +131,7 @@ typedef struct xui_input_data_t {
 	int bPressInsideSelection;
 	int bMovingSelection;
 	int iPressCursor;
+	float fRadius;
 	float fPressX;
 	float fPressY;
 	xui_pointer_owner_t tPointerOwner;
@@ -2132,15 +2134,6 @@ static int __xuiInputDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	return (pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_OK;
 }
 
-static int __xuiInputDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || (__xuiInputAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	tRect = xuiInternalStrokeCenterRectInside(tRect, fWidth, NULL);
-	return (pProxy->drawRectStroke != NULL) ? pProxy->drawRectStroke(pProxy, pDraw, tRect, xuiInternalSnapSize(fWidth), iColor) : XUI_OK;
-}
-
 static const char* __xuiInputDecorationIconAssetName(int iIcon)
 {
 	switch ( iIcon ) {
@@ -2583,9 +2576,10 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		iBackground = tResolved.iHoverBackgroundColor;
 		iBorder = tResolved.iHoverBorderColor;
 	}
-	iRet = __xuiInputDrawRectFill(pProxy, pDraw, tRect, iBackground);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiInputDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	/* Embedded editors share the enclosing control's rectangular content area. */
+	float fRadius = pWidget->pInternalOwner ? 0.0f :
+		xuiInternalStyleRadius(pWidget, "input.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, iBackground, tResolved.fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiInputUpdateTextScroll(pWidget, pData, 0);
 	iRet = __xuiInputDecorationDrawList(pWidget, pDraw, pProxy, pData, pData->pLeadingDecoration);
@@ -3618,6 +3612,7 @@ static void __xuiInputRegisterStyleProperties(xui_context pContext, xui_widget_t
 	uint32_t iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 	uint32_t iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 
+	__xuiInputRegisterStyleProperty(pContext, pType, "input.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
 	__xuiInputRegisterStyleProperty(pContext, pType, "input.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiInputRegisterStyleProperty(pContext, pType, "text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiInputRegisterStyleProperty(pContext, pType, "text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
@@ -4598,6 +4593,18 @@ XUI_API int xuiInputGetExtendedColors(xui_widget pWidget, uint32_t* pPlaceholder
 	if ( pSelection != NULL ) *pSelection = pData->iSelectionColor;
 	if ( pCursor != NULL ) *pCursor = pData->iCursorColor;
 	return XUI_OK;
+}
+
+XUI_API int xuiInputSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_input_data_t* pData = __xuiInputGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiInputGetRadius(xui_widget pWidget)
+{
+	xui_input_data_t* pData = __xuiInputGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 XUI_API int xuiInputSetBorderWidth(xui_widget pWidget, float fBorderWidth)

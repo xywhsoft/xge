@@ -8196,6 +8196,10 @@ XUI_API uint32_t xuiProgressGetFillTextColor(xui_widget pWidget);
 XUI_API int xuiProgressSetTextFlags(xui_widget pWidget, uint32_t iTextFlags);
 /* 读取文本标志。 */
 XUI_API uint32_t xuiProgressGetTextFlags(xui_widget pWidget);
+/* 设置进度条轨道及填充半径，默认 0。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiProgressSetTrackRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiProgressGetTrackRadius(xui_widget pWidget);
 /* 设置轨道与填充色。 */
 XUI_API int xuiProgressSetColors(xui_widget pWidget, uint32_t iTrack, uint32_t iFill);
 /* 读取轨道色。 */
@@ -9923,6 +9927,10 @@ XUI_API int xuiInputGetErrorColors(xui_widget pWidget, uint32_t* pBackground, ui
 XUI_API int xuiInputSetExtendedColors(xui_widget pWidget, uint32_t iPlaceholder, uint32_t iDisabledText, uint32_t iHoverBackground, uint32_t iDisabledBackground, uint32_t iHoverBorder, uint32_t iSelection, uint32_t iCursor);
 /* 批量输出七处扩展色。 */
 XUI_API int xuiInputGetExtendedColors(xui_widget pWidget, uint32_t* pPlaceholder, uint32_t* pDisabledText, uint32_t* pHoverBackground, uint32_t* pDisabledBackground, uint32_t* pHoverBorder, uint32_t* pSelection, uint32_t* pCursor);
+/* 设置输入框半径，默认 0。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiInputSetRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiInputGetRadius(xui_widget pWidget);
 /* 设置边框宽度。 */
 XUI_API int xuiInputSetBorderWidth(xui_widget pWidget, float fBorderWidth);
 /* 读取边框宽度。 */
@@ -10117,6 +10125,10 @@ XUI_API int xuiNumericInputGetColors(xui_widget pWidget, uint32_t* pBackground, 
 XUI_API int xuiNumericInputSetExtendedColors(xui_widget pWidget, uint32_t iPlaceholder, uint32_t iDisabledText, uint32_t iHoverBackground, uint32_t iDisabledBackground, uint32_t iHoverBorder, uint32_t iErrorBackground, uint32_t iErrorBorder, uint32_t iSelection, uint32_t iCursor);
 /* 批量输出九处扩展色。 */
 XUI_API int xuiNumericInputGetExtendedColors(xui_widget pWidget, uint32_t* pPlaceholder, uint32_t* pDisabledText, uint32_t* pHoverBackground, uint32_t* pDisabledBackground, uint32_t* pHoverBorder, uint32_t* pErrorBackground, uint32_t* pErrorBorder, uint32_t* pSelection, uint32_t* pCursor);
+/* 设置数字输入框半径，默认 0。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiNumericInputSetRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiNumericInputGetRadius(xui_widget pWidget);
 /* 设置边框宽度。 */
 XUI_API int xuiNumericInputSetBorderWidth(xui_widget pWidget, float fBorderWidth);
 /* 读取边框宽度。 */
@@ -10357,6 +10369,10 @@ XUI_API int xuiButtonSetColors(xui_widget pWidget, uint32_t iNormal, uint32_t iH
 XUI_API int xuiButtonSetStateVisual(xui_widget pWidget, uint32_t iState, uint32_t iFill, float fBorderWidth, uint32_t iBorderColor);
 /* 输出指定状态视觉。 */
 XUI_API int xuiButtonGetStateVisual(xui_widget pWidget, uint32_t iState, uint32_t* pFill, float* pBorderWidth, uint32_t* pBorderColor);
+/* 设置按钮半径，默认 0。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiButtonSetRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiButtonGetRadius(xui_widget pWidget);
 /* 设置边框宽度与颜色。 */
 XUI_API int xuiButtonSetBorder(xui_widget pWidget, float fBorderWidth, uint32_t iBorderColor);
 /* 为指定状态设置九宫格贴图（其中 surface 为借用资源）。 */
@@ -10442,6 +10458,10 @@ XUI_API float xuiCheckBoxGetIndicatorSize(xui_widget pWidget);
 XUI_API int xuiCheckBoxSetGap(xui_widget pWidget, float fGap);
 /* 读取间距。 */
 XUI_API float xuiCheckBoxGetGap(xui_widget pWidget);
+/* 设置勾选框半径，默认 0。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiCheckBoxSetRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiCheckBoxGetRadius(xui_widget pWidget);
 /* 批量设置四色（强调/边框/悬停边框/聚焦）。 */
 XUI_API int xuiCheckBoxSetColors(xui_widget pWidget, uint32_t iAccent, uint32_t iBorder, uint32_t iHoverBorder, uint32_t iFocus);
 /* 批量输出四色。 */
@@ -10649,6 +10669,10 @@ XUI_API uint32_t xuiToggleGetTextColor(xui_widget pWidget);
 XUI_API int xuiToggleSetDisabledTextColor(xui_widget pWidget, uint32_t iColor);
 /* 读取禁用态文字色。 */
 XUI_API uint32_t xuiToggleGetDisabledTextColor(xui_widget pWidget);
+/* 设置开关轨道及滑块半径，默认 XUI_RADIUS_CAPSULE。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiToggleSetTrackRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiToggleGetTrackRadius(xui_widget pWidget);
 /* 设置轨道尺寸（滑块按高度推导）。 */
 XUI_API int xuiToggleSetTrackSize(xui_widget pWidget, float fWidth, float fHeight);
 /* 读取轨道宽。 */
@@ -10846,6 +10870,10 @@ XUI_API int xuiRangeSliderGetIntervalLimits(xui_widget pWidget, float* pMinInter
 XUI_API int xuiRangeSliderSetOrientation(xui_widget pWidget, int iOrientation);
 /* 读取方向。 */
 XUI_API int xuiRangeSliderGetOrientation(xui_widget pWidget);
+/* 设置范围滑块轨道半径，默认 0。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiRangeSliderSetTrackRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiRangeSliderGetTrackRadius(xui_widget pWidget);
 /* 设置度量（轨道粗/滑块尺寸）。 */
 XUI_API int xuiRangeSliderSetMetrics(xui_widget pWidget, float fTrackSize, float fKnobSize);
 /* 输出度量。 */
@@ -14500,6 +14528,10 @@ XUI_API int xuiComboBoxGetMetrics(xui_widget pWidget, float* pItemHeight, float*
 XUI_API int xuiComboBoxSetColors(xui_widget pWidget, uint32_t iText, uint32_t iDisabledText, uint32_t iBackground, uint32_t iHoverBackground, uint32_t iOpenBackground, uint32_t iDisabledBackground);
 /* 批量输出主体六色。 */
 XUI_API int xuiComboBoxGetColors(xui_widget pWidget, uint32_t* pText, uint32_t* pDisabledText, uint32_t* pBackground, uint32_t* pHoverBackground, uint32_t* pOpenBackground, uint32_t* pDisabledBackground);
+/* 设置组合框半径，默认 0。只改变内置外观，保留矩形布局和命中区域。 */
+XUI_API int xuiComboBoxSetRadius(xui_widget pWidget, float fRadius);
+/* 读取实例设置的半径，未应用样式覆盖和尺寸限制。 */
+XUI_API float xuiComboBoxGetRadius(xui_widget pWidget);
 /* 设置边框三色。 */
 XUI_API int xuiComboBoxSetBorderColors(xui_widget pWidget, uint32_t iBorder, uint32_t iHoverBorder, uint32_t iFocusBorder);
 /* 输出边框三色。 */

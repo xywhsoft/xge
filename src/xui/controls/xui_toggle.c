@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TOGGLE
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #include "xui_text_internal.h"
 
@@ -68,6 +69,7 @@ typedef struct xui_toggle_data_t {
 	uint32_t iDisabledTrackBorderColor;
 	uint32_t iDisabledThumbColor;
 	uint32_t iDisabledThumbBorderColor;
+	float fTrackRadius;
 	float fTrackWidth;
 	float fTrackHeight;
 	float fThumbSize;
@@ -791,13 +793,9 @@ static int __xuiToggleDrawDefaultIndicator(xui_widget pWidget,
 	tTrack = pGeometry->tTrackRect;
 	tThumb = pGeometry->tThumbRect;
 	tVisual = __xuiToggleVisual(pResolved, iVisual);
-	iRet = XUI_OK;
-	if ( __xuiToggleColorAlpha(tVisual.iTrackColor) != 0 ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tTrack, tVisual.iTrackColor);
-	}
-	if ( (iRet == XUI_OK) && (tVisual.fTrackBorderWidth > 0.0f) && (__xuiToggleColorAlpha(tVisual.iTrackBorderColor) != 0) ) {
-		iRet = pProxy->drawRectStroke(pProxy, pDraw, tTrack, tVisual.fTrackBorderWidth, tVisual.iTrackBorderColor);
-	}
+	float fTrackRadius = xuiInternalBoxRadius(tTrack, pResolved->fTrackRadius);
+	iRet = xuiInternalDrawBox(pProxy, pDraw, tTrack, fTrackRadius, tVisual.iTrackColor,
+		tVisual.fTrackBorderWidth, tVisual.iTrackBorderColor);
 	if ( (iRet == XUI_OK) && __xuiToggleHasInnerText(pResolved) &&
 	     (pGeometry->tInnerTextRect.fW > 0.0f) && (pResolved->pFont != NULL) ) {
 		sInnerText = bChecked ? pResolved->sCheckedText : pResolved->sUncheckedText;
@@ -812,12 +810,14 @@ static int __xuiToggleDrawDefaultIndicator(xui_widget pWidget,
 		}
 	}
 	if ( iRet == XUI_OK ) {
-		if ( __xuiToggleColorAlpha(tVisual.iThumbColor) != 0 ) {
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tThumb, tVisual.iThumbColor);
+		/* Concentric inner corners, even when the track grows to fit its label. */
+		float fThumbRadius = pResolved->fTrackRadius;
+		if ( fThumbRadius > 0.0f ) {
+			float fInset = (tTrack.fH - tThumb.fH) * 0.5f;
+			fThumbRadius = fTrackRadius > fInset ? fTrackRadius - fInset : 0.0f;
 		}
-		if ( (iRet == XUI_OK) && (tVisual.fThumbBorderWidth > 0.0f) && (__xuiToggleColorAlpha(tVisual.iThumbBorderColor) != 0) ) {
-			iRet = pProxy->drawRectStroke(pProxy, pDraw, tThumb, tVisual.fThumbBorderWidth, tVisual.iThumbBorderColor);
-		}
+		iRet = xuiInternalDrawBox(pProxy, pDraw, tThumb, fThumbRadius, tVisual.iThumbColor,
+			tVisual.fThumbBorderWidth, tVisual.iThumbBorderColor);
 	}
 	return iRet;
 }
@@ -833,9 +833,11 @@ static int __xuiToggleDrawIndicator(xui_widget pWidget,
 		iRet = __xuiToggleDrawSurfaceIndicator(pWidget, pDraw, pResolved,
 			bChecked, pGeometry->tTrackRect);
 		if ( iRet == XUI_OK ) {
+			pResolved->fTrackRadius = 0.0f;
 			return XUI_OK;
 		}
 	}
+	pResolved->fTrackRadius = xuiInternalStyleRadius(pWidget, "toggle.track.radius", pResolved->fTrackRadius);
 	return __xuiToggleDrawDefaultIndicator(pWidget, pDraw, pGeometry,
 		pResolved, iVisual, bChecked);
 }
@@ -880,7 +882,9 @@ static int __xuiToggleCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( ((iRenderState & XUI_WIDGET_STATE_FOCUS) != 0) && ((iRenderState & XUI_WIDGET_STATE_DISABLED) == 0) &&
 	     (tResolved.fFocusWidth > 0.0f) && (tGeometry.tTrackRect.fW > 0.0f) &&
 	     (tGeometry.tTrackRect.fH > 0.0f) && (__xuiToggleColorAlpha(tResolved.iFocusColor) != 0) ) {
-		iRet = pProxy->drawRectStroke(pProxy, pDraw, xuiInternalInsetRect(tGeometry.tTrackRect, -2.0f), tResolved.fFocusWidth, tResolved.iFocusColor);
+		float fRadius = xuiInternalBoxRadius(tGeometry.tTrackRect, tResolved.fTrackRadius);
+		iRet = xuiInternalDrawBox(pProxy, pDraw, xuiInternalInsetRect(tGeometry.tTrackRect, -2.0f),
+			fRadius > 0.0f ? fRadius + 2.0f : 0.0f, 0, tResolved.fFocusWidth, tResolved.iFocusColor);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
@@ -1167,6 +1171,7 @@ static int __xuiToggleInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	pData->iDisabledTrackBorderColor = XUI_COLOR_RGBA(214, 221, 230, 255);
 	pData->iDisabledThumbColor = XUI_COLOR_RGBA(247, 249, 252, 255);
 	pData->iDisabledThumbBorderColor = XUI_COLOR_RGBA(205, 214, 225, 255);
+	pData->fTrackRadius = XUI_RADIUS_CAPSULE;
 	pData->fTrackWidth = (pDesc != NULL && pDesc->fTrackWidth > 0.0f) ? pDesc->fTrackWidth : 38.0f;
 	pData->fTrackHeight = (pDesc != NULL && pDesc->fTrackHeight > 0.0f) ? pDesc->fTrackHeight : 22.0f;
 	pData->fThumbSize = (pDesc != NULL && pDesc->fThumbSize > 0.0f) ? pDesc->fThumbSize : 14.0f;
@@ -1253,6 +1258,7 @@ static void __xuiToggleRegisterStyleProperties(xui_context pContext, xui_widget_
 
 	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
 	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.indicator.gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
@@ -1602,6 +1608,18 @@ XUI_API uint32_t xuiToggleGetDisabledTextColor(xui_widget pWidget)
 {
 	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
 	return (pData != NULL) ? pData->iDisabledTextColor : 0;
+}
+
+XUI_API int xuiToggleSetTrackRadius(xui_widget pWidget, float fRadius)
+{
+	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fTrackRadius : NULL, fRadius);
+}
+
+XUI_API float xuiToggleGetTrackRadius(xui_widget pWidget)
+{
+	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
+	return pData ? pData->fTrackRadius : 0.0f;
 }
 
 XUI_API int xuiToggleSetTrackSize(xui_widget pWidget, float fWidth, float fHeight)

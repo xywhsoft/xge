@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_PROGRESS
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 
 #include <math.h>
@@ -26,6 +27,7 @@ typedef struct xui_progress_data_t {
 	uint32_t iFallbackDpiGeneration;
 	uint32_t iFallbackShapeFlags;
 	xui_font pFont;
+	float fTrackRadius;
 	float fMin;
 	float fMax;
 	float fValue;
@@ -1359,10 +1361,12 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
+	float fRadius = (pData->bHasTrackPatch || pData->bHasFillPatch) ? 0.0f :
+		xuiInternalStyleRadius(pWidget, "progress.track.radius", pData->fTrackRadius);
 	if ( pData->bHasTrackPatch ) {
 		iRet = __xuiProgressDrawNinePatch(pProxy, pDraw, &pData->tTrackPatch, tContent);
 	} else if ( __xuiProgressColorAlpha(tResolved.iTrackColor) != 0 ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tContent, tResolved.iTrackColor);
+		iRet = xuiInternalDrawBox(pProxy, pDraw, tContent, fRadius, tResolved.iTrackColor, 0, 0);
 	} else {
 		iRet = XUI_OK;
 	}
@@ -1381,7 +1385,7 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 			iRet = __xuiProgressDrawNinePatch(pProxy, pDraw, &pData->tFillPatch, tFill);
 		}
 	} else if ( bFillVisible && (__xuiProgressColorAlpha(tResolved.iFillColor) != 0) ) {
-		iRet = pProxy->drawRectFill(pProxy, pDraw, tFill, tResolved.iFillColor);
+		iRet = xuiInternalFillBoxPart(pProxy, pDraw, tContent, tFill, fRadius, tResolved.iFillColor);
 	}
 	if ( iRet != XUI_OK ) {
 		return iRet;
@@ -1725,6 +1729,7 @@ static void __xuiProgressRegisterStyleProperty(xui_context pContext, xui_widget_
 
 static void __xuiProgressRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	__xuiProgressRegisterStyleProperty(pContext, pType, "progress.track.radius", XUI_STYLE_VALUE_FLOAT, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
 	__xuiProgressRegisterStyleProperty(pContext, pType, "text.color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiProgressRegisterStyleProperty(pContext, pType, "text.flags", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
 	__xuiProgressRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
@@ -2204,6 +2209,18 @@ XUI_API uint32_t xuiProgressGetTextFlags(xui_widget pWidget)
 
 	pData = __xuiProgressGetData(pWidget);
 	return (pData != NULL) ? pData->iTextFlags : 0;
+}
+
+XUI_API int xuiProgressSetTrackRadius(xui_widget pWidget, float fRadius)
+{
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fTrackRadius : NULL, fRadius);
+}
+
+XUI_API float xuiProgressGetTrackRadius(xui_widget pWidget)
+{
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return pData ? pData->fTrackRadius : 0.0f;
 }
 
 XUI_API int xuiProgressSetColors(xui_widget pWidget, uint32_t iTrack, uint32_t iFill)

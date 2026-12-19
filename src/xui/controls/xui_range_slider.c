@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_RANGE_SLIDER
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_slider_common.h"
 
@@ -16,6 +17,7 @@ typedef struct xui_range_slider_data_t {
 	char sAccessibleRootValue[96];
 	char sAccessibleStartValue[48];
 	char sAccessibleEndValue[48];
+	float fTrackRadius;
 	float fMin;
 	float fMax;
 	float fStart;
@@ -1039,9 +1041,10 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	iFillColor = __xuiRangeSliderFillForState(&tResolved, iStateId);
 	iKnobColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledKnobColor : tResolved.iKnobColor;
 	iBorderColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiRangeSliderColorWithAlpha(tResolved.iKnobBorderColor, 105) : tResolved.iKnobBorderColor;
-	iRet = __xuiRangeSliderDrawRectFill(pProxy, pDraw, tTrack, iTrackColor);
+	float fRadius = xuiInternalStyleRadius(pWidget, "rangeslider.track.radius", pData->fTrackRadius);
+	iRet = xuiInternalDrawBox(pProxy, pDraw, tTrack, fRadius, iTrackColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiRangeSliderDrawRectFill(pProxy, pDraw, tFill, iFillColor);
+	iRet = xuiInternalFillBoxPart(pProxy, pDraw, tTrack, tFill, fRadius, iFillColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START ) {
 		iRet = __xuiRangeSliderDrawKnob(pProxy, pDraw, tEndKnob, iKnobColor, iBorderColor);
@@ -1448,6 +1451,7 @@ static void __xuiRangeSliderRegisterStyleProperties(xui_context pContext, xui_wi
 
 	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.track.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
 	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.track.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
 	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.fill.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
 	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.fill.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
@@ -1699,6 +1703,18 @@ XUI_API int xuiRangeSliderGetOrientation(xui_widget pWidget)
 {
 	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
 	return (pData != NULL) ? pData->iOrientation : XUI_ORIENTATION_HORIZONTAL;
+}
+
+XUI_API int xuiRangeSliderSetTrackRadius(xui_widget pWidget, float fRadius)
+{
+	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fTrackRadius : NULL, fRadius);
+}
+
+XUI_API float xuiRangeSliderGetTrackRadius(xui_widget pWidget)
+{
+	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
+	return pData ? pData->fTrackRadius : 0.0f;
 }
 
 XUI_API int xuiRangeSliderSetMetrics(xui_widget pWidget, float fTrackSize, float fKnobSize)
