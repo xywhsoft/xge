@@ -12059,6 +12059,9 @@ XUI_API int xuiFileDialogEntryIsDir(xui_file_dialog pDialog, int iIndex);
 /* 创建轻提示（非控件句柄式，宿主坐标显示）；失败时总会清空 *ppTip。 */
 #if XUI_ENABLE_MSGTIP
 XUI_API int xuiMsgTipCreate(xui_context pContext, xui_msgtip* ppTip, const xui_msgtip_desc_t* pDesc);
+/* 外框圆角（msgtip.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiMsgTipSetRadius(xui_msgtip pTip, float fRadius);
+XUI_API float xuiMsgTipGetRadius(xui_msgtip pTip);
 /* 释放轻提示。 */
 XUI_API void xuiMsgTipDestroy(xui_msgtip pTip);
 /* 请求销毁轻提示，pConsumed 必填；本次受理时置真，已在等待销毁时返回 XUI_OK 且置假。 */
@@ -12126,6 +12129,9 @@ XUI_API int xuiMsgTipGetChangeCount(xui_msgtip pTip);
 /* 创建 Toast 通知中心（多实例排队，覆盖层显示）；失败时总会清空 *ppToast。 */
 #if XUI_ENABLE_TOAST
 XUI_API int xuiToastCreate(xui_context pContext, xui_toast* ppToast, const xui_toast_desc_t* pDesc);
+/* 外框圆角（toast.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiToastSetRadius(xui_toast pOwner, float fRadius);
+XUI_API float xuiToastGetRadius(xui_toast pOwner);
 #define XUI_HAS_TOAST_PREVIEW_WIDGET 1
 /* 创建普通的 toast-item 样式预览控件。调用方可设置绘制回调并按普通控件管理其生命周期。 */
 XUI_API int xuiToastCreatePreviewWidget(xui_context pContext, xui_widget* ppWidget);
@@ -13740,6 +13746,9 @@ XUI_API int xuiPropertyGridGetToggleCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiPopupGetType(xui_context pContext);
 /* 创建弹出层（锚定定位 + 关闭策略 + 焦点管理）；失败时 *ppWidget 置空。 */
 XUI_API int xuiPopupCreate(xui_context pContext, xui_widget* ppWidget, const xui_popup_desc_t* pDesc);
+/* 外框圆角（popup.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiPopupSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiPopupGetRadius(xui_widget pWidget);
 /* 注册开合变更回调；回调可销毁弹层或其上下文。 */
 XUI_API int xuiPopupSetChange(xui_widget pWidget, xui_popup_change_proc onChange, void* pUser);
 /* 注册带所有者的弹层开合回调，传入变更后的 bOpen；回调内可销毁弹层或其上下文。 */
@@ -13857,6 +13866,12 @@ XUI_API int xuiPopupGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiMenuGetType(xui_context pContext);
 /* 创建上下文菜单（支持子菜单/快捷键/勾选）；失败时将 *ppWidget 清空。 */
 XUI_API int xuiMenuCreate(xui_context pContext, xui_widget* ppWidget, const xui_menu_desc_t* pDesc);
+/* 外框圆角（menu.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiMenuSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiMenuGetRadius(xui_widget pWidget);
+/* 项目圆角（menu.item.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiMenuSetItemRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiMenuGetItemRadius(xui_widget pWidget);
 /* 批量设置菜单项；复制文字/快捷键，子菜单和 pUser 保持借用关系。 */
 XUI_API int xuiMenuSetItems(xui_widget pWidget, const xui_menu_item_t* pItems, int iCount);
 /* 追加菜单项；复制文字/快捷键，子菜单和 pUser 保持借用关系；运行中修改会取消当前按压并收起子菜单。 */

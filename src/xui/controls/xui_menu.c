@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_MENU
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #if XUI_ENABLE_COMBOBOX
 #include "xui_combobox_internal.h"
@@ -82,6 +83,8 @@ typedef struct xui_menu_data_t {
 	int bPopupSizeDirty;
 	uint32_t iMeasureDpiGeneration;
 	xui_font pMeasuredFont;
+	float fRadius;
+	float fItemRadius;
 } xui_menu_data_t;
 
 static xui_menu_data_t* __xuiMenuGetData(xui_widget pWidget);
@@ -163,6 +166,8 @@ static void __xuiMenuResolveColors(xui_widget pWidget, const xui_menu_data_t* pD
 
 static void __xuiMenuRegisterColors(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "menu.radius");
+	xuiInternalRegisterRadius(pContext, pType, "menu.item.radius");
 	xui_style_property_info_t tInfo;
 	size_t i;
 	memset(&tInfo, 0, sizeof(tInfo));
@@ -178,9 +183,11 @@ static void __xuiMenuRegisterColors(xui_context pContext, xui_widget_type pType)
 
 static int __xuiMenuApplyPopupColors(xui_menu_data_t* pData, const xui_menu_colors_t* pColors)
 {
-	if ( pData->pPopup != NULL )
-		return xuiInternalPopupSetPanelColors(pData->pPopup, pColors->iPanelColor, pColors->iBorderColor, pColors->iShadowColor);
-	return XUI_OK;
+	if ( !pData->pPopup ) return XUI_OK;
+	float fRadius = xuiInternalStyleRadius(pData->pWidget, "menu.radius", pData->fRadius);
+	int iRet = xuiPopupSetRadius(pData->pPopup, fRadius);
+	if ( iRet != XUI_OK ) return iRet;
+	return xuiInternalPopupSetPanelColors(pData->pPopup, pColors->iPanelColor, pColors->iBorderColor, pColors->iShadowColor);
 }
 
 static int __xuiMenuPreparePaint(xui_widget pWidget)
@@ -834,14 +841,6 @@ static int __xuiMenuDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint3
 	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiMenuDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || (__xuiMenuAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
-}
-
 static int __xuiMenuDrawCheck(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	float fX0;
@@ -926,7 +925,9 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	pFont = __xuiMenuResolveFont(pWidget, pData);
 	__xuiMenuResolveColors(pWidget, pData, &tColors);
 	tRect = (xui_rect_t){0.0f, 0.0f, pData->fContentW, pData->fContentH};
-	iRet = __xuiMenuDrawRectFill(pDraw, tRect, tColors.iPanelColor);
+	float fRadius = xuiInternalStyleRadius(pWidget, "menu.radius", pData->fRadius);
+	float fItemRadius = xuiInternalStyleRadius(pWidget, "menu.item.radius", pData->fItemRadius);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, tColors.iPanelColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		tItem = pData->arrItemRect[i];
@@ -944,7 +945,7 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 			continue;
 		}
 		if ( i == pData->iHover ) {
-			iRet = __xuiMenuDrawRectFill(pDraw, tItem, tColors.iHoverColor);
+			iRet = xuiInternalDrawBox(pDraw, tItem, fItemRadius, tColors.iHoverColor, 0, 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		tMark = (xui_rect_t){
@@ -1022,7 +1023,7 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	 * caller request and remains effective while the popup is open. */
 	if ( (xuiWidgetGetInputState(pWidget) & XUI_WIDGET_STATE_FOCUS) != 0u &&
 	     (tColors.iFocusColor & 0xffu) != 0u )
-		return __xuiMenuDrawRectStroke(pDraw, tRect, 1.0f, tColors.iFocusColor);
+		return xuiInternalDrawBox(pDraw, tRect, fRadius, 0, 1, tColors.iFocusColor);
 	return XUI_OK;
 }
 
@@ -2539,6 +2540,30 @@ int xuiInternalMenuCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_m
     int status=__xuiMenuCreateWithOwner(context,ppWidget,pDesc,pOwner);
     xuiInternalOperationLeave(context);
     return status;
+}
+
+XUI_API int xuiMenuSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiMenuGetRadius(xui_widget pWidget)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
+}
+
+XUI_API int xuiMenuSetItemRadius(xui_widget pWidget, float fRadius)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fItemRadius : NULL, fRadius);
+}
+
+XUI_API float xuiMenuGetItemRadius(xui_widget pWidget)
+{
+	xui_menu_data_t* pData = __xuiMenuGetData(pWidget);
+	return pData ? pData->fItemRadius : 0.0f;
 }
 
 

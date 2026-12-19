@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_MSGTIP
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_text_internal.h"
 #include "xui_owned_manager.h"
@@ -55,6 +56,7 @@ struct xui_msgtip_t {
 	int bOpen;
 	int bCustomIcon;
 	int bHasColors;
+	float fRadius;
 };
 
 static int __xuiMsgTipValid(xui_msgtip pTip)
@@ -102,6 +104,7 @@ static uint32_t __xuiMsgTipStyleColor(xui_msgtip pTip, const char* sName, uint32
 
 static void __xuiMsgTipRegisterColors(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "msgtip.radius");
 	static const char* arrNames[] = {
 		"msgtip.background.color",
 		"msgtip.border.color",
@@ -671,21 +674,18 @@ static int __xuiMsgTipRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
 	}
 	tRect = xuiInternalSnapRect((xui_rect_t){0.0f, 0.0f, pTip->tTipRect.fW, pTip->tTipRect.fH});
+	float fRadius = xuiInternalStyleRadius(pTip->pWidget, "msgtip.radius", pTip->fRadius);
 	uint32_t iShadow = __xuiMsgTipStyleColor(pTip, "msgtip.shadow.color", pTip->tColors.iShadowColor);
 	if ( (iShadow & 0xffu) != 0u ) {
-		iRet = xuiInternalDrawRectFill(pDraw, tRect, iShadow);
+		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iShadow, 0, 0);
 		if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
 		tRect.fW = __xuiMsgTipMax(1.0f, tRect.fW - 2.0f);
 		tRect.fH = __xuiMsgTipMax(1.0f, tRect.fH - 2.0f);
 	}
-	iRet = xuiInternalDrawRectFill(pDraw, tRect, __xuiMsgTipStyleColor(pTip, "msgtip.background.color", pTip->tColors.iBackgroundColor));
+	iBorder = __xuiMsgTipStyleColor(pTip, "msgtip.border.color", pTip->tColors.iBorderColor);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius,
+		__xuiMsgTipStyleColor(pTip, "msgtip.background.color", pTip->tColors.iBackgroundColor), 1, iBorder);
 	if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
-	iBorder = __xuiMsgTipStyleColor(pTip, "msgtip.border.color",
-		pTip->tColors.iBorderColor);
-	if ( ((iBorder & 0xffu) != 0u) ) {
-		iRet = xuiInternalDrawRectStroke(pDraw, tRect, 1.0f, iBorder);
-		if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
-	}
 	if ( __xuiMsgTipHasIcon(pTip) &&
 	     pTip->tIconRect.fW > 0 && pTip->tIconRect.fH > 0 ) {
 		if ( pTip->bCustomIcon && (pTip->pIconSurface != NULL) ) {
@@ -1314,6 +1314,20 @@ XUI_API int xuiMsgTipGetMetrics(xui_msgtip pTip, xui_msgtip_metrics_t* pMetrics)
 	*pMetrics = pTip->tMetrics;
 	pMetrics->iSize = sizeof(*pMetrics);
 	return (XUI_OK);
+}
+
+XUI_API int xuiMsgTipSetRadius(xui_msgtip pTip, float fRadius)
+{
+    xui_manager_scope_t managerCall={0};bool managerBusiness=true;
+    int admission=__xuiMsgTipScopeBegin(pTip,&managerCall,managerBusiness);if(admission!=XUI_OK)return admission;
+	if ( !__xuiMsgTipValid(pTip) ) XUI_MSGTIP_STATUS_RETURN(XUI_ERROR_INVALID_ARGUMENT);
+	XUI_MSGTIP_STATUS_RETURN(xuiInternalSetRadius(pTip->pWidget, &pTip->fRadius, fRadius));
+}
+
+XUI_API float xuiMsgTipGetRadius(xui_msgtip pTip)
+{
+	if ( xuiInternalManagerReadStatus(pTip ? &pTip->tOwned : NULL) != XUI_OK ) return 0.0f;
+	return __xuiMsgTipValid(pTip) ? pTip->fRadius : 0.0f;
 }
 
 XUI_API int xuiMsgTipSetColors(xui_msgtip pTip, const xui_msgtip_colors_t* pColors)

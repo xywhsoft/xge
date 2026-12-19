@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TOAST
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_callback_hold_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_text_internal.h"
@@ -75,6 +76,7 @@ typedef struct xui_toast_model_t {
 	int iDropCount;
 	int iChangeCount;
 
+	float fRadius;
 } xui_toast_model_t;
 
 struct xui_toast_t {
@@ -167,6 +169,7 @@ static void __xuiToastResolveColors(xui_widget pWidget, xui_toast_model_t* pToas
 
 static void __xuiToastRegisterColors(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "toast.radius");
 	static const char* arrNames[] = {
 		"toast.background.color",
 		"toast.border.color",
@@ -1426,22 +1429,19 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 	tRect = xuiInternalSnapRect((xui_rect_t){0.0f, 0.0f, pItem->tRect.fW, pItem->tRect.fH});
 	if ( tRect.fW <= 0 || tRect.fH <= 0 ) XUI_TOAST_NATIVE_RETURN(XUI_OK);
 	__xuiToastResolveColors(pWidget, pToast, &tColors);
+	float fRadius = xuiInternalStyleRadius(pWidget, "toast.radius", pToast->fRadius);
 	iTypeColor = __xuiToastTypeColor(&tColors, pItem->iType);
 	if ( (__xuiToastAlpha(tColors.iShadowColor) != 0) ) {
 		tShadow = tRect;
-		iRet = xuiInternalDrawRectFill(pDraw, tShadow, tColors.iShadowColor);
+		iRet = xuiInternalDrawBox(pDraw, tShadow, fRadius, tColors.iShadowColor, 0, 0);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 		tRect.fW = __xuiToastMax(1.0f, tRect.fW - 2.0f);
 		tRect.fH = __xuiToastMax(1.0f, tRect.fH - 2.0f);
 	}
-	iRet = xuiInternalDrawRectFill(pDraw, tRect, tColors.iBackgroundColor);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, tColors.iBackgroundColor, 1, tColors.iBorderColor);
 	if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
-	if ( (__xuiToastAlpha(tColors.iBorderColor) != 0) ) {
-		iRet = xuiInternalDrawRectStroke(pDraw, tRect, 1.0f, tColors.iBorderColor);
-		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
-	}
 	tBand = (xui_rect_t){0, 0, (tRect.fW < 4) ? tRect.fW : 4, tRect.fH};
-	iRet = xuiInternalDrawRectFill(pDraw, tBand, iTypeColor);
+	iRet = xuiInternalFillBoxPart(pDraw, tRect, tBand, fRadius, iTypeColor);
 	if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	tIconBg = xuiInternalSnapRect(pItem->tIconRect);
 	if ( tIconBg.fW > 0 && tIconBg.fH > 0 ) {
@@ -1480,7 +1480,7 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 		float fProgressHeight = __xuiToastMin(pToast->tMetrics.fProgressHeight, tRect.fH);
 		tProgress = xuiInternalRectFromFloatNearest(4.0f, tRect.fH - fProgressHeight, (float)iProgressWidth, fProgressHeight);
 		if ( tProgress.fH > 0 ) {
-			iRet = xuiInternalDrawRectFill(pDraw, tProgress,
+			iRet = xuiInternalFillBoxPart(pDraw, tRect, tProgress, fRadius,
 				__xuiToastStyleColor(pWidget, "toast.progress.color",
 					__xuiToastColorWithAlpha(iTypeColor, 96)));
 			if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
@@ -1488,7 +1488,7 @@ static int __xuiToastRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 	}
 	if ( tRect.fW > 4 && tRect.fH > 4 &&
 	     xuiGetFocusWidget(pToast->pContext) == pWidget ) {
-		iRet = xuiInternalDrawRectStroke(pDraw, xuiInternalInsetRect(tRect, 2), 2,
+		iRet = xuiInternalDrawBox(pDraw, xuiInternalInsetRect(tRect, 2), xuiInternalInsetRadius(tRect, fRadius, 2), 0, 2,
 			tColors.iTextColor);
 		if ( iRet != XUI_OK ) XUI_TOAST_NATIVE_RETURN(iRet);
 	}
@@ -2246,6 +2246,30 @@ XUI_API int xuiToastGetMetrics(xui_toast pOwner, xui_toast_metrics_t* pMetrics)
 	*pMetrics = pToast->tMetrics;
 	pMetrics->iSize = sizeof(*pMetrics);
 	return (XUI_OK);
+}
+
+XUI_API int xuiToastSetRadius(xui_toast pOwner, float fRadius)
+{
+	xui_toast_model_t* pToast=pOwner ? &pOwner->tModel:NULL;
+	xui_manager_scope_t managerCall={0};
+	int managerAdmission=pOwner ? xuiInternalManagerScopeBegin(&pOwner->tOwned,&managerCall):XUI_ERROR_INVALID_ARGUMENT;
+	if(managerAdmission!=XUI_OK)return managerAdmission;
+	if ( !__xuiToastValid(pToast) || !xuiInternalRadiusValid(fRadius) )
+		XUI_TOAST_STATUS_RETURN(XUI_ERROR_INVALID_ARGUMENT);
+	if ( pToast->fRadius == fRadius ) XUI_TOAST_STATUS_RETURN(XUI_OK);
+	int iRet = __xuiToastChange(pToast);
+	if ( iRet == XUI_OK ) iRet = __xuiToastInvalidateActive(pToast);
+	if ( iRet == XUI_OK ) {
+		pToast->fRadius = fRadius;
+		__xuiToastCountAdd(&pToast->iChangeCount, 1);
+	}
+	XUI_TOAST_STATUS_RETURN(iRet);
+}
+
+XUI_API float xuiToastGetRadius(xui_toast pOwner)
+{
+	if ( xuiInternalManagerReadStatus(pOwner ? &pOwner->tOwned : NULL) != XUI_OK ) return 0.0f;
+	return __xuiToastValid(&pOwner->tModel) ? pOwner->tModel.fRadius : 0.0f;
 }
 
 XUI_API int xuiToastSetColors(xui_toast pOwner, const xui_toast_colors_t* pColors)

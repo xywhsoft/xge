@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_POPUP
 #include "xui_internal.h"
+#include "xui_box.h"
 
 #include <limits.h>
 #include <string.h>
@@ -72,6 +73,7 @@ typedef struct xui_popup_data_t {
 	uint32_t iScrollStyleMask;
 	int bColorPaintReady;
 	uint32_t iColorStyleHash;
+	float fRadius;
 } xui_popup_data_t;
 
 static int __xuiPopupSetOpenInternal(xui_widget pWidget, xui_popup_data_t* pData, int bOpen, int bNotify);
@@ -136,6 +138,7 @@ static uint32_t __xuiPopupStyleColor(xui_widget pWidget, const char* sName, uint
 
 static void __xuiPopupRegisterColors(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "popup.radius");
 	static const char* arrNames[] = {
 		"popup.panel.color", "popup.border.color", "popup.shadow.color", "popup.backdrop.color",
 		"popup.scrollbar.track.color", "popup.scrollbar.thumb.color", "popup.scrollbar.hover.color",
@@ -1258,6 +1261,7 @@ static int __xuiPopupPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tRect = xuiWidgetGetContentRect(pWidget);
+	float fRadius = xuiInternalStyleRadius(pData->pWidget, "popup.radius", pData->fRadius);
 	iPanel = __xuiPopupStyleColor(pData->pWidget, "popup.panel.color", pData->iPanelColor);
 	iBorder = __xuiPopupStyleColor(pData->pWidget, "popup.border.color", pData->iBorderColor);
 	iShadow = __xuiPopupStyleColor(pData->pWidget, "popup.shadow.color", pData->iShadowColor);
@@ -1265,18 +1269,15 @@ static int __xuiPopupPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw
 		tShadow = tRect;
 		tShadow.fX += pData->fShadowSize;
 		tShadow.fY += pData->fShadowSize;
-		iRet = xuiInternalDrawRectFill(pDraw, tShadow, iShadow);
+		/* The shadow shares the panel cache. Keep its bottom arc inside it. */
+		if ( fRadius != 0 ) {
+			tShadow.fW -= pData->fShadowSize;
+			tShadow.fH -= pData->fShadowSize;
+		}
+		iRet = xuiInternalDrawBox(pDraw, tShadow, fRadius, iShadow, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( __xuiPopupAlpha(iPanel) != 0u ) {
-		iRet = xuiInternalDrawRectFill(pDraw, tRect, iPanel);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( (__xuiPopupAlpha(iBorder) != 0u) && (pData->fBorderWidth > 0.0f) ) {
-		iRet = xuiInternalDrawRectStroke(pDraw, tRect, pData->fBorderWidth, iBorder);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return XUI_OK;
+	return xuiInternalDrawBox(pDraw, tRect, fRadius, iPanel, pData->fBorderWidth, iBorder);
 }
 
 static int __xuiPopupShellCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -1695,6 +1696,18 @@ int xuiInternalPopupCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui_
     int status=__xuiPopupCreateWithOwner(context,ppWidget,pDesc,pOwner);
     xuiInternalOperationLeave(context);
     return status;
+}
+
+XUI_API int xuiPopupSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_popup_data_t* pData = __xuiPopupGetData(pWidget);
+	return xuiInternalSetRadius(pData ? pData->pPanel : NULL, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiPopupGetRadius(xui_widget pWidget)
+{
+	xui_popup_data_t* pData = __xuiPopupGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 
