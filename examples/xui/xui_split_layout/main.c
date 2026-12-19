@@ -14,13 +14,11 @@
 #define PANE_RENDER_COUNT	8
 
 typedef struct xui_split_pane_render_t {
-	xui_proxy_t* pProxy;
 	uint32_t iColor;
 	uint32_t iBorderColor;
 } xui_split_pane_render_t;
 
 typedef struct xui_split_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -114,29 +112,21 @@ static int __xuiSplitRootRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	pDemo = (xui_split_demo_t*)pUser;
 	if ( (pWidget == NULL) || (pDemo == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(232, 240, 249, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(232, 240, 249, 255), 0, 0);
 }
 
 static int __xuiSplitPaneRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_split_pane_render_t* pRender;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
-	int iRet;
 
 	(void)iStateId;
 	pRender = (xui_split_pane_render_t*)pUser;
 	if ( (pWidget == NULL) || (pRender == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = pRender->pProxy;
-	if ( (pProxy == NULL) || (pProxy->drawRectFill == NULL) || (pProxy->drawRectStroke == NULL) ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = pProxy->drawRectFill(pProxy, pDraw, tRect, pRender->iColor);
-	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawRectStroke(pProxy, pDraw, tRect, 1.0f, pRender->iBorderColor);
+	return xuiDrawBox(pDraw, tRect, 0, pRender->iColor, 1.0f, pRender->iBorderColor);
 }
 
 static void __xuiSplitChanged(xui_widget pWidget, int iDivider, void* pUser)
@@ -183,7 +173,6 @@ static int __xuiSplitApplyPaneStyle(xui_split_demo_t* pDemo, xui_widget pPane, u
 
 	if ( pDemo->iPaneRenderCount >= PANE_RENDER_COUNT ) return XGE_ERROR_OUT_OF_MEMORY;
 	pRender = &pDemo->arrPaneRender[pDemo->iPaneRenderCount++];
-	pRender->pProxy = &pDemo->tProxy;
 	pRender->iColor = iFill;
 	pRender->iBorderColor = iBorder;
 	(void)xuiWidgetSetPadding(pPane, (xui_thickness_t){12.0f, 10.0f, 12.0f, 10.0f});
@@ -335,7 +324,8 @@ static void __xuiSplitRunChecks(xui_split_demo_t* pDemo, int bExerciseInput)
 		pDemo->bVerticalDragOK = (pDemo->iChangeCount > iBefore) && (xuiSplitLayoutGetPaneFixedSize(pDemo->pSplit[0], 0) > 130.0f);
 		__xuiSplitLayoutDemo(pDemo);
 		iBefore = pDemo->iChangeCount;
-		__xuiSplitExerciseDrag(pDemo, pDemo->pSplit[1], 0, 0.0f, 18.0f);
+		/* The middle pane starts at its minimum height. Give it room to grow. */
+		__xuiSplitExerciseDrag(pDemo, pDemo->pSplit[1], 0, 0.0f, -12.0f);
 		pDemo->bHorizontalDragOK = (pDemo->iChangeCount > iBefore) && (xuiSplitLayoutGetChangeCount(pDemo->pSplit[1]) > 0);
 		pDemo->bExerciseDone = 1;
 	}
@@ -351,10 +341,7 @@ static int __xuiSplitCreateAssets(xui_split_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -364,11 +351,11 @@ static int __xuiSplitCreateAssets(xui_split_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiSplitFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 15.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 15.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiSplitCreateUi(pDemo);
@@ -381,11 +368,11 @@ static void __xuiSplitDestroyAssets(xui_split_demo_t* pDemo)
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -406,7 +393,7 @@ static int __xuiSplitFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -416,7 +403,7 @@ static int __xuiSplitFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiSplitRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -424,7 +411,7 @@ static int __xuiSplitFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;
 	pDemo->iFrame++;

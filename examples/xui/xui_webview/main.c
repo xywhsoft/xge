@@ -10,7 +10,7 @@
 typedef struct browser_demo browser_demo;
 typedef struct browser_action { browser_demo* app; int command; } browser_action;
 struct browser_demo {
-    xui_context context; xui_proxy_t proxy; xui_surface target; xui_font font;
+    xui_context context; xui_surface target; xui_font font;
     xui_widget root, address, status, view, buttons[5]; browser_action actions[5];
     int width, height, verify, result, phase, frames, navigations;
     char profile[1024];
@@ -77,8 +77,8 @@ static int layout(browser_demo* d, int width, int height)
     if (d->width == width && d->height == height) return XUI_OK;
     desc.iKind=XUI_SURFACE_KIND_TEXTURE; desc.iFormat=XUI_SURFACE_FORMAT_RGBA8;
     desc.iWidth=width; desc.iHeight=height; desc.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    r=d->proxy.surfaceCreate(&d->proxy,&candidate,&desc); if(r!=XUI_OK)return r;
-    if(d->target)d->proxy.surfaceDestroy(&d->proxy,d->target);
+    r=xuiSurfaceCreate(d->context, &candidate, &desc); if(r!=XUI_OK)return r;
+    if(d->target)xuiSurfaceReleaseChecked(d->target);
     d->target=candidate; d->width=width; d->height=height;
     xuiInputViewport(d->context,width,height); xuiWidgetSetRect(d->root,(xui_rect_t){0,0,width,height});
     xuiWidgetSetRect(d->address,(xui_rect_t){10,10,width>432?width-402:30,28});
@@ -92,10 +92,9 @@ static int setup(browser_demo* d)
     xui_webview_desc_t web={0}; xui_input_desc_t input={0}; xui_label_desc_t label={0};
     const char* names[] = {"Go","Local HTML","Focus","Zoom -","Zoom +"};
     const char* font=getenv("XUI_WEBVIEW_FONT"); int i,r;
-    d->proxy=xuiProxyXge();
 #define OK(e) do {r=(e);if(r!=XUI_OK)return r;} while(0)
-    OK(xuiCreate(&d->context)); OK(xuiSetProxy(d->context,&d->proxy));
-    OK(d->proxy.fontLoadFile(&d->proxy,&d->font,font&&*font?font:"C:\\Windows\\Fonts\\segoeui.ttf",16,XUI_FONT_FORMAT_TTF));
+    OK(xuiCreateXge(&d->context));
+    OK(xuiContextXgeLoadFont(d->context, &d->font, font&&*font?font:"C:\\Windows\\Fonts\\segoeui.ttf", 16, XUI_FONT_FORMAT_TTF));
     OK(xuiSetDefaultFont(d->context,d->font)); OK(xuiWidgetCreate(d->context,&d->root)); OK(xuiSetRootWidget(d->context,d->root));
     input.iSize=sizeof(input);input.sText="about:blank";input.sPlaceholder="Enter a URL";input.pFont=d->font;
     OK(xuiInputCreate(d->context,&d->address,&input)); OK(xuiWidgetAddChild(d->root,d->address));
@@ -127,7 +126,7 @@ static int capture_toolbar(browser_demo* d)
 {
     unsigned char* pixels=malloc((size_t)d->width*d->height*4);int r;
     if(!pixels)return XUI_ERROR_OUT_OF_MEMORY;
-    r=d->proxy.surfaceReadRGBA(&d->proxy,d->target,pixels,d->width*4);
+    r=xuiSurfaceReadRGBA(d->target, pixels, d->width*4);
     /* The native browser is a separate child surface. This captures only the
      * XGE toolbar, never claiming to capture the browser compositor. */
     if(r==XUI_OK)r=xgeImageSavePNG("webview-toolbar.png",d->width,d->height<48?d->height:48,pixels,d->width*4);
@@ -139,7 +138,7 @@ static int frame(void* user)
     if(!d->context && (r=setup(d))!=XUI_OK)goto failed;
     if(d->verify && d->result) {xgeQuit();return XGE_OK;}
     if((r=layout(d,xgeGetWidth(),xgeGetHeight()))!=XUI_OK)goto failed;
-    if((r=xuiProxyXgePumpInputRect(d->context,(xui_rect_t){0,0,d->width,d->height}))!=XUI_OK)goto failed;
+    if((r=xuiPumpInputRect(d->context,(xui_rect_t){0,0,d->width,d->height}))!=XUI_OK)goto failed;
     if((r=xuiDispatchPendingEvents(d->context))!=XUI_OK)goto failed;
     if((r=xuiLayout(d->context))!=XUI_OK || (r=xuiUpdate(d->context,.016f))!=XUI_OK)goto failed;
     if(d->verify) {
@@ -161,9 +160,9 @@ static int frame(void* user)
     }
     if((r=xgeBegin())!=XGE_OK)goto failed;
     damage=(xui_rect_i_t){0,0,d->width,d->height};
-    d->proxy.surfaceClear(&d->proxy,d->target,XUI_COLOR_RGBA(239,242,247,255));
+    xuiSurfaceClear(d->target, XUI_COLOR_RGBA(239,242,247,255));
     r=xuiRender(d->context,d->target,&damage,1);
-    if(r==XUI_OK) {xgeClear(XUI_COLOR_WHITE);r=d->proxy.surfaceDraw(&d->proxy,d->target,(xui_rect_t){0,0,d->width,d->height},(xui_rect_t){0,0,d->width,d->height},XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);}
+    if(r==XUI_OK) {xgeClear(XUI_COLOR_WHITE);r=xuiContextXgeDrawSurface(d->context, d->target, (xui_rect_t){0,0,d->width,d->height}, (xui_rect_t){0,0,d->width,d->height}, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);}
     xgeEnd();if(r!=XUI_OK)goto failed;return XGE_OK;
 failed:
     fprintf(stderr,"Standalone WebView failed: %d\n",r);d->result=1;xgeQuit();return XGE_OK;
@@ -188,7 +187,7 @@ int main(int argc,char** argv)
     if(xgeInit(&desc)!=XGE_OK)return 2;
     run=xgeRun(frame,&d);
     if(d.context)xuiDestroy(d.context);
-    if(d.target)d.proxy.surfaceDestroy(&d.proxy,d.target);
-    if(d.font)d.proxy.fontDestroy(&d.proxy,d.font);
+    if(d.target)xuiSurfaceReleaseChecked(d.target);
+    if(d.font)xuiFontReleaseChecked(d.font);
     xgeUnit();return run==XGE_OK && !d.result && (!d.verify || d.phase==3)?0:1;
 }

@@ -28,7 +28,7 @@ build\xui_split_layout_dock_repro.exe
 
 Drag the vertical divider in the `Split Repro` tab. The 3 px cyan drag shadow must stay under the pointer, and the committed divider position must match the shadow after mouse release.
 
-Use `--high-dpi` to exercise framebuffer-to-XUI mapping on a high-DPI display. The program uses XGE on-demand rendering in interactive mode and the ordered `xuiProxyXgePumpInput()` path without application coordinate compensation.
+Use `--high-dpi` to exercise framebuffer-to-XUI mapping on a high-DPI display. The program uses XGE on-demand rendering in interactive mode and the ordered `xuiPumpInput()` path without application coordinate compensation.
 
 Automated smoke mode:
 
