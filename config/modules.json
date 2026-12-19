@@ -82,6 +82,12 @@
     "src/xui/controls/xui_toolbar.c": "XUI_ENABLE_TOOLBAR",
     "src/xui/controls/xui_statusbar.c": "XUI_ENABLE_STATUSBAR",
     "src/xui/controls/xui_accordion.c": "XUI_ENABLE_ACCORDION",
+    "src/xui/controls/xui_choice_list.c": "(XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER)",
+    "src/xui/controls/xui_choice_popup.c": "(XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TREE_SELECT)",
+    "src/xui/controls/xui_transfer.c": "XUI_ENABLE_TRANSFER",
+    "src/xui/controls/xui_multi_select.c": "XUI_ENABLE_MULTI_SELECT",
+    "src/xui/controls/xui_tree_select.c": "XUI_ENABLE_TREE_SELECT",
+    "src/xui/controls/xui_diff_view.c": "XUI_ENABLE_DIFF_VIEW",
     "src/xui/controls/xui_list_view.c": "XUI_ENABLE_LIST_VIEW",
     "src/xui/controls/xui_table_cell_output.c": "XUI_ENABLE_TABLE_VIEW",
     "src/xui/controls/xui_table_view.c": "XUI_ENABLE_TABLE_VIEW",
@@ -264,6 +270,21 @@
       "XUI_ENABLE_LABEL",
       "XUI_ENABLE_NUMERIC_INPUT",
       "XUI_ENABLE_POPUP"
+    ],
+    "XUI_ENABLE_TRANSFER": [
+      "XUI_ENABLE_LIST_VIEW",
+      "XUI_ENABLE_BUTTON"
+    ],
+    "XUI_ENABLE_MULTI_SELECT": [
+      "XUI_ENABLE_LIST_VIEW",
+      "XUI_ENABLE_POPUP"
+    ],
+    "XUI_ENABLE_TREE_SELECT": [
+      "XUI_ENABLE_TREE_VIEW",
+      "XUI_ENABLE_POPUP"
+    ],
+    "XUI_ENABLE_DIFF_VIEW": [
+      "XUI_ENABLE_LIST_VIEW"
     ],
     "XUI_ENABLE_LIST_VIEW": [
       "XUI_ENABLE_SCROLL_FRAME"
