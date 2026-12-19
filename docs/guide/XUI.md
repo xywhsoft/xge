@@ -123,6 +123,61 @@ python tools/build/build.py default build/xui-lite --define XGE_ENABLE_SHAPE_EX=
 ./tests/xui/run_extended_radius.ps1 -Sdk build/xui-lite -Dpi 100
 ```
 
+## TreeGrid 树形表格
+
+[场景层级示例](../../examples/xui/xui_treegrid/main.c) 用一列显示父子关系，其余列显示类型、三角面数、材质和渲染层。运行 `examples\xui\xui_treegrid\build.bat` 后打开 `build\xui_treegrid.exe`，附加 `dark` 参数可查看深色主题。
+
+```c
+const xui_table_view_column_t columns[] = {
+    {.sTitle = "名称", .fWidth = 220},
+    {.sTitle = "数量", .fWidth = 96, .iType = XUI_TABLE_CELL_TYPE_INT,
+        .iAlign = XUI_TEXT_ALIGN_RIGHT}
+};
+const char* group[] = {"建筑", ""};
+const char* item[] = {"灯塔", "2"};
+const xui_tree_grid_node_t nodes[] = {
+    {.iId = 10, .iParent = -1, .arrCells = group, .iCellCount = 2, .bExpanded = 1},
+    {.iId = 11, .iParent = 10, .arrCells = item, .iCellCount = 2}
+};
+xui_tree_grid_desc_t desc = {
+    .iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = 2,
+    .arrNodes = nodes, .iNodeCount = 2, .fIndent = 18
+};
+xui_widget grid;
+int rc = xuiTreeGridCreate(ui, &grid, &desc);
+if (rc == XUI_OK) {
+    xuiWidgetAddChild(root, grid);
+    xuiWidgetSetRect(grid, (xui_rect_t){12, 12, 320, 240});
+}
+```
+
+### 节点与列
+
+- 节点 ID 非负且唯一，根节点的父 ID 为 `-1`。导入顺序决定同级的原始顺序，允许子节点先于父节点出现。重复 ID、未知父 ID 和环会导致导入失败，原数据保留。
+- 控件复制列标识、标题和 UTF-8 单元格文本。列的绘制、格式化回调及用户指针沿用 TableView 的借用规则。`GetCellText` 的返回值仅在该单元格变更或节点集合变更前有效。
+- 使用 `SetNodes` 批量装载，`SetNodes(grid, NULL, 0)` 清空。`AddNode` 和 `RemoveNode` 用于单次变更，会重建数据，移除节点时同时移除其子树。频繁更新数值可用 `SetCellText`。改变列数前先清空节点。
+- `iTreeColumn` 指定可见文本列，默认第一列。列索引从 0 开始。默认整行选择，`bCellSelection` 启用单元格选择。树列为每层保留缩进，列宽不足时优先保留箭头和名称。各列使用矩形网格，独立调整列宽。
+- `GetVisibleCount` 统计展开后的全部行。`GetVisibleIndex` 和 `GetVisibleNode` 在节点 ID 与行号之间转换。只有视口附近的行参与绘制。`GetCellRect`、`HitTest` 使用 TreeGrid 局部坐标。
+
+### 交互与编辑
+
+点击箭头或双击分支名称展开和折叠。整行选择或树列聚焦时，右方向键展开分支或进入首个可选子节点，左方向键折叠或返回父节点。Enter、空格切换分支，上下方向键和翻页键沿可见行移动。`SetSelected` 和 `EnsureVisible` 会打开目标的祖先，折叠选中项所在分支时选择回到最近的可选祖先。
+
+点击表头只在同级内排序，子树随父节点移动。数值列按数字比较，其他列按 UTF-8 字节序比较，相同值保持导入顺序。`xuiTreeGridSetSort(grid, -1, 0)` 恢复原顺序。排序和编辑通过节点 ID 保持选择。
+
+默认只展示数据。需要编辑时启用 `XUI_ENABLE_TABLE_GRID`，创建时设置 `bEditable = 1`。默认双击普通单元格或按 F2 编辑，整行模式下 F2 编辑树列。也可用 `BeginEdit(grid, id, column)` 定位编辑器。`EndEdit(grid, 1)` 提交，`EndEdit(grid, 0)` 取消。编辑期间替换节点、排序和调整展开状态等操作会返回 `XUI_ERROR_BUSY`。修改当前排序列后在编辑器关闭后的更新阶段重新排序。
+
+`SetOnEvent` 或 `SetOnEventOwned` 接收用户选择、展开、排序、编辑和激活事件。回调中的节点参数是稳定 ID，行选择的列号为 `-1`。程序直接设置选择和展开状态不会发送用户事件。通过 `GetTableView` 借用内部表格设置字体、颜色、滚动条、列宽和右键菜单。请保留其数据源、合并策略、列结构、选择和排序回调。可编辑模式下也可通过 `GetTableGrid` 配置编辑器，需保留数据写回及校验回调。
+
+### 精简构建和验证
+
+TreeGrid 只要求 TableView 及其滚动组件。下列配置可独立运行展示模式，不需要 TreeView、TableGrid、ShapeEx 或 SVG。Windows 下的测试脚本会运行原生回归，并生成明暗两套主题在四种 DPI 下的截图。
+
+```powershell
+python tools/build/build.py ui-min build/tree-min --define XUI_ENABLE_TREE_GRID=1 --define XUI_ENABLE_TABLE_VIEW=1 --define XUI_ENABLE_SCROLL_FRAME=1 --define XUI_ENABLE_SCROLLBAR=1 --define XGE_ENABLE_SHAPE_EX=0 --define XGE_ENABLE_SVG=0 --define XGE_ENABLE_EMOJI=0
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/xui/run_tree_grid.ps1 -Sdk build/tree-min
+```
+
 ## 快捷键、曲线和进度指示器
 
 [四控件示例](../../examples/xui/xui_editors_indicators/main.c) 可直接录入快捷键、编辑粒子透明度、切换插值。示例将同一个采样值传给三个进度控件。Windows 下运行 `examples\xui\xui_editors_indicators\build.bat`，然后打开 `build\xui_editors_indicators.exe`。传入 `dark` 可查看深色主题。
