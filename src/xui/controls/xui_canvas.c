@@ -289,14 +289,11 @@ static int __xuiCanvasPreparePaint(xui_widget pWidget)
 	return XUI_OK;
 }
 
-static int __xuiCanvasReleaseSurface(xui_widget widget,xui_surface* slot)
+static int __xuiCanvasReleaseSurface(xui_surface* slot)
 {
 	if (!*slot) return XUI_OK;
-	xui_resource_group group=__xuiCanvasGroup(widget);
-	bool consumed=false;int status;
-	if (group) status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
-	else if (group) {xuiInternalXgeSurfaceDestroy(group,*slot);consumed=true;status=XUI_OK;}
-	else status=XUI_ERROR_NOT_INITIALIZED;
+	bool consumed=false;
+	int status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
 	if (consumed) *slot=NULL;
 	return !consumed && status==XUI_OK ? XUI_ERROR_BUSY : status;
 }
@@ -304,19 +301,15 @@ static int __xuiCanvasReleaseSurface(xui_widget widget,xui_surface* slot)
 static int __xuiCanvasEndDraw(xui_widget widget,xui_canvas_data_t* data)
 {
 	if (!data->pPendingDraw) return XUI_OK;
-	xui_resource_group group=__xuiCanvasGroup(widget);
-	bool consumed=false;int status=XUI_OK;xerror* first=NULL;
-	if (group) {
-		status=xuiDrawEndChecked(data->pPendingDraw);first=xrtTakeError();
-		if(status==XUI_OK && first)status=XUI_ERROR_CALLBACK_FAILED;
-		/* A non-top/wrong-thread rejection has not requested End. Preserve the
-		 * owner for retry. A finalized draw may still report its backend error. */
-		if (status==XUI_OK || xuiDrawEnded(data->pPendingDraw))
-			xuiInternalContextCleanupOutcome(widget->pContext,xuiDrawReleaseOwnerChecked(data->pPendingDraw,&consumed),&status,&first);
-	} else if (group) {
-		status=xuiInternalXgeDrawEnd(group,data->pPendingDraw);first=xrtTakeError();
-		consumed=status!=XUI_ERROR_BUSY;
-	} else status=XUI_ERROR_NOT_INITIALIZED;
+	bool consumed=false;
+	int status=xuiDrawEndChecked(data->pPendingDraw);
+	xerror* first=xrtTakeError();
+	if (status==XUI_OK && first) status=XUI_ERROR_CALLBACK_FAILED;
+	/* An out-of-order or wrong-thread End leaves an owner for retry.
+	 * A completed End can still report an error and must release that owner. */
+	if (status==XUI_OK || xuiDrawEnded(data->pPendingDraw))
+		xuiInternalContextCleanupOutcome(widget->pContext,
+			xuiDrawReleaseOwnerChecked(data->pPendingDraw,&consumed),&status,&first);
 	if (consumed) data->pPendingDraw=NULL;
 	if (status==XUI_OK && !consumed) status=XUI_ERROR_BUSY;
 	xrtSetErrorTake(first);return status;
@@ -332,7 +325,7 @@ static int __xuiCanvasCleanup(xui_widget widget,xui_canvas_data_t* data,int stat
 	/* A still-active draw keeps its target owner and all partial output
 	 * carriers. Do not release a surface out from under an unfinished pass. */
 	if (releaseSurface && !data->pPendingDraw)
-		xuiInternalContextCleanupOutcome(widget->pContext,__xuiCanvasReleaseSurface(widget,&data->pPendingSurface),&status,&first);
+		xuiInternalContextCleanupOutcome(widget->pContext,__xuiCanvasReleaseSurface(&data->pPendingSurface),&status,&first);
 	if (prefix.self && begun==XUI_OK)
 		xuiInternalContextCleanupOutcome(widget->pContext,xuiInternalCleanupPrefixEnd(&prefix),&status,&first);
 	xrtSetErrorTake(first);return status;
@@ -956,7 +949,7 @@ static int __xuiCanvasDestroyPrepare(xui_widget widget,void* raw,bool* complete)
 	data->bSurfaceMutationActive=1;
 	int status=__xuiCanvasDrainPending(widget,data,XUI_OK);xerror* first=xrtTakeError();
 	if(!data->pPendingDraw && !data->pPendingSurface)
-		xuiInternalContextCleanupOutcome(widget->pContext,__xuiCanvasReleaseSurface(widget,&data->pSurface),&status,&first);
+		xuiInternalContextCleanupOutcome(widget->pContext,__xuiCanvasReleaseSurface(&data->pSurface),&status,&first);
 	data->bSurfaceMutationActive=0;
 	*complete=!data->pPendingDraw && !data->pPendingSurface && !data->pSurface;
 	xrtSetErrorTake(first);return status;
