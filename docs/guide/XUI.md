@@ -46,6 +46,26 @@ xuiToggleSetTrackRadius(compactSwitch, 0.0f);
 | Progress | `xuiProgressSetTrackRadius` | `progress.track.radius` |
 | Slider | `xuiSliderSetMetrics` 的最后一个参数 | `slider.track.radius` |
 | RangeSlider | `xuiRangeSliderSetTrackRadius` | `rangeslider.track.radius` |
+| Panel | `xuiPanelSetRadius` | `panel.radius` |
+| Popup | `xuiPopupSetRadius` | `popup.radius` |
+| Menu 面板和菜单项 | `xuiMenuSetRadius`、`xuiMenuSetItemRadius` | `menu.radius`、`menu.item.radius` |
+| Toast 通知 | `xuiToastSetRadius` | `toast.radius` |
+| MsgBox 窗口 | `xuiMsgBoxSetRadius` | `window.radius` |
+| MsgTip 提示 | `xuiMsgTipSetRadius` | `msgtip.radius` |
+| Tabs 页签 | `xuiTabsSetTabRadius` | `tabs.tab.radius` |
+| ScrollBar 轨道和滑块 | `xuiScrollBarSetTrackRadius`、`xuiScrollBarSetThumbRadius` | `scrollbar.track.radius`、`scrollbar.thumb.radius` |
+| CheckCard | `xuiCheckCardSetRadius` | `checkcard.radius` |
+| TagInput 外框和标签 | `xuiTagInputSetRadius`、`xuiTagInputSetTagRadius` | `taginput.radius`、`taginput.tag.radius` |
+| Toolbar 按钮 | `xuiToolbarSetItemRadius` | `toolbar.item.radius` |
+| StatusBar 可点击项 | `xuiStatusBarSetItemRadius` | `statusbar.item.radius` |
+| DatePicker | `xuiDatePickerSetRadius`、`xuiDatePickerSetPopupRadius` | `datepicker.radius`、`datepicker.popup.radius` |
+| Cascader | `xuiCascaderSetRadius`、`xuiCascaderSetPopupRadius` | `cascader.radius`、`cascader.popup.radius` |
+| ColorPicker | `xuiColorPickerSetRadius`、`xuiColorPickerSetPopupRadius` | `colorpicker.radius`、`colorpicker.popup.radius` |
+| Accordion 容器和标题栏 | `xuiAccordionSetRadius`、`xuiAccordionSetHeaderRadius` | `accordion.radius`、`accordion.header.radius` |
+| Carousel | `xuiCarouselSetRadius` | `carousel.radius` |
+| Window | `xuiWindowSetRadius` | `window.radius` |
+| DockPanel | `xuiDockPanelSetRadius` | `dockpanel.radius` |
+| FlowGraph 节点 | `xuiFlowGraphWidgetSetNodeRadius` | `flowgraph.node.radius` |
 
 Getter 返回实例设置的半径。样式覆盖绘制值，移除样式后恢复实例值。只改半径会刷新绘制缓存，布局、矩形命中区和子控件裁剪保持不变。重复设置同一值会直接返回。进度和滑轨填充沿外轮廓裁切，内部进度端保持平直。托管自绘回调可以使用 `xuiDrawBox(draw, rect, radius, fill, borderWidth, borderColor)`。
 
@@ -56,6 +76,29 @@ Getter 返回实例设置的半径。样式覆盖绘制值，移除样式后恢�
 ```bat
 python tools\build\build.py ui-min build\ui-shapes --define XUI_ENABLE_TOGGLE=1
 tests\xui\build_radius_test.bat build\ui-shapes
+```
+
+### 复合控件的圆角
+
+同一控件的多个部位可以单独配置。选择器的输入框和弹层各有自己的半径。修改弹层半径后，已展开的面板也会在下一帧更新。
+
+```c
+xuiDatePickerSetRadius(date, 6);
+xuiDatePickerSetPopupRadius(date, 12);
+xuiTagInputSetRadius(tags, 6);
+xuiTagInputSetTagRadius(tags, XUI_RADIUS_CAPSULE);
+xuiScrollBarSetThumbRadius(scroll, XUI_RADIUS_CAPSULE);
+```
+
+- `MsgBox` 使用自身窗口的 `window.radius`。设置 `Toast` 的半径会更新同一管理器当前显示的通知和后续通知。
+- `CheckCard` 在圆角模式下用圆形勾选标记，直角模式保留三角角标。`Carousel` 的指示器底色跟随容器半径。
+- 圆角作用于内置绘制。自定义页面、贴图或子控件铺满容器时仍有矩形裁剪区。需要保留背景弧线时，为内容留出内边距。日期格、表格和属性表单元格不参与圆角绘制。
+
+在 Windows PowerShell 中运行以下命令可生成 4 张直角与圆角对照图。默认使用微软雅黑。参数 `-Dpi` 支持 100、125、150、200。测试逐项检查 20 种控件的 27 个半径设置，比较缓存重绘、样式覆盖与移除、恢复直角后的像素。输出位于所选 SDK 目录下的 `xui-extended-<缩放百分比>-<序号>.png`。
+
+```powershell
+python tools/build/build.py default build/xui-lite --define XGE_ENABLE_SHAPE_EX=0 --define XGE_ENABLE_SVG=0 --define XGE_ENABLE_EMOJI=0
+./tests/xui/run_extended_radius.ps1 -Sdk build/xui-lite -Dpi 100
 ```
 
 ## 控件选择
