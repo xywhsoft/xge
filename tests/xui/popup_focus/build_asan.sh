@@ -20,7 +20,7 @@ mkdir -p build
 "$CC" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie \
     -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type \
     -DXGE_DEBUGMODE=0 @config/includes.rsp -Isrc $HEADER -o "$OUT" \
-    tests/xui/xui_popup_focus_test.c tests/xui/xui_test_xrt_impl.c \
+    tests/xui/xui_popup_focus_test.c tests/xui/xui_test_xrt_impl.c tests/xui/xui_test_draw.c \
     modules/xlayout/xlayout.c src/xui/core/xui_core.c src/xui/accessibility/xui_native_accessibility.c src/xui/core/xui_widget.c src/xui/core/xui_layout.c \
     "$INPUT" src/xui/core/xui_edit.c src/xui/core/xui_drag_drop.c src/xui/accessibility/xui_accessibility.c src/xui/core/xui_text.c \
     src/xui/core/xui_assets.c src/xui/core/xui_builtin_atlas.c src/xui/core/xui_unicode.c \

@@ -3910,12 +3910,11 @@ static int __xuiCoreNodeCoveredBySubtreeCache(const xui_render_node_t* pNode)
 	return 0;
 }
 
-static int __xuiCoreDrawRenderNodeRegion(xui_context pContext, xui_surface pTarget,
+static int __xuiCoreDrawRenderNodeRegion(xui_context pContext, xui_composition_t* pComposition,
 	const xui_render_node_t* pNode, xui_widget pAncestor, xui_rect_t tClipRect)
 {
 	xui_widget_cache_slot_t* pSlot;
 	xui_widget_cache_slot_t* pAncestorSlot;
-	xui_proxy pProxy;
 	xui_rect_t arrParts[4];
 	xui_rect_t tSrc;
 	xui_rect_t tDst;
@@ -3952,7 +3951,7 @@ static int __xuiCoreDrawRenderNodeRegion(xui_context pContext, xui_surface pTarg
 		if ( iPartCount == 1 && arrParts[0].fW == tClipRect.fW && arrParts[0].fH == tClipRect.fH ) continue;
 		/* Only compose pixels not already present in any ancestor subtree cache. */
 		for ( i = 0; i < iPartCount; ++i ) {
-			iRet = __xuiCoreDrawRenderNodeRegion(pContext, pTarget, pNode, pAncestor->pParent, arrParts[i]);
+			iRet = __xuiCoreDrawRenderNodeRegion(pContext, pComposition, pNode, pAncestor->pParent, arrParts[i]);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		return XUI_OK;
@@ -3965,22 +3964,18 @@ static int __xuiCoreDrawRenderNodeRegion(xui_context pContext, xui_surface pTarg
 	tSrc.fH = tClipRect.fH * fScaleY;
 	tSrc = xuiInternalSnapRect(tSrc);
 	tDst = xuiInternalSnapRect(tClipRect);
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	iRet = pProxy->surfaceDrawTo(pProxy, pTarget, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	iRet = xuiInternalComposeSurface(pComposition, pSlot->pSurface, tSrc, tDst);
 	if ( iRet == XUI_OK ) {
 		pContext->tRenderStats.iDrawnCaches++;
 	}
 	return iRet;
 }
 
-static int __xuiCoreDrawRenderNode(xui_context pContext, xui_surface pTarget,
+static int __xuiCoreDrawRenderNode(xui_context pContext, xui_composition_t* pComposition,
 	const xui_render_node_t* pNode, xui_rect_i_t tDamage)
 {
 	xui_rect_t tClip = __xuiCoreIntersectRect(pNode->tPaintRect, __xuiCoreRectFromInt(tDamage));
-	return __xuiCoreDrawRenderNodeRegion(pContext, pTarget, pNode, pNode->pWidget->pParent, tClip);
+	return __xuiCoreDrawRenderNodeRegion(pContext, pComposition, pNode, pNode->pWidget->pParent, tClip);
 }
 
 static void __xuiCoreClearRenderDirtyRecursive(xui_widget pWidget)
@@ -4000,6 +3995,7 @@ static void __xuiCoreClearRenderDirtyRecursive(xui_widget pWidget)
 
 static int __xuiCoreComposeRenderTree(xui_context pContext, xui_surface pTarget, const xui_surface_desc_t* pTargetDesc, const xui_rect_i_t* pRects, int iRectCount)
 {
+	xui_composition_t tComposition = {.pProxy = xuiInternalContextGetProxy(pContext), .pTarget = pTarget};
 	xui_rect_i_t tDamage;
 	const xui_render_node_t* pNode;
 	xui_widget pRenderWidget;
@@ -4018,14 +4014,19 @@ static int __xuiCoreComposeRenderTree(xui_context pContext, xui_surface pTarget,
 				pContext->tRenderStats.iSkippedWidgets++;
 				continue;
 			}
-			iRet = __xuiCoreDrawRenderNode(pContext, pTarget, pNode, tDamage);
+			iRet = __xuiCoreDrawRenderNode(pContext, &tComposition, pNode, tDamage);
 			if ( iRet != XUI_OK ) {
+				/* Restore the host before invoking an application error callback. */
+				int iEnd = xuiInternalComposeEnd(&tComposition);
+				if ( iEnd != XUI_OK ) return iEnd;
 				pContext->tRenderStats.iSkippedWidgets++;
 				xuiInternalReportError(pContext, pNode->pWidget, iRet, XUI_ERROR_STAGE_RENDER, 1,
 					"render.compose", "The render node failed and was skipped.");
 			}
 		}
 	}
+	iRet = xuiInternalComposeEnd(&tComposition);
+	if ( iRet != XUI_OK ) return iRet;
 	if ( pContext->pRoot != NULL ) {
 		__xuiCoreClearRenderDirtyRecursive(pContext->pRoot);
 	}

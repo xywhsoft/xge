@@ -31,7 +31,7 @@ set -- $source_args
     -Wno-format-truncation -DXUI_DOCUMENT_HEADLESS_IMAGE_STUBS @config/includes.rsp \
     -o "$OUT_DIR/$TEST_BINARY" \
     "$TEST_SOURCE" \
-    tests/xui/xui_test_proxy.c tests/xui/xui_test_xrt_impl.c "$@" \
+    tests/xui/xui_test_proxy.c tests/xui/xui_test_xrt_impl.c tests/xui/xui_test_draw.c "$@" \
     -lm -ldl -lpthread
 
 ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1}

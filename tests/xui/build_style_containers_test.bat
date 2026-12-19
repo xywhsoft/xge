@@ -5,7 +5,7 @@ if not exist build mkdir build
 call tools\build\ensure_xge_dll.bat
 if errorlevel 1 (popd & exit /b 1)
 call tools/build/xui_sources.bat
-set XUI_SRC=%XUI_SRC:src\xui\core\xui_proxy_xge.c=%
+set XUI_SRC=%XUI_SRC:src\xui\core\xui_proxy_xge.c=tests\xui\xui_test_draw.c%
 set TEST_SRC=tests\xui\xui_style_containers_test.c
 set TEST_OUT=build\xui_style_containers_test.exe
 if "%~1"=="--regression" (

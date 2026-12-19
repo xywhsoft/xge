@@ -4,7 +4,7 @@ setlocal
 set OUT_DIR=build
 set OUT=%OUT_DIR%\xui_file_dialog_test.exe
 call tools\build\xui_sources.bat
-set "XUI_SRC=%XUI_SRC:src\xui\core\xui_proxy_xge.c=%"
+set "XUI_SRC=%XUI_SRC:src\xui\core\xui_proxy_xge.c=tests\xui\xui_test_draw.c%"
 set SRC=tests\xui\xui_file_dialog_test.c tests\xui\xui_test_proxy.c tests\xui\xui_test_xrt_impl.c %XUI_SRC%
 set INC=@config/includes.rsp
 set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DEBUGMODE=0 -DXUI_FILE_DIALOG_TEST=1

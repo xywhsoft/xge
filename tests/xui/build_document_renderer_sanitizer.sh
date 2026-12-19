@@ -27,7 +27,7 @@ set -- $sources
     ${XUI_DOCUMENT_SANITIZER_EXTRA_FLAGS:-} \
     -o "$OUT_DIR/$TEST_BINARY" \
     "$TEST_SOURCE" \
-    tests/xui/xui_test_proxy.c tests/xui/xui_test_xrt_impl.c "$@" \
+    tests/xui/xui_test_proxy.c tests/xui/xui_test_xrt_impl.c tests/xui/xui_test_draw.c "$@" \
     modules/xlayout/xlayout.c src/xui/core/xui_core.c src/xui/accessibility/xui_native_accessibility.c src/xui/core/xui_widget.c src/xui/core/xui_layout.c \
     src/xui/core/xui_input.c src/xui/core/xui_assets.c src/xui/core/xui_builtin_atlas.c \
     src/xui/core/xui_text.c src/xui/core/xui_text_bidi.c src/xui/document/xui_document_layout.c src/xui/document/xui_document_renderer.c \

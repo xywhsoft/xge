@@ -8,7 +8,7 @@ call tools/build/xui_sources.bat
 rem The audited MessageList is included by the test. Only the native rendering
 rem proxy stays in the DLL. Keep browser stubs local for Document private calls.
 set "XUI_SRC=%XUI_SRC:src\xui\controls\xui_message_list.c=%"
-set "XUI_SRC=%XUI_SRC:src\xui\core\xui_proxy_xge.c=%"
+set "XUI_SRC=%XUI_SRC:src\xui\core\xui_proxy_xge.c=tests\xui\xui_test_draw.c%"
 set SRC=tests\xui\xui_message_list_audit_test.c tests\xui\xui_test_proxy.c tests\xui\xui_test_xrt_impl.c %XUI_SRC%
 set FLAGS=-O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DEBUGMODE=0 %MESSAGE_LIST_TEST_FLAGS%
 set LIBS=build\xge.lib -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lole32 -loleaut32 -luuid -limm32 -lwinmm -lavrt

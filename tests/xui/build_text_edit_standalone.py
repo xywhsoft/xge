@@ -42,7 +42,7 @@ def main():
     ).split()
     if sources.count(TEXT_EDIT) != 1 or sources.count(NATIVE_PROXY) != 1:
         raise RuntimeError("Expected one TextEdit and one native proxy in the selected XUI sources")
-    sources.remove(NATIVE_PROXY)  # Both tests supply a headless mock proxy.
+    sources[sources.index(NATIVE_PROXY)] = "tests/xui/xui_test_draw.c"
     if test == "display":
         # The white-box display test already includes TextEdit's implementation.
         sources.remove(TEXT_EDIT)

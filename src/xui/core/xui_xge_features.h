@@ -2,6 +2,18 @@
 #define XUI_XGE_FEATURES_H
 
 #include "xui.h"
+#include "xge.h"
+
+/* One lazy pass per final composition, independent of control cache passes. */
+typedef struct xui_composition_t {
+	xui_proxy pProxy;
+	xui_surface pTarget;
+	xge_pass_t tPass;
+} xui_composition_t;
+
+int xuiInternalComposeSurface(xui_composition_t* pComposition, xui_surface pSource,
+	xui_rect_t tSrc, xui_rect_t tDst);
+int xuiInternalComposeEnd(xui_composition_t* pComposition);
 
 int xuiInternalCreateXgeContext(xui_proxy proxy,xui_context* output);
 int xuiInternalXgeZstdDecompress(xui_proxy proxy,void* output,int capacity,

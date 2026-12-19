@@ -1276,6 +1276,33 @@ static int __xuiProxyXgeSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xui
 	return iRet;
 }
 
+/* The final pass is opened only when a visible cache actually contributes.
+ * Its target stays live for the render operation. Never combine cache updates
+ * or legacy callbacks with this pass. */
+int xuiInternalComposeSurface(xui_composition_t* pComposition, xui_surface pSource,
+	xui_rect_t tSrc, xui_rect_t tDst)
+{
+	xui_proxy pProxy = pComposition->pProxy;
+	xui_surface pTarget = pComposition->pTarget;
+	if ( !pProxy ) return XUI_ERROR_NOT_INITIALIZED;
+	if ( pProxy->surfaceDrawTo != __xuiProxyXgeSurfaceDrawTo ) {
+		return pProxy->surfaceDrawTo(pProxy, pTarget, pSource, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	}
+	if ( pTarget == pSource || !__xuiProxyXgeSurfaceValid(pSource) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( tDst.fW <= 0 || tDst.fH <= 0 ) return XUI_OK;
+	if ( !pComposition->tPass.bActive ) {
+		int iRet = __xuiProxyXgeTargetBegin(pProxy, pTarget, &pComposition->tPass);
+		if ( iRet != XGE_OK ) return iRet;
+	}
+	return __xuiProxyXgeSurfaceDraw(pProxy, pSource, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+}
+
+int xuiInternalComposeEnd(xui_composition_t* pComposition)
+{
+	if ( !pComposition->tPass.bActive ) return XUI_OK;
+	return __xuiProxyXgeTargetEndDirty(&pComposition->tPass, pComposition->pTarget, XGE_OK);
+}
+
 static int __xuiProxyXgeSurfaceDrawQuad(xui_proxy pProxy, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
 	xge_vertex_t arrVertices[4];
