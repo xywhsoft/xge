@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <math.h>
@@ -16,7 +16,7 @@
 	} while ( 0 )
 
 static int g_iTooltipCalls = 0;
-static int (*g_pChartCircleFill)(xui_proxy, xui_draw_context, float, float, float, uint32_t) = NULL;
+static int (*g_pChartCircleFill)(xui_test_hooks, xui_draw_context, float, float, float, uint32_t) = NULL;
 static uint32_t g_iChartLodColor = 0;
 static float g_fChartLodMinY = FLT_MAX;
 static int g_iChartLodCircles = 0;
@@ -25,7 +25,7 @@ static uint32_t g_iStroke;
 static int g_iSegments;
 static float g_fLongest;
 
-static int __xuiChartRecordCircle(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiChartRecordCircle(xui_test_hooks hooks, xui_draw_context pDraw,
 	float fX, float fY, float fRadius, uint32_t iColor)
 {
 	if ( iColor == g_iChartLodColor ) {
@@ -33,17 +33,17 @@ static int __xuiChartRecordCircle(xui_proxy pProxy, xui_draw_context pDraw,
 		g_iChartLodCircles++;
 	}
 	return g_pChartCircleFill != NULL ?
-		g_pChartCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor) : XUI_OK;
+		g_pChartCircleFill(hooks, pDraw, fX, fY, fRadius, iColor) : XUI_OK;
 }
 
-static int __xuiChartRecordLine(xui_proxy pProxy, xui_draw_context pDraw, float x, float y,
+static int __xuiChartRecordLine(xui_test_hooks hooks, xui_draw_context pDraw, float x, float y,
 	float tx, float ty, float width, uint32_t color)
 {
 	if ( (color >> 8) == (g_iStroke >> 8) && width == 2.0f ) {
 		g_iSegments++;
 		g_fLongest = fmaxf(g_fLongest, hypotf(tx - x, ty - y));
 	}
-	return g_pChartDrawLine(pProxy, pDraw, x, y, tx, ty, width, color);
+	return g_pChartDrawLine(hooks, pDraw, x, y, tx, ty, width, color);
 }
 
 static int __xuiChartMeasureRenderAllocations(xui_context pContext, size_t* pPeakBytes)
@@ -297,10 +297,8 @@ static int __xuiChartSameValueSettersStayClean(xui_widget pChart, xui_font pFont
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
-	xui_test_proxy_state_t tNoVectorState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
-	xui_context pNoVectorContext;
 	xui_widget pRoot;
 	xui_widget pChart;
 	xui_surface pCache;
@@ -372,7 +370,6 @@ int main(void)
 	int iRet;
 
 	pContext = NULL;
-	pNoVectorContext = NULL;
 	pRoot = NULL;
 	pChart = NULL;
 	pFont = NULL;
@@ -421,21 +418,19 @@ int main(void)
 	memset(arrPieB, 0, sizeof(arrPieB));
 	memset(arrScatter, 0, sizeof(arrScatter));
 	strcpy(sMutableLabel, "OwnedLabel");
-	xuiTestProxyInit(&tState);
-	xuiTestProxyInit(&tNoVectorState);
-	g_pChartCircleFill = tState.tProxy.drawCircleFill;
-	tState.tProxy.drawCircleFill = __xuiChartRecordCircle;
-	g_pChartDrawLine = tState.tProxy.drawLine;
-	tState.tProxy.drawLine = __xuiChartRecordLine;
-	tNoVectorState.tProxy.drawPath = NULL;
+	xuiTestRecorderInit(&tState);
+	g_pChartCircleFill = tState.hooks.drawCircleFill;
+	tState.hooks.drawCircleFill = __xuiChartRecordCircle;
+	g_pChartDrawLine = tState.hooks.drawLine;
+	tState.hooks.drawLine = __xuiChartRecordLine;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 420.0f, 260.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -606,7 +601,7 @@ int main(void)
 	XUI_TEST_CHECK(__xuiChartMeasureRenderAllocations(pContext, &iBaselineRenderPeak),
 		"measure plain line redraw allocation baseline");
 	g_iStroke = xuiChartGetSeriesColor(pChart, iLine);
-	iMeshBase = xuiTestProxyGetMeshDrawCount(&tState);
+	iMeshBase = xuiTestRecorderGetMeshDrawCount(&tState);
 	g_iSegments = 0;
 	g_fLongest = 0;
 	iRet = xuiChartSetSeriesAreaFill(pChart, iLine, 1, iAreaColor);
@@ -617,9 +612,9 @@ int main(void)
 		"chart segments add no heap allocation to cache redraw");
 	XUI_TEST_CHECK(g_iSegments > 3 && fabsf(g_fLongest - 10.0f) < 0.001f,
 		"straight series emits dashes of the requested length");
-	int straightMeshes = xuiTestProxyGetMeshDrawCount(&tState) - iMeshBase;
+	int straightMeshes = xuiTestRecorderGetMeshDrawCount(&tState) - iMeshBase;
 	XUI_TEST_CHECK(straightMeshes >= 3, "line area uses a mesh for each span");
-	iMeshBase = xuiTestProxyGetMeshDrawCount(&tState);
+	iMeshBase = xuiTestRecorderGetMeshDrawCount(&tState);
 	iRet = xuiChartSetSeriesSmooth(pChart, iLine, 1);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiChartGetDirtyFlags(pChart) == 0u,
@@ -633,9 +628,9 @@ int main(void)
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillColorCount(pCache, XUI_COLOR_RGBA(12, 34, 56, 255)) > 0, "style background draw");
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillColorCount(pCache, XUI_COLOR_RGBA(250, 251, 252, 255)) > 0, "style plot draw");
 	XUI_TEST_CHECK(xuiTestSurfaceGetDrawCount(pCache) >= 1, "plot draw");
-	XUI_TEST_CHECK(xuiTestProxyGetMeshDrawCount(&tState) - iMeshBase > straightMeshes && xuiTestProxyGetPathDrawCount(&tState) == 0,
+	XUI_TEST_CHECK(xuiTestRecorderGetMeshDrawCount(&tState) - iMeshBase > straightMeshes && xuiTestRecorderGetPathDrawCount(&tState) == 0,
 		"matching smooth area and stroke use basic shapes only");
-	iMeshBase = xuiTestProxyGetMeshDrawCount(&tState);
+	iMeshBase = xuiTestRecorderGetMeshDrawCount(&tState);
 	arrMeshVertices[0] = (xui_mesh_vertex_t){0.0f, 0.0f, XUI_COLOR_RGBA(255, 0, 0, 255)};
 	arrMeshVertices[1] = (xui_mesh_vertex_t){16.0f, 0.0f, XUI_COLOR_RGBA(0, 255, 0, 255)};
 	arrMeshVertices[2] = (xui_mesh_vertex_t){0.0f, 16.0f, XUI_COLOR_RGBA(0, 0, 255, 255)};
@@ -649,10 +644,10 @@ int main(void)
 	iRet = xuiPainterEnd(pPainter);
 	pPainter = NULL;
 	XUI_TEST_CHECK(iRet == XUI_OK, "mesh painter end");
-	XUI_TEST_CHECK(xuiTestProxyGetMeshDrawCount(&tState) == iMeshBase + 1, "mesh draw count");
-	XUI_TEST_CHECK(xuiTestProxyGetLastMeshVertexCount(&tState) == 4, "mesh vertex count");
-	XUI_TEST_CHECK(xuiTestProxyGetLastMeshIndexCount(&tState) == 6, "mesh index count");
-	iPathBase = xuiTestProxyGetPathDrawCount(&tState);
+	XUI_TEST_CHECK(xuiTestRecorderGetMeshDrawCount(&tState) == iMeshBase + 1, "mesh draw count");
+	XUI_TEST_CHECK(xuiTestRecorderGetLastMeshVertexCount(&tState) == 4, "mesh vertex count");
+	XUI_TEST_CHECK(xuiTestRecorderGetLastMeshIndexCount(&tState) == 6, "mesh index count");
+	iPathBase = xuiTestRecorderGetPathDrawCount(&tState);
 	iRet = xuiPathCreate(&pPath);
 	XUI_TEST_CHECK(iRet == XUI_OK && pPath != NULL, "path create");
 	iRet = xuiPathMoveTo(pPath, 0.0f, 0.0f);
@@ -707,14 +702,14 @@ int main(void)
 	iRet = xuiPainterEnd(pPainter);
 	pPainter = NULL;
 	XUI_TEST_CHECK(iRet == XUI_OK, "path fill painter end");
-	XUI_TEST_CHECK(xuiTestProxyGetPathDrawCount(&tState) == iPathBase + 8, "ShapeEx path draw count");
-	XUI_TEST_CHECK(xuiTestProxyGetLastPathCommandCount(&tState) == 5, "ShapeEx path command forwarding");
-	iRet = xuiCreate(&pNoVectorContext);
-	XUI_TEST_CHECK(iRet == XUI_OK && pNoVectorContext != NULL, "missing vector backend context create");
-	iRet = xuiSetProxy(pNoVectorContext, &tNoVectorState.tProxy);
-	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED, "missing vector backend rejected");
-	xuiDestroy(pNoVectorContext);
-	pNoVectorContext = NULL;
+	XUI_TEST_CHECK(xuiTestRecorderGetPathDrawCount(&tState) == iPathBase + 8, "ShapeEx path draw count");
+	XUI_TEST_CHECK(xuiTestRecorderGetLastPathCommandCount(&tState) == 5, "ShapeEx path command forwarding");
+	/* A missing optional path operation must not disable the base chart. */
+	tState.hooks.drawPath = NULL;
+	XUI_TEST_CHECK(xuiPainterBegin(pContext, pCache, &pPainter) == XUI_OK, "optional path scope");
+	XUI_TEST_CHECK(xuiPainterDrawPath(pPainter, pPath, &tPathStyle, 2) == XUI_ERROR_UNSUPPORTED, "optional path unavailable");
+	XUI_TEST_CHECK(xuiPainterEnd(pPainter) == XUI_OK, "end after unavailable path");
+	pPainter = NULL;
 	xuiPathDestroy(pPath);
 	pPath = NULL;
 	tPadding = (xui_thickness_t){12.0f, 8.0f, 10.0f, 6.0f};
@@ -1197,10 +1192,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && tHit.iPart == XUI_CHART_HIT_SERIES && tHit.iSeries == iPieB && tHit.iItem == 0, "rose outer hit");
 	iRet = xuiChartSetPieMode(pChart, XUI_CHART_PIE_NORMAL);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiChartGetPieMode(pChart) == XUI_CHART_PIE_NORMAL, "pie normal mode restore");
-	iMeshBase = xuiTestProxyGetMeshDrawCount(&tState);
+	iMeshBase = xuiTestRecorderGetMeshDrawCount(&tState);
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "pie render");
-	XUI_TEST_CHECK(xuiTestProxyGetMeshDrawCount(&tState) >= iMeshBase + 6, "pie sector mesh draw");
+	XUI_TEST_CHECK(xuiTestRecorderGetMeshDrawCount(&tState) >= iMeshBase + 6, "pie sector mesh draw");
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);
 	iRet = xuiWidgetGetAccessibleNode(pChart, 1, &tAccessible);
@@ -1257,14 +1252,11 @@ cleanup:
 	if ( pPath != NULL ) {
 		xuiPathDestroy(pPath);
 	}
-	if ( pNoVectorContext != NULL ) {
-		xuiDestroy(pNoVectorContext);
-	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <math.h>
@@ -28,12 +28,12 @@ static int __xuiCheckBoxRectEq(xui_rect_t tRect, float fX, float fY, float fW, f
 static xui_draw_surface_proc g_xuiCheckBoxDrawSurface;
 static int g_iCheckBoxDrawSurfaceCount;
 
-static int __xuiCheckBoxDrawSurface(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiCheckBoxDrawSurface(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst,
 	uint32_t iColor, uint32_t iFlags)
 {
 	g_iCheckBoxDrawSurfaceCount++;
-	return g_xuiCheckBoxDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst,
+	return g_xuiCheckBoxDrawSurface(hooks, pDraw, pSurface, tSrc, tDst,
 		iColor, iFlags);
 }
 
@@ -74,7 +74,7 @@ static void __xuiCheckBoxStateChanged(xui_widget pWidget, int iCheckState, void*
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pCheck;
@@ -120,17 +120,17 @@ int main(void)
 	iDestroyChanged = 0;
 	iFailed = 0;
 	memset(&tChangeState, 0, sizeof(tChangeState));
-	xuiTestProxyInit(&tState);
-	g_xuiCheckBoxDrawSurface = tState.tProxy.drawSurface;
-	tState.tProxy.drawSurface = __xuiCheckBoxDrawSurface;
+	xuiTestRecorderInit(&tState);
+	g_xuiCheckBoxDrawSurface = tState.hooks.drawSurface;
+	tState.hooks.drawSurface = __xuiCheckBoxDrawSurface;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiSetViewportSize(pContext, 220, 80);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont,
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont,
 		"checkbox", 8, 16.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
@@ -194,10 +194,10 @@ int main(void)
 	iRet = xuiUpdate(pContext, 0.016f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "update");
 	tFullRect = (xui_rect_i_t){0, 0, 220, 80};
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render default checkbox");
-	XUI_TEST_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0,
+	XUI_TEST_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 0,
 	               "checkbox cache render avoids redundant text measurement");
 	tRect = xuiCheckBoxGetIndicatorRect(pCheck);
 	tTextRect = xuiCheckBoxGetTextRect(pCheck);
@@ -475,7 +475,7 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_iCheckBoxDrawSurfaceCount == 0,
 	               "unchanged borrowed indicator surface reuses checkbox caches");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pAtlas,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pAtlas,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_iCheckBoxDrawSurfaceCount > 0,
@@ -530,13 +530,13 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

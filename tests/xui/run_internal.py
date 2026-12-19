@@ -1,38 +1,99 @@
-"""Build a Windows white-box XUI test against the exact SDK object set."""
+"""Link white-box tests against the matching XGE SDK objects on Windows.
+
+The optional recorder exists only in the test process. It observes calls at
+the XUI/XGE boundary with GNU ld --wrap. Nothing is added to the SDK ABI.
+"""
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+HERE = ROOT / "tests/xui"
 
 
 def run(args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
+def includes_recorder(path, seen):
+    if path in seen or not path.is_file() or not path.is_relative_to(HERE):
+        return False
+    seen.add(path)
+    if path.name == "xui_test_recorder.h":
+        return True
+    includes = re.findall(r'(?m)^\s*#\s*include\s+"([^"]+\.[ch])"', path.read_text(encoding="utf-8-sig"))
+    return any(includes_recorder((base / name).resolve(), seen)
+               for name in includes for base in (path.parent, ROOT))
+
+
+def link(sdk, compiler, args, recorder):
+    # Use the builder's object list and platform libraries. Never link an
+    # import library alongside definitions from the SDK's internal .c files.
+    lines = (sdk / "link.rsp").read_text(encoding="utf-8").splitlines()
+    if lines[:2] != ['"-shared"', '"-o"'] or not lines[-1].startswith('"-Wl,--out-implib,'):
+        raise ValueError(f"Unexpected SDK link command in {sdk}")
+    lines = lines[3:-1]
+    sources = [Path(arg) for arg in args if str(arg).endswith(".c")]
+    names = {path.name for path in sources}
+    includes = ["-include", sdk / "xge_build_config.h", "@config/includes.rsp"]
+    # A few suites exercise private allocation or static helpers by compiling
+    # one production unit with the test. Exclude just that unit from the SDK.
+    overrides = {
+        "xui_document_bidi_portability_test.c": ("src/xui/core/xui_text_bidi.c", "XUI_BIDI_TEST_ALLOCATOR"),
+        "xui_text_bidi_test.c": ("src/xui/core/xui_text_bidi.c", "XUI_BIDI_TEST_ALLOCATOR"),
+    }
+    extra = []
+    for path in sources:
+        if not path.is_file():
+            continue
+        code = path.read_text(encoding="utf-8-sig")
+        for source in re.findall(r'(?m)^\s*#\s*include\s+"(?:\.\./)*((?:single|src)/[^"]+\.c)"', code):
+            obj = source.replace("/", "_") + ".o"
+            lines = [line for line in lines if not line.endswith(obj + '"')]
+        for symbol in re.findall(r'\b__wrap_(xge\w+)\(', code):
+            lines.append('"-Wl,--wrap=' + symbol + '"')
+    for name in names & overrides.keys():
+        source, define = overrides[name]
+        obj = source.replace("/", "_") + ".o"
+        lines = [line for line in lines if not line.endswith(obj + '"')]
+        extra.extend(["-D" + define, source])
+    if recorder:
+        draw = HERE / "xui_test_draw.c"
+        extra.extend([HERE / "xui_test_recorder.c", draw, "-lcomctl32"])
+        symbols = sorted(set(re.findall(r"\b__wrap_(xui\w+)\(", draw.read_text(encoding="utf-8"))))
+        lines.extend('"-Wl,--wrap=' + name + '"' for name in symbols)
+    with tempfile.TemporaryDirectory(prefix="xui-test-") as tmp:
+        response = Path(tmp) / "link.rsp"
+        response.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        run([compiler, *includes, *args, *extra, "@" + str(response)])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("test", help="source file stem in tests/xui")
-    parser.add_argument("--sdk", help="prebuilt Windows DLL build directory with its object files")
+    parser.add_argument("test", nargs="?", help="source file stem in tests/xui")
+    parser.add_argument("--sdk", help="Windows DLL build directory including link.rsp and its objects")
+    parser.add_argument("--link", nargs=argparse.REMAINDER, help="link a recorder suite using the given compiler and flags")
     args = parser.parse_args()
     if not args.sdk:
         run([sys.executable, "tools/build/build.py", "default"])
     sdk = ROOT / (args.sdk or "build")
-    source = ROOT / "tests/xui" / (args.test + ".c")
-    if source.parent != ROOT / "tests/xui" or not source.is_file():
+    if args.link:
+        if args.test:
+            parser.error("Specify a test name or --link")
+        link(sdk, args.link[0], args.link[1:], True)
+        return
+    if not args.test:
+        parser.error("Missing test name")
+    source = HERE / (args.test + ".c")
+    if source.parent != HERE or not source.is_file():
         parser.error("Expected an existing XUI test source file")
-    # Keep the builder's exact object selection and platform libraries. Never
-    # link a DLL import stub alongside definitions from internal .c files.
-    lines = (sdk / "link.rsp").read_text(encoding="utf-8").splitlines()
-    if lines[:2] != ['"-shared"', '"-o"'] or not lines[-1].startswith('"-Wl,--out-implib,'):
-        parser.error("Unexpected SDK linker response file")
-    response = sdk / (args.test + ".rsp")
-    response.write_text("\n".join(lines[3:-1]) + "\n", encoding="utf-8")
     exe = sdk / (args.test + ".exe")
-    run(["gcc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Wno-unused-function",
-         "-Wno-unused-parameter", "-include", sdk / "xge_build_config.h",
-         "@config/includes.rsp", source, "@" + str(response), "-o", exe])
+    link(sdk, "gcc", ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Wno-unused-function",
+                      "-Wno-unused-parameter", "-Wno-cast-function-type", source, "-o", exe],
+         includes_recorder(source, set()))
     run([exe])
 
 

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -47,18 +47,18 @@ enum {
 	XUI_CANVAS_TEST_ANCESTOR_CLIP
 };
 
-static int __xuiCanvasMissGenerationOnce(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+static int __xuiCanvasMissGenerationOnce(xui_test_hooks hooks, xui_surface pSurface, uint32_t* pGeneration)
 {
 	if ( pSurface == pMissedGenerationSurface ) {
 		pMissedGenerationSurface = NULL;
 		return XUI_ERROR_BUSY;
 	}
-	return onTestGeneration(pProxy, pSurface, pGeneration);
+	return onTestGeneration(hooks, pSurface, pGeneration);
 }
 
 static int __xuiCanvasViewportRegression(int iCase)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_widget pRoot, pHost, pCanvas, pViewport;
 	xui_surface pSurface, pCache;
@@ -67,10 +67,10 @@ static int __xuiCanvasViewportRegression(int iCase)
 	int iDrawCount;
 	float fX, fY;
 
-	xuiTestProxyInit(&tState);
-	onTestGeneration = tState.tProxy.surfaceGetGeneration;
-	tState.tProxy.surfaceGetGeneration = __xuiCanvasMissGenerationOnce;
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&tState);
+	onTestGeneration = tState.hooks.surfaceGetGeneration;
+	tState.hooks.surfaceGetGeneration = __xuiCanvasMissGenerationOnce;
+	XUI_TEST_CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 360, 240) == XUI_OK, "viewport regression context");
 	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
@@ -120,7 +120,7 @@ static int __xuiCanvasViewportRegression(int iCase)
 		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
 			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
 			xuiGetPointerCapture(pContext) == pViewport, "last visible pixel can start a stroke");
-		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		xuiTestRecorderGetLastPoint(&tState, &fX, &fY);
 		XUI_TEST_CHECK(fX == 59 && fY == 39, "pen starts at the last backing surface pixel");
 		XUI_TEST_CHECK(xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
 			xuiDispatchPendingEvents(pContext) == XUI_OK, "release pen at the backing surface edge");
@@ -138,7 +138,7 @@ static int __xuiCanvasViewportRegression(int iCase)
 		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
 			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
 			xuiGetPointerCapture(pContext) == pViewport, "pen starts over the scrolled image");
-		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		xuiTestRecorderGetLastPoint(&tState, &fX, &fY);
 		XUI_TEST_CHECK(fX == tSrc.fX + 7 && fY == tSrc.fY + 9, "pen and image use the same snapped offset");
 		XUI_TEST_CHECK(xuiWidgetSetVisible(pRoot, 0) == XUI_OK &&
 			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL,
@@ -153,7 +153,7 @@ static int __xuiCanvasViewportRegression(int iCase)
 		XUI_TEST_CHECK(tSrc.fX == 31 && tSrc.fY == 29, "first visible frame uses the latest scrolled image");
 	} else if ( iCase == XUI_CANVAS_TEST_GENERATION ) {
 		xuiTestSurfaceReset(pCache);
-		XUI_TEST_CHECK(tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pSurface,
+		XUI_TEST_CHECK(tState.hooks.surfaceUpdateRGBA(&tState.hooks, pSurface,
 			(xui_rect_i_t){0, 0, 1, 1}, NULL, 0) == XUI_OK, "external canvas mutation");
 		pMissedGenerationSurface = pSurface;
 		XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && !pMissedGenerationSurface &&
@@ -183,7 +183,7 @@ static int __xuiCanvasViewportRegression(int iCase)
 		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
 			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
 			xuiGetPointerCapture(pContext) == pViewport, "visible image starts the stroke");
-		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		xuiTestRecorderGetLastPoint(&tState, &fX, &fY);
 		XUI_TEST_CHECK(fX == 31 && fY == 23, "initial stroke uses the padded and panned origin");
 		iDrawCount = xuiCanvasGetDrawCount(pCanvas);
 		if ( iCase == XUI_CANVAS_TEST_VIEWPORT_MOVE ) {
@@ -225,7 +225,7 @@ static int __xuiCanvasViewportRegression(int iCase)
 		XUI_TEST_CHECK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT,
 			XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
 			xuiGetPointerCapture(pContext) == pViewport, "next stroke reacquires capture");
-		xuiTestProxyGetLastPoint(&tState, &fX, &fY);
+		xuiTestRecorderGetLastPoint(&tState, &fX, &fY);
 		float fExpectedX = bContinues ? 31 : (iCase == XUI_CANVAS_TEST_VIEWPORT_MOVE ? 23 : 62);
 		XUI_TEST_CHECK(fX == fExpectedX && fY == (iCase == XUI_CANVAS_TEST_VIEWPORT_MOVE ? 21 : 23),
 			"next stroke uses the updated mapping");
@@ -242,7 +242,7 @@ cleanup:
 
 static int __xuiCanvasBasics(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pCanvas;
@@ -281,11 +281,11 @@ static int __xuiCanvasBasics(void)
 	pLazyCanvas = NULL;
 	pTarget = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 360.0f, 240.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -336,7 +336,7 @@ static int __xuiCanvasBasics(void)
 	iRet = xuiCanvasGetCanvasSize(pLazyCanvas, &fWidth, &fHeight);
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiCanvasNear(fWidth, 100.0f) &&
 		__xuiCanvasNear(fHeight, 81.0f), "fractional canvas dimensions canonicalized");
-	xuiTestProxyFailNextSurfaceCreate(&tState, XUI_ERROR_OUT_OF_MEMORY);
+	xuiTestRecorderFailNextSurfaceCreate(&tState, XUI_ERROR_OUT_OF_MEMORY);
 	iRet = xuiCanvasSetCanvasSize(pLazyCanvas, 120.4f, 90.6f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "untouched canvas resize stays lazy");
 	iRet = xuiCanvasDrawPoint(pLazyCanvas, 1.0f, 1.0f, 2.0f, XUI_COLOR_RGBA(1, 2, 3, 0));
@@ -396,7 +396,7 @@ static int __xuiCanvasBasics(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pViewportCache) == 0,
 		"unchanged canvas surface reuses viewport cache");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pCanvasSurface,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pCanvasSurface,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	pViewportCache = xuiWidgetGetCacheSurface(pViewport,
@@ -405,19 +405,19 @@ static int __xuiCanvasBasics(void)
 		xuiTestSurfaceGetDrawCount(pViewportCache) > 0,
 		"external canvas surface update rebuilds viewport cache");
 	pOldSurface = pCanvasSurface;
-	xuiTestProxyFailNextSurfaceCreate(&tState, XUI_ERROR_OUT_OF_MEMORY);
+	xuiTestRecorderFailNextSurfaceCreate(&tState, XUI_ERROR_OUT_OF_MEMORY);
 	iRet = xuiCanvasSetCanvasSize(pCanvas, 300.0f, 220.0f);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY, "resize propagates surface creation failure");
 	iRet = xuiCanvasGetCanvasSize(pCanvas, &fWidth, &fHeight);
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiCanvasNear(fWidth, 480.0f) && __xuiCanvasNear(fHeight, 320.0f), "failed resize preserves dimensions");
 	XUI_TEST_CHECK(xuiCanvasGetSurface(pCanvas) == pOldSurface, "failed resize preserves surface");
-	iSurfaceDestroyCount = xuiTestProxyGetSurfaceDestroyCount(&tState);
-	xuiTestProxySetSurfaceClearUnsupported(&tState, 1);
-	xuiTestProxyFailNextDrawEnd(&tState, XUI_ERROR_UNSUPPORTED);
+	iSurfaceDestroyCount = xuiTestRecorderGetSurfaceDestroyCount(&tState);
+	xuiTestRecorderSetSurfaceClearUnsupported(&tState, 1);
+	xuiTestRecorderFailNextDrawEnd(&tState, XUI_ERROR_UNSUPPORTED);
 	iRet = xuiCanvasSetCanvasSize(pCanvas, 301.0f, 221.0f);
-	xuiTestProxySetSurfaceClearUnsupported(&tState, 0);
+	xuiTestRecorderSetSurfaceClearUnsupported(&tState, 0);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED, "resize propagates temporary surface clear failure");
-	XUI_TEST_CHECK(xuiTestProxyGetSurfaceDestroyCount(&tState) == iSurfaceDestroyCount + 1, "failed resize destroys temporary surface");
+	XUI_TEST_CHECK(xuiTestRecorderGetSurfaceDestroyCount(&tState) == iSurfaceDestroyCount + 1, "failed resize destroys temporary surface");
 	XUI_TEST_CHECK(xuiCanvasGetSurface(pCanvas) == pOldSurface, "clear failure preserves old surface");
 	iRet = xuiCanvasGetCanvasSize(pCanvas, &fWidth, &fHeight);
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiCanvasNear(fWidth, 480.0f) && __xuiCanvasNear(fHeight, 320.0f), "clear failure preserves dimensions");
@@ -426,13 +426,13 @@ static int __xuiCanvasBasics(void)
 
 	iRet = xuiCanvasClear(pCanvas, XUI_COLOR_RGBA(250, 250, 250, 255));
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetLastColor(pCanvasSurface) == XUI_COLOR_RGBA(250, 250, 250, 255), "clear");
-	xuiTestProxySetSurfaceClearUnsupported(&tState, 1);
+	xuiTestRecorderSetSurfaceClearUnsupported(&tState, 1);
 	iDrawCount = xuiCanvasGetDrawCount(pCanvas);
 	iRet = xuiCanvasClear(pCanvas, XUI_COLOR_RGBA(245, 245, 245, 255));
-	xuiTestProxySetSurfaceClearUnsupported(&tState, 0);
+	xuiTestRecorderSetSurfaceClearUnsupported(&tState, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiCanvasGetDrawCount(pCanvas) == iDrawCount + 1, "fallback clear counts once");
 	XUI_TEST_CHECK(xuiTestSurfaceGetLastColor(pCanvasSurface) == XUI_COLOR_RGBA(245, 245, 245, 255), "fallback clear color");
-	xuiTestProxyFailNextDrawEnd(&tState, XUI_ERROR_UNSUPPORTED);
+	xuiTestRecorderFailNextDrawEnd(&tState, XUI_ERROR_UNSUPPORTED);
 	iDrawCount = xuiCanvasGetDrawCount(pCanvas);
 	iRet = xuiCanvasDrawPoint(pCanvas, 2.0f, 3.0f, 1.0f, XUI_COLOR_WHITE);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED && xuiCanvasGetDrawCount(pCanvas) == iDrawCount, "draw end failure is propagated");
@@ -459,7 +459,7 @@ static int __xuiCanvasBasics(void)
 	arrIndices[1] = 1;
 	arrIndices[2] = 2;
 	iRet = xuiCanvasDrawMeshTriangles(pCanvas, arrVertices, 3, arrIndices, 3, 0);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestProxyGetMeshDrawCount(&tState) == 1, "mesh");
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestRecorderGetMeshDrawCount(&tState) == 1, "mesh");
 	XUI_TEST_CHECK(xuiCanvasDrawMeshTriangles(pCanvas, arrVertices, 3, arrIndices, 2, 0) == XUI_ERROR_INVALID_ARGUMENT, "reject partial mesh triangle");
 	arrIndices[2] = 3;
 	XUI_TEST_CHECK(xuiCanvasDrawMeshTriangles(pCanvas, arrVertices, 3, arrIndices, 3, 0) == XUI_ERROR_INVALID_ARGUMENT, "reject out of range mesh index");
@@ -619,7 +619,7 @@ static int __xuiCanvasBasics(void)
 		(int)(tViewportWorld.fY + tViewportContent.fY + 9.0f),
 		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
-	xuiTestProxyGetLastPoint(&tState, &fWidth, &fHeight);
+	xuiTestRecorderGetLastPoint(&tState, &fWidth, &fHeight);
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiCanvasNear(fWidth, 27.0f) &&
 		__xuiCanvasNear(fHeight, 20.0f), "pen matches padded viewport and snapped scroll offset");
 	iRet = xuiInputPointerUp(pContext,

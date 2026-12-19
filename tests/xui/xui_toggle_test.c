@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <math.h>
@@ -23,12 +23,12 @@ static int __xuiToggleRectEq(xui_rect_t tRect, float fX, float fY, float fW, flo
 static xui_draw_surface_proc g_xuiToggleDrawSurface;
 static int g_iToggleDrawSurfaceCount;
 
-static int __xuiToggleDrawSurface(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiToggleDrawSurface(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst,
 	uint32_t iColor, uint32_t iFlags)
 {
 	g_iToggleDrawSurfaceCount++;
-	return g_xuiToggleDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst,
+	return g_xuiToggleDrawSurface(hooks, pDraw, pSurface, tSrc, tDst,
 		iColor, iFlags);
 }
 
@@ -81,7 +81,7 @@ static int __xuiToggleClick(xui_context pContext, xui_widget pWidget)
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pToggle;
@@ -136,17 +136,17 @@ int main(void)
 	iChanged = 0;
 	iDestroyChanged = 0;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	g_xuiToggleDrawSurface = tState.tProxy.drawSurface;
-	tState.tProxy.drawSurface = __xuiToggleDrawSurface;
+	xuiTestRecorderInit(&tState);
+	g_xuiToggleDrawSurface = tState.hooks.drawSurface;
+	tState.hooks.drawSurface = __xuiToggleDrawSurface;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 260.0f, 100.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "toggle", 6, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "toggle", 6, 16.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -308,10 +308,10 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "set inner text color");
 	iRet = xuiToggleSetInnerTextMetrics(pToggle, 7.0f, 3.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set inner text metrics");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	xuiWidgetMeasure(pToggle, (xui_vec2_t){300.0f, 100.0f}, &tMeasured);
 	XUI_TEST_CHECK(tMeasured.fX > 160.0f, "measure includes inner text width");
-	XUI_TEST_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 3,
+	XUI_TEST_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 3,
 	               "measure shapes outer and two inner labels once");
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render inner text toggle");
@@ -529,7 +529,7 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_iToggleDrawSurfaceCount == 0,
 	               "unchanged borrowed indicator surface reuses toggle caches");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pAtlas,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pAtlas,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_iToggleDrawSurfaceCount > 0,
@@ -566,16 +566,16 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pAtlas != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pAtlas);
+		tState.hooks.surfaceDestroy(&tState.hooks, pAtlas);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

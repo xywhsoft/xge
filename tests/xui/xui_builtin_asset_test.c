@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -18,11 +18,11 @@ static int __xuiBuiltinAssetRectEq(xui_rect_t tRect, float fX, float fY, float f
 	return (tRect.fX == fX) && (tRect.fY == fY) && (tRect.fW == fW) && (tRect.fH == fH);
 }
 
-static int __xuiBuiltinAssetNullSurface(xui_proxy pProxy,
+static int __xuiBuiltinAssetNullSurface(xui_test_hooks hooks,
 	xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels,
 	int iStride, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)iWidth;
 	(void)iHeight;
 	(void)pPixels;
@@ -34,7 +34,7 @@ static int __xuiBuiltinAssetNullSurface(xui_proxy pProxy,
 
 static int __xuiBuiltinAssetTestBackendFailures(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_surface pAtlas;
 	int iFailed;
@@ -43,13 +43,13 @@ static int __xuiBuiltinAssetTestBackendFailures(void)
 	pContext = NULL;
 	pAtlas = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	tState.tProxy.surfaceCreateRGBA = __xuiBuiltinAssetNullSurface;
+	xuiTestRecorderInit(&tState);
+	tState.hooks.surfaceCreateRGBA = __xuiBuiltinAssetNullSurface;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL,
 		"backend context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "backend proxy set");
 	pAtlas = (xui_surface)&tState;
 	XUI_TEST_CHECK(xuiBuiltinAssetGetAtlas(pContext, &pAtlas) ==
@@ -65,7 +65,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_surface pAtlas;
 	xui_surface pAtlasAgain;
@@ -88,7 +88,7 @@ int main(void)
 	pPainter = NULL;
 	pReservedResource = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 	if ( __xuiBuiltinAssetTestBackendFailures() != 0 ) return 1;
 
 	iRet = xuiCreate(&pContext);
@@ -123,14 +123,14 @@ int main(void)
 	XUI_TEST_CHECK(xuiBuiltinAssetGetRect("missing", &tRect) == XUI_ERROR_FILE_NOT_FOUND, "missing rect");
 	XUI_TEST_CHECK(xuiBuiltinAssetGetRect(NULL, &tRect) == XUI_ERROR_INVALID_ARGUMENT, "rect invalid name");
 	XUI_TEST_CHECK(xuiBuiltinAssetGetRectByIndex(64, &tRect) == XUI_ERROR_INVALID_ARGUMENT, "rect invalid index");
-	XUI_TEST_CHECK(xuiBuiltinAssetGetAtlas(pContext, &pAtlas) == XUI_ERROR_NOT_INITIALIZED, "atlas requires proxy");
+	XUI_TEST_CHECK(xuiBuiltinAssetGetAtlas(NULL, &pAtlas) == XUI_ERROR_INVALID_ARGUMENT, "atlas requires a context");
 
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	memset(&tResourceDesc, 0, sizeof(tResourceDesc));
 	tResourceDesc.iSize = sizeof(tResourceDesc);
 	tResourceDesc.sName = "__xui_builtin_atlas";
-	tResourceDesc.iKind = XUI_RESOURCE_FONT;
+	tResourceDesc.iKind = XUI_RESOURCE_USER;
 	tResourceDesc.pHandle = &tState;
 	XUI_TEST_CHECK(xuiResourceSet(pContext, &pReservedResource,
 		&tResourceDesc) == XUI_OK, "reserved resource collision setup");
@@ -146,7 +146,7 @@ int main(void)
 		"atlas Zstd decode");
 	XUI_TEST_CHECK(tState.iSurfaceLoadCount == 0, "atlas bypasses encoded image loader");
 	memset(&tAtlasDesc, 0, sizeof(tAtlasDesc));
-	XUI_TEST_CHECK(tState.tProxy.surfaceGetDesc(&tState.tProxy, pAtlas, &tAtlasDesc) == XUI_OK, "atlas surface desc");
+	XUI_TEST_CHECK(tState.hooks.surfaceGetDesc(&tState.hooks, pAtlas, &tAtlasDesc) == XUI_OK, "atlas surface desc");
 	XUI_TEST_CHECK(tAtlasDesc.iWidth == 1024 && tAtlasDesc.iHeight == 640, "atlas surface dimensions");
 	XUI_TEST_CHECK(xuiBuiltinAssetGetAtlas(pContext, &pAtlasAgain) == XUI_OK, "atlas load cached");
 	XUI_TEST_CHECK(pAtlasAgain == pAtlas, "atlas cache identity");
@@ -171,7 +171,7 @@ cleanup:
 		xuiPainterEnd(pPainter);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
