@@ -53,7 +53,7 @@ xuiToggleSetTrackRadius(compactSwitch, 0.0f);
 | MsgBox 窗口 | `xuiMsgBoxSetRadius` | `window.radius` |
 | MsgTip 提示 | `xuiMsgTipSetRadius` | `msgtip.radius` |
 | Tabs 页签 | `xuiTabsSetTabRadius` | `tabs.tab.radius` |
-| ScrollBar 轨道和滑块 | `xuiScrollBarSetTrackRadius`、`xuiScrollBarSetThumbRadius` | `scrollbar.track.radius`、`scrollbar.thumb.radius` |
+| ScrollBar 轨道、滑块和两端按钮 | `xuiScrollBarSetTrackRadius`、`xuiScrollBarSetThumbRadius`、`xuiScrollBarSetButtonRadius` | `scrollbar.track.radius`、`scrollbar.thumb.radius`、`scrollbar.button.radius` |
 | CheckCard | `xuiCheckCardSetRadius` | `checkcard.radius` |
 | TagInput 外框和标签 | `xuiTagInputSetRadius`、`xuiTagInputSetTagRadius` | `taginput.radius`、`taginput.tag.radius` |
 | Toolbar 按钮 | `xuiToolbarSetItemRadius` | `toolbar.item.radius` |
@@ -95,7 +95,26 @@ xuiScrollBarSetThumbRadius(scroll, XUI_RADIUS_CAPSULE);
 - `CheckCard` 在圆角模式下用圆形勾选标记，直角模式保留三角角标。`Carousel` 的指示器底色跟随容器半径。
 - 圆角作用于内置绘制。自定义页面、贴图或子控件铺满容器时仍有矩形裁剪区。需要保留背景弧线时，为内容留出内边距。日期格、表格和属性表单元格不参与圆角绘制。
 
-在 Windows PowerShell 中运行以下命令可生成 4 张直角与圆角对照图，以及一张四种页签方向的预览图。默认使用微软雅黑。参数 `-Dpi` 支持 100、125、150、200。测试逐项检查 20 种控件的 27 个半径设置，比较缓存重绘、样式覆盖与移除、恢复直角后的像素。输出位于所选 SDK 目录下的 `xui-extended-<缩放百分比>-<序号>.png`。四向预览图以 `-tabs.png` 结尾，测试会轮换选中页签并比对圆角和直角下的接缝像素。
+### ScrollBar 完整模式
+
+完整模式的两端按钮共用一个半径和一种箭头。默认保留直角和实心三角形。可以单独切换按钮、滑块和轨道的外观，按钮的矩形命中区和长按重复行为保持不变。
+
+```c
+xuiScrollBarSetMode(scroll, XUI_SCROLLBAR_MODE_FULL);
+xuiScrollBarSetButtonMode(scroll, XUI_SCROLLBAR_BUTTONS_ON);
+xuiScrollBarSetButtonRadius(scroll, XUI_RADIUS_CAPSULE);
+xuiScrollBarSetArrowStyle(scroll, XUI_SCROLLBAR_ARROW_CHEVRON);
+xuiScrollBarSetTrackRadius(scroll, XUI_RADIUS_CAPSULE);
+xuiScrollBarSetThumbRadius(scroll, XUI_RADIUS_CAPSULE);
+```
+
+- `xuiScrollBarSetButtonRadius(scroll, 4)` 使用小圆角。将按钮底色设为透明，例如 `xuiScrollBarSetButtonColors(scroll, 0, 0x587291ff)`，常态只显示箭头，悬停和按下时显示底色。
+- 非继承的 Int 样式 `scrollbar.arrow.style` 接受 `XUI_SCROLLBAR_ARROW_TRIANGLE` 或 `XUI_SCROLLBAR_ARROW_CHEVRON`。可见按钮边长小于 12 个逻辑像素时，折线箭头暂时按三角形绘制。`xuiScrollBarGetArrowStyle` 仍返回实例设置。
+- 悬停和按下的配色复用 `xuiScrollBarSetColors` 的悬停色和按下色。按下时根据底色亮度选择黑色或白色箭头。Compact 模式和关闭按钮时不绘制两端按钮。
+
+### 外观回归
+
+在 Windows PowerShell 中运行以下命令可生成 4 张直角与圆角对照图、四向页签预览图和滚动条预览图。默认使用微软雅黑。参数 `-Dpi` 支持 100、125、150、200。测试逐项检查 20 种控件的 28 个半径设置，比较缓存重绘、样式覆盖与移除、恢复直角后的像素。输出位于所选 SDK 目录下的 `xui-extended-<缩放百分比>-<序号>.png`。滚动条预览图以 `-scrollbar.png` 结尾，展示横向、纵向和不同按钮状态。四向预览图以 `-tabs.png` 结尾，测试会轮换选中页签并比对圆角和直角下的接缝像素。
 
 ```powershell
 python tools/build/build.py default build/xui-lite --define XGE_ENABLE_SHAPE_EX=0 --define XGE_ENABLE_SVG=0 --define XGE_ENABLE_EMOJI=0

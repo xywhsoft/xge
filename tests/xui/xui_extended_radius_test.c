@@ -61,17 +61,22 @@ static void end(void)
 	OK(xuiFontReleaseChecked(font));
 }
 
-static void draw(frame pixels)
+static void drawOn(frame pixels, uint32_t background)
 {
 	xui_rect_i_t area = {0, 0, W, H};
 	xui_surface_read_extent_t size;
 	OK(xgeBegin());
 	OK(xuiUpdate(ui, 0.0f));
-	OK(xuiSurfaceClear(target, 0xdce5efff));
+	OK(xuiSurfaceClear(target, background));
 	OK(xuiRender(ui, target, &area, 1));
 	OK(xuiSurfaceReadPixels(target, pixels, STRIDE, &size));
 	REQUIRE(size.iWidth == width && size.iHeight == height);
 	OK(xgeEnd());
+}
+
+static void draw(frame pixels)
+{
+	drawOn(pixels, 0xdce5efff);
 }
 
 static void label(const char* text, int x, int y, int span)
@@ -437,6 +442,141 @@ static void checkTabSeams(const char* prefix)
 	printf("Tabs seams passed for all four placements at %d%%\n", dpi);
 }
 
+static xui_widget fullScrollBar(xui_rect_t rect, int vertical, int kind)
+{
+	xui_widget bar;
+	OK(xuiScrollBarCreate(ui, &bar, NULL));
+	OK(xuiScrollBarSetOrientation(bar, vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL));
+	OK(xuiScrollBarSetMode(bar, XUI_SCROLLBAR_MODE_FULL));
+	OK(xuiScrollBarSetButtonMode(bar, XUI_SCROLLBAR_BUTTONS_ON));
+	OK(xuiScrollBarSetRange(bar, 0, 100, 36));
+	OK(xuiScrollBarSetValue(bar, 42));
+	OK(xuiScrollBarSetTrackRadius(bar, XUI_RADIUS_CAPSULE));
+	OK(xuiScrollBarSetThumbRadius(bar, XUI_RADIUS_CAPSULE));
+	if (kind > 0) OK(xuiScrollBarSetButtonRadius(bar, kind == 1 ? 4 : XUI_RADIUS_CAPSULE));
+	if (kind >= 2) OK(xuiScrollBarSetArrowStyle(bar, XUI_SCROLLBAR_ARROW_CHEVRON));
+	if (kind == 3) OK(xuiScrollBarSetButtonColors(bar, 0, 0x587291ff));
+	OK(xuiWidgetAddChild(root, bar));
+	OK(xuiWidgetSetRect(bar, rect));
+	return bar;
+}
+
+static void checkScrollButtons(void)
+{
+	name = "ScrollBar buttons";
+	start();
+	w = fullScrollBar((xui_rect_t){32, 32, 320, 26}, 0, 0);
+	draw(square);
+	draw(sample);
+	int states = xuiWidgetGetCacheStateCount(w);
+	xui_rect_t hit = xuiScrollBarGetIncreaseRect(w);
+	REQUIRE(xuiScrollBarGetArrowStyle(w) == XUI_SCROLLBAR_ARROW_TRIANGLE);
+	REQUIRE(xuiScrollBarSetArrowStyle(w, -1) == XUI_ERROR_INVALID_ARGUMENT);
+	REQUIRE(xuiScrollBarSetArrowStyle(w, 2) == XUI_ERROR_INVALID_ARGUMENT);
+	CHECK_PART(ScrollBar, Button, w, XUI_RADIUS_CAPSULE, "scrollbar.button.radius");
+	OK(xuiScrollBarSetArrowStyle(w, XUI_SCROLLBAR_ARROW_CHEVRON));
+	REQUIRE(!(xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_LAYOUT));
+	draw(styled);
+	compare(rounded, styled, 1, "chevron");
+	OK(xuiScrollBarSetButtonRadius(w, XUI_RADIUS_CAPSULE));
+	OK(xuiScrollBarSetArrowStyle(w, XUI_SCROLLBAR_ARROW_CHEVRON));
+	REQUIRE(!(xuiWidgetGetDirtyFlags(w) & (XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_LAYOUT)));
+	REQUIRE(xuiWidgetGetCacheStateCount(w) == states);
+	xui_rect_t after = xuiScrollBarGetIncreaseRect(w);
+	REQUIRE(hit.fX == after.fX && hit.fY == after.fY && hit.fW == after.fW && hit.fH == after.fH);
+
+	xui_style_property_t style = {.iSize = sizeof(style), .sName = "scrollbar.arrow.style",
+		.tValue = {.iSize = sizeof(style.tValue), .iType = XUI_STYLE_VALUE_INT, .iInt = XUI_SCROLLBAR_ARROW_TRIANGLE}};
+	REQUIRE(xuiStyleFindProperty(ui, style.sName));
+	OK(xuiWidgetSetInlineStyle(w, &style, 1));
+	draw(sample);
+	compare(rounded, sample, 0, "triangle override");
+	REQUIRE(xuiScrollBarGetArrowStyle(w) == XUI_SCROLLBAR_ARROW_CHEVRON);
+	OK(xuiWidgetSetInlineStyle(w, NULL, 0));
+	draw(sample);
+	compare(styled, sample, 0, "chevron restored");
+
+	OK(xuiWidgetSetRect(w, (xui_rect_t){32, 32, 320, 12}));
+	draw(sample);
+	OK(xuiScrollBarSetArrowStyle(w, XUI_SCROLLBAR_ARROW_TRIANGLE));
+	draw(rounded);
+	compare(sample, rounded, 0, "tiny triangle fallback");
+	OK(xuiWidgetSetRect(w, (xui_rect_t){32, 32, 320, 26}));
+	draw(rounded);
+	OK(xuiScrollBarSetButtonRadius(w, 0));
+	draw(sample);
+	compare(square, sample, 0, "default buttons restored");
+	OK(xuiScrollBarSetButtonColors(w, 0, 0x587291ff));
+	OK(xuiScrollBarSetButtonRadius(w, XUI_RADIUS_CAPSULE));
+	OK(xuiScrollBarSetArrowStyle(w, XUI_SCROLLBAR_ARROW_CHEVRON));
+	draw(square);
+	OK(xuiInputPointerMove(ui, 45, 45, 0));
+	OK(xuiDispatchPendingEvents(ui));
+	draw(sample);
+	REQUIRE(xuiScrollBarGetHoverPart(w) == XUI_SCROLLBAR_PART_DECREASE);
+	compare(square, sample, 1, "transparent button hover");
+	OK(xuiInputPointerLeave(ui));
+	OK(xuiDispatchPendingEvents(ui));
+	draw(sample);
+	compare(square, sample, 0, "transparent button rest");
+
+	OK(xuiScrollBarSetButtonRadius(w, 0));
+	OK(xuiScrollBarSetArrowStyle(w, XUI_SCROLLBAR_ARROW_TRIANGLE));
+	OK(xuiScrollBarSetMode(w, XUI_SCROLLBAR_MODE_COMPACT));
+	draw(sample);
+	OK(xuiScrollBarSetButtonRadius(w, XUI_RADIUS_CAPSULE));
+	OK(xuiScrollBarSetArrowStyle(w, XUI_SCROLLBAR_ARROW_CHEVRON));
+	draw(rounded);
+	compare(sample, rounded, 0, "compact unaffected");
+	end();
+}
+
+/* The lower row is captured at rest, on hover, on press and while disabled.
+ * Only one pointer can be active, so copy the hovered bar before pressing. */
+static void showScrollButtons(const char* prefix)
+{
+	static const char* titles[] = {"A    直角按钮", "B    圆角按钮", "C    圆形按钮", "D    仅显示箭头"};
+	static const char* letters[] = {"A", "B", "C", "D"};
+	static const char* states[] = {"常态", "悬停", "按下", "禁用"};
+	const uint32_t background = 0xc5d2e1ff;
+	xui_widget buttons[4];
+	start();
+	for (int i = 0; i < 4; ++i) {
+		label(titles[i], 12, 8 + 100 * i, 256);
+		fullScrollBar((xui_rect_t){12, 44 + 100 * i, 256, 26}, 0, i);
+		fullScrollBar((xui_rect_t){12, 76 + 100 * i, 256, 16}, 0, i);
+		label(letters[i], 280 + 40 * i, 8, 40);
+		fullScrollBar((xui_rect_t){289 + 40 * i, 44, 22, 348}, 1, i);
+		label(states[i], 8 + 108 * i, 420, 108);
+		buttons[i] = fullScrollBar((xui_rect_t){12 + 108 * i, 460, 100, 26}, 0, 2);
+	}
+	OK(xuiWidgetSetEnabled(buttons[3], 0));
+	drawOn(square, background);
+	OK(xuiInputPointerMove(ui, 207, 473, 0));
+	OK(xuiDispatchPendingEvents(ui));
+	drawOn(sample, background);
+	REQUIRE(xuiScrollBarGetHoverPart(buttons[1]) == XUI_SCROLLBAR_PART_INCREASE);
+	compare(square, sample, 1, "button hover");
+	OK(xuiInputPointerMove(ui, 315, 473, 0));
+	OK(xuiInputPointerDown(ui, 315, 473, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+	OK(xuiDispatchPendingEvents(ui));
+	drawOn(rounded, background);
+	REQUIRE(xuiScrollBarGetActivePart(buttons[2]) == XUI_SCROLLBAR_PART_INCREASE);
+	REQUIRE(xuiScrollBarGetValue(buttons[2]) > 42);
+	OK(xuiInputPointerUp(ui, 315, 473, XUI_POINTER_BUTTON_LEFT, 0));
+	OK(xuiDispatchPendingEvents(ui));
+	xui_rect_t hover = xuiWidgetGetWorldRect(buttons[1]);
+	int x = (int)hover.fX * dpi / 100;
+	int span = (int)hover.fW * dpi / 100;
+	for (int y = (int)hover.fY * dpi / 100; y < (int)(hover.fY + hover.fH) * dpi / 100; ++y)
+		memcpy(rounded[y] + x, sample[y] + x, span * sizeof(uint32_t));
+	char path[1024];
+	int len = snprintf(path, sizeof(path), "%s-scrollbar.png", prefix);
+	REQUIRE(len > 0 && len < (int)sizeof(path));
+	OK(xgeImageSavePNG(path, width, height, rounded, STRIDE));
+	end();
+}
+
 int main(int argc, char** argv)
 {
 	static const char* titles[] = {
@@ -456,6 +596,8 @@ int main(int argc, char** argv)
 	xge_graphics_context graphics;
 	OK(xgeInit(&app));
 	OK(xgeGraphicsContextCreateOffscreenOwned(&graphics, 64, 64, NULL));
+	checkScrollButtons();
+	showScrollButtons(argv[1]);
 	checkTabSeams(argv[1]);
 	for (int id = 0, page = 1; id < 20; ++id) {
 		name = titles[id];
