@@ -51,7 +51,7 @@ typedef struct {
 typedef struct {
 	/* XUI2 core */
 	xui_context pContext;
-	xui_proxy_t tProxy;
+
 	xui_surface pTarget;
 	int iTargetW, iTargetH;
 	xui_font pFont;

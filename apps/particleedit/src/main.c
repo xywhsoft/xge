@@ -515,7 +515,7 @@ static int capture(pe_app *a)
 	int result;
 	if (!pixels)
 		return XGE_ERROR_OUT_OF_MEMORY;
-	result = a->proxy.surfaceReadRGBA(&a->proxy, a->target, pixels, a->width * 4);
+	result = xuiSurfaceReadRGBA(a->target, pixels, a->width * 4);
 	if (result == XGE_OK)
 		result = xgeImageSavePNG(a->capture, a->width, a->height, pixels, a->width * 4);
 	free(pixels);
@@ -555,7 +555,7 @@ static int frame_impl(void *user)
 	}
 	if ((result = pe_ui_resize(a)) != XUI_OK)
 		return result;
-	if ((result = xuiProxyXgePumpInput(a->ui)) != XUI_OK)
+	if ((result = xuiPumpInput(a->ui)) != XUI_OK)
 		return result;
 	if ((result = xuiDispatchPendingEvents(a->ui)) != XUI_OK)
 		return result;
@@ -604,13 +604,13 @@ static int frame_impl(void *user)
 	         stats.iPeakParticles, (unsigned long long)stats.iDroppedParticles,
 	         (unsigned long long)stats.iCollisions, a->status_text);
 	xuiLabelSetText(a->status, status);
-	a->proxy.surfaceClear(&a->proxy, a->target, a->colors[PE_BG]);
+	xuiSurfaceClear(a->target, a->colors[PE_BG]);
 	xui_rect_i_t full = {0, 0, a->width, a->height};
 	if ((result = xuiRender(a->ui, a->target, &full, 1)) != XUI_OK)
 		return result;
 	xgeClear(a->colors[PE_BG]);
 	xui_rect_t rect = {0, 0, (float)a->width, (float)a->height};
-	if ((result = a->proxy.surfaceDraw(&a->proxy, a->target, rect, rect, 0xffffffffu,
+	if ((result = xuiContextXgeDrawSurface(a->ui, a->target, rect, rect, 0xffffffffu,
 	                                   XUI_SURFACE_DRAW_SCREEN_SPACE)) != XUI_OK)
 		return result;
 	if (a->frames && a->frame + 1 >= a->frames && a->capture[0])
@@ -654,10 +654,8 @@ static int frame(void *user)
 static int init(pe_app *a)
 {
 	int result;
-	a->proxy = xuiProxyXge();
-	if ((result = xuiCreate(&a->ui)) != XUI_OK)
-		return result;
-	if ((result = xuiSetProxy(a->ui, &a->proxy)) != XUI_OK)
+
+	if ((result = xuiCreateXge(&a->ui)) != XUI_OK)
 		return result;
 	wchar_t folder[PE_PATH];
 	char font_path[PE_PATH];
@@ -666,7 +664,7 @@ static int init(pe_app *a)
 	if (n + 30 < PE_PATH)
 		wcscat(folder, L"\\Fonts\\msyh.ttc");
 	WideCharToMultiByte(CP_UTF8, 0, folder, -1, font_path, PE_PATH, NULL, NULL);
-	result = a->proxy.fontLoadFile(&a->proxy, &a->font, font_path, 17, 0);
+	result = xuiContextXgeLoadFont(a->ui, &a->font, font_path, 17, 0);
 	if (result != XUI_OK)
 		return result;
 	xuiSetDefaultFont(a->ui, a->font);
@@ -701,9 +699,9 @@ static void cleanup(pe_app *a)
 	if (a->ui)
 		xuiDestroy(a->ui);
 	if (a->font)
-		a->proxy.fontDestroy(&a->proxy, a->font);
+		xuiFontReleaseChecked(a->font);
 	if (a->target)
-		a->proxy.surfaceDestroy(&a->proxy, a->target);
+		xuiSurfaceReleaseChecked(a->target);
 	pe_preview_free(&a->preview);
 }
 int main(void)

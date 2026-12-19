@@ -66,13 +66,13 @@ static int pxe_resize_target(pxe_app_t* pApp, int w, int h)
 	if (w <= 0) w = PXE_W;
 	if (h <= 0) h = PXE_H;
 	if (pApp->pTarget && pApp->iTargetW == w && pApp->iTargetH == h) return XUI_OK;
-	if (pApp->pTarget) { pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget); pApp->pTarget = NULL; }
+	if (pApp->pTarget) { xuiSurfaceReleaseChecked(pApp->pTarget); pApp->pTarget = NULL; }
 	memset(&sd, 0, sizeof(sd));
 	sd.iKind = XUI_SURFACE_KIND_TEXTURE;
 	sd.iWidth = w; sd.iHeight = h;
 	sd.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	sd.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	if (pApp->tProxy.surfaceCreate(&pApp->tProxy, &pApp->pTarget, &sd) != XUI_OK) return XUI_ERROR;
+	if (xuiSurfaceCreate(pApp->pContext, &pApp->pTarget, &sd) != XUI_OK) return XUI_ERROR;
 	pApp->iTargetW = w; pApp->iTargetH = h;
 	return XUI_OK;
 }
@@ -176,18 +176,15 @@ int PixelEditCreateUI(pxe_app_t* pApp)
 	const char* sFontPath = "C:\\Windows\\Fonts\\msyh.ttc";
 	int ret, win, pane;
 
-	pApp->tProxy = xuiProxyXge();
-	ret = xuiCreate(&pApp->pContext);
-	if (ret != XUI_OK) return ret;
-	ret = xuiSetProxy(pApp->pContext, &pApp->tProxy);
+	ret = xuiCreateXge(&pApp->pContext);
 	if (ret != XUI_OK) return ret;
 	(void)xuiInputViewport(pApp->pContext, (float)PXE_W, (float)PXE_H);
 	ret = pxe_resize_target(pApp, PXE_W, PXE_H);
 	if (ret != XUI_OK) return ret;
 
-	if (pApp->tProxy.fontLoadFile(&pApp->tProxy, &pApp->pFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF) != XUI_OK) {
+	if (xuiContextXgeLoadFont(pApp->pContext, &pApp->pFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF) != XUI_OK) {
 		sFontPath = "C:\\Windows\\Fonts\\arial.ttf";
-		if (pApp->tProxy.fontLoadFile(&pApp->tProxy, &pApp->pFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF) != XUI_OK) return XUI_ERROR;
+		if (xuiContextXgeLoadFont(pApp->pContext, &pApp->pFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF) != XUI_OK) return XUI_ERROR;
 	}
 	(void)xuiSetDefaultFont(pApp->pContext, pApp->pFont);
 
@@ -299,8 +296,8 @@ int PixelEditCreateUI(pxe_app_t* pApp)
 void PixelEditDestroy(pxe_app_t* pApp)
 {
 	if (!pApp) return;
-	if (pApp->pTarget) { pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget); pApp->pTarget = NULL; }
-	if (pApp->pFont) { pApp->tProxy.fontDestroy(&pApp->tProxy, pApp->pFont); pApp->pFont = NULL; }
+	if (pApp->pTarget) { xuiSurfaceReleaseChecked(pApp->pTarget); pApp->pTarget = NULL; }
+	if (pApp->pFont) { xuiFontReleaseChecked(pApp->pFont); pApp->pFont = NULL; }
 	if (pApp->pContext) { xuiDestroy(pApp->pContext); pApp->pContext = NULL; }
 }
 
@@ -319,14 +316,14 @@ int PixelEditFrame(void* pUser)
 	(void)xuiDispatchPendingEvents(pApp->pContext);
 	(void)xuiLayout(pApp->pContext);
 	(void)xuiUpdate(pApp->pContext, xgeGetDelta());
-	(void)pApp->tProxy.surfaceClear(&pApp->tProxy, pApp->pTarget, XUI_COLOR_RGBA(240,244,248,255));
+	(void)xuiSurfaceClear(pApp->pTarget, XUI_COLOR_RGBA(240,244,248,255));
 	full = (xui_rect_i_t){0, 0, pApp->iTargetW, pApp->iTargetH};
 	(void)xuiRender(pApp->pContext, pApp->pTarget, &full, 1);
 	pApp->bRenderOK = 1;
 	xgeClear(XUI_COLOR_RGBA(18,23,32,255));
 	src = (xui_rect_t){0,0,(float)pApp->iTargetW,(float)pApp->iTargetH};
 	dst = src;
-	ret = pApp->tProxy.surfaceDraw(&pApp->tProxy, pApp->pTarget, src, dst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	ret = xuiContextXgeDrawSurface(pApp->pContext, pApp->pTarget, src, dst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if (ret == XUI_OK) ret = xgeEnd();
 	if (ret != XGE_OK) return ret;
 	pApp->iFrame++;

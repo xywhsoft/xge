@@ -50,25 +50,25 @@ static float graph_y(pe_app *a, xui_rect_t r, float value)
 int pe_curve_paint(xui_widget w, xui_draw_context draw, uint32_t state, void *user)
 {
 	pe_app *a = user;
-	xui_proxy p = &a->proxy;
+
 	xui_rect_t size = xuiWidgetGetRect(w), r = graph_rect(w);
 	xge_particle_curve_t *c = pe_curve(&a->doc->data, a->doc->selected, a->channel);
 	xge_particle_gradient_t *g = &a->doc->data.emitters[a->doc->selected].tColorOverLife;
 	char text[64];
 	(void)state;
-	p->drawRectFill(p, draw, (xui_rect_t){0, 0, size.fW, size.fH}, a->colors[PE_BG]);
-	p->drawRectFill(p, draw, r, a->colors[PE_CANVAS]);
+	xuiDrawRectFill(draw, (xui_rect_t){0, 0, size.fW, size.fH}, a->colors[PE_BG]);
+	xuiDrawRectFill(draw, r, a->colors[PE_CANVAS]);
 	for (int i = 0; i <= 4; ++i)
 	{
 		float x = r.fX + r.fW * i / 4.f, y = r.fY + r.fH * i / 4.f;
-		p->drawLine(p, draw, x, r.fY, x, r.fY + r.fH, 1, a->colors[PE_GRID]);
-		p->drawLine(p, draw, r.fX, y, r.fX + r.fW, y, 1, a->colors[PE_GRID]);
+		xuiDrawLine(draw, x, r.fY, x, r.fY + r.fH, 1, a->colors[PE_GRID]);
+		xuiDrawLine(draw, r.fX, y, r.fX + r.fW, y, 1, a->colors[PE_GRID]);
 		snprintf(text, sizeof(text), "%.2g", i / 4.f);
-		p->drawText(p, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){x - 16, r.fY + r.fH + 6, 46, 24}, a->colors[PE_MUTED], 0);
+		xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){x - 16, r.fY + r.fH + 6, 46, 24}, a->colors[PE_MUTED], 0);
 		if (a->channel != 3)
 		{
 			snprintf(text, sizeof(text), "%.2g", a->curve_max - (a->curve_max - a->curve_min) * i / 4.f);
-			p->drawText(p, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0, y - 10, 50, 24}, a->colors[PE_MUTED], XUI_TEXT_ALIGN_RIGHT);
+			xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0, y - 10, 50, 24}, a->colors[PE_MUTED], XUI_TEXT_ALIGN_RIGHT);
 		}
 	}
 	if (a->channel == 3)
@@ -76,20 +76,19 @@ int pe_curve_paint(xui_widget w, xui_draw_context draw, uint32_t state, void *us
 		xui_rect_t bar = {r.fX, r.fY + r.fH * .2f, r.fW, r.fH * .6f};
 		for (int y = 0; y < (int)bar.fH; y += 12)
 			for (int x = 0; x < (int)bar.fW; x += 12)
-				p->drawRectFill(
-				    p, draw,
+				xuiDrawRectFill(draw,
 				    (xui_rect_t){bar.fX + x, bar.fY + y, fminf(12, bar.fW - x), fminf(12, bar.fH - y)},
 				    a->colors[((x / 12 + y / 12) & 1) ? PE_CHECKER_A : PE_CHECKER_B]);
 		for (int i = 0; i < bar.fW; ++i)
-			p->drawRectFill(p, draw, (xui_rect_t){bar.fX + i, bar.fY, 1, bar.fH},
+			xuiDrawRectFill(draw, (xui_rect_t){bar.fX + i, bar.fY, 1, bar.fH},
 			                xgeParticleGradientEval(g, i / fmaxf(1, bar.fW - 1), 0xffffffffu));
 		for (int i = 0; i < g->iCount; ++i)
 		{
 			float x = r.fX + g->arrKeys[i].fTime * r.fW, y = bar.fY + bar.fH;
-			p->drawTriangleFill(p, draw, (xui_vec2_t){x, y}, (xui_vec2_t){x - 7, y + 12},
+			xuiDrawTriangleFill(draw, (xui_vec2_t){x, y}, (xui_vec2_t){x - 7, y + 12},
 			                    (xui_vec2_t){x + 7, y + 12},
 			                    i == a->key ? a->colors[PE_ACCENT] : a->colors[PE_TEXT]);
-			p->drawLine(p, draw, x, bar.fY, x, y, 1,
+			xuiDrawLine(draw, x, bar.fY, x, y, 1,
 			            i == a->key ? a->colors[PE_ACCENT] : a->colors[PE_MUTED]);
 		}
 	}
@@ -99,14 +98,14 @@ int pe_curve_paint(xui_widget w, xui_draw_context draw, uint32_t state, void *us
 		for (int i = 1; i <= 256; ++i)
 		{
 			float next = xgeParticleCurveEval(c, i / 256.f, 1);
-			p->drawLine(p, draw, r.fX + r.fW * (i - 1) / 256.f, graph_y(a, r, last), r.fX + r.fW * i / 256.f,
+			xuiDrawLine(draw, r.fX + r.fW * (i - 1) / 256.f, graph_y(a, r, last), r.fX + r.fW * i / 256.f,
 			            graph_y(a, r, next), 2, a->colors[PE_CURVE]);
 			last = next;
 		}
 		for (int i = 0; i < c->iCount; ++i)
 		{
 			float x = r.fX + c->arrKeys[i].fTime * r.fW, y = graph_y(a, r, c->arrKeys[i].fValue);
-			p->drawCircleFill(p, draw, x, y, i == a->key ? 6 : 4,
+			xuiDrawCircleFill(draw, x, y, i == a->key ? 6 : 4,
 			                  i == a->key ? a->colors[PE_TEXT] : a->colors[PE_ACCENT]);
 			if (i == a->key && c->iInterpolation == XGE_PARTICLE_CURVE_HERMITE)
 			{
@@ -114,16 +113,16 @@ int pe_curve_paint(xui_widget w, xui_draw_context draw, uint32_t state, void *us
 				float dy_in = c->arrKeys[i].fInTangent * .08f * r.fH / (a->curve_max - a->curve_min);
 				float dy_out = c->arrKeys[i].fOutTangent * .08f * r.fH / (a->curve_max - a->curve_min);
 				if (i > 0)
-					p->drawLine(p, draw, x, y, clamp(x - dx, r.fX, r.fX + r.fW),
+					xuiDrawLine(draw, x, y, clamp(x - dx, r.fX, r.fX + r.fW),
 					            clamp(y + dy_in, r.fY, r.fY + r.fH), 1, a->colors[PE_MUTED]);
 				if (i + 1 < c->iCount)
-					p->drawLine(p, draw, x, y, clamp(x + dx, r.fX, r.fX + r.fW),
+					xuiDrawLine(draw, x, y, clamp(x + dx, r.fX, r.fX + r.fW),
 					            clamp(y - dy_out, r.fY, r.fY + r.fH), 1, a->colors[PE_MUTED]);
 			}
 		}
 	}
 	if (!key_count(a))
-		p->drawText(p, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText="空轨道：默认值 1 / 白色；双击添加关键点", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){r.fX + 8, r.fY + 8, r.fW - 16, 30}, a->colors[PE_TEXT], 0);
+		xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText="空轨道：默认值 1 / 白色；双击添加关键点", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){r.fX + 8, r.fY + 8, r.fW - 16, 30}, a->colors[PE_TEXT], 0);
 	return XUI_OK;
 }
 static void curve_finish(pe_app *a, int commit)

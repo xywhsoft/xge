@@ -34,7 +34,7 @@ void afOnionSetColors(af_onion_config_t* pConfig, uint32_t iPrev, uint32_t iNext
 void afOnionToggle(af_onion_config_t* pConfig);
 int afOnionIsEnabled(const af_onion_config_t* pConfig);
 
-void afOnionRender(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afOnionRender(xui_draw_context pCtx, const af_stage_view_t* pView,
                    af_doc pDoc, uint32_t iCurrentFrame, const af_onion_config_t* pConfig);
 
 #ifdef __cplusplus

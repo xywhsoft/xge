@@ -243,7 +243,7 @@ typedef xge_map_passage_override_t mapedit_map_passage_override_t;
 typedef xge_map_t mapedit_map_doc_t;
 
 typedef struct mapedit_app_t {
-	xui_proxy_t tProxy;
+
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -2184,11 +2184,11 @@ static void mapedit_tileset_clear(mapedit_app_t* pApp)
 	if ( pApp == NULL ) return;
 	pTileCustomRaw = pApp->tTileset.pTileCustomRaw;
 	if ( pApp->tTileset.pStaticSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->tTileset.pStaticSurface);
+		xuiSurfaceReleaseChecked(pApp->tTileset.pStaticSurface);
 	}
 	for ( i = 0; i < pApp->tTileset.iSpecialCount && i < MAPEDIT_SPECIAL_MAX; i++ ) {
 		if ( pApp->tTileset.arrSpecial[i].pSurface != NULL ) {
-			pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->tTileset.arrSpecial[i].pSurface);
+			xuiSurfaceReleaseChecked(pApp->tTileset.arrSpecial[i].pSurface);
 		}
 	}
 	if ( pTileCustomRaw != NULL ) xrtValueRelease(pTileCustomRaw);
@@ -2202,9 +2202,9 @@ static int mapedit_surface_load(mapedit_app_t* pApp, const char* sPath, xui_surf
 	if ( pApp == NULL || sPath == NULL || ppSurface == NULL || pDesc == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppSurface = NULL;
 	memset(pDesc, 0, sizeof(*pDesc));
-	ret = pApp->tProxy.surfaceLoadFile(&pApp->tProxy, ppSurface, sPath, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	ret = xuiSurfaceLoadFile(pApp->pContext, ppSurface, sPath, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	if ( ret != XUI_OK ) return ret;
-	(void)pApp->tProxy.surfaceGetDesc(&pApp->tProxy, *ppSurface, pDesc);
+	(void)xuiSurfaceGetDesc(*ppSurface, pDesc);
 	return XUI_OK;
 }
 
@@ -2240,7 +2240,7 @@ static void mapedit_material_preview_clear(mapedit_app_t* pApp)
 {
 	if ( pApp == NULL ) return;
 	if ( pApp->pMaterialPreviewSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pMaterialPreviewSurface);
+		xuiSurfaceReleaseChecked(pApp->pMaterialPreviewSurface);
 		pApp->pMaterialPreviewSurface = NULL;
 	}
 	memset(&pApp->tMaterialPreviewDesc, 0, sizeof(pApp->tMaterialPreviewDesc));
@@ -2250,7 +2250,7 @@ static void mapedit_material_tooltip_clear(mapedit_app_t* pApp)
 {
 	if ( pApp == NULL ) return;
 	if ( pApp->pMaterialTooltipSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pMaterialTooltipSurface);
+		xuiSurfaceReleaseChecked(pApp->pMaterialTooltipSurface);
 		pApp->pMaterialTooltipSurface = NULL;
 	}
 	memset(&pApp->tMaterialTooltipDesc, 0, sizeof(pApp->tMaterialTooltipDesc));
@@ -2261,7 +2261,7 @@ static void mapedit_material_view_clear(mapedit_app_t* pApp)
 {
 	if ( pApp == NULL ) return;
 	if ( pApp->pMaterialViewSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pMaterialViewSurface);
+		xuiSurfaceReleaseChecked(pApp->pMaterialViewSurface);
 		pApp->pMaterialViewSurface = NULL;
 	}
 	memset(&pApp->tMaterialViewDesc, 0, sizeof(pApp->tMaterialViewDesc));
@@ -2441,7 +2441,7 @@ static void mapedit_material_edit_clear_source(mapedit_app_t* pApp)
 {
 	if ( pApp == NULL ) return;
 	if ( pApp->pMaterialEditSourceSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pMaterialEditSourceSurface);
+		xuiSurfaceReleaseChecked(pApp->pMaterialEditSourceSurface);
 		pApp->pMaterialEditSourceSurface = NULL;
 	}
 	if ( pApp->tMaterialEditSourceImage.pPixels != NULL ) xgeImageFree(&pApp->tMaterialEditSourceImage);
@@ -2460,7 +2460,7 @@ static void mapedit_material_edit_clear_output(mapedit_app_t* pApp)
 {
 	if ( pApp == NULL ) return;
 	if ( pApp->pMaterialEditOutputSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pMaterialEditOutputSurface);
+		xuiSurfaceReleaseChecked(pApp->pMaterialEditOutputSurface);
 		pApp->pMaterialEditOutputSurface = NULL;
 	}
 	free(pApp->pMaterialEditOutputPixels);
@@ -2501,12 +2501,12 @@ static int mapedit_material_edit_refresh_output_surface(mapedit_app_t* pApp)
 	int h;
 	if ( pApp == NULL || pApp->pMaterialEditOutputPixels == NULL || pApp->iMaterialEditOutputCols <= 0 || pApp->iMaterialEditOutputRows <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pApp->pMaterialEditOutputSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pMaterialEditOutputSurface);
+		xuiSurfaceReleaseChecked(pApp->pMaterialEditOutputSurface);
 		pApp->pMaterialEditOutputSurface = NULL;
 	}
 	if ( !mapedit_material_edit_output_dimensions(pApp->iMaterialEditOutputCols, pApp->iMaterialEditOutputRows, &w, &h, NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pApp->tProxy.surfaceCreateRGBA(&pApp->tProxy, &pApp->pMaterialEditOutputSurface, w, h, pApp->pMaterialEditOutputPixels, w * 4, XUI_SURFACE_ALPHA_STRAIGHT) != XUI_OK ) return XUI_ERROR;
-	(void)pApp->tProxy.surfaceGetDesc(&pApp->tProxy, pApp->pMaterialEditOutputSurface, &pApp->tMaterialEditOutputDesc);
+	if ( xuiContextXgeCreateSurfaceRGBA(pApp->pContext, &pApp->pMaterialEditOutputSurface, w, h, pApp->pMaterialEditOutputPixels, w * 4, XUI_SURFACE_ALPHA_STRAIGHT) != XUI_OK ) return XUI_ERROR;
+	(void)xuiSurfaceGetDesc(pApp->pMaterialEditOutputSurface, &pApp->tMaterialEditOutputDesc);
 	if ( pApp->pMaterialEditOutputScroll != NULL ) (void)xuiScrollViewSetContentSize(pApp->pMaterialEditOutputScroll, (float)w, (float)h);
 	if ( pApp->pMaterialEditOutputCanvas != NULL ) {
 		(void)xuiWidgetSetRect(pApp->pMaterialEditOutputCanvas, (xui_rect_t){0, 0, w, h});
@@ -2774,12 +2774,12 @@ static int mapedit_material_edit_load_source(mapedit_app_t* pApp, const char* sP
 	pApp->tMaterialEditSourceImage = img;
 	w = img.iWidth;
 	h = img.iHeight;
-	if ( pApp->tProxy.surfaceCreateRGBA(&pApp->tProxy, &pApp->pMaterialEditSourceSurface, w, h, img.pPixels, img.iStride, XUI_SURFACE_ALPHA_STRAIGHT) != XUI_OK ) {
+	if ( xuiContextXgeCreateSurfaceRGBA(pApp->pContext, &pApp->pMaterialEditSourceSurface, w, h, img.pPixels, img.iStride, XUI_SURFACE_ALPHA_STRAIGHT) != XUI_OK ) {
 		mapedit_material_edit_clear_source(pApp);
 		mapedit_status(pApp, "外部图片创建纹理失败");
 		return XUI_ERROR;
 	}
-	(void)pApp->tProxy.surfaceGetDesc(&pApp->tProxy, pApp->pMaterialEditSourceSurface, &pApp->tMaterialEditSourceDesc);
+	(void)xuiSurfaceGetDesc(pApp->pMaterialEditSourceSurface, &pApp->tMaterialEditSourceDesc);
 	pApp->iMaterialEditSourceCols = 1 + (w - 1) / MAPEDIT_TILE_W;
 	pApp->iMaterialEditSourceRows = 1 + (h - 1) / MAPEDIT_TILE_H;
 	pApp->iMaterialEditSelCol = 0;
@@ -3088,11 +3088,11 @@ static void mapedit_tileset_refresh_surfaces(mapedit_app_t* pApp)
 {
 	char sPath[MAPEDIT_PATH_MAX], sAssetPath[MAPEDIT_PATH_MAX];
 	int i;
-	if (pApp->tTileset.pStaticSurface) pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->tTileset.pStaticSurface);
+	if (pApp->tTileset.pStaticSurface) xuiSurfaceReleaseChecked(pApp->tTileset.pStaticSurface);
 	pApp->tTileset.pStaticSurface = NULL;
 	memset(&pApp->tTileset.tStaticDesc, 0, sizeof(pApp->tTileset.tStaticDesc));
 	for (i = 0; i < MAPEDIT_SPECIAL_MAX; ++i) {
-		if (pApp->tTileset.arrSpecial[i].pSurface) pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->tTileset.arrSpecial[i].pSurface);
+		if (pApp->tTileset.arrSpecial[i].pSurface) xuiSurfaceReleaseChecked(pApp->tTileset.arrSpecial[i].pSurface);
 		pApp->tTileset.arrSpecial[i].pSurface = NULL;
 		memset(&pApp->tTileset.arrSpecial[i].tDesc, 0, sizeof(pApp->tTileset.arrSpecial[i].tDesc));
 	}
@@ -4180,18 +4180,18 @@ static void mapedit_draw_special_missing(mapedit_app_t* pApp, xui_draw_context p
 	char sText[32];
 	if ( pApp == NULL || pDraw == NULL ) return;
 	if ( bCompact ) {
-		(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, dst, bConfigured ? XUI_COLOR_RGBA(246, 218, 158, 205) : XUI_COLOR_RGBA(204, 232, 250, 205));
-		(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, dst, 1.0f, XUI_COLOR_RGBA(72, 150, 208, 230));
+		(void)xuiDrawRectFill(pDraw, dst, bConfigured ? XUI_COLOR_RGBA(246, 218, 158, 205) : XUI_COLOR_RGBA(204, 232, 250, 205));
+		(void)xuiDrawRectStroke(pDraw, dst, 1.0f, XUI_COLOR_RGBA(72, 150, 208, 230));
 		if ( bConfigured ) {
-			(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="!", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, dst, XUI_COLOR_RGBA(168, 82, 42, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="!", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, dst, XUI_COLOR_RGBA(168, 82, 42, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		}
 		return;
 	}
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, dst, XUI_COLOR_RGBA(246, 218, 158, 205));
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, dst, 1.0f, XUI_COLOR_RGBA(190, 140, 42, 220));
+	(void)xuiDrawRectFill(pDraw, dst, XUI_COLOR_RGBA(246, 218, 158, 205));
+	(void)xuiDrawRectStroke(pDraw, dst, 1.0f, XUI_COLOR_RGBA(190, 140, 42, 220));
 	if ( dst.fW >= 18 && dst.fH >= 14 ) {
 		snprintf(sText, sizeof(sText), "%d", iTile);
-		(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, dst, XUI_COLOR_RGBA(96, 72, 24, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, dst, XUI_COLOR_RGBA(96, 72, 24, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 }
 
@@ -4216,7 +4216,7 @@ static int mapedit_draw_tile_rect(mapedit_app_t* pApp, xui_draw_context pDraw, i
 		src = (xui_rect_t){0, 0, MAPEDIT_TILE_W, MAPEDIT_TILE_H};
 		if ( src.fW > pDesc->iWidth ) src.fW = pDesc->iWidth;
 		if ( src.fH > pDesc->iHeight ) src.fH = pDesc->iHeight;
-		return pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pSurface, src, dst, XUI_COLOR_WHITE, 0);
+		return xuiDrawSurface(pDraw, pSurface, src, dst, XUI_COLOR_WHITE, 0);
 	}
 	if ( pApp->tTileset.pStaticSurface == NULL ) return XUI_OK;
 	local = iTile - mapedit_tile_static_start(pApp);
@@ -4230,7 +4230,7 @@ static int mapedit_draw_tile_rect(mapedit_app_t* pApp, xui_draw_context pDraw, i
 	if ( src.fX + src.fW > pApp->tTileset.tStaticDesc.iWidth || src.fY + src.fH > pApp->tTileset.tStaticDesc.iHeight ) {
 		return XUI_OK;
 	}
-	return pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pApp->tTileset.pStaticSurface, src, dst, XUI_COLOR_WHITE, 0);
+	return xuiDrawSurface(pDraw, pApp->tTileset.pStaticSurface, src, dst, XUI_COLOR_WHITE, 0);
 }
 
 static int mapedit_draw_map_tile_rect(mapedit_app_t* pApp, xui_draw_context pDraw, int iTile, int iLayer, int iX, int iY, xui_rect_t dst)
@@ -4289,7 +4289,7 @@ static int mapedit_draw_map_tile_rect(mapedit_app_t* pApp, xui_draw_context pDra
 		if ( src.fW <= 0 || src.fH <= 0 ) {
 			return XUI_OK;
 		}
-		return pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pSurface, src, dst, XUI_COLOR_WHITE, 0);
+		return xuiDrawSurface(pDraw, pSurface, src, dst, XUI_COLOR_WHITE, 0);
 	}
 	if ( pApp->tTileset.pStaticSurface == NULL ) return XUI_OK;
 	local = iTile - mapedit_tile_static_start(pApp);
@@ -4303,7 +4303,7 @@ static int mapedit_draw_map_tile_rect(mapedit_app_t* pApp, xui_draw_context pDra
 	if ( src.fX + src.fW > pApp->tTileset.tStaticDesc.iWidth || src.fY + src.fH > pApp->tTileset.tStaticDesc.iHeight ) {
 		return XUI_OK;
 	}
-	return pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pApp->tTileset.pStaticSurface, src, dst, XUI_COLOR_WHITE, 0);
+	return xuiDrawSurface(pDraw, pApp->tTileset.pStaticSurface, src, dst, XUI_COLOR_WHITE, 0);
 }
 
 
@@ -4319,28 +4319,28 @@ static void mapedit_draw_tag_marker(mapedit_app_t* pApp, xui_draw_context pDraw,
 	if ( dotSize < 5 ) dotSize = 5;
 	if ( dotSize > 12 ) dotSize = 12;
 	dot = (xui_rect_t){cell.fX + 2, cell.fY + 2, dotSize, dotSize};
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, dot, XUI_COLOR_RGBA(30, 135, 210, 210));
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, dot, 1.0f, XUI_COLOR_RGBA(245, 252, 255, 230));
+	(void)xuiDrawRectFill(pDraw, dot, XUI_COLOR_RGBA(30, 135, 210, 210));
+	(void)xuiDrawRectStroke(pDraw, dot, 1.0f, XUI_COLOR_RGBA(245, 252, 255, 230));
 	if ( cell.fW >= 28 && cell.fH >= 20 ) {
 		textRect = (xui_rect_t){cell.fX + 2, cell.fY + cell.fH - 15, cell.fW - 4, 13};
-		(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, textRect, XUI_COLOR_RGBA(245, 252, 255, 190));
-		(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sValue, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, textRect, XUI_COLOR_RGBA(31, 75, 112, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		(void)xuiDrawRectFill(pDraw, textRect, XUI_COLOR_RGBA(245, 252, 255, 190));
+		(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sValue, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, textRect, XUI_COLOR_RGBA(31, 75, 112, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 }
 
 static void mapedit_draw_zero_tile_cell(mapedit_app_t* pApp, xui_draw_context pDraw, xui_rect_t cell)
 {
 	if ( pApp == NULL || pDraw == NULL ) return;
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, cell, XUI_COLOR_RGBA(242, 248, 252, 235));
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, cell, 1.0f, XUI_COLOR_RGBA(98, 158, 108, 220));
-	(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="0", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(48, 112, 62, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	(void)xuiDrawRectFill(pDraw, cell, XUI_COLOR_RGBA(242, 248, 252, 235));
+	(void)xuiDrawRectStroke(pDraw, cell, 1.0f, XUI_COLOR_RGBA(98, 158, 108, 220));
+	(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="0", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(48, 112, 62, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 static void mapedit_draw_special_placeholder_cell(mapedit_app_t* pApp, xui_draw_context pDraw, xui_rect_t cell)
 {
 	if ( pApp == NULL || pDraw == NULL ) return;
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, cell, XUI_COLOR_RGBA(204, 232, 250, 168));
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, cell, 1.0f, XUI_COLOR_RGBA(72, 150, 208, 210));
+	(void)xuiDrawRectFill(pDraw, cell, XUI_COLOR_RGBA(204, 232, 250, 168));
+	(void)xuiDrawRectStroke(pDraw, cell, 1.0f, XUI_COLOR_RGBA(72, 150, 208, 210));
 }
 
 static void mapedit_draw_tilegrid_lines(mapedit_app_t* pApp, xui_draw_context pDraw, xui_rect_t viewport, float scrollX, float scrollY, int iCellW, int iCellH, int iCols, int iRows, uint32_t iGridColor)
@@ -4381,7 +4381,7 @@ static void mapedit_draw_tilegrid_lines(mapedit_app_t* pApp, xui_draw_context pD
 		for ( i = firstCol; i <= lastCol; i++ ) {
 			int x = originX + i * iCellW;
 			if ( x < viewport.fX - 1 || x > viewRight ) continue;
-			(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, (xui_rect_t){x, y0, 1, y1 - y0}, iGridColor);
+			(void)xuiDrawRectFill(pDraw, (xui_rect_t){x, y0, 1, y1 - y0}, iGridColor);
 		}
 	}
 	if ( x1 > x0 ) {
@@ -4390,7 +4390,7 @@ static void mapedit_draw_tilegrid_lines(mapedit_app_t* pApp, xui_draw_context pD
 		for ( i = firstRow; i <= lastRow; i++ ) {
 			int y = originY + i * iCellH;
 			if ( y < viewport.fY - 1 || y > viewBottom ) continue;
-			(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, (xui_rect_t){x0, y, x1 - x0, 1}, iGridColor);
+			(void)xuiDrawRectFill(pDraw, (xui_rect_t){x0, y, x1 - x0, 1}, iGridColor);
 		}
 	}
 }
@@ -4399,7 +4399,7 @@ static void mapedit_draw_tilegrid_border(mapedit_app_t* pApp, xui_draw_context p
 {
 	if ( pApp == NULL || pDraw == NULL || iCellW <= 0 || iCellH <= 0 || iCols <= 0 || iRows <= 0 ) return;
 	(void)viewport;
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw,
+	(void)xuiDrawRectStroke(pDraw,
 		(xui_rect_t){viewport.fX - (int)floorf(scrollX), viewport.fY - (int)floorf(scrollY), iCols * iCellW, iRows * iCellH},
 		1.0f, MAPEDIT_TILEGRID_BORDER);
 }
@@ -4410,9 +4410,9 @@ static void mapedit_draw_actor_overlay_marker(mapedit_app_t* pApp, xui_draw_cont
 	if ( pApp == NULL || pDraw == NULL ) return;
 	shadow = (cell.fW < 20 || cell.fH < 20) ? 0 : 1;
 	if ( shadow > 0 ) {
-		(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="≈", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){cell.fX + shadow, cell.fY + shadow, cell.fW, cell.fH}, XUI_COLOR_RGBA(248, 252, 255, 210), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="≈", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){cell.fX + shadow, cell.fY + shadow, cell.fW, cell.fH}, XUI_COLOR_RGBA(248, 252, 255, 210), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
-	(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="≈", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(28, 118, 78, 245), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="≈", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(28, 118, 78, 245), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 static void mapedit_map_widget_scroll(mapedit_app_t* pApp, xui_widget pWidget, float* pScrollX, float* pScrollY)
@@ -4451,9 +4451,9 @@ static int mapedit_map_render(xui_widget pWidget, xui_draw_context pDraw, uint32
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, XUI_COLOR_RGBA(238, 243, 248, 255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(238, 243, 248, 255));
 	if ( pApp->tMap.pTiles == NULL ) {
-		return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="未加载地图", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
+		return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="未加载地图", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
 	}
 	mapedit_map_widget_scroll(pApp, pWidget, &scrollX, &scrollY);
 	scrollPixelX = (int)floorf(scrollX);
@@ -4473,7 +4473,7 @@ static int mapedit_map_render(xui_widget pWidget, xui_draw_context pDraw, uint32
 				if ( tile > 0 ) (void)mapedit_draw_map_tile_rect(pApp, pDraw, tile, l, x, y, (xui_rect_t){dx, dy, mapedit_view_cell(pApp, pWidget, 0), mapedit_view_cell(pApp, pWidget, 1)});
 			}
 			if ( pApp->bGrid && !(pWidget == pApp->pMapCanvas && pApp->bPreview) ) {
-				(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, (xui_rect_t){dx, dy, mapedit_view_cell(pApp, pWidget, 0), mapedit_view_cell(pApp, pWidget, 1)}, 1.0f, XUI_COLOR_RGBA(46, 72, 98, 56));
+				(void)xuiDrawRectStroke(pDraw, (xui_rect_t){dx, dy, mapedit_view_cell(pApp, pWidget, 0), mapedit_view_cell(pApp, pWidget, 1)}, 1.0f, XUI_COLOR_RGBA(46, 72, 98, 56));
 			}
 			if ( pWidget == pApp->pMapTagsCanvas ) {
 				mapedit_custom_channel_def_t* pDef = mapedit_custom_channel(pApp, pApp->iMapTagChannel);
@@ -4497,7 +4497,7 @@ static int mapedit_map_render(xui_widget pWidget, xui_draw_context pDraw, uint32
 			mapedit_view_cell(pApp, pWidget, 0) + 1,
 			mapedit_view_cell(pApp, pWidget, 1) + 1
 		};
-		(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
+		(void)xuiDrawRectStroke(pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
 	}
 	if ( pWidget == pApp->pMapTagsCanvas ) {
 		if ( pApp->iMapTagsHoverX >= 0 && pApp->iMapTagsHoverY >= 0 &&
@@ -4508,7 +4508,7 @@ static int mapedit_map_render(xui_widget pWidget, xui_draw_context pDraw, uint32
 				mapedit_view_cell(pApp, pWidget, 0) + 1,
 				mapedit_view_cell(pApp, pWidget, 1) + 1
 			};
-			(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
+			(void)xuiDrawRectStroke(pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
 		}
 		if ( pApp->iMapTagsSelectedCell >= 0 && pApp->tMap.iWidth > 0 ) {
 			int sx = pApp->iMapTagsSelectedCell % pApp->tMap.iWidth;
@@ -4520,7 +4520,7 @@ static int mapedit_map_render(xui_widget pWidget, xui_draw_context pDraw, uint32
 					mapedit_view_cell(pApp, pWidget, 0) + 1,
 					mapedit_view_cell(pApp, pWidget, 1) + 1
 				};
-				(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
+				(void)xuiDrawRectStroke(pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
 			}
 		}
 	}
@@ -4537,10 +4537,10 @@ static int mapedit_map_render(xui_widget pWidget, xui_draw_context pDraw, uint32
 			(maxX - minX + 1) * mapedit_view_cell(pApp, pWidget, 0) + 1,
 			(maxY - minY + 1) * mapedit_view_cell(pApp, pWidget, 1) + 1
 		};
-		(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
+		(void)xuiDrawRectStroke(pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
 	}
 	pApp->iLastVisibleCells = visibleCells;
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, r, 1.0f, XUI_COLOR_RGBA(120, 150, 180, 255));
+	(void)xuiDrawRectStroke(pDraw, r, 1.0f, XUI_COLOR_RGBA(120, 150, 180, 255));
 	pApp->bRenderOK = 1;
 	return XUI_OK;
 }
@@ -4564,7 +4564,7 @@ static int mapedit_tile_select_render(xui_widget pWidget, xui_draw_context pDraw
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, MAPEDIT_TILEGRID_BG);
+	(void)xuiDrawRectFill(pDraw, r, MAPEDIT_TILEGRID_BG);
 	rowCount = mapedit_tile_select_row_count(pApp);
 	scrollPixelX = (int)floorf(pApp->fTileScrollX);
 	scrollPixelY = (int)floorf(pApp->fTileScrollY);
@@ -4583,8 +4583,8 @@ static int mapedit_tile_select_render(xui_widget pWidget, xui_draw_context pDraw
 			MAPEDIT_TILES_PER_ROW * mapedit_view_cell(pApp, pWidget, 0),
 			mapedit_tile_static_rows(pApp) * mapedit_view_cell(pApp, pWidget, 1)
 		};
-		(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, staticRect, XUI_COLOR_RGBA(235, 244, 250, 255));
-		(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="当前地图未设置可用静态图块集", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, staticRect, XUI_COLOR_RGBA(104, 128, 148, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		(void)xuiDrawRectFill(pDraw, staticRect, XUI_COLOR_RGBA(235, 244, 250, 255));
+		(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="当前地图未设置可用静态图块集", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, staticRect, XUI_COLOR_RGBA(104, 128, 148, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	for ( row = firstRow; row < lastRow; row++ ) {
 		for ( col = 0; col < MAPEDIT_TILES_PER_ROW; col++ ) {
@@ -4593,12 +4593,12 @@ static int mapedit_tile_select_render(xui_widget pWidget, xui_draw_context pDraw
 		int dy = r.fY + row * mapedit_view_cell(pApp, pWidget, 1) - scrollPixelY;
 		xui_rect_t cell = (xui_rect_t){dx, dy, mapedit_view_cell(pApp, pWidget, 0), mapedit_view_cell(pApp, pWidget, 1)};
 		if ( tile == 0 ) {
-			(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, cell, XUI_COLOR_RGBA(242, 248, 252, 235));
-			(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="0", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(48, 112, 62, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			(void)xuiDrawRectFill(pDraw, cell, XUI_COLOR_RGBA(242, 248, 252, 235));
+			(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="0", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(48, 112, 62, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		} else if ( mapedit_tile_select_tile_selectable(pApp, tile) ) {
 			(void)mapedit_draw_tile_rect(pApp, pDraw, tile, cell);
 		} else if ( tile > special && tile < staticStart ) {
-			(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, cell, XUI_COLOR_RGBA(224, 232, 238, 180));
+			(void)xuiDrawRectFill(pDraw, cell, XUI_COLOR_RGBA(224, 232, 238, 180));
 		}
 		}
 	}
@@ -4612,7 +4612,7 @@ static int mapedit_tile_select_render(xui_widget pWidget, xui_draw_context pDraw
 			mapedit_view_cell(pApp, pWidget, 1) + 1
 		};
 		if ( hover.fX + hover.fW >= r.fX && hover.fY + hover.fH >= r.fY && hover.fX <= r.fX + r.fW && hover.fY <= r.fY + r.fH ) {
-			(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
+			(void)xuiDrawRectStroke(pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
 		}
 	}
 	if ( selCol >= 0 && selRow >= 0 ) {
@@ -4623,7 +4623,7 @@ static int mapedit_tile_select_render(xui_widget pWidget, xui_draw_context pDraw
 			mapedit_max_i(1, pApp->iBrushH) * mapedit_view_cell(pApp, pWidget, 1) + 1
 		};
 		if ( sel.fX + sel.fW >= r.fX && sel.fY + sel.fH >= r.fY && sel.fX <= r.fX + r.fW && sel.fY <= r.fY + r.fH ) {
-			(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
+			(void)xuiDrawRectStroke(pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
 		}
 	}
 	mapedit_draw_tilegrid_border(pApp, pDraw, r, pApp->fTileScrollX, pApp->fTileScrollY, mapedit_view_cell(pApp, pWidget, 0), mapedit_view_cell(pApp, pWidget, 1), MAPEDIT_TILES_PER_ROW, rowCount);
@@ -4633,14 +4633,14 @@ static int mapedit_tile_select_render(xui_widget pWidget, xui_draw_context pDraw
 static int mapedit_simple_panel_render(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	const char* sText = (const char*)pUser;
-	xui_proxy_t proxy;
+
 	xui_rect_t r;
 	(void)iStateId;
 	if ( pWidget == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	proxy = xuiProxyXge();
+
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)proxy.drawRectFill(&proxy, pDraw, r, XUI_COLOR_RGBA(250, 253, 255, 255));
-	return proxy.drawText(&proxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=xuiGetDefaultFont(xuiWidgetGetContext(pWidget)), .sText=sText != NULL ? sText : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){r.fX + 12, r.fY + 12, r.fW - 24, r.fH - 24}, XUI_COLOR_RGBA(54, 74, 96, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(250, 253, 255, 255));
+	return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=xuiGetDefaultFont(xuiWidgetGetContext(pWidget)), .sText=sText != NULL ? sText : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){r.fX + 12, r.fY + 12, r.fW - 24, r.fH - 24}, XUI_COLOR_RGBA(54, 74, 96, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 }
 
 static void mapedit_fit_dimensions(int iSourceW, int iSourceH, int iMaxW, int iMaxH, int* pWidth, int* pHeight)
@@ -4695,12 +4695,12 @@ static int mapedit_material_tooltip_paint(xui_context pContext, xui_widget pOwne
 	src = (xui_rect_t){0, 0, pApp->tMaterialTooltipDesc.iWidth, pApp->tMaterialTooltipDesc.iHeight};
 	mapedit_fit_dimensions(src.fW, src.fH, 320, 240, &drawW, &drawH);
 	dst = (xui_rect_t){tRect.fX + (tRect.fW - drawW) / 2, tRect.fY + 8, drawW, drawH};
-	(void)pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pApp->pMaterialTooltipSurface, src, dst, XUI_COLOR_WHITE, 0);
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, dst, 1.0f, XUI_COLOR_RGBA(128, 172, 204, 255));
+	(void)xuiDrawSurface(pDraw, pApp->pMaterialTooltipSurface, src, dst, XUI_COLOR_WHITE, 0);
+	(void)xuiDrawRectStroke(pDraw, dst, 1.0f, XUI_COLOR_RGBA(128, 172, 204, 255));
 	name[0] = 0;
 	if ( pApp->iMaterialTooltipIndex >= 0 ) mapedit_material_display_name(pApp, pApp->iMaterialTooltipIndex, name, sizeof(name));
 	textRect = (xui_rect_t){tRect.fX + 8, dst.fY + dst.fH + 6, tRect.fW - 16, 20};
-	return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=name[0] ? name : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, textRect, XUI_COLOR_RGBA(31, 75, 112, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=name[0] ? name : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, textRect, XUI_COLOR_RGBA(31, 75, 112, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 static int mapedit_material_tooltip_resolve(xui_context pContext, xui_widget pWidget, xui_tooltip_desc_t* pDesc, void* pUser)
@@ -4751,14 +4751,14 @@ static int mapedit_material_view_render(xui_widget pWidget, xui_draw_context pDr
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, XUI_COLOR_RGBA(250, 253, 255, 255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(250, 253, 255, 255));
 	if ( pApp->pMaterialViewSurface == NULL || pApp->tMaterialViewDesc.iWidth <= 0 || pApp->tMaterialViewDesc.iHeight <= 0 ) {
-		return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="选择素材预览", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="选择素材预览", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	src = (xui_rect_t){0, 0, pApp->tMaterialViewDesc.iWidth, pApp->tMaterialViewDesc.iHeight};
 	dst = (xui_rect_t){r.fX, r.fY, src.fW, src.fH};
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, (xui_rect_t){dst.fX - 1, dst.fY - 1, dst.fW + 2, dst.fH + 2}, 1.0f, XUI_COLOR_RGBA(152, 174, 198, 255));
-	return pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pApp->pMaterialViewSurface, src, dst, XUI_COLOR_WHITE, 0);
+	(void)xuiDrawRectStroke(pDraw, (xui_rect_t){dst.fX - 1, dst.fY - 1, dst.fW + 2, dst.fH + 2}, 1.0f, XUI_COLOR_RGBA(152, 174, 198, 255));
+	return xuiDrawSurface(pDraw, pApp->pMaterialViewSurface, src, dst, XUI_COLOR_WHITE, 0);
 }
 
 static void mapedit_material_edit_draw_grid(mapedit_app_t* pApp, xui_draw_context pDraw, xui_rect_t r, int iCols, int iRows, uint32_t iColor)
@@ -4768,11 +4768,11 @@ static void mapedit_material_edit_draw_grid(mapedit_app_t* pApp, xui_draw_contex
 	if ( pApp == NULL || pDraw == NULL || iCols <= 0 || iRows <= 0 ) return;
 	for ( y = 0; y <= iRows; y++ ) {
 		float py = (float)(r.fY + y * MAPEDIT_TILE_H);
-		(void)pApp->tProxy.drawLine(&pApp->tProxy, pDraw, (float)r.fX, py, (float)(r.fX + iCols * MAPEDIT_TILE_W), py, 1.0f, iColor);
+		(void)xuiDrawLine(pDraw, (float)r.fX, py, (float)(r.fX + iCols * MAPEDIT_TILE_W), py, 1.0f, iColor);
 	}
 	for ( x = 0; x <= iCols; x++ ) {
 		float px = (float)(r.fX + x * MAPEDIT_TILE_W);
-		(void)pApp->tProxy.drawLine(&pApp->tProxy, pDraw, px, (float)r.fY, px, (float)(r.fY + iRows * MAPEDIT_TILE_H), 1.0f, iColor);
+		(void)xuiDrawLine(pDraw, px, (float)r.fY, px, (float)(r.fY + iRows * MAPEDIT_TILE_H), 1.0f, iColor);
 	}
 }
 
@@ -4784,13 +4784,13 @@ static int mapedit_material_edit_output_render(xui_widget pWidget, xui_draw_cont
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, XUI_COLOR_RGBA(245, 248, 252, 255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(245, 248, 252, 255));
 	if ( pApp->pMaterialEditOutputSurface != NULL && pApp->tMaterialEditOutputDesc.iWidth > 0 && pApp->tMaterialEditOutputDesc.iHeight > 0 ) {
 		src = (xui_rect_t){0, 0, pApp->tMaterialEditOutputDesc.iWidth, pApp->tMaterialEditOutputDesc.iHeight};
-		(void)pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pApp->pMaterialEditOutputSurface, src, r, XUI_COLOR_WHITE, 0);
+		(void)xuiDrawSurface(pDraw, pApp->pMaterialEditOutputSurface, src, r, XUI_COLOR_WHITE, 0);
 	}
 	mapedit_material_edit_draw_grid(pApp, pDraw, r, pApp->iMaterialEditOutputCols, pApp->iMaterialEditOutputRows, XUI_COLOR_RGBA(56, 78, 104, 70));
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, r, 1.0f, XUI_COLOR_RGBA(104, 132, 160, 180));
+	(void)xuiDrawRectStroke(pDraw, r, 1.0f, XUI_COLOR_RGBA(104, 132, 160, 180));
 	return XUI_OK;
 }
 
@@ -4803,12 +4803,12 @@ static int mapedit_material_edit_source_render(xui_widget pWidget, xui_draw_cont
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, XUI_COLOR_RGBA(250, 253, 255, 255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(250, 253, 255, 255));
 	if ( pApp->pMaterialEditSourceSurface == NULL || pApp->tMaterialEditSourceDesc.iWidth <= 0 || pApp->tMaterialEditSourceDesc.iHeight <= 0 ) {
-		return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="打开图片后选择图块", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="打开图片后选择图块", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	src = (xui_rect_t){0, 0, pApp->tMaterialEditSourceDesc.iWidth, pApp->tMaterialEditSourceDesc.iHeight};
-	(void)pApp->tProxy.drawSurface(&pApp->tProxy, pDraw, pApp->pMaterialEditSourceSurface, src, r, XUI_COLOR_WHITE, 0);
+	(void)xuiDrawSurface(pDraw, pApp->pMaterialEditSourceSurface, src, r, XUI_COLOR_WHITE, 0);
 	mapedit_material_edit_draw_grid(pApp, pDraw, r, pApp->iMaterialEditSourceCols, pApp->iMaterialEditSourceRows, XUI_COLOR_RGBA(56, 78, 104, 70));
 	if ( pApp->iMaterialEditSelCols > 0 && pApp->iMaterialEditSelRows > 0 ) {
 		sel = (xui_rect_t){
@@ -4817,10 +4817,10 @@ static int mapedit_material_edit_source_render(xui_widget pWidget, xui_draw_cont
 			pApp->iMaterialEditSelCols * MAPEDIT_TILE_W,
 			pApp->iMaterialEditSelRows * MAPEDIT_TILE_H
 		};
-		(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, sel, XUI_COLOR_RGBA(32, 126, 212, 64));
-		(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, sel, 2.0f, XUI_COLOR_RGBA(32, 126, 212, 230));
+		(void)xuiDrawRectFill(pDraw, sel, XUI_COLOR_RGBA(32, 126, 212, 64));
+		(void)xuiDrawRectStroke(pDraw, sel, 2.0f, XUI_COLOR_RGBA(32, 126, 212, 230));
 	}
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, r, 1.0f, XUI_COLOR_RGBA(104, 132, 160, 180));
+	(void)xuiDrawRectStroke(pDraw, r, 1.0f, XUI_COLOR_RGBA(104, 132, 160, 180));
 	return XUI_OK;
 }
 
@@ -4854,7 +4854,7 @@ static void mapedit_draw_forbidden_triangle(mapedit_app_t* pApp, xui_draw_contex
 	xui_vec2_t a;
 	xui_vec2_t b;
 	xui_vec2_t c;
-	if ( pApp == NULL || pDraw == NULL || pApp->tProxy.drawTriangleStroke == NULL ) return;
+	if ( pApp == NULL || pDraw == NULL ) return;
 	fX = (float)cell.fX;
 	fY = (float)cell.fY;
 	fW = (float)cell.fW;
@@ -4898,7 +4898,7 @@ static void mapedit_draw_forbidden_triangle(mapedit_app_t* pApp, xui_draw_contex
 	} else {
 		return;
 	}
-	(void)pApp->tProxy.drawTriangleStroke(&pApp->tProxy, pDraw, a, b, c, 2.0f, XUI_COLOR_RGBA(232, 26, 36, 225));
+	(void)xuiDrawTriangleStroke(pDraw, a, b, c, 2.0f, XUI_COLOR_RGBA(232, 26, 36, 225));
 }
 
 static void mapedit_draw_passage_overlay_rect(mapedit_app_t* pApp, xui_draw_context pDraw, xui_rect_t cell, unsigned char value)
@@ -4913,15 +4913,13 @@ static void mapedit_draw_passage_overlay_rect(mapedit_app_t* pApp, xui_draw_cont
 		float r = fSize * 0.12f;
 		if ( r < 2.0f ) r = 2.0f;
 		if ( r > 4.0f ) r = 4.0f;
-		if ( pApp->tProxy.drawCircleFill != NULL ) {
-			(void)pApp->tProxy.drawCircleFill(&pApp->tProxy, pDraw, centerX, centerY, r + 1.0f, XUI_COLOR_RGBA(245, 252, 246, 210));
-			(void)pApp->tProxy.drawCircleFill(&pApp->tProxy, pDraw, centerX, centerY, r, XUI_COLOR_RGBA(26, 166, 62, 230));
-		}
+		(void)xuiDrawCircleFill(pDraw, centerX, centerY, r + 1.0f, XUI_COLOR_RGBA(245, 252, 246, 210));
+		(void)xuiDrawCircleFill(pDraw, centerX, centerY, r, XUI_COLOR_RGBA(26, 166, 62, 230));
 		return;
 	}
 	if ( value == 0 ) {
-		(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, (xui_rect_t){cell.fX + 2, cell.fY + 2, cell.fW - 4, cell.fH - 4}, 2.0f, XUI_COLOR_RGBA(232, 26, 36, 225));
-		(void)pApp->tProxy.drawLine(&pApp->tProxy, pDraw, (float)(cell.fX + 3), (float)(cell.fY + cell.fH - 3), (float)(cell.fX + cell.fW - 3), (float)(cell.fY + 3), 2.0f, XUI_COLOR_RGBA(232, 26, 36, 225));
+		(void)xuiDrawRectStroke(pDraw, (xui_rect_t){cell.fX + 2, cell.fY + 2, cell.fW - 4, cell.fH - 4}, 2.0f, XUI_COLOR_RGBA(232, 26, 36, 225));
+		(void)xuiDrawLine(pDraw, (float)(cell.fX + 3), (float)(cell.fY + cell.fH - 3), (float)(cell.fX + cell.fW - 3), (float)(cell.fY + 3), 2.0f, XUI_COLOR_RGBA(232, 26, 36, 225));
 		return;
 	}
 	for ( ry = 0; ry < 3; ry++ ) {
@@ -4950,9 +4948,9 @@ static int mapedit_map_passage_render(xui_widget pWidget, xui_draw_context pDraw
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, XUI_COLOR_RGBA(248, 252, 255, 255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(248, 252, 255, 255));
 	if ( pApp->tMap.pTiles == NULL ) {
-		return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="未加载地图", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
+		return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="未加载地图", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, r, XUI_COLOR_RGBA(64, 80, 96, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
 	}
 	scrollPixelX = (int)floorf(pApp->fMapPassageScrollX);
 	scrollPixelY = (int)floorf(pApp->fMapPassageScrollY);
@@ -4970,13 +4968,13 @@ static int mapedit_map_passage_render(xui_widget pWidget, xui_draw_context pDraw
 				if ( tile > 0 ) (void)mapedit_draw_map_tile_rect(pApp, pDraw, tile, l, x, y, cell);
 			}
 			mapedit_draw_passage_overlay_rect(pApp, pDraw, cell, mapedit_map_get_cell_passage(pApp, x, y));
-			(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, cell, 1.0f, XUI_COLOR_RGBA(124, 181, 219, 130));
+			(void)xuiDrawRectStroke(pDraw, cell, 1.0f, XUI_COLOR_RGBA(124, 181, 219, 130));
 			if ( mapedit_map_cell_id(&pApp->tMap, x, y) == pApp->iMapPassageSelectedCell ) {
-				(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, (xui_rect_t){cell.fX + 1, cell.fY + 1, cell.fW - 2, cell.fH - 2}, 2.0f, XUI_COLOR_RGBA(255, 144, 0, 255));
+				(void)xuiDrawRectStroke(pDraw, (xui_rect_t){cell.fX + 1, cell.fY + 1, cell.fW - 2, cell.fH - 2}, 2.0f, XUI_COLOR_RGBA(255, 144, 0, 255));
 			}
 		}
 	}
-	(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, r, 1.0f, XUI_COLOR_RGBA(164, 206, 236, 255));
+	(void)xuiDrawRectStroke(pDraw, r, 1.0f, XUI_COLOR_RGBA(164, 206, 236, 255));
 	return XUI_OK;
 }
 
@@ -5003,7 +5001,7 @@ static int mapedit_tile_panel_render(xui_widget pWidget, xui_draw_context pDraw,
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, MAPEDIT_TILEGRID_BG);
+	(void)xuiDrawRectFill(pDraw, r, MAPEDIT_TILEGRID_BG);
 	mapedit_tileset_panel_clamp_scroll(pApp, pWidget);
 	mapedit_tileset_panel_scroll_ptrs(pApp, pWidget, &pScrollX, &pScrollY);
 	scrollX = pScrollX != NULL ? *pScrollX : 0.0f;
@@ -5026,7 +5024,7 @@ static int mapedit_tile_panel_render(xui_widget pWidget, xui_draw_context pDraw,
 			MAPEDIT_TILES_PER_ROW * cellW,
 			mapedit_tile_static_rows(pApp) * cellH
 		};
-		(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, staticRect, XUI_COLOR_RGBA(235, 244, 250, 255));
+		(void)xuiDrawRectFill(pDraw, staticRect, XUI_COLOR_RGBA(235, 244, 250, 255));
 	}
 	for ( row = firstRow; row < lastRow; row++ ) {
 		for ( col = 0; col < MAPEDIT_TILES_PER_ROW; col++ ) {
@@ -5049,9 +5047,9 @@ static int mapedit_tile_panel_render(xui_widget pWidget, xui_draw_context pDraw,
 		} else if ( mapedit_tile_select_tile_selectable(pApp, tile) ) {
 			(void)mapedit_draw_tile_rect(pApp, pDraw, tile, cell);
 		} else if ( tile > special && tile < staticStart ) {
-			(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, cell, XUI_COLOR_RGBA(224, 232, 238, 180));
+			(void)xuiDrawRectFill(pDraw, cell, XUI_COLOR_RGBA(224, 232, 238, 180));
 			if ( cellW >= 20 && cellH >= 16 ) {
-				(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="-", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(120, 136, 148, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="-", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, cell, XUI_COLOR_RGBA(120, 136, 148, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			}
 		}
 		if ( pWidget == pApp->pTilesetPassageCanvas && tile > 0 && editable ) {
@@ -5086,7 +5084,7 @@ static int mapedit_tile_panel_render(xui_widget pWidget, xui_draw_context pDraw,
 				cellH + 1
 			};
 			if ( hover.fX + hover.fW >= r.fX && hover.fY + hover.fH >= r.fY && hover.fX <= r.fX + r.fW && hover.fY <= r.fY + r.fH ) {
-				(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
+				(void)xuiDrawRectStroke(pDraw, hover, 1.0f, XUI_COLOR_RGBA(42, 140, 210, 180));
 			}
 		}
 		if ( selectTile >= 0 && selectTile < rowCount * MAPEDIT_TILES_PER_ROW ) {
@@ -5099,7 +5097,7 @@ static int mapedit_tile_panel_render(xui_widget pWidget, xui_draw_context pDraw,
 				cellH + 1
 			};
 			if ( sel.fX + sel.fW >= r.fX && sel.fY + sel.fH >= r.fY && sel.fX <= r.fX + r.fW && sel.fY <= r.fY + r.fH ) {
-				(void)pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
+				(void)xuiDrawRectStroke(pDraw, sel, 1.0f, XUI_COLOR_RGBA(28, 122, 196, 230));
 			}
 		}
 	}
@@ -7398,7 +7396,7 @@ static int mapedit_resize_target(mapedit_app_t* pApp, int iWidth, int iHeight)
 	if ( iHeight <= 0 ) iHeight = MAPEDIT_H;
 	if ( pApp->pTarget != NULL && pApp->iTargetWidth == iWidth && pApp->iTargetHeight == iHeight ) return XUI_OK;
 	if ( pApp->pTarget != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget);
+		xuiSurfaceReleaseChecked(pApp->pTarget);
 		pApp->pTarget = NULL;
 	}
 	memset(&sd, 0, sizeof(sd));
@@ -7407,7 +7405,7 @@ static int mapedit_resize_target(mapedit_app_t* pApp, int iWidth, int iHeight)
 	sd.iHeight = iHeight;
 	sd.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	sd.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	if ( pApp->tProxy.surfaceCreate(&pApp->tProxy, &pApp->pTarget, &sd) != XUI_OK ) return XUI_ERROR;
+	if ( xuiSurfaceCreate(pApp->pContext, &pApp->pTarget, &sd) != XUI_OK ) return XUI_ERROR;
 	pApp->iTargetWidth = iWidth;
 	pApp->iTargetHeight = iHeight;
 	return XUI_OK;
@@ -9360,7 +9358,7 @@ static int mapedit_root_render(xui_widget pWidget, xui_draw_context pDraw, uint3
 	(void)iStateId;
 	if ( pApp == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, r, XUI_COLOR_RGBA(232, 241, 250, 255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(232, 241, 250, 255));
 	return XUI_OK;
 }
 
@@ -9382,16 +9380,14 @@ static int mapedit_create_ui(mapedit_app_t* pApp)
 {
 	xui_cache_policy_t policy;
 	int ret;
-	pApp->tProxy = xuiProxyXge();
-	ret = xuiCreate(&pApp->pContext);
-	if ( ret != XUI_OK ) return ret;
-	ret = xuiSetProxy(pApp->pContext, &pApp->tProxy);
+
+	ret = xuiCreateXge(&pApp->pContext);
 	if ( ret != XUI_OK ) return ret;
 	ret = xuiInputViewport(pApp->pContext, MAPEDIT_W, MAPEDIT_H);
 	if ( ret != XUI_OK ) return ret;
 	ret = mapedit_resize_target(pApp, MAPEDIT_W, MAPEDIT_H);
 	if ( ret != XUI_OK ) return ret;
-	ret = mapeditThemeInit(pApp->pContext, &pApp->tProxy, &pApp->pFont, pApp->sAppDir);
+	ret = mapeditThemeInit(pApp->pContext, &pApp->pFont, pApp->sAppDir);
 	if (ret != XUI_OK) return ret;
 	ret = xuiWidgetCreate(pApp->pContext, &pApp->pRoot);
 	if ( ret != XUI_OK ) return ret;
@@ -9689,11 +9685,11 @@ static void mapedit_destroy(mapedit_app_t* pApp)
 	mapedit_file_list_clear(&pApp->tMapTilesetOptions);
 	mapedit_file_list_clear(&pApp->tTilesetSpecialFileOptions);
 	if ( pApp->pFont != NULL ) {
-		pApp->tProxy.fontDestroy(&pApp->tProxy, pApp->pFont);
+		xuiFontReleaseChecked(pApp->pFont);
 		pApp->pFont = NULL;
 	}
 	if ( pApp->pTarget != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget);
+		xuiSurfaceReleaseChecked(pApp->pTarget);
 		pApp->pTarget = NULL;
 	}
 }
@@ -9889,7 +9885,7 @@ static int mapedit_frame(void* pUser)
 	if ( ret != XGE_OK ) return ret;
 	ret = mapedit_sync_viewport(pApp);
 	if ( ret != XUI_OK ) goto frame_end;
-	ret = xuiProxyXgePumpInput(pApp->pContext);
+	ret = xuiPumpInput(pApp->pContext);
 	if ( ret != XUI_OK ) goto frame_end;
 	ret = xuiDispatchPendingEvents(pApp->pContext);
 	if ( ret != XUI_OK ) goto frame_end;
@@ -9905,7 +9901,7 @@ static int mapedit_frame(void* pUser)
 	mapedit_poll_external_files(pApp);
 	mapedit_update_summary_checks(pApp);
 	if (pApp->bSmokeWorkbench && pApp->iFrame > 0) (void)mapedit_smoke_workbench(pApp);
-	ret = pApp->tProxy.surfaceClear(&pApp->tProxy, pApp->pTarget, XUI_COLOR_RGBA(232, 241, 250, 255));
+	ret = xuiSurfaceClear(pApp->pTarget, XUI_COLOR_RGBA(232, 241, 250, 255));
 	if ( ret != XUI_OK ) goto frame_end;
 	targetW = pApp->iTargetWidth > 0 ? pApp->iTargetWidth : MAPEDIT_W;
 	targetH = pApp->iTargetHeight > 0 ? pApp->iTargetHeight : MAPEDIT_H;
@@ -9916,14 +9912,14 @@ static int mapedit_frame(void* pUser)
 	if (pApp->sCapturePath[0] && pApp->iFrameLimit > 0 && pApp->iFrame + 1 >= pApp->iFrameLimit) {
 		size_t bytes = (size_t)targetW * (size_t)targetH * 4u;
 		void* pixels = malloc(bytes);
-		if (pixels && pApp->tProxy.surfaceReadRGBA(&pApp->tProxy, pApp->pTarget, pixels, targetW * 4) == XUI_OK)
+		if (pixels && xuiSurfaceReadRGBA(pApp->pTarget, pixels, targetW * 4) == XUI_OK)
 			(void)xgeImageSavePNG(pApp->sCapturePath, targetW, targetH, pixels, targetW * 4);
 		free(pixels);
 	}
 	xgeClear(XUI_COLOR_RGBA(18, 23, 32, 255));
 	src = (xui_rect_t){0, 0, targetW, targetH};
 	dst = src;
-	ret = pApp->tProxy.surfaceDraw(&pApp->tProxy, pApp->pTarget, src, dst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	ret = xuiContextXgeDrawSurface(pApp->pContext, pApp->pTarget, src, dst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	frame_end:
 	{
 		int endResult = xgeEnd();

@@ -21,7 +21,7 @@ typedef struct af_library_t {
 void afLibraryInit(af_library_t* pLib);
 void afLibraryShutdown(af_library_t* pLib);
 
-void afLibraryRender(af_library_t* pLib, xui_proxy_t* pProxy, xui_draw_context pCtx,
+void afLibraryRender(af_library_t* pLib, xui_draw_context pCtx,
                      float fW, float fH, af_doc pDoc);
 int afLibraryMouseDown(af_library_t* pLib, float fX, float fY,
                        float fW, float fH, af_doc pDoc);

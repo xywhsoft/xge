@@ -80,7 +80,7 @@ void afOnionSetColors(af_onion_config_t* pConfig, uint32_t iPrev, uint32_t iNext
 /* Rendering                                                          */
 /* ------------------------------------------------------------------ */
 
-static void __afOnionRenderFrame(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+static void __afOnionRenderFrame(xui_draw_context pCtx, const af_stage_view_t* pView,
                                  af_doc pDoc, uint32_t iFrame, uint32_t iTintColor, float fAlpha)
 {
 	int li;
@@ -127,20 +127,20 @@ static void __afOnionRenderFrame(xui_proxy_t* pProxy, xui_draw_context pCtx, con
 				uint32_t col = ((uint32_t)tintR << 24) | ((uint32_t)tintG << 16) |
 				               ((uint32_t)tintB << 8) | (uint32_t)alpha;
 
-				afDrawStrokeRect(pProxy, pCtx, sx, sy, w, h, 1.5f, col);
+				afDrawStrokeRect(pCtx, sx, sy, w, h, 1.5f, col);
 			} else {
 				float w = pSym->fBoundsW * pElem->fScaleX * pView->fZoom;
 				float h = pSym->fBoundsH * pElem->fScaleY * pView->fZoom;
 				int alpha = (int)(fAlpha * pElem->fOpacity * 128.0f);
 				uint32_t col = (iTintColor & 0xFFFFFF00) | (uint32_t)alpha;
 
-				afDrawFillRect(pProxy, pCtx, sx, sy, w, h, col);
+				afDrawFillRect(pCtx, sx, sy, w, h, col);
 			}
 		}
 	}
 }
 
-void afOnionRender(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afOnionRender(xui_draw_context pCtx, const af_stage_view_t* pView,
                    af_doc pDoc, uint32_t iCurrentFrame, const af_onion_config_t* pConfig)
 {
 	int i;
@@ -166,7 +166,7 @@ void afOnionRender(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_vi
 		if ( alpha < 0.02f )
 			break;
 
-		__afOnionRenderFrame(pProxy, pCtx, pView, pDoc, (uint32_t)frame,
+		__afOnionRenderFrame(pCtx, pView, pDoc, (uint32_t)frame,
 		                     pConfig->iPrevColor, alpha);
 	}
 
@@ -186,7 +186,7 @@ void afOnionRender(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_vi
 		if ( alpha < 0.02f )
 			break;
 
-		__afOnionRenderFrame(pProxy, pCtx, pView, pDoc, frame,
+		__afOnionRenderFrame(pCtx, pView, pDoc, frame,
 		                     pConfig->iNextColor, alpha);
 	}
 }

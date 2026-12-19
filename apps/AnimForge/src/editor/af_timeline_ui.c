@@ -36,7 +36,7 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 {
 	af_timeline_ui_t* pTl = (af_timeline_ui_t*)pUser;
 	af_app_t* pApp;
-	xui_proxy_t* pProxy;
+
 	xui_rect_t rc;
 	int iLayerCount, iFrameCount;
 	int i, f;
@@ -46,7 +46,7 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 	if ( pTl == NULL || pWidget == NULL || pDraw == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pApp = pTl->pApp;
 	if ( pApp == NULL ) return XUI_OK;
-	pProxy = &pApp->tProxy;
+
 
 	rc = xuiWidgetGetContentRect(pWidget);
 	if ( rc.fW <= 0.0f || rc.fH <= 0.0f ) return XUI_OK;
@@ -55,9 +55,7 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 	iFrameCount = (int)pApp->tDoc.iFrameCount;
 
 	/* Background */
-	if ( pProxy->drawRectFill != NULL ) {
-		pProxy->drawRectFill(pProxy, pDraw, rc, AF_TL_COLOR_BG);
-	}
+	xuiDrawRectFill(pDraw, rc, AF_TL_COLOR_BG);
 
 	fContentX = rc.fX + AF_TL_LAYER_WIDTH;
 	fContentY = rc.fY + AF_TL_RULER_HEIGHT;
@@ -65,11 +63,9 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 	/* ---- Frame ruler ---- */
 	{
 		xui_rect_t rulerRc = { rc.fX, rc.fY, rc.fW, AF_TL_RULER_HEIGHT };
-		if ( pProxy->drawRectFill != NULL ) {
-			pProxy->drawRectFill(pProxy, pDraw, rulerRc, AF_TL_COLOR_RULER_BG);
-		}
+		xuiDrawRectFill(pDraw, rulerRc, AF_TL_COLOR_RULER_BG);
 		/* Frame numbers every 5 frames */
-		if ( pProxy->drawText != NULL && pApp->pFontMono != NULL ) {
+		if ( pApp->pFontMono != NULL ) {
 			for ( f = 0; f < iFrameCount; f += 5 ) {
 				float fX = fContentX + (float)(f - pTl->iScrollX) * AF_TL_FRAME_WIDTH;
 				if ( fX >= fContentX && fX < rc.fX + rc.fW ) {
@@ -80,41 +76,37 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 					tTextRc.fY = rc.fY + 4.0f;
 					tTextRc.fW = 40.0f;
 					tTextRc.fH = 14.0f;
-					pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=sNum, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTextRc, AF_TL_COLOR_TEXT_DIM, 0);
+					xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=sNum, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTextRc, AF_TL_COLOR_TEXT_DIM, 0);
 				}
 			}
 		}
 		/* Ruler bottom border */
-		if ( pProxy->drawLine != NULL ) {
-			pProxy->drawLine(pProxy, pDraw, rc.fX, fContentY, rc.fX + rc.fW, fContentY, 1.0f, AF_TL_COLOR_GRID);
-		}
+		xuiDrawLine(pDraw, rc.fX, fContentY, rc.fX + rc.fW, fContentY, 1.0f, AF_TL_COLOR_GRID);
 	}
 
 	/* ---- Layer list (left column) ---- */
 	{
 		xui_rect_t layerColRc = { rc.fX, fContentY, AF_TL_LAYER_WIDTH, rc.fH - AF_TL_RULER_HEIGHT };
-		if ( pProxy->drawRectFill != NULL ) {
-			pProxy->drawRectFill(pProxy, pDraw, layerColRc, AF_TL_COLOR_LAYER_BG);
-		}
+		xuiDrawRectFill(pDraw, layerColRc, AF_TL_COLOR_LAYER_BG);
 		for ( i = 0; i < iLayerCount; i++ ) {
 			af_layer_t* pLayer = &pApp->tDoc.tTimeline.arrLayers[i];
 			float fRowY = fContentY + (float)(i - pTl->iScrollY) * AF_TL_ROW_HEIGHT;
 			if ( fRowY < fContentY - AF_TL_ROW_HEIGHT || fRowY > rc.fY + rc.fH ) continue;
 
 			/* Selected layer highlight */
-			if ( i == pTl->iSelectLayer && pProxy->drawRectFill != NULL ) {
+			if ( i == pTl->iSelectLayer ) {
 				xui_rect_t selRc = { rc.fX, fRowY, AF_TL_LAYER_WIDTH, AF_TL_ROW_HEIGHT };
-				pProxy->drawRectFill(pProxy, pDraw, selRc, AF_TL_COLOR_LAYER_SEL);
+				xuiDrawRectFill(pDraw, selRc, AF_TL_COLOR_LAYER_SEL);
 			}
 
 			/* Layer name */
-			if ( pProxy->drawText != NULL && pApp->pFontMono != NULL ) {
+			if ( pApp->pFontMono != NULL ) {
 				xui_rect_t tNameRc;
 				tNameRc.fX = rc.fX + 6.0f;
 				tNameRc.fY = fRowY + 3.0f;
 				tNameRc.fW = AF_TL_LAYER_WIDTH - AF_TL_ICON_WIDTH * 2 - 12.0f;
 				tNameRc.fH = 16.0f;
-				pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=pLayer->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tNameRc, AF_TL_COLOR_TEXT, 0);
+				xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=pLayer->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tNameRc, AF_TL_COLOR_TEXT, 0);
 			}
 
 			/* Visibility icon (eye) */
@@ -126,9 +118,7 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 				iconRc.fY = fRowY + 5.0f;
 				iconRc.fW = 12.0f;
 				iconRc.fH = 12.0f;
-				if ( pProxy->drawRectFill != NULL ) {
-					pProxy->drawRectFill(pProxy, pDraw, iconRc, iIconColor);
-				}
+				xuiDrawRectFill(pDraw, iconRc, iIconColor);
 			}
 			/* Lock icon */
 			{
@@ -139,21 +129,15 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 				iconRc.fY = fRowY + 5.0f;
 				iconRc.fW = 10.0f;
 				iconRc.fH = 12.0f;
-				if ( pProxy->drawRectFill != NULL ) {
-					pProxy->drawRectFill(pProxy, pDraw, iconRc, iIconColor);
-				}
+				xuiDrawRectFill(pDraw, iconRc, iIconColor);
 			}
 
 			/* Row separator */
-			if ( pProxy->drawLine != NULL ) {
-				pProxy->drawLine(pProxy, pDraw, rc.fX, fRowY + AF_TL_ROW_HEIGHT,
-					rc.fX + rc.fW, fRowY + AF_TL_ROW_HEIGHT, 1.0f, AF_TL_COLOR_GRID);
-			}
+			xuiDrawLine(pDraw, rc.fX, fRowY + AF_TL_ROW_HEIGHT,
+				rc.fX + rc.fW, fRowY + AF_TL_ROW_HEIGHT, 1.0f, AF_TL_COLOR_GRID);
 		}
 		/* Column separator */
-		if ( pProxy->drawLine != NULL ) {
-			pProxy->drawLine(pProxy, pDraw, fContentX, rc.fY, fContentX, rc.fY + rc.fH, 1.0f, AF_TL_COLOR_GRID);
-		}
+		xuiDrawLine(pDraw, fContentX, rc.fY, fContentX, rc.fY + rc.fH, 1.0f, AF_TL_COLOR_GRID);
 	}
 
 	/* ---- Frame grid + keyframes ---- */
@@ -165,13 +149,11 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 		if ( fRowY < fContentY - AF_TL_ROW_HEIGHT || fRowY > rc.fY + rc.fH ) continue;
 
 		/* Vertical grid lines */
-		if ( pProxy->drawLine != NULL ) {
-			for ( f = 0; f < iFrameCount; f += 5 ) {
-				float fX = fContentX + (float)(f - pTl->iScrollX) * AF_TL_FRAME_WIDTH;
-				if ( fX >= fContentX && fX < rc.fX + rc.fW ) {
-					uint32_t iCol = (f % 10 == 0) ? AF_TL_COLOR_GRID_5 : AF_TL_COLOR_GRID;
-					pProxy->drawLine(pProxy, pDraw, fX, fRowY, fX, fRowY + AF_TL_ROW_HEIGHT, 1.0f, iCol);
-				}
+		for ( f = 0; f < iFrameCount; f += 5 ) {
+			float fX = fContentX + (float)(f - pTl->iScrollX) * AF_TL_FRAME_WIDTH;
+			if ( fX >= fContentX && fX < rc.fX + rc.fW ) {
+				uint32_t iCol = (f % 10 == 0) ? AF_TL_COLOR_GRID_5 : AF_TL_COLOR_GRID;
+				xuiDrawLine(pDraw, fX, fRowY, fX, fRowY + AF_TL_ROW_HEIGHT, 1.0f, iCol);
 			}
 		}
 
@@ -182,13 +164,13 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 				af_keyframe_t* pKfNext = &pLayer->arrKeyframes[k + 1];
 				float fX1 = fContentX + (float)((int)pKf->iFrame - pTl->iScrollX) * AF_TL_FRAME_WIDTH;
 				float fX2 = fContentX + (float)((int)pKfNext->iFrame - pTl->iScrollX) * AF_TL_FRAME_WIDTH;
-				if ( fX2 > fContentX && fX1 < rc.fX + rc.fW && pProxy->drawRectFill != NULL ) {
+				if ( fX2 > fContentX && fX1 < rc.fX + rc.fW ) {
 					xui_rect_t spanRc;
 					spanRc.fX = fX1;
 					spanRc.fY = fRowY + 6.0f;
 					spanRc.fW = fX2 - fX1;
 					spanRc.fH = AF_TL_ROW_HEIGHT - 12.0f;
-					pProxy->drawRectFill(pProxy, pDraw, spanRc, AF_TL_COLOR_TWEEN);
+					xuiDrawRectFill(pDraw, spanRc, AF_TL_COLOR_TWEEN);
 				}
 			}
 		}
@@ -200,14 +182,12 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 			float fY = fRowY + AF_TL_ROW_HEIGHT * 0.5f;
 			if ( fX >= fContentX && fX < rc.fX + rc.fW ) {
 				/* Draw diamond for keyframe */
-				if ( pProxy->drawRectFill != NULL ) {
-					xui_rect_t dotRc;
-					dotRc.fX = fX - 3.0f;
-					dotRc.fY = fY - 3.0f;
-					dotRc.fW = 6.0f;
-					dotRc.fH = 6.0f;
-					pProxy->drawRectFill(pProxy, pDraw, dotRc, AF_TL_COLOR_KEYFRAME);
-				}
+				xui_rect_t dotRc;
+				dotRc.fX = fX - 3.0f;
+				dotRc.fY = fY - 3.0f;
+				dotRc.fW = 6.0f;
+				dotRc.fH = 6.0f;
+				xuiDrawRectFill(pDraw, dotRc, AF_TL_COLOR_KEYFRAME);
 			}
 		}
 	}
@@ -218,31 +198,27 @@ static int __tlRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStat
 		int fB = (pTl->iSelectFrameA < pTl->iSelectFrameB) ? pTl->iSelectFrameB : pTl->iSelectFrameA;
 		float fX1 = fContentX + (float)(fA - pTl->iScrollX) * AF_TL_FRAME_WIDTH;
 		float fX2 = fContentX + (float)(fB - pTl->iScrollX + 1) * AF_TL_FRAME_WIDTH;
-		if ( pProxy->drawRectFill != NULL ) {
-			xui_rect_t selRc;
-			selRc.fX = fX1;
-			selRc.fY = fContentY;
-			selRc.fW = fX2 - fX1;
-			selRc.fH = rc.fH - AF_TL_RULER_HEIGHT;
-			pProxy->drawRectFill(pProxy, pDraw, selRc, AF_TL_COLOR_FRAME_SEL);
-		}
+		xui_rect_t selRc;
+		selRc.fX = fX1;
+		selRc.fY = fContentY;
+		selRc.fW = fX2 - fX1;
+		selRc.fH = rc.fH - AF_TL_RULER_HEIGHT;
+		xuiDrawRectFill(pDraw, selRc, AF_TL_COLOR_FRAME_SEL);
 	}
 
 	/* ---- Playhead ---- */
 	{
 		float fPX = fContentX + (float)(pTl->iPlayheadFrame - pTl->iScrollX) * AF_TL_FRAME_WIDTH + AF_TL_FRAME_WIDTH * 0.5f;
-		if ( fPX >= fContentX && fPX <= rc.fX + rc.fW && pProxy->drawLine != NULL ) {
-			pProxy->drawLine(pProxy, pDraw, fPX, rc.fY, fPX, rc.fY + rc.fH, 2.0f, AF_TL_COLOR_PLAYHEAD);
+		if ( fPX >= fContentX && fPX <= rc.fX + rc.fW ) {
+			xuiDrawLine(pDraw, fPX, rc.fY, fPX, rc.fY + rc.fH, 2.0f, AF_TL_COLOR_PLAYHEAD);
 		}
 		/* Playhead handle (triangle at top) */
-		if ( pProxy->drawRectFill != NULL ) {
-			xui_rect_t handleRc;
-			handleRc.fX = fPX - 4.0f;
-			handleRc.fY = rc.fY;
-			handleRc.fW = 8.0f;
-			handleRc.fH = 8.0f;
-			pProxy->drawRectFill(pProxy, pDraw, handleRc, AF_TL_COLOR_PLAYHEAD);
-		}
+		xui_rect_t handleRc;
+		handleRc.fX = fPX - 4.0f;
+		handleRc.fY = rc.fY;
+		handleRc.fW = 8.0f;
+		handleRc.fH = 8.0f;
+		xuiDrawRectFill(pDraw, handleRc, AF_TL_COLOR_PLAYHEAD);
 	}
 
 	return XUI_OK;

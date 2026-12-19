@@ -127,7 +127,7 @@ static float __yToValue(float fY, float fCanvasH)
 /* Rendering                                                          */
 /* ------------------------------------------------------------------ */
 
-void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_draw_context pCtx,
+void afCurveEditorRender(af_curve_editor_t* pEditor, xui_draw_context pCtx,
                          float fW, float fH, af_doc pDoc, uint32_t iCurveId)
 {
 	af_curve_t* pCurve;
@@ -136,7 +136,7 @@ void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_dr
 	uint32_t gridColor = XUI_COLOR_RGBA(60, 60, 64, 255);
 
 	/* Background */
-	afDrawFillRect(pProxy, pCtx, 0, 0, fW, fH, bgColor);
+	afDrawFillRect(pCtx, 0, 0, fW, fH, bgColor);
 
 	pCurve = afDocFindCurve(pDoc, iCurveId);
 	if ( pCurve == NULL ) {
@@ -157,7 +157,7 @@ void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_dr
 		float v;
 		for ( v = s_tState.fValueMin; v <= s_tState.fValueMax; v += step ) {
 			float y = __valueToY(v, fH);
-			afDrawLine(pProxy, pCtx, AF_CURVE_MARGIN_LEFT, y, fW - AF_CURVE_MARGIN_RIGHT, y, 1.0f, gridColor);
+			afDrawLine(pCtx, AF_CURVE_MARGIN_LEFT, y, fW - AF_CURVE_MARGIN_RIGHT, y, 1.0f, gridColor);
 		}
 	}
 
@@ -168,7 +168,7 @@ void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_dr
 		if ( frameStep < 1.0f ) frameStep = 1.0f;
 		for ( f = s_tState.fFrameStart; f <= s_tState.fFrameEnd; f += frameStep ) {
 			float x = __frameToX(f, fW);
-			afDrawLine(pProxy, pCtx, x, AF_CURVE_MARGIN_TOP, x, fH - AF_CURVE_MARGIN_BOTTOM, 1.0f, gridColor);
+			afDrawLine(pCtx, x, AF_CURVE_MARGIN_TOP, x, fH - AF_CURVE_MARGIN_BOTTOM, 1.0f, gridColor);
 		}
 	}
 
@@ -200,7 +200,7 @@ void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_dr
 				float frame = f0 + (f1 - f0) * t;
 				float x = __frameToX(frame, fW);
 				float y = __valueToY(val, fH);
-				afDrawLine(pProxy, pCtx, prevX, prevY, x, y, 2.0f, s_arrChannelColors[ch]);
+				afDrawLine(pCtx, prevX, prevY, x, y, 2.0f, s_arrChannelColors[ch]);
 				prevX = x;
 				prevY = y;
 			}
@@ -210,7 +210,7 @@ void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_dr
 		for ( ki = 0; ki < pCurve->iKeyCount; ki++ ) {
 			float x = __frameToX((float)pCurve->arrKeys[ki].iFrame, fW);
 			float y = __valueToY(pCurve->arrKeys[ki].arrValues[ch], fH);
-			afDrawCircleFill(pProxy, pCtx, x, y, 4.0f, s_arrChannelColors[ch]);
+			afDrawCircleFill(pCtx, x, y, 4.0f, s_arrChannelColors[ch]);
 		}
 	}
 
@@ -223,7 +223,7 @@ void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_dr
 			if ( !(pCurve->iChannelMask & (1u << ch)) )
 				continue;
 
-			afDrawFillRect(pProxy, pCtx, AF_CURVE_MARGIN_LEFT + 5, (float)legendY, 10, 10, s_arrChannelColors[ch]);
+			afDrawFillRect(pCtx, AF_CURVE_MARGIN_LEFT + 5, (float)legendY, 10, 10, s_arrChannelColors[ch]);
 			legendY += 14;
 		}
 	}

@@ -141,13 +141,13 @@ float afStageSnapToGuides(const af_stage_guides_t* pGuides, float fValue, int bV
 /* Stage rendering (called from Canvas render callback)               */
 /* ------------------------------------------------------------------ */
 
-void afStageRenderBackground(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderBackground(xui_draw_context pCtx, const af_stage_view_t* pView,
                              float fStageW, float fStageH, float fCanvasW, float fCanvasH)
 {
 	float sx, sy, sw, sh;
 
 	/* Fill canvas background (gray workspace) */
-	afDrawFillRect(pProxy, pCtx, 0, 0, fCanvasW, fCanvasH, AF_COLOR_STAGE_BG);
+	afDrawFillRect(pCtx, 0, 0, fCanvasW, fCanvasH, AF_COLOR_STAGE_BG);
 
 	/* Calculate stage rect in screen coords */
 	afStageWorldToScreen(pView, 0, 0, &sx, &sy);
@@ -155,13 +155,13 @@ void afStageRenderBackground(xui_proxy_t* pProxy, xui_draw_context pCtx, const a
 	sh = fStageH * pView->fZoom;
 
 	/* Draw white stage */
-	afDrawFillRect(pProxy, pCtx, sx, sy, sw, sh, AF_COLOR_STAGE);
+	afDrawFillRect(pCtx, sx, sy, sw, sh, AF_COLOR_STAGE);
 
 	/* Stage border */
-	afDrawStrokeRect(pProxy, pCtx, sx, sy, sw, sh, 1.0f, XUI_COLOR_RGBA(0, 0, 0, 255));
+	afDrawStrokeRect(pCtx, sx, sy, sw, sh, 1.0f, XUI_COLOR_RGBA(0, 0, 0, 255));
 }
 
-void afStageRenderGrid(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderGrid(xui_draw_context pCtx, const af_stage_view_t* pView,
                        float fStageW, float fStageH)
 {
 	float gridSize = pView->fGridSize;
@@ -176,7 +176,7 @@ void afStageRenderGrid(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stag
 		float sx, sy1, sy2;
 		afStageWorldToScreen(pView, x, 0, &sx, &sy1);
 		afStageWorldToScreen(pView, x, fStageH, &sx, &sy2);
-		afDrawLine(pProxy, pCtx, sx, sy1, sx, sy2, 1.0f, gridColor);
+		afDrawLine(pCtx, sx, sy1, sx, sy2, 1.0f, gridColor);
 	}
 
 	/* Horizontal lines */
@@ -184,11 +184,11 @@ void afStageRenderGrid(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stag
 		float sx1, sx2, sy;
 		afStageWorldToScreen(pView, 0, y, &sx1, &sy);
 		afStageWorldToScreen(pView, fStageW, y, &sx2, &sy);
-		afDrawLine(pProxy, pCtx, sx1, sy, sx2, sy, 1.0f, gridColor);
+		afDrawLine(pCtx, sx1, sy, sx2, sy, 1.0f, gridColor);
 	}
 }
 
-void afStageRenderRulers(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderRulers(xui_draw_context pCtx, const af_stage_view_t* pView,
                          float fCanvasW, float fCanvasH, float fStageW, float fStageH)
 {
 	float x;
@@ -201,17 +201,17 @@ void afStageRenderRulers(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_st
 		return;
 
 	/* Top ruler background */
-	afDrawFillRect(pProxy, pCtx, 0, 0, fCanvasW, rulerH, rulerBg);
+	afDrawFillRect(pCtx, 0, 0, fCanvasW, rulerH, rulerBg);
 
 	/* Left ruler background */
-	afDrawFillRect(pProxy, pCtx, 0, 0, rulerH, fCanvasH, rulerBg);
+	afDrawFillRect(pCtx, 0, 0, rulerH, fCanvasH, rulerBg);
 
 	/* Top ruler ticks */
 	for ( x = 0; x <= fStageW; x += step ) {
 		float sx, sy;
 		afStageWorldToScreen(pView, x, 0, &sx, &sy);
 		if ( sx >= rulerH && sx <= fCanvasW ) {
-			afDrawLine(pProxy, pCtx, sx, rulerH - 6, sx, rulerH, 1.0f, tickColor);
+			afDrawLine(pCtx, sx, rulerH - 6, sx, rulerH, 1.0f, tickColor);
 		}
 	}
 
@@ -220,12 +220,12 @@ void afStageRenderRulers(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_st
 		float sx, sy;
 		afStageWorldToScreen(pView, 0, x, &sx, &sy);
 		if ( sy >= rulerH && sy <= fCanvasH ) {
-			afDrawLine(pProxy, pCtx, rulerH - 6, sy, rulerH, sy, 1.0f, tickColor);
+			afDrawLine(pCtx, rulerH - 6, sy, rulerH, sy, 1.0f, tickColor);
 		}
 	}
 }
 
-void afStageRenderGuides(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderGuides(xui_draw_context pCtx, const af_stage_view_t* pView,
                          const af_stage_guides_t* pGuides, float fCanvasW, float fCanvasH)
 {
 	int i;
@@ -235,10 +235,10 @@ void afStageRenderGuides(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_st
 		float sx, sy;
 		if ( pGuides->arrGuides[i].bVertical ) {
 			afStageWorldToScreen(pView, pGuides->arrGuides[i].fPosition, 0, &sx, &sy);
-			afDrawLine(pProxy, pCtx, sx, 0, sx, fCanvasH, 1.0f, guideColor);
+			afDrawLine(pCtx, sx, 0, sx, fCanvasH, 1.0f, guideColor);
 		} else {
 			afStageWorldToScreen(pView, 0, pGuides->arrGuides[i].fPosition, &sx, &sy);
-			afDrawLine(pProxy, pCtx, 0, sy, fCanvasW, sy, 1.0f, guideColor);
+			afDrawLine(pCtx, 0, sy, fCanvasW, sy, 1.0f, guideColor);
 		}
 	}
 }
@@ -247,7 +247,7 @@ void afStageRenderGuides(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_st
 /* Element rendering on stage                                         */
 /* ------------------------------------------------------------------ */
 
-void afStageRenderElement(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderElement(xui_draw_context pCtx, const af_stage_view_t* pView,
                           af_doc pDoc, const af_element_t* pElem)
 {
 	af_symbol_t* pSym;
@@ -297,7 +297,7 @@ void afStageRenderElement(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_s
 						                     pElem->fTy + lastY * pElem->fScaleY, &x1, &y1);
 						afStageWorldToScreen(pView, pElem->fTx + nx * pElem->fScaleX,
 						                     pElem->fTy + ny * pElem->fScaleY, &x2, &y2);
-						afDrawLine(pProxy, pCtx, x1, y1, x2, y2, strokeW, strokeCol);
+						afDrawLine(pCtx, x1, y1, x2, y2, strokeW, strokeCol);
 						lastX = nx;
 						lastY = ny;
 						ptIdx++;
@@ -318,8 +318,8 @@ void afStageRenderElement(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_s
 		float w = pSym->fBoundsW * pElem->fScaleX * pView->fZoom;
 		float h = pSym->fBoundsH * pElem->fScaleY * pView->fZoom;
 		uint32_t col = XUI_COLOR_RGBA(100, 150, 200, (int)(180 * pElem->fOpacity));
-		afDrawFillRect(pProxy, pCtx, sx, sy, w, h, col);
-		afDrawStrokeRect(pProxy, pCtx, sx, sy, w, h, 1.0f, XUI_COLOR_RGBA(60, 100, 160, 255));
+		afDrawFillRect(pCtx, sx, sy, w, h, col);
+		afDrawStrokeRect(pCtx, sx, sy, w, h, 1.0f, XUI_COLOR_RGBA(60, 100, 160, 255));
 	}
 }
 
@@ -327,7 +327,7 @@ void afStageRenderElement(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_s
 /* Selection handles rendering                                        */
 /* ------------------------------------------------------------------ */
 
-void afStageRenderSelection(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderSelection(xui_draw_context pCtx, const af_stage_view_t* pView,
                             af_doc pDoc, uint32_t iInstanceId)
 {
 	af_element_t* pElem;
@@ -356,7 +356,7 @@ void afStageRenderSelection(xui_proxy_t* pProxy, xui_draw_context pCtx, const af
 	sh = pSym->fBoundsH * pElem->fScaleY * pView->fZoom;
 
 	/* Draw selection rectangle */
-	afDrawStrokeRect(pProxy, pCtx, sx, sy, sw, sh, 1.0f, handleColor);
+	afDrawStrokeRect(pCtx, sx, sy, sw, sh, 1.0f, handleColor);
 
 	/* 8 resize handles */
 	handles[0][0] = sx;          handles[0][1] = sy;
@@ -369,10 +369,10 @@ void afStageRenderSelection(xui_proxy_t* pProxy, xui_draw_context pCtx, const af
 	handles[7][0] = sx;          handles[7][1] = sy + sh/2;
 
 	for ( i = 0; i < 8; i++ ) {
-		afDrawFillRect(pProxy, pCtx, handles[i][0] - handleSize/2,
+		afDrawFillRect(pCtx, handles[i][0] - handleSize/2,
 		               handles[i][1] - handleSize/2, handleSize, handleSize,
 		               XUI_COLOR_RGBA(255, 255, 255, 255));
-		afDrawStrokeRect(pProxy, pCtx, handles[i][0] - handleSize/2,
+		afDrawStrokeRect(pCtx, handles[i][0] - handleSize/2,
 		                 handles[i][1] - handleSize/2, handleSize, handleSize,
 		                 1.0f, handleColor);
 	}
@@ -381,7 +381,7 @@ void afStageRenderSelection(xui_proxy_t* pProxy, xui_draw_context pCtx, const af
 	{
 		float rx = sx + sw/2;
 		float ry = sy - 20.0f;
-		afDrawLine(pProxy, pCtx, sx + sw/2, sy, rx, ry, 1.0f, handleColor);
-		afDrawCircleFill(pProxy, pCtx, rx, ry, 4.0f, handleColor);
+		afDrawLine(pCtx, sx + sw/2, sy, rx, ry, 1.0f, handleColor);
+		afDrawCircleFill(pCtx, rx, ry, 4.0f, handleColor);
 	}
 }

@@ -1,14 +1,14 @@
 #include "mapedit_theme.h"
 #include <stdio.h>
 
-int mapeditThemeInit(xui_context context, xui_proxy_t* proxy, xui_font* font, const char* appDir)
+int mapeditThemeInit(xui_context context, xui_font* font, const char* appDir)
 {
 	char path[1024];
 	xui_theme_t theme;
 	int ret;
 	snprintf(path, sizeof(path), "%s\\res\\fonts\\Consolas-with-Yahei_Nerd_Font.ttf", appDir);
-	ret = proxy->fontLoadFile(proxy, font, path, MAPEDIT_FONT_SIZE, XUI_FONT_FORMAT_TTF);
-	if (ret != XUI_OK) ret = proxy->fontLoadFile(proxy, font, "C:\\Windows\\Fonts\\msyh.ttc", MAPEDIT_FONT_SIZE, XUI_FONT_FORMAT_TTF);
+	ret = xuiContextXgeLoadFont(context, font, path, MAPEDIT_FONT_SIZE, XUI_FONT_FORMAT_TTF);
+	if (ret != XUI_OK) ret = xuiContextXgeLoadFont(context, font, "C:\\Windows\\Fonts\\msyh.ttc", MAPEDIT_FONT_SIZE, XUI_FONT_FORMAT_TTF);
 	if (ret != XUI_OK) return ret;
 	xuiThemeDefault(&theme);
 	theme.pFont = *font;

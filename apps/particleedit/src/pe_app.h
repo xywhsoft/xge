@@ -64,7 +64,7 @@ struct pe_app
 	pe_document *doc;
 	pe_preview preview;
 	xui_context ui;
-	xui_proxy_t proxy;
+
 	xui_surface target;
 	xui_font font;
 	xui_widget root, header, transport, status, dock;

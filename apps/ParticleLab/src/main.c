@@ -49,12 +49,12 @@ static int ptl_resize_target(ptl_app_t* a, int w, int h){
 	if(w<=0) w=PTL_W;
 	if(h<=0) h=PTL_H;
 	if(a->pTarget && a->iTargetW==w && a->iTargetH==h) return XUI_OK;
-	if(a->pTarget){a->tProxy.surfaceDestroy(&a->tProxy,a->pTarget); a->pTarget=NULL;}
+	if(a->pTarget){xuiSurfaceReleaseChecked(a->pTarget); a->pTarget=NULL;}
 	memset(&sd,0,sizeof(sd));
 	sd.iKind=XUI_SURFACE_KIND_TEXTURE; sd.iWidth=w; sd.iHeight=h;
 	sd.iFormat=XUI_SURFACE_FORMAT_RGBA8;
 	sd.iFlags=XUI_SURFACE_ALPHA_PREMULTIPLIED|XUI_SURFACE_USAGE_TARGET;
-	if(a->tProxy.surfaceCreate(&a->tProxy,&a->pTarget,&sd)!=XUI_OK) return XUI_ERROR;
+	if(xuiSurfaceCreate(a->pContext, &a->pTarget,&sd)!=XUI_OK) return XUI_ERROR;
 	a->iTargetW=w; a->iTargetH=h;
 	return XUI_OK;
 }
@@ -181,18 +181,18 @@ void ParticleLabPresetApply(ptl_app_t* a, int iPreset){
 /* ─── Canvas render ─── */
 int ParticleLabCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser){
 	ptl_app_t* a=(ptl_app_t*)pUser;
-	xui_proxy_t proxy; xui_rect_t r;
+	xui_rect_t r;
 	int i;
 	float cx, cy;
 	(void)iStateId;
 	if(!a||!pDraw) return XUI_ERROR_INVALID_ARGUMENT;
-	proxy=xuiProxyXge();
+
 	r=xuiWidgetGetContentRect(pWidget);
 	/* Dark background */
-	(void)proxy.drawRectFill(&proxy,pDraw,r,XUI_COLOR_RGBA(16,16,24,255));
+	(void)xuiDrawRectFill(pDraw,r,XUI_COLOR_RGBA(16,16,24,255));
 	/* Emitter indicator */
 	cx=r.fX+r.fW*0.5f; cy=r.fY+r.fH*0.5f;
-	(void)proxy.drawCircleFill(&proxy,pDraw,cx,cy,5.0f,XUI_COLOR_RGBA(100,200,255,180));
+	(void)xuiDrawCircleFill(pDraw,cx,cy,5.0f,XUI_COLOR_RGBA(100,200,255,180));
 	/* Particles */
 	for(i=0;i<a->iPCount;i++){
 		ptl_particle_t* p=&a->arrP[i];
@@ -213,7 +213,7 @@ int ParticleLabCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t
 			(int)(cg0+(cg1-cg0)*t),
 			(int)(cb0+(cb1-cb0)*t),
 			(int)(alpha*255.0f));
-		(void)proxy.drawCircleFill(&proxy,pDraw,px,py,sz,col);
+		(void)xuiDrawCircleFill(pDraw,px,py,sz,col);
 	}
 	return XUI_OK;
 }
@@ -268,14 +268,12 @@ int ParticleLabCreateUI(ptl_app_t* a){
 	const char* font="C:\\Windows\\Fonts\\msyh.ttc";
 	int ret, win;
 
-	a->tProxy=xuiProxyXge();
-	ret=xuiCreate(&a->pContext); if(ret!=XUI_OK) return ret;
-	ret=xuiSetProxy(a->pContext,&a->tProxy); if(ret!=XUI_OK) return ret;
+	ret=xuiCreateXge(&a->pContext); if(ret!=XUI_OK) return ret;
 	(void)xuiInputViewport(a->pContext,(float)PTL_W,(float)PTL_H);
 	if(ptl_resize_target(a,PTL_W,PTL_H)!=XUI_OK) return XUI_ERROR;
-	if(a->tProxy.fontLoadFile(&a->tProxy,&a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK){
+	if(xuiContextXgeLoadFont(a->pContext, &a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK){
 		font="C:\\Windows\\Fonts\\arial.ttf";
-		if(a->tProxy.fontLoadFile(&a->tProxy,&a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK) return XUI_ERROR;
+		if(xuiContextXgeLoadFont(a->pContext, &a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK) return XUI_ERROR;
 	}
 	(void)xuiSetDefaultFont(a->pContext,a->pFont);
 
@@ -354,8 +352,8 @@ int ParticleLabCreateUI(ptl_app_t* a){
 
 void ParticleLabDestroy(ptl_app_t* a){
 	if(!a) return;
-	if(a->pTarget){a->tProxy.surfaceDestroy(&a->tProxy,a->pTarget); a->pTarget=NULL;}
-	if(a->pFont){a->tProxy.fontDestroy(&a->tProxy,a->pFont); a->pFont=NULL;}
+	if(a->pTarget){xuiSurfaceReleaseChecked(a->pTarget); a->pTarget=NULL;}
+	if(a->pFont){xuiFontReleaseChecked(a->pFont); a->pFont=NULL;}
 	if(a->pContext){xuiDestroy(a->pContext); a->pContext=NULL;}
 }
 
@@ -373,13 +371,13 @@ int ParticleLabFrame(void* pUser){
 	ParticleLabSimUpdate(a,dt);
 	(void)xuiUpdate(a->pContext,dt);
 	if(a->pCanvasWidget)(void)xuiWidgetInvalidate(a->pCanvasWidget,XUI_WIDGET_DIRTY_CACHE|XUI_WIDGET_DIRTY_RENDER);
-	(void)a->tProxy.surfaceClear(&a->tProxy,a->pTarget,XUI_COLOR_RGBA(16,16,24,255));
+	(void)xuiSurfaceClear(a->pTarget,XUI_COLOR_RGBA(16,16,24,255));
 	full=(xui_rect_i_t){0,0,a->iTargetW,a->iTargetH};
 	(void)xuiRender(a->pContext,a->pTarget,&full,1);
 	a->bRenderOK=1;
 	xgeClear(XUI_COLOR_RGBA(10,10,18,255));
 	src=(xui_rect_t){0,0,(float)a->iTargetW,(float)a->iTargetH}; dst=src;
-	ret=a->tProxy.surfaceDraw(&a->tProxy,a->pTarget,src,dst,XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);
+	ret=xuiContextXgeDrawSurface(a->pContext, a->pTarget,src,dst,XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if(ret==XUI_OK) ret=xgeEnd();
 	if(ret!=XGE_OK) return ret;
 	a->iFrame++;

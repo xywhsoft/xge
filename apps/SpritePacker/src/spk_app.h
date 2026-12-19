@@ -32,7 +32,7 @@ typedef struct {
 /* App state */
 typedef struct {
 	xui_context pContext;
-	xui_proxy_t tProxy;
+
 	xui_surface pTarget;
 	int iTargetW, iTargetH;
 	xui_font pFont;

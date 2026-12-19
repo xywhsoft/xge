@@ -117,7 +117,7 @@ static int background(xui_widget w, xui_draw_context draw, uint32_t state, void 
 	pe_app *a = user;
 	xui_rect_t r = xuiWidgetGetRect(w);
 	(void)state;
-	return a->proxy.drawRectFill(&a->proxy, draw, (xui_rect_t){0, 0, r.fW, r.fH}, a->colors[PE_BG]);
+	return xuiDrawRectFill(draw, (xui_rect_t){0, 0, r.fW, r.fH}, a->colors[PE_BG]);
 }
 static void canvas(pe_app *a, xui_widget w, xui_widget_cache_render_proc paint)
 {
@@ -145,8 +145,8 @@ static int preview_paint(xui_widget w, xui_draw_context draw, uint32_t state, vo
 	xge_particle_stats_t stats = xgeParticleStats(a->preview.world);
 	char text[256];
 	(void)state;
-	a->proxy.drawRectFill(&a->proxy, draw, (xui_rect_t){0, 0, r.fW, r.fH}, XUI_COLOR_RGBA(12, 17, 26, 255));
-	/* The XGE proxy's cache-render callback owns an active XGE pass. Draw the
+	xuiDrawRectFill(draw, (xui_rect_t){0, 0, r.fW, r.fH}, XUI_COLOR_RGBA(12, 17, 26, 255));
+	/* The cache-render callback owns an active XGE pass. Draw the
 	 * native render target here, without readback, opaque-handle casts or a
 	 * second particle simulation. XUI still owns clipping and composition. */
 	image.pTexture = xgeRenderTargetTexture(&a->preview.target);
@@ -155,20 +155,20 @@ static int preview_paint(xui_widget w, xui_draw_context draw, uint32_t state, vo
 	image.iColor = 0xffffffffu;
 	image.iFlags = XGE_DRAW_SCREEN_SPACE;
 	xgeDrawEx(&image);
-	a->proxy.drawRectStroke(&a->proxy, draw, dst, 1, a->colors[PE_LINE]);
+	xuiDrawRectStroke(draw, dst, 1, a->colors[PE_LINE]);
 	snprintf(text, sizeof(text), "%s  %.3f s   |   %u 粒子   |   seed %llu",
 	         a->preview.tick != a->preview.target_tick ? "回放中"
 	         : a->preview.playing                      ? "播放"
 	                                                   : "暂停",
 	         a->preview.tick / (float)PE_HZ, stats.iLiveParticles, (unsigned long long)a->preview.seed);
-	a->proxy.drawRectFill(&a->proxy, draw, (xui_rect_t){0, 0, r.fW, 30}, a->colors[PE_BG]);
-	a->proxy.drawText(&a->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){12, 0, r.fW - 20, 30}, a->colors[PE_TEXT], XUI_TEXT_ALIGN_MIDDLE);
-	a->proxy.drawRectFill(&a->proxy, draw, (xui_rect_t){0, r.fH - 28, r.fW, 28}, a->colors[PE_BG]);
-	a->proxy.drawText(&a->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText="1000 × 680 舞台  ·  滚轮缩放 / 中键平移  ·  F 适合窗口", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){12, r.fH - 28, r.fW - 20, 28}, a->colors[PE_MUTED], XUI_TEXT_ALIGN_MIDDLE);
+	xuiDrawRectFill(draw, (xui_rect_t){0, 0, r.fW, 30}, a->colors[PE_BG]);
+	xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){12, 0, r.fW - 20, 30}, a->colors[PE_TEXT], XUI_TEXT_ALIGN_MIDDLE);
+	xuiDrawRectFill(draw, (xui_rect_t){0, r.fH - 28, r.fW, 28}, a->colors[PE_BG]);
+	xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText="1000 × 680 舞台  ·  滚轮缩放 / 中键平移  ·  F 适合窗口", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){12, r.fH - 28, r.fW - 20, 28}, a->colors[PE_MUTED], XUI_TEXT_ALIGN_MIDDLE);
 	if (a->preview.message[0])
 	{
-		a->proxy.drawRectFill(&a->proxy, draw, (xui_rect_t){8, 36, r.fW - 16, 55}, a->colors[PE_WARNING_BG]);
-		a->proxy.drawText(&a->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=a->preview.message, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){16, 38, r.fW - 32, 50}, a->colors[PE_WARNING_TEXT], 0);
+		xuiDrawRectFill(draw, (xui_rect_t){8, 36, r.fW - 16, 55}, a->colors[PE_WARNING_BG]);
+		xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=a->preview.message, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){16, 38, r.fW - 32, 50}, a->colors[PE_WARNING_TEXT], 0);
 	}
 	return XUI_OK;
 }
@@ -763,8 +763,8 @@ static int timeline_ruler(xui_widget w, int frame, xui_draw_context draw, xui_re
 	if (frame % step == 0)
 	{
 		snprintf(text, sizeof(text), "%g s", frame / 60.f);
-		a->proxy.drawText(&a->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rect.fX + 3, rect.fY, 64, rect.fH - 6}, a->colors[PE_MUTED], XUI_TEXT_ALIGN_MIDDLE);
-		a->proxy.drawLine(&a->proxy, draw, rect.fX, rect.fY + rect.fH - 8, rect.fX, rect.fY + rect.fH, 1,
+		xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=a->font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rect.fX + 3, rect.fY, 64, rect.fH - 6}, a->colors[PE_MUTED], XUI_TEXT_ALIGN_MIDDLE);
+		xuiDrawLine(draw, rect.fX, rect.fY + rect.fH - 8, rect.fX, rect.fY + rect.fH, 1,
 		                  a->colors[PE_MUTED]);
 	}
 	return 1;
@@ -780,9 +780,9 @@ static int timeline_marker(xui_widget w, int layer, int frame, const xui_timelin
 	(void)frame;
 	(void)marker;
 	(void)state;
-	a->proxy.drawTriangleFill(&a->proxy, draw, (xui_vec2_t){x, y - 6}, (xui_vec2_t){x - 5, y},
+	xuiDrawTriangleFill(draw, (xui_vec2_t){x, y - 6}, (xui_vec2_t){x - 5, y},
 	                          (xui_vec2_t){x + 5, y}, color);
-	a->proxy.drawTriangleFill(&a->proxy, draw, (xui_vec2_t){x, y + 6}, (xui_vec2_t){x - 5, y},
+	xuiDrawTriangleFill(draw, (xui_vec2_t){x, y + 6}, (xui_vec2_t){x - 5, y},
 	                          (xui_vec2_t){x + 5, y}, color);
 	return 1;
 }
@@ -989,11 +989,11 @@ int pe_ui_resize(pe_app *a)
 	xui_surface target = NULL;
 	xui_surface_desc_t d = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8, width, height,
 	                        XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET};
-	int result = a->proxy.surfaceCreate(&a->proxy, &target, &d);
+	int result = xuiSurfaceCreate(a->ui, &target, &d);
 	if (result != XUI_OK)
 		return result;
 	if (a->target)
-		a->proxy.surfaceDestroy(&a->proxy, a->target);
+		xuiSurfaceReleaseChecked(a->target);
 	a->target = target;
 	a->width = width;
 	a->height = height;

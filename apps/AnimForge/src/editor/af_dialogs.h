@@ -31,7 +31,7 @@ void afDialogOpenAbout(af_app_t* pApp);
 void afDialogClose(void);
 int  afDialogIsActive(void);
 
-void afDialogRender(af_app_t* pApp, xui_proxy_t* pProxy, xui_draw_context pCtx, float fScreenW, float fScreenH);
+void afDialogRender(af_app_t* pApp, xui_draw_context pCtx, float fScreenW, float fScreenH);
 int  afDialogMouseDown(af_app_t* pApp, float fX, float fY, float fScreenW, float fScreenH);
 int  afDialogKeyDown(af_app_t* pApp, int iKey);
 

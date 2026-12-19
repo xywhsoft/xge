@@ -21,7 +21,7 @@ typedef struct af_curve_editor_t {
 void afCurveEditorInit(af_curve_editor_t* pEditor);
 void afCurveEditorShutdown(af_curve_editor_t* pEditor);
 
-void afCurveEditorRender(af_curve_editor_t* pEditor, xui_proxy_t* pProxy, xui_draw_context pCtx,
+void afCurveEditorRender(af_curve_editor_t* pEditor, xui_draw_context pCtx,
                          float fW, float fH, af_doc pDoc, uint32_t iCurveId);
 
 int afCurveEditorMouseDown(af_curve_editor_t* pEditor, float fX, float fY,

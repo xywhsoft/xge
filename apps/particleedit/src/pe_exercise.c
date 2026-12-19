@@ -66,11 +66,11 @@ static xui_widget find_type(xui_widget root, xui_widget_type type)
 static int theme_paint(pe_app *a, unsigned char *pixels)
 {
 	xui_rect_i_t full = {0, 0, a->width, a->height};
-	int result = a->proxy.surfaceClear(&a->proxy, a->target, a->colors[PE_BG]);
+	int result = xuiSurfaceClear(a->target, a->colors[PE_BG]);
 	if (result == XUI_OK)
 		result = xuiRender(a->ui, a->target, &full, 1);
 	if (result == XUI_OK)
-		result = a->proxy.surfaceReadRGBA(&a->proxy, a->target, pixels, a->width * 4);
+		result = xuiSurfaceReadRGBA(a->target, pixels, a->width * 4);
 	return result;
 }
 static int theme_pixel(pe_app *a, const unsigned char *pixels, int x, int y, uint32_t expected)

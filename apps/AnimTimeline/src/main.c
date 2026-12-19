@@ -44,12 +44,12 @@ static int ant_resize_target(ant_app_t* a, int w, int h){
 	if(w<=0) w=ANT_W;
 	if(h<=0) h=ANT_H;
 	if(a->pTarget && a->iTargetW==w && a->iTargetH==h) return XUI_OK;
-	if(a->pTarget){a->tProxy.surfaceDestroy(&a->tProxy,a->pTarget); a->pTarget=NULL;}
+	if(a->pTarget){xuiSurfaceReleaseChecked(a->pTarget); a->pTarget=NULL;}
 	memset(&sd,0,sizeof(sd));
 	sd.iKind=XUI_SURFACE_KIND_TEXTURE; sd.iWidth=w; sd.iHeight=h;
 	sd.iFormat=XUI_SURFACE_FORMAT_RGBA8;
 	sd.iFlags=XUI_SURFACE_ALPHA_PREMULTIPLIED|XUI_SURFACE_USAGE_TARGET;
-	if(a->tProxy.surfaceCreate(&a->tProxy,&a->pTarget,&sd)!=XUI_OK) return XUI_ERROR;
+	if(xuiSurfaceCreate(a->pContext, &a->pTarget,&sd)!=XUI_OK) return XUI_ERROR;
 	a->iTargetW=w; a->iTargetH=h;
 	return XUI_OK;
 }
@@ -129,13 +129,13 @@ void AnimTimelinePlayUpdate(ant_app_t* a, float dt){
 /* ─── Canvas render (preview current frame) ─── */
 int AnimTimelineCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser){
 	ant_app_t* a=(ant_app_t*)pUser;
-	xui_proxy_t proxy; xui_rect_t r;
+	xui_rect_t r;
 	int i;
 	(void)iStateId;
 	if(!a||!pDraw) return XUI_ERROR_INVALID_ARGUMENT;
-	proxy=xuiProxyXge();
+
 	r=xuiWidgetGetContentRect(pWidget);
-	(void)proxy.drawRectFill(&proxy,pDraw,r,XUI_COLOR_RGBA(24,24,32,255));
+	(void)xuiDrawRectFill(pDraw,r,XUI_COLOR_RGBA(24,24,32,255));
 	/* Draw each visible layer's current frame as a colored rect */
 	for(i=0;i<a->iLayerCount;i++){
 		ant_layer_t* L=&a->arrLayers[i];
@@ -146,7 +146,7 @@ int AnimTimelineCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 			if(fi>=L->iFrameCount) fi=L->iFrameCount-1;
 			cx=r.fX+r.fW*0.5f; cy=r.fY+r.fH*0.5f;
 			sz=40.0f+(float)(i*20);
-			(void)proxy.drawRectFill(&proxy,pDraw,
+			(void)xuiDrawRectFill(pDraw,
 				(xui_rect_t){cx-sz*0.5f+(float)(i*10-20), cy-sz*0.5f, sz, sz},
 				L->arrFrames[fi].iColor);
 		}
@@ -155,8 +155,8 @@ int AnimTimelineCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 	if(a->iTotalTicks>0){
 		float pct=a->fPlayTime/(float)a->iTotalTicks;
 		float bw=r.fW-40.0f;
-		(void)proxy.drawRectFill(&proxy,pDraw,(xui_rect_t){r.fX+20.0f,r.fY+r.fH-16.0f,bw,6.0f},XUI_COLOR_RGBA(60,60,80,255));
-		(void)proxy.drawRectFill(&proxy,pDraw,(xui_rect_t){r.fX+20.0f,r.fY+r.fH-16.0f,bw*pct,6.0f},XUI_COLOR_RGBA(80,200,255,255));
+		(void)xuiDrawRectFill(pDraw,(xui_rect_t){r.fX+20.0f,r.fY+r.fH-16.0f,bw,6.0f},XUI_COLOR_RGBA(60,60,80,255));
+		(void)xuiDrawRectFill(pDraw,(xui_rect_t){r.fX+20.0f,r.fY+r.fH-16.0f,bw*pct,6.0f},XUI_COLOR_RGBA(80,200,255,255));
 	}
 	return XUI_OK;
 }
@@ -164,14 +164,14 @@ int AnimTimelineCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 /* ─── Timeline render ─── */
 int AnimTimelineTimelineRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser){
 	ant_app_t* a=(ant_app_t*)pUser;
-	xui_proxy_t proxy; xui_rect_t r;
+	xui_rect_t r;
 	int i,j;
 	float rowH, x0, tickW;
 	(void)iStateId;
 	if(!a||!pDraw) return XUI_ERROR_INVALID_ARGUMENT;
-	proxy=xuiProxyXge();
+
 	r=xuiWidgetGetContentRect(pWidget);
-	(void)proxy.drawRectFill(&proxy,pDraw,r,XUI_COLOR_RGBA(32,32,42,255));
+	(void)xuiDrawRectFill(pDraw,r,XUI_COLOR_RGBA(32,32,42,255));
 	if(a->iLayerCount==0) return XUI_OK;
 	rowH=(r.fH-20.0f)/(float)a->iLayerCount;
 	if(rowH>30.0f) rowH=30.0f;
@@ -183,23 +183,23 @@ int AnimTimelineTimelineRender(xui_widget pWidget, xui_draw_context pDraw, uint3
 		float ry=r.fY+10.0f+(float)i*rowH;
 		float fx=x0;
 		/* Layer label bg */
-		(void)proxy.drawRectFill(&proxy,pDraw,(xui_rect_t){r.fX,ry,78.0f,rowH-2.0f},
+		(void)xuiDrawRectFill(pDraw,(xui_rect_t){r.fX,ry,78.0f,rowH-2.0f},
 			(i==a->iCurLayer)?XUI_COLOR_RGBA(60,80,120,255):XUI_COLOR_RGBA(44,44,56,255));
 		/* Frame blocks */
 		for(j=0;j<L->iFrameCount;j++){
 			float fw=(float)L->arrFrames[j].iDuration*tickW;
 			uint32_t col=L->arrFrames[j].iColor;
-			(void)proxy.drawRectFill(&proxy,pDraw,(xui_rect_t){fx,ry+1.0f,fw-1.0f,rowH-4.0f},col);
-			(void)proxy.drawRectStroke(&proxy,pDraw,(xui_rect_t){fx,ry+1.0f,fw-1.0f,rowH-4.0f},1.0f,XUI_COLOR_RGBA(180,180,200,120));
+			(void)xuiDrawRectFill(pDraw,(xui_rect_t){fx,ry+1.0f,fw-1.0f,rowH-4.0f},col);
+			(void)xuiDrawRectStroke(pDraw,(xui_rect_t){fx,ry+1.0f,fw-1.0f,rowH-4.0f},1.0f,XUI_COLOR_RGBA(180,180,200,120));
 			if(L->arrFrames[j].bKeyframe)
-				(void)proxy.drawCircleFill(&proxy,pDraw,fx+4.0f,ry+rowH*0.5f,3.0f,XUI_COLOR_RGBA(255,220,80,255));
+				(void)xuiDrawCircleFill(pDraw,fx+4.0f,ry+rowH*0.5f,3.0f,XUI_COLOR_RGBA(255,220,80,255));
 			fx+=fw;
 		}
 	}
 	/* Playhead */
 	if(a->iTotalTicks>0){
 		float px=x0+a->fPlayTime*tickW;
-		(void)proxy.drawLine(&proxy,pDraw,px,r.fY,px,r.fY+r.fH,2.0f,XUI_COLOR_RGBA(255,80,80,220));
+		(void)xuiDrawLine(pDraw,px,r.fY,px,r.fY+r.fH,2.0f,XUI_COLOR_RGBA(255,80,80,220));
 	}
 	return XUI_OK;
 }
@@ -270,14 +270,12 @@ int AnimTimelineCreateUI(ant_app_t* a){
 	const char* font="C:\\Windows\\Fonts\\msyh.ttc";
 	int ret, win;
 
-	a->tProxy=xuiProxyXge();
-	ret=xuiCreate(&a->pContext); if(ret!=XUI_OK) return ret;
-	ret=xuiSetProxy(a->pContext,&a->tProxy); if(ret!=XUI_OK) return ret;
+	ret=xuiCreateXge(&a->pContext); if(ret!=XUI_OK) return ret;
 	(void)xuiInputViewport(a->pContext,(float)ANT_W,(float)ANT_H);
 	if(ant_resize_target(a,ANT_W,ANT_H)!=XUI_OK) return XUI_ERROR;
-	if(a->tProxy.fontLoadFile(&a->tProxy,&a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK){
+	if(xuiContextXgeLoadFont(a->pContext, &a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK){
 		font="C:\\Windows\\Fonts\\arial.ttf";
-		if(a->tProxy.fontLoadFile(&a->tProxy,&a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK) return XUI_ERROR;
+		if(xuiContextXgeLoadFont(a->pContext, &a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK) return XUI_ERROR;
 	}
 	(void)xuiSetDefaultFont(a->pContext,a->pFont);
 
@@ -358,8 +356,8 @@ int AnimTimelineCreateUI(ant_app_t* a){
 
 void AnimTimelineDestroy(ant_app_t* a){
 	if(!a) return;
-	if(a->pTarget){a->tProxy.surfaceDestroy(&a->tProxy,a->pTarget); a->pTarget=NULL;}
-	if(a->pFont){a->tProxy.fontDestroy(&a->tProxy,a->pFont); a->pFont=NULL;}
+	if(a->pTarget){xuiSurfaceReleaseChecked(a->pTarget); a->pTarget=NULL;}
+	if(a->pFont){xuiFontReleaseChecked(a->pFont); a->pFont=NULL;}
 	if(a->pContext){xuiDestroy(a->pContext); a->pContext=NULL;}
 }
 
@@ -378,13 +376,13 @@ int AnimTimelineFrame(void* pUser){
 	(void)xuiUpdate(a->pContext,dt);
 	if(a->pCanvasWidget)(void)xuiWidgetInvalidate(a->pCanvasWidget,XUI_WIDGET_DIRTY_CACHE|XUI_WIDGET_DIRTY_RENDER);
 	if(a->pTimelineWidget)(void)xuiWidgetInvalidate(a->pTimelineWidget,XUI_WIDGET_DIRTY_CACHE|XUI_WIDGET_DIRTY_RENDER);
-	(void)a->tProxy.surfaceClear(&a->tProxy,a->pTarget,XUI_COLOR_RGBA(28,28,38,255));
+	(void)xuiSurfaceClear(a->pTarget,XUI_COLOR_RGBA(28,28,38,255));
 	full=(xui_rect_i_t){0,0,a->iTargetW,a->iTargetH};
 	(void)xuiRender(a->pContext,a->pTarget,&full,1);
 	a->bRenderOK=1;
 	xgeClear(XUI_COLOR_RGBA(12,12,20,255));
 	src=(xui_rect_t){0,0,(float)a->iTargetW,(float)a->iTargetH}; dst=src;
-	ret=a->tProxy.surfaceDraw(&a->tProxy,a->pTarget,src,dst,XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);
+	ret=xuiContextXgeDrawSurface(a->pContext, a->pTarget,src,dst,XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if(ret==XUI_OK) ret=xgeEnd();
 	if(ret!=XGE_OK) return ret;
 	a->iFrame++;

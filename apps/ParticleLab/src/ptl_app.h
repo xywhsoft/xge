@@ -22,7 +22,7 @@ typedef struct {
 } ptl_params_t;
 
 typedef struct {
-	xui_context pContext; xui_proxy_t tProxy; xui_surface pTarget;
+	xui_context pContext; xui_surface pTarget;
 	int iTargetW,iTargetH; xui_font pFont; xui_widget pRoot;
 	xui_widget pMenuBar,pFileMenu,pPresetMenu,pHelpMenu,pToolbar,pStatus,pDock,pCanvasWidget;
 	ptl_params_t tParams;

@@ -63,17 +63,17 @@ float afStageSnapToGuides(const af_stage_guides_t* pGuides, float fValue, int bV
 /* Rendering                                                          */
 /* ------------------------------------------------------------------ */
 
-void afStageRenderBackground(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderBackground(xui_draw_context pCtx, const af_stage_view_t* pView,
                              float fStageW, float fStageH, float fCanvasW, float fCanvasH);
-void afStageRenderGrid(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderGrid(xui_draw_context pCtx, const af_stage_view_t* pView,
                        float fStageW, float fStageH);
-void afStageRenderRulers(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderRulers(xui_draw_context pCtx, const af_stage_view_t* pView,
                          float fCanvasW, float fCanvasH, float fStageW, float fStageH);
-void afStageRenderGuides(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderGuides(xui_draw_context pCtx, const af_stage_view_t* pView,
                          const af_stage_guides_t* pGuides, float fCanvasW, float fCanvasH);
-void afStageRenderElement(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderElement(xui_draw_context pCtx, const af_stage_view_t* pView,
                           af_doc pDoc, const af_element_t* pElem);
-void afStageRenderSelection(xui_proxy_t* pProxy, xui_draw_context pCtx, const af_stage_view_t* pView,
+void afStageRenderSelection(xui_draw_context pCtx, const af_stage_view_t* pView,
                             af_doc pDoc, uint32_t iInstanceId);
 
 #ifdef __cplusplus

@@ -53,33 +53,33 @@ void afPropertyShutdown(af_property_t* pProp)
 /* Rendering                                                          */
 /* ------------------------------------------------------------------ */
 
-static void __afDrawPropRow(xui_proxy_t* pProxy, xui_draw_context pCtx, float fX, float fY, float fW,
+static void __afDrawPropRow(xui_draw_context pCtx, float fX, float fY, float fW,
                             const char* sLabel, float fValue, int bSelected)
 {
 	uint32_t labelColor = AF_COLOR_TEXT_DIM;
 	uint32_t valueColor = AF_COLOR_TEXT;
 
 	/* Label */
-	afDrawFillRect(pProxy, pCtx, fX, fY + 4, (float)(strlen(sLabel) * 6), 8, labelColor);
+	afDrawFillRect(pCtx, fX, fY + 4, (float)(strlen(sLabel) * 6), 8, labelColor);
 
 	/* Value field */
 	{
 		float fieldX = fX + 80.0f;
 		float fieldW = fW - 90.0f;
 		uint32_t fieldBg = bSelected ? AF_COLOR_ACCENT : XUI_COLOR_RGBA(60, 60, 64, 255);
-		afDrawFillRect(pProxy, pCtx, fieldX, fY, fieldW, 18, fieldBg);
+		afDrawFillRect(pCtx, fieldX, fY, fieldW, 18, fieldBg);
 
 		/* Value bar visualization */
 		{
 			float barW = fieldW * 0.5f;
 			if ( barW > fieldW - 4 ) barW = fieldW - 4;
 			if ( barW < 2 ) barW = 2;
-			afDrawFillRect(pProxy, pCtx, fieldX + 2, fY + 6, barW, 6, valueColor);
+			afDrawFillRect(pCtx, fieldX + 2, fY + 6, barW, 6, valueColor);
 		}
 	}
 }
 
-void afPropertyRender(af_property_t* pProp, xui_proxy_t* pProxy, xui_draw_context pCtx,
+void afPropertyRender(af_property_t* pProp, xui_draw_context pCtx,
                       float fW, float fH, af_doc pDoc, uint32_t iInstanceId)
 {
 	af_element_t* pElem;
@@ -89,68 +89,68 @@ void afPropertyRender(af_property_t* pProp, xui_proxy_t* pProxy, xui_draw_contex
 	uint32_t headerColor = AF_COLOR_HIGHLIGHT;
 
 	/* Background */
-	afDrawFillRect(pProxy, pCtx, 0, 0, fW, fH, bgColor);
+	afDrawFillRect(pCtx, 0, 0, fW, fH, bgColor);
 
 	pElem = afDocFindElement(pDoc, iInstanceId);
 	if ( pElem == NULL ) {
-		afDrawFillRect(pProxy, pCtx, 10, 20, 80, 8, AF_COLOR_TEXT_DIM);
+		afDrawFillRect(pCtx, 10, 20, 80, 8, AF_COLOR_TEXT_DIM);
 		return;
 	}
 
 	/* Transform section header */
-	afDrawFillRect(pProxy, pCtx, 0, y, fW, 20, headerColor);
+	afDrawFillRect(pCtx, 0, y, fW, 20, headerColor);
 	y += 24;
 
 	/* Position */
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "X", pElem->fTx, 0); y += rowH;
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "Y", pElem->fTy, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "X", pElem->fTx, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "Y", pElem->fTy, 0); y += rowH;
 
 	/* Scale */
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "ScaleX", pElem->fScaleX, 0); y += rowH;
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "ScaleY", pElem->fScaleY, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "ScaleX", pElem->fScaleX, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "ScaleY", pElem->fScaleY, 0); y += rowH;
 
 	/* Rotation */
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "Rotation", pElem->fRotation * 180.0f / 3.14159265f, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "Rotation", pElem->fRotation * 180.0f / 3.14159265f, 0); y += rowH;
 
 	/* Skew */
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "SkewX", pElem->fSkewX, 0); y += rowH;
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "SkewY", pElem->fSkewY, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "SkewX", pElem->fSkewX, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "SkewY", pElem->fSkewY, 0); y += rowH;
 
 	/* Pivot */
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "PivotX", pElem->fPivotX, 0); y += rowH;
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "PivotY", pElem->fPivotY, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "PivotX", pElem->fPivotX, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "PivotY", pElem->fPivotY, 0); y += rowH;
 
 	/* Opacity section */
 	y += 8;
-	afDrawFillRect(pProxy, pCtx, 0, y, fW, 20, headerColor);
+	afDrawFillRect(pCtx, 0, y, fW, 20, headerColor);
 	y += 24;
 
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "Opacity", pElem->fOpacity, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "Opacity", pElem->fOpacity, 0); y += rowH;
 
 	/* Color transform */
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "ColorT", (float)pElem->iColorTransform, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "ColorT", (float)pElem->iColorTransform, 0); y += rowH;
 
 	/* Tween section */
 	y += 8;
-	afDrawFillRect(pProxy, pCtx, 0, y, fW, 20, headerColor);
+	afDrawFillRect(pCtx, 0, y, fW, 20, headerColor);
 	y += 24;
 
 	if ( pElem->iTweenId != 0xFFFFFFFFu ) {
 		af_curve_t* pCurve = afDocFindCurve(pDoc, pElem->iTweenId);
 		if ( pCurve ) {
-			__afDrawPropRow(pProxy, pCtx, 8, y, fW, "Keys", (float)pCurve->iKeyCount, 0); y += rowH;
-			__afDrawPropRow(pProxy, pCtx, 8, y, fW, "Channels", (float)pCurve->iChannelMask, 0); y += rowH;
+			__afDrawPropRow(pCtx, 8, y, fW, "Keys", (float)pCurve->iKeyCount, 0); y += rowH;
+			__afDrawPropRow(pCtx, 8, y, fW, "Channels", (float)pCurve->iChannelMask, 0); y += rowH;
 		}
 	} else {
-		afDrawFillRect(pProxy, pCtx, 8, y + 4, 60, 8, AF_COLOR_TEXT_DIM);
+		afDrawFillRect(pCtx, 8, y + 4, 60, 8, AF_COLOR_TEXT_DIM);
 		y += rowH;
 	}
 
 	/* Blend mode */
 	y += 8;
-	afDrawFillRect(pProxy, pCtx, 0, y, fW, 20, headerColor);
+	afDrawFillRect(pCtx, 0, y, fW, 20, headerColor);
 	y += 24;
-	__afDrawPropRow(pProxy, pCtx, 8, y, fW, "Blend", (float)pElem->iBlendMode, 0); y += rowH;
+	__afDrawPropRow(pCtx, 8, y, fW, "Blend", (float)pElem->iBlendMode, 0); y += rowH;
 
 	(void)fH;
 }

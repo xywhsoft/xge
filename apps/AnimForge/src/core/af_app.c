@@ -79,9 +79,7 @@ static int __afStageRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t 
 	if ( rc.fW <= 0.0f || rc.fH <= 0.0f ) return XUI_OK;
 
 	/* Fill workspace background (dark gray) */
-	if ( pApp->tProxy.drawRectFill != NULL ) {
-		pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, rc, AF_COLOR_STAGE_BG);
-	}
+	xuiDrawRectFill(pDraw, rc, AF_COLOR_STAGE_BG);
 
 	/* Compute stage rectangle in view */
 	fSW = pApp->tDoc.fStageWidth * pApp->tView.fZoom;
@@ -93,26 +91,22 @@ static int __afStageRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t 
 	pApp->tStageRect = stage;  /* store for input conversion */
 
 	/* Draw white stage */
-	if ( pApp->tProxy.drawRectFill != NULL ) {
-		pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, stage, AF_COLOR_STAGE);
-	}
+	xuiDrawRectFill(pDraw, stage, AF_COLOR_STAGE);
 
 	/* Draw stage border */
-	if ( pApp->tProxy.drawRectStroke != NULL ) {
-		pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, stage, 1.0f, XUI_COLOR_RGBA(0, 0, 0, 255));
-	}
+	xuiDrawRectStroke(pDraw, stage, 1.0f, XUI_COLOR_RGBA(0, 0, 0, 255));
 
 	/* Draw grid if enabled */
 	if ( pApp->tView.bShowGrid && pApp->tView.fGridSize > 0.0f ) {
 		float fGrid = pApp->tView.fGridSize * pApp->tView.fZoom;
 		float fX, fY;
 		uint32_t iGridColor = XUI_COLOR_RGBA(200, 200, 200, 80);
-		if ( fGrid >= 4.0f && pApp->tProxy.drawLine != NULL ) {
+		if ( fGrid >= 4.0f ) {
 			for ( fX = stage.fX; fX <= stage.fX + stage.fW; fX += fGrid ) {
-				pApp->tProxy.drawLine(&pApp->tProxy, pDraw, fX, stage.fY, fX, stage.fY + stage.fH, 1.0f, iGridColor);
+				xuiDrawLine(pDraw, fX, stage.fY, fX, stage.fY + stage.fH, 1.0f, iGridColor);
 			}
 			for ( fY = stage.fY; fY <= stage.fY + stage.fH; fY += fGrid ) {
-				pApp->tProxy.drawLine(&pApp->tProxy, pDraw, stage.fX, fY, stage.fX + stage.fW, fY, 1.0f, iGridColor);
+				xuiDrawLine(pDraw, stage.fX, fY, stage.fX + stage.fW, fY, 1.0f, iGridColor);
 			}
 		}
 	}
@@ -226,13 +220,13 @@ static int __afStageRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t 
 	}
 
 	/* Draw placeholder text */
-	if ( pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
+	if ( pApp->pFont != NULL ) {
 		char sInfo[128];
 		snprintf(sInfo, sizeof(sInfo), "Stage %.0fx%.0f  Frame %d/%u  Zoom %.0f%%",
 			pApp->tDoc.fStageWidth, pApp->tDoc.fStageHeight,
 			pApp->iCurrentFrame, pApp->tDoc.iFrameCount,
 			pApp->tView.fZoom * 100.0f);
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sInfo, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, rc.fY + rc.fH - 24.0f, rc.fW - 16.0f, 20.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sInfo, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, rc.fY + rc.fH - 24.0f, rc.fW - 16.0f, 20.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -376,26 +370,22 @@ static int __afLibraryRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 	if ( pWidget == NULL || pDraw == NULL || pApp == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	rc = xuiWidgetGetContentRect(pWidget);
 	if ( rc.fW <= 0.0f || rc.fH <= 0.0f ) return XUI_OK;
-	if ( pApp->tProxy.drawRectFill != NULL ) {
-		pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, rc, AF_COLOR_PANEL);
-	}
+	xuiDrawRectFill(pDraw, rc, AF_COLOR_PANEL);
 
 	/* Toolbar buttons: [Import] [New Symbol] */
-	if ( pApp->tProxy.drawRectFill != NULL ) {
-		pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw,
-			(xui_rect_t){rc.fX + 4.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_HIGHLIGHT);
-		pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw,
-			(xui_rect_t){rc.fX + 68.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_HIGHLIGHT);
-	}
-	if ( pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="Import", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 4.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="+ New", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 68.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	xuiDrawRectFill(pDraw,
+		(xui_rect_t){rc.fX + 4.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_HIGHLIGHT);
+	xuiDrawRectFill(pDraw,
+		(xui_rect_t){rc.fX + 68.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_HIGHLIGHT);
+	if ( pApp->pFont != NULL ) {
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="Import", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 4.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="+ New", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 68.0f, rc.fY + 2.0f, 60.0f, 18.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 
 	/* Header info */
-	if ( pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
+	if ( pApp->pFont != NULL ) {
 		snprintf(sText, sizeof(sText), "Symbols: %d  Res: %d", pApp->tDoc.iSymbolCount, pApp->tDoc.iResourceCount);
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 132.0f, rc.fY + 2.0f, rc.fW - 136.0f, 18.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 132.0f, rc.fY + 2.0f, rc.fW - 136.0f, 18.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	/* Symbol list */
 	fY = rc.fY + 24.0f;
@@ -411,34 +401,30 @@ static int __afLibraryRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 		default: iIconColor = AF_COLOR_TEXT_DIM; break;
 		}
 		/* Selection highlight */
-		if ( i == s_iLibSelected && pApp->tProxy.drawRectFill != NULL ) {
-			pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw,
+		if ( i == s_iLibSelected ) {
+			xuiDrawRectFill(pDraw,
 				(xui_rect_t){rc.fX + 2.0f, fY, rc.fW - 4.0f, 20.0f}, XUI_COLOR_RGBA(0, 122, 204, 50));
 		}
 		/* Icon */
-		if ( pApp->tProxy.drawRectFill != NULL ) {
-			pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw,
-				(xui_rect_t){rc.fX + 8.0f, fY + 2.0f, 12.0f, 12.0f}, iIconColor);
-		}
+		xuiDrawRectFill(pDraw,
+			(xui_rect_t){rc.fX + 8.0f, fY + 2.0f, 12.0f, 12.0f}, iIconColor);
 		/* Name */
-		if ( pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
+		if ( pApp->pFont != NULL ) {
 			snprintf(sText, sizeof(sText), "%s [%s]", pSym->sName, sType);
-			pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 24.0f, fY, rc.fW - 32.0f, 16.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+			xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 24.0f, fY, rc.fW - 32.0f, 16.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		}
 		fY += 20.0f;
 	}
 	/* Resources */
 	if ( pApp->tDoc.iResourceCount > 0 && fY < rc.fY + rc.fH - 20.0f ) {
 		fY += 8.0f;
-		if ( pApp->tProxy.drawLine != NULL ) {
-			pApp->tProxy.drawLine(&pApp->tProxy, pDraw, rc.fX + 4.0f, fY, rc.fX + rc.fW - 4.0f, fY, 1.0f, AF_COLOR_TEXT_DIM);
-		}
+		xuiDrawLine(pDraw, rc.fX + 4.0f, fY, rc.fX + rc.fW - 4.0f, fY, 1.0f, AF_COLOR_TEXT_DIM);
 		fY += 6.0f;
 		for ( i = 0; i < pApp->tDoc.iResourceCount && fY < rc.fY + rc.fH - 20.0f; i++ ) {
 			af_resource_t* pRes = &pApp->tDoc.arrResources[i];
-			if ( pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
+			if ( pApp->pFont != NULL ) {
 				snprintf(sText, sizeof(sText), "%s (%dx%d)", pRes->sName, pRes->iWidth, pRes->iHeight);
-				pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 16.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+				xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 16.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 			}
 			fY += 18.0f;
 		}
@@ -521,48 +507,46 @@ static int __afPropertyRender(xui_widget pWidget, xui_draw_context pDraw, uint32
 	if ( pWidget == NULL || pDraw == NULL || pApp == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	rc = xuiWidgetGetContentRect(pWidget);
 	if ( rc.fW <= 0.0f || rc.fH <= 0.0f ) return XUI_OK;
-	if ( pApp->tProxy.drawRectFill != NULL ) {
-		pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, rc, AF_COLOR_PANEL);
-	}
+	xuiDrawRectFill(pDraw, rc, AF_COLOR_PANEL);
 	fY = rc.fY + 4.0f;
-	if ( pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="Properties", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 16.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+	if ( pApp->pFont != NULL ) {
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="Properties", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 16.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		fY += 20.0f;
 	}
 	/* Show selected symbol properties */
 	if ( pApp->iSelectedInstance != 0 ) {
 		af_element_t* pElem = afDocFindElement(&pApp->tDoc, pApp->iSelectedInstance);
-		if ( pElem != NULL && pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
+		if ( pElem != NULL && pApp->pFont != NULL ) {
 			af_symbol_t* pSym = afDocFindSymbol(&pApp->tDoc, pElem->iSymbolId);
 			snprintf(sText, sizeof(sText), "Instance: %u", pElem->iInstanceId);
-			pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+			xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 			fY += 16.0f;
 			if ( pSym != NULL ) {
 				snprintf(sText, sizeof(sText), "Symbol: %s", pSym->sName);
-				pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+				xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 				fY += 16.0f;
 			}
 			snprintf(sText, sizeof(sText), "X: %.1f  Y: %.1f", pElem->fTx, pElem->fTy);
-			pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+			xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 			fY += 16.0f;
 			snprintf(sText, sizeof(sText), "W: %.1f  H: %.1f", pElem->fScaleX * 100.0f, pElem->fScaleY * 100.0f);
-			pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+			xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 			fY += 16.0f;
 			snprintf(sText, sizeof(sText), "Rot: %.1f  Alpha: %.0f%%", pElem->fRotation, pElem->fOpacity * 100.0f);
-			pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+			xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		}
-	} else if ( pApp->tDoc.iSymbolCount > 0 && pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
+	} else if ( pApp->tDoc.iSymbolCount > 0 && pApp->pFont != NULL ) {
 		/* Show document properties when nothing selected */
 		snprintf(sText, sizeof(sText), "Stage: %.0f x %.0f", pApp->tDoc.fStageWidth, pApp->tDoc.fStageHeight);
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		fY += 16.0f;
 		snprintf(sText, sizeof(sText), "FPS: %.0f  Frames: %u", pApp->tDoc.fFrameRate, pApp->tDoc.iFrameCount);
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		fY += 16.0f;
 		snprintf(sText, sizeof(sText), "Layers: %d  Symbols: %d", pApp->tDoc.tTimeline.iLayerCount, pApp->tDoc.iSymbolCount);
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
-	} else if ( pApp->tProxy.drawText != NULL && pApp->pFont != NULL ) {
-		pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="No selection", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+	} else if ( pApp->pFont != NULL ) {
+		xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="No selection", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){rc.fX + 8.0f, fY, rc.fW - 16.0f, 14.0f}, AF_COLOR_TEXT_DIM, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -587,9 +571,7 @@ static int __afTimelineRender(xui_widget pWidget, xui_draw_context pDraw, uint32
 	iFrameCount = (int)pApp->tDoc.iFrameCount;
 
 	/* Background */
-	if ( pApp->tProxy.drawRectFill != NULL ) {
-		pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, rc, AF_COLOR_TIMELINE_BG);
-	}
+	xuiDrawRectFill(pDraw, rc, AF_COLOR_TIMELINE_BG);
 
 	fContentX = rc.fX + AF_TL_LAYER_WIDTH;
 	fContentY = rc.fY + AF_TL_RULER_HEIGHT;
@@ -597,10 +579,8 @@ static int __afTimelineRender(xui_widget pWidget, xui_draw_context pDraw, uint32
 	/* Frame ruler */
 	{
 		xui_rect_t rulerRc = { rc.fX, rc.fY, rc.fW, AF_TL_RULER_HEIGHT };
-		if ( pApp->tProxy.drawRectFill != NULL ) {
-			pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, rulerRc, AF_COLOR_PANEL);
-		}
-		if ( pApp->tProxy.drawText != NULL && pApp->pFontMono != NULL ) {
+		xuiDrawRectFill(pDraw, rulerRc, AF_COLOR_PANEL);
+		if ( pApp->pFontMono != NULL ) {
 			for ( f = 0; f < iFrameCount; f += 5 ) {
 				float fX = fContentX + (float)f * AF_TL_FRAME_WIDTH;
 				if ( fX >= fContentX && fX < rc.fX + rc.fW - 20.0f ) {
@@ -609,13 +589,11 @@ static int __afTimelineRender(xui_widget pWidget, xui_draw_context pDraw, uint32
 					snprintf(sNum, sizeof(sNum), "%d", f);
 					tRc.fX = fX + 2.0f; tRc.fY = rc.fY + 4.0f;
 					tRc.fW = 36.0f; tRc.fH = 14.0f;
-					pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=sNum, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRc, AF_COLOR_TEXT_DIM, 0);
+					xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=sNum, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRc, AF_COLOR_TEXT_DIM, 0);
 				}
 			}
 		}
-		if ( pApp->tProxy.drawLine != NULL ) {
-			pApp->tProxy.drawLine(&pApp->tProxy, pDraw, rc.fX, fContentY, rc.fX + rc.fW, fContentY, 1.0f, AF_COLOR_HIGHLIGHT);
-		}
+		xuiDrawLine(pDraw, rc.fX, fContentY, rc.fX + rc.fW, fContentY, 1.0f, AF_COLOR_HIGHLIGHT);
 	}
 
 	/* Layer list */
@@ -625,19 +603,17 @@ static int __afTimelineRender(xui_widget pWidget, xui_draw_context pDraw, uint32
 		if ( fRowY > rc.fY + rc.fH ) break;
 
 		/* Selected layer highlight */
-		if ( pLayer->iId == pApp->iActiveLayerId && pApp->tProxy.drawRectFill != NULL ) {
+		if ( pLayer->iId == pApp->iActiveLayerId ) {
 			xui_rect_t selRc = { rc.fX, fRowY, AF_TL_LAYER_WIDTH, AF_TL_ROW_HEIGHT };
-			pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, selRc, XUI_COLOR_RGBA(0, 122, 204, 50));
+			xuiDrawRectFill(pDraw, selRc, XUI_COLOR_RGBA(0, 122, 204, 50));
 		}
 		/* Layer name */
-		if ( pApp->tProxy.drawText != NULL && pApp->pFontMono != NULL ) {
+		if ( pApp->pFontMono != NULL ) {
 			xui_rect_t tRc = { rc.fX + 6.0f, fRowY + 3.0f, AF_TL_LAYER_WIDTH - 12.0f, 16.0f };
-			pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=pLayer->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRc, AF_COLOR_TEXT, 0);
+			xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFontMono, .sText=pLayer->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((0) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRc, AF_COLOR_TEXT, 0);
 		}
 		/* Row separator */
-		if ( pApp->tProxy.drawLine != NULL ) {
-			pApp->tProxy.drawLine(&pApp->tProxy, pDraw, rc.fX, fRowY + AF_TL_ROW_HEIGHT, rc.fX + rc.fW, fRowY + AF_TL_ROW_HEIGHT, 1.0f, AF_COLOR_HIGHLIGHT);
-		}
+		xuiDrawLine(pDraw, rc.fX, fRowY + AF_TL_ROW_HEIGHT, rc.fX + rc.fW, fRowY + AF_TL_ROW_HEIGHT, 1.0f, AF_COLOR_HIGHLIGHT);
 
 		/* Keyframe dots + tween spans */
 		{
@@ -648,34 +624,30 @@ static int __afTimelineRender(xui_widget pWidget, xui_draw_context pDraw, uint32
 					af_keyframe_t* pKfN = &pLayer->arrKeyframes[k + 1];
 					float fX1 = fContentX + (float)pKf->iFrame * AF_TL_FRAME_WIDTH;
 					float fX2 = fContentX + (float)pKfN->iFrame * AF_TL_FRAME_WIDTH;
-					if ( pApp->tProxy.drawRectFill != NULL ) {
-						xui_rect_t spanRc = { fX1, fRowY + 7.0f, fX2 - fX1, AF_TL_ROW_HEIGHT - 14.0f };
-						pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, spanRc, XUI_COLOR_RGBA(0, 122, 204, 100));
-					}
+					xui_rect_t spanRc = { fX1, fRowY + 7.0f, fX2 - fX1, AF_TL_ROW_HEIGHT - 14.0f };
+					xuiDrawRectFill(pDraw, spanRc, XUI_COLOR_RGBA(0, 122, 204, 100));
 				}
 			}
 			for ( k = 0; k < pLayer->iKeyframeCount; k++ ) {
 				af_keyframe_t* pKf = &pLayer->arrKeyframes[k];
 				float fX = fContentX + (float)pKf->iFrame * AF_TL_FRAME_WIDTH + AF_TL_FRAME_WIDTH * 0.5f;
 				float fY = fRowY + AF_TL_ROW_HEIGHT * 0.5f;
-				if ( fX >= fContentX && fX < rc.fX + rc.fW && pApp->tProxy.drawRectFill != NULL ) {
+				if ( fX >= fContentX && fX < rc.fX + rc.fW ) {
 					xui_rect_t dotRc = { fX - 3.0f, fY - 3.0f, 6.0f, 6.0f };
-					pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, dotRc, AF_COLOR_KEYFRAME);
+					xuiDrawRectFill(pDraw, dotRc, AF_COLOR_KEYFRAME);
 				}
 			}
 		}
 	}
 
 	/* Column separator */
-	if ( pApp->tProxy.drawLine != NULL ) {
-		pApp->tProxy.drawLine(&pApp->tProxy, pDraw, fContentX, rc.fY, fContentX, rc.fY + rc.fH, 1.0f, AF_COLOR_HIGHLIGHT);
-	}
+	xuiDrawLine(pDraw, fContentX, rc.fY, fContentX, rc.fY + rc.fH, 1.0f, AF_COLOR_HIGHLIGHT);
 
 	/* Playhead */
 	{
 		float fPX = fContentX + (float)pApp->iCurrentFrame * AF_TL_FRAME_WIDTH + AF_TL_FRAME_WIDTH * 0.5f;
-		if ( fPX >= fContentX && fPX <= rc.fX + rc.fW && pApp->tProxy.drawLine != NULL ) {
-			pApp->tProxy.drawLine(&pApp->tProxy, pDraw, fPX, rc.fY, fPX, rc.fY + rc.fH, 2.0f, XUI_COLOR_RGBA(255, 60, 60, 255));
+		if ( fPX >= fContentX && fPX <= rc.fX + rc.fW ) {
+			xuiDrawLine(pDraw, fPX, rc.fY, fPX, rc.fY + rc.fH, 2.0f, XUI_COLOR_RGBA(255, 60, 60, 255));
 		}
 	}
 
@@ -693,9 +665,7 @@ static int __afRootRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t i
 	(void)iStateId;
 	if ( pWidget == NULL || pDraw == NULL || pApp == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	rc = xuiWidgetGetContentRect(pWidget);
-	if ( pApp->tProxy.drawRectFill != NULL ) {
-		return pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, rc, AF_COLOR_BG);
-	}
+	return xuiDrawRectFill(pDraw, rc, AF_COLOR_BG);
 	return XUI_OK;
 }
 
@@ -761,15 +731,15 @@ void afAppShutdown(af_app_t* pApp)
 		pApp->pContext = NULL;
 	}
 	if ( pApp->pFont != NULL ) {
-		pApp->tProxy.fontDestroy(&pApp->tProxy, pApp->pFont);
+		xuiFontReleaseChecked(pApp->pFont);
 		pApp->pFont = NULL;
 	}
 	if ( pApp->pFontMono != NULL ) {
-		pApp->tProxy.fontDestroy(&pApp->tProxy, pApp->pFontMono);
+		xuiFontReleaseChecked(pApp->pFontMono);
 		pApp->pFontMono = NULL;
 	}
 	if ( pApp->pTarget != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget);
+		xuiSurfaceReleaseChecked(pApp->pTarget);
 		pApp->pTarget = NULL;
 	}
 	afDocClear(&pApp->tDoc);
@@ -788,11 +758,9 @@ int afAppCreateUi(af_app_t* pApp)
 	const char* sMonoPath;
 	int ret;
 
-	/* Proxy and context */
-	pApp->tProxy = xuiProxyXge();
-	ret = xuiCreate(&pApp->pContext);
-	if ( ret != XUI_OK ) return ret;
-	ret = xuiSetProxy(pApp->pContext, &pApp->tProxy);
+	/* XUI context */
+
+	ret = xuiCreateXge(&pApp->pContext);
 	if ( ret != XUI_OK ) return ret;
 	ret = xuiInputViewport(pApp->pContext, (float)AF_APP_WIDTH, (float)AF_APP_HEIGHT);
 	if ( ret != XUI_OK ) return ret;
@@ -804,19 +772,19 @@ int afAppCreateUi(af_app_t* pApp)
 	surfaceDesc.iHeight = AF_APP_HEIGHT;
 	surfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	surfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	ret = pApp->tProxy.surfaceCreate(&pApp->tProxy, &pApp->pTarget, &surfaceDesc);
+	ret = xuiSurfaceCreate(pApp->pContext, &pApp->pTarget, &surfaceDesc);
 	if ( ret != XUI_OK ) return ret;
 
 	/* Fonts */
 	sFontPath = __afFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	ret = pApp->tProxy.fontLoadFile(&pApp->tProxy, &pApp->pFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF);
+	ret = xuiContextXgeLoadFont(pApp->pContext, &pApp->pFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF);
 	if ( ret != XUI_OK ) return ret;
 	(void)xuiSetDefaultFont(pApp->pContext, pApp->pFont);
 
 	sMonoPath = __afFindMonoTtf();
 	if ( sMonoPath != NULL ) {
-		pApp->tProxy.fontLoadFile(&pApp->tProxy, &pApp->pFontMono, sMonoPath, 12.0f, XUI_FONT_FORMAT_TTF);
+		xuiContextXgeLoadFont(pApp->pContext, &pApp->pFontMono, sMonoPath, 12.0f, XUI_FONT_FORMAT_TTF);
 	}
 
 	/* Root widget */
@@ -1100,7 +1068,7 @@ void afAppRender(af_app_t* pApp)
 	xgeBegin();
 
 	if ( pApp->pContext != NULL && pApp->pTarget != NULL ) {
-		pApp->tProxy.surfaceClear(&pApp->tProxy, pApp->pTarget, AF_COLOR_BG);
+		xuiSurfaceClear(pApp->pTarget, AF_COLOR_BG);
 		fullRect = (xui_rect_i_t){0, 0, AF_APP_WIDTH, AF_APP_HEIGHT};
 		xuiRender(pApp->pContext, pApp->pTarget, &fullRect, 1);
 	}
@@ -1108,7 +1076,7 @@ void afAppRender(af_app_t* pApp)
 	xgeClear(XUI_COLOR_RGBA(18, 18, 18, 255));
 	src = (xui_rect_t){0.0f, 0.0f, (float)AF_APP_WIDTH, (float)AF_APP_HEIGHT};
 	dst = (xui_rect_t){0.0f, 0.0f, (float)AF_APP_WIDTH, (float)AF_APP_HEIGHT};
-	pApp->tProxy.surfaceDraw(&pApp->tProxy, pApp->pTarget, src, dst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	xuiContextXgeDrawSurface(pApp->pContext, pApp->pTarget, src, dst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 
 	xgeEnd();
 }

@@ -164,7 +164,7 @@ static int __textRender(af_tool pTool, af_tool_context_t* pCtx)
 	if ( pState == NULL || !pState->bEditing )
 		return 0;
 
-	/* Text preview rendering would go here using ShapeEx or proxy draw */
+	/* Text preview rendering would go here using xuiDrawText */
 	return 0;
 }
 

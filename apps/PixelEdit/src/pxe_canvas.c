@@ -56,17 +56,17 @@ void PixelEditFloodFill(pxe_app_t* pApp, int iX, int iY, uint32_t iColor)
 int PixelEditCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	pxe_app_t* pApp = (pxe_app_t*)pUser;
-	xui_proxy_t proxy;
+
 	xui_rect_t r;
 	float fCellW, fCellH, fOffX, fOffY;
 	int iX, iY, iL;
 	(void)iStateId;
 	if (!pApp || !pDraw) return XUI_ERROR_INVALID_ARGUMENT;
-	proxy = xuiProxyXge();
+
 	r = xuiWidgetGetContentRect(pWidget);
 
 	/* Background */
-	(void)proxy.drawRectFill(&proxy, pDraw, r, XUI_COLOR_RGBA(40,40,50,255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(40,40,50,255));
 
 	/* Calculate cell size to fit canvas in widget */
 	fCellW = (r.fW - 20.0f) / (float)pApp->iCanvasW;
@@ -82,7 +82,7 @@ int PixelEditCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t i
 	for (iY = 0; iY < pApp->iCanvasH; iY++) {
 		for (iX = 0; iX < pApp->iCanvasW; iX++) {
 			uint32_t iBg = ((iX + iY) & 1) ? XUI_COLOR_RGBA(60,60,70,255) : XUI_COLOR_RGBA(50,50,60,255);
-			(void)proxy.drawRectFill(&proxy, pDraw, (xui_rect_t){fOffX + iX*fCellW, fOffY + iY*fCellH, fCellW, fCellH}, iBg);
+			(void)xuiDrawRectFill(pDraw, (xui_rect_t){fOffX + iX*fCellW, fOffY + iY*fCellH, fCellW, fCellH}, iBg);
 		}
 	}
 
@@ -94,7 +94,7 @@ int PixelEditCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t i
 			for (iX = 0; iX < pApp->iCanvasW; iX++) {
 				uint32_t px = pL->arrPixels[iY * PXE_CANVAS_MAX + iX];
 				if ((px & 0xFF) == 0) continue; /* skip transparent */
-				(void)proxy.drawRectFill(&proxy, pDraw, (xui_rect_t){fOffX + iX*fCellW, fOffY + iY*fCellH, fCellW, fCellH}, px);
+				(void)xuiDrawRectFill(pDraw, (xui_rect_t){fOffX + iX*fCellW, fOffY + iY*fCellH, fCellW, fCellH}, px);
 			}
 		}
 	}
@@ -102,13 +102,13 @@ int PixelEditCanvasRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t i
 	/* Grid lines */
 	if (fCellW >= 4.0f) {
 		for (iX = 0; iX <= pApp->iCanvasW; iX++)
-			(void)proxy.drawRectFill(&proxy, pDraw, (xui_rect_t){fOffX + iX*fCellW, fOffY, 1.0f, fCellH * pApp->iCanvasH}, XUI_COLOR_RGBA(80,80,100,100));
+			(void)xuiDrawRectFill(pDraw, (xui_rect_t){fOffX + iX*fCellW, fOffY, 1.0f, fCellH * pApp->iCanvasH}, XUI_COLOR_RGBA(80,80,100,100));
 		for (iY = 0; iY <= pApp->iCanvasH; iY++)
-			(void)proxy.drawRectFill(&proxy, pDraw, (xui_rect_t){fOffX, fOffY + iY*fCellH, fCellW * pApp->iCanvasW, 1.0f}, XUI_COLOR_RGBA(80,80,100,100));
+			(void)xuiDrawRectFill(pDraw, (xui_rect_t){fOffX, fOffY + iY*fCellH, fCellW * pApp->iCanvasW, 1.0f}, XUI_COLOR_RGBA(80,80,100,100));
 	}
 
 	/* Border */
-	(void)proxy.drawRectStroke(&proxy, pDraw, (xui_rect_t){fOffX, fOffY, fCellW*pApp->iCanvasW, fCellH*pApp->iCanvasH}, 1.0f, XUI_COLOR_RGBA(120,140,180,255));
+	(void)xuiDrawRectStroke(pDraw, (xui_rect_t){fOffX, fOffY, fCellW*pApp->iCanvasW, fCellH*pApp->iCanvasH}, 1.0f, XUI_COLOR_RGBA(120,140,180,255));
 	return XUI_OK;
 }
 
@@ -189,15 +189,15 @@ int PixelEditCanvasEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pU
 int PixelEditPaletteRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	pxe_app_t* pApp = (pxe_app_t*)pUser;
-	xui_proxy_t proxy;
+
 	xui_rect_t r;
 	float fCellSize, fCols, fY;
 	int i;
 	(void)iStateId;
 	if (!pApp || !pDraw) return XUI_ERROR_INVALID_ARGUMENT;
-	proxy = xuiProxyXge();
+
 	r = xuiWidgetGetContentRect(pWidget);
-	(void)proxy.drawRectFill(&proxy, pDraw, r, XUI_COLOR_RGBA(245,248,252,255));
+	(void)xuiDrawRectFill(pDraw, r, XUI_COLOR_RGBA(245,248,252,255));
 
 	fCols = 4.0f;
 	fCellSize = (r.fW - 16.0f) / fCols;
@@ -205,14 +205,14 @@ int PixelEditPaletteRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t 
 	for (i = 0; i < pApp->iPaletteCount; i++) {
 		float cx = r.fX + 8.0f + (float)(i % (int)fCols) * (fCellSize + 2.0f);
 		float cy = r.fY + 8.0f + (float)(i / (int)fCols) * (fCellSize + 2.0f);
-		(void)proxy.drawRectFill(&proxy, pDraw, (xui_rect_t){cx, cy, fCellSize, fCellSize}, pApp->arrPalette[i]);
+		(void)xuiDrawRectFill(pDraw, (xui_rect_t){cx, cy, fCellSize, fCellSize}, pApp->arrPalette[i]);
 		if (pApp->arrPalette[i] == pApp->iColor)
-			(void)proxy.drawRectStroke(&proxy, pDraw, (xui_rect_t){cx-1, cy-1, fCellSize+2, fCellSize+2}, 2.0f, XUI_COLOR_RGBA(255,255,255,255));
+			(void)xuiDrawRectStroke(pDraw, (xui_rect_t){cx-1, cy-1, fCellSize+2, fCellSize+2}, 2.0f, XUI_COLOR_RGBA(255,255,255,255));
 	}
 	/* Current color indicator */
 	fY = r.fY + r.fH - 40.0f;
-	(void)proxy.drawRectFill(&proxy, pDraw, (xui_rect_t){r.fX+8, fY, 24, 24}, pApp->iColor);
-	(void)proxy.drawRectStroke(&proxy, pDraw, (xui_rect_t){r.fX+8, fY, 24, 24}, 1.0f, XUI_COLOR_RGBA(100,100,120,255));
+	(void)xuiDrawRectFill(pDraw, (xui_rect_t){r.fX+8, fY, 24, 24}, pApp->iColor);
+	(void)xuiDrawRectStroke(pDraw, (xui_rect_t){r.fX+8, fY, 24, 24}, 1.0f, XUI_COLOR_RGBA(100,100,120,255));
 	return XUI_OK;
 }
 

@@ -87,7 +87,7 @@ static int __afLibraryMatchFilter(af_symbol_t* pSym)
 /* Rendering                                                          */
 /* ------------------------------------------------------------------ */
 
-void afLibraryRender(af_library_t* pLib, xui_proxy_t* pProxy, xui_draw_context pCtx,
+void afLibraryRender(af_library_t* pLib, xui_draw_context pCtx,
                      float fW, float fH, af_doc pDoc)
 {
 	float itemH = 24.0f;
@@ -99,10 +99,10 @@ void afLibraryRender(af_library_t* pLib, xui_proxy_t* pProxy, xui_draw_context p
 	uint32_t dimColor = AF_COLOR_TEXT_DIM;
 
 	/* Background */
-	afDrawFillRect(pProxy, pCtx, 0, 0, fW, fH, bgColor);
+	afDrawFillRect(pCtx, 0, 0, fW, fH, bgColor);
 
 	/* Search box area */
-	afDrawFillRect(pProxy, pCtx, 4, 4, fW - 8, 22, XUI_COLOR_RGBA(60, 60, 64, 255));
+	afDrawFillRect(pCtx, 4, 4, fW - 8, 22, XUI_COLOR_RGBA(60, 60, 64, 255));
 
 	/* Filter type buttons */
 	{
@@ -112,7 +112,7 @@ void afLibraryRender(af_library_t* pLib, xui_proxy_t* pProxy, xui_draw_context p
 			float bw = 30.0f;
 			uint32_t btnColor = (s_tLibState.iFilterType == t - 1) ?
 			                    AF_COLOR_ACCENT : XUI_COLOR_RGBA(50, 50, 54, 255);
-			afDrawFillRect(pProxy, pCtx, bx, fH - 24, bw, 20, btnColor);
+			afDrawFillRect(pCtx, bx, fH - 24, bw, 20, btnColor);
 			bx += bw + 2;
 		}
 	}
@@ -130,7 +130,7 @@ void afLibraryRender(af_library_t* pLib, xui_proxy_t* pProxy, xui_draw_context p
 
 		/* Selection highlight */
 		if ( i == s_tLibState.iSelectedIndex ) {
-			afDrawFillRect(pProxy, pCtx, 2, y, fW - 4, itemH, selColor);
+			afDrawFillRect(pCtx, 2, y, fW - 4, itemH, selColor);
 		}
 
 		/* Type icon (colored square) */
@@ -142,17 +142,17 @@ void afLibraryRender(af_library_t* pLib, xui_proxy_t* pProxy, xui_draw_context p
 		default:                   iconColor = dimColor; break;
 		}
 
-		afDrawFillRect(pProxy, pCtx, 6, y + 4, 12, 12, iconColor);
+		afDrawFillRect(pCtx, 6, y + 4, 12, 12, iconColor);
 
 		/* Name text placeholder */
-		afDrawFillRect(pProxy, pCtx, 24, y + 8, (float)(strlen(pSym->sName) * 6), 8, textColor);
+		afDrawFillRect(pCtx, 24, y + 8, (float)(strlen(pSym->sName) * 6), 8, textColor);
 
 		y += itemH;
 	}
 
 	/* Resource section header */
 	y += 8;
-	afDrawFillRect(pProxy, pCtx, 4, y, fW - 8, 1, dimColor);
+	afDrawFillRect(pCtx, 4, y, fW - 8, 1, dimColor);
 	y += 4;
 
 	/* Resource list */
@@ -170,8 +170,8 @@ void afLibraryRender(af_library_t* pLib, xui_proxy_t* pProxy, xui_draw_context p
 		default:             iconColor = dimColor; break;
 		}
 
-		afDrawFillRect(pProxy, pCtx, 6, y + 4, 12, 12, iconColor);
-		afDrawFillRect(pProxy, pCtx, 24, y + 8, (float)(strlen(pRes->sName) * 6), 8, textColor);
+		afDrawFillRect(pCtx, 6, y + 4, 12, 12, iconColor);
+		afDrawFillRect(pCtx, 24, y + 8, (float)(strlen(pRes->sName) * 6), 8, textColor);
 
 		y += itemH;
 	}

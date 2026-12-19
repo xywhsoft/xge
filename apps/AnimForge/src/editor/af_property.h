@@ -20,7 +20,7 @@ typedef struct af_property_t {
 void afPropertyInit(af_property_t* pProp);
 void afPropertyShutdown(af_property_t* pProp);
 
-void afPropertyRender(af_property_t* pProp, xui_proxy_t* pProxy, xui_draw_context pCtx,
+void afPropertyRender(af_property_t* pProp, xui_draw_context pCtx,
                       float fW, float fH, af_doc pDoc, uint32_t iInstanceId);
 int afPropertyMouseDown(af_property_t* pProp, float fX, float fY,
                         float fW, float fH, af_doc pDoc, uint32_t iInstanceId);

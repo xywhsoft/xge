@@ -1,7 +1,7 @@
 /*
  * af_app.h - AnimForge application framework
  *
- * Central application state: XUI context, proxy, document, undo stack,
+ * Central application state: XUI context, document, undo stack,
  * editor panels, and the frame loop.
  */
 
@@ -84,7 +84,7 @@ typedef struct af_stage_view_t {
 
 typedef struct af_app_t {
 	/* XUI infrastructure */
-	xui_proxy_t tProxy;
+
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font    pFont;

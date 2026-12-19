@@ -43,12 +43,12 @@ static int spk_resize_target(spk_app_t* a, int w, int h) {
 	xui_surface_desc_t sd;
 	if(w<=0) w=SPK_W; if(h<=0) h=SPK_H;
 	if(a->pTarget && a->iTargetW==w && a->iTargetH==h) return XUI_OK;
-	if(a->pTarget){a->tProxy.surfaceDestroy(&a->tProxy,a->pTarget); a->pTarget=NULL;}
+	if(a->pTarget){xuiSurfaceReleaseChecked(a->pTarget); a->pTarget=NULL;}
 	memset(&sd,0,sizeof(sd));
 	sd.iKind=XUI_SURFACE_KIND_TEXTURE; sd.iWidth=w; sd.iHeight=h;
 	sd.iFormat=XUI_SURFACE_FORMAT_RGBA8;
 	sd.iFlags=XUI_SURFACE_ALPHA_PREMULTIPLIED|XUI_SURFACE_USAGE_TARGET;
-	if(a->tProxy.surfaceCreate(&a->tProxy,&a->pTarget,&sd)!=XUI_OK) return XUI_ERROR;
+	if(xuiSurfaceCreate(a->pContext, &a->pTarget,&sd)!=XUI_OK) return XUI_ERROR;
 	a->iTargetW=w; a->iTargetH=h;
 	return XUI_OK;
 }
@@ -142,14 +142,14 @@ int SpritePackerExport(spk_app_t* a, const char* sPath) {
 /* ─── Preview render ─── */
 int SpritePackerPreviewRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser) {
 	spk_app_t* a=(spk_app_t*)pUser;
-	xui_proxy_t proxy; xui_rect_t r;
+	xui_rect_t r;
 	float scale, offX, offY;
 	int i;
 	(void)iStateId;
 	if(!a||!pDraw) return XUI_ERROR_INVALID_ARGUMENT;
-	proxy=xuiProxyXge();
+
 	r=xuiWidgetGetContentRect(pWidget);
-	(void)proxy.drawRectFill(&proxy,pDraw,r,XUI_COLOR_RGBA(30,30,40,255));
+	(void)xuiDrawRectFill(pDraw,r,XUI_COLOR_RGBA(30,30,40,255));
 	if(!a->bPacked||a->iImageCount==0) return XUI_OK;
 	/* Fit atlas in view */
 	scale=(r.fW-40.0f)/(float)a->iAtlasW;
@@ -158,14 +158,14 @@ int SpritePackerPreviewRender(xui_widget pWidget, xui_draw_context pDraw, uint32
 	offX=r.fX+(r.fW-(float)a->iAtlasW*scale)*0.5f;
 	offY=r.fY+(r.fH-(float)a->iAtlasH*scale)*0.5f;
 	/* Atlas background */
-	(void)proxy.drawRectFill(&proxy,pDraw,(xui_rect_t){offX,offY,(float)a->iAtlasW*scale,(float)a->iAtlasH*scale},XUI_COLOR_RGBA(20,20,28,255));
+	(void)xuiDrawRectFill(pDraw,(xui_rect_t){offX,offY,(float)a->iAtlasW*scale,(float)a->iAtlasH*scale},XUI_COLOR_RGBA(20,20,28,255));
 	/* Draw packed rects */
 	for(i=0;i<a->iImageCount;i++){
 		spk_image_t* img=&a->arrImages[i];
 		uint32_t col=XUI_COLOR_RGBA(60+i*7%180, 100+i*13%140, 200-i*5%100, 200);
 		if(!img->bPacked) continue;
-		(void)proxy.drawRectFill(&proxy,pDraw,(xui_rect_t){offX+img->iX*scale, offY+img->iY*scale, img->iW*scale, img->iH*scale},col);
-		(void)proxy.drawRectStroke(&proxy,pDraw,(xui_rect_t){offX+img->iX*scale, offY+img->iY*scale, img->iW*scale, img->iH*scale},1.0f,XUI_COLOR_RGBA(200,220,255,180));
+		(void)xuiDrawRectFill(pDraw,(xui_rect_t){offX+img->iX*scale, offY+img->iY*scale, img->iW*scale, img->iH*scale},col);
+		(void)xuiDrawRectStroke(pDraw,(xui_rect_t){offX+img->iX*scale, offY+img->iY*scale, img->iW*scale, img->iH*scale},1.0f,XUI_COLOR_RGBA(200,220,255,180));
 	}
 	return XUI_OK;
 }
@@ -205,14 +205,12 @@ int SpritePackerCreateUI(spk_app_t* a) {
 	const char* font="C:\\Windows\\Fonts\\msyh.ttc";
 	int ret, win;
 
-	a->tProxy=xuiProxyXge();
-	ret=xuiCreate(&a->pContext); if(ret!=XUI_OK) return ret;
-	ret=xuiSetProxy(a->pContext,&a->tProxy); if(ret!=XUI_OK) return ret;
+	ret=xuiCreateXge(&a->pContext); if(ret!=XUI_OK) return ret;
 	(void)xuiInputViewport(a->pContext,(float)SPK_W,(float)SPK_H);
 	if(spk_resize_target(a,SPK_W,SPK_H)!=XUI_OK) return XUI_ERROR;
-	if(a->tProxy.fontLoadFile(&a->tProxy,&a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK){
+	if(xuiContextXgeLoadFont(a->pContext, &a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK){
 		font="C:\\Windows\\Fonts\\arial.ttf";
-		if(a->tProxy.fontLoadFile(&a->tProxy,&a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK) return XUI_ERROR;
+		if(xuiContextXgeLoadFont(a->pContext, &a->pFont,font,13.0f,XUI_FONT_FORMAT_TTF)!=XUI_OK) return XUI_ERROR;
 	}
 	(void)xuiSetDefaultFont(a->pContext,a->pFont);
 
@@ -282,8 +280,8 @@ int SpritePackerCreateUI(spk_app_t* a) {
 
 void SpritePackerDestroy(spk_app_t* a) {
 	if(!a) return;
-	if(a->pTarget){a->tProxy.surfaceDestroy(&a->tProxy,a->pTarget); a->pTarget=NULL;}
-	if(a->pFont){a->tProxy.fontDestroy(&a->tProxy,a->pFont); a->pFont=NULL;}
+	if(a->pTarget){xuiSurfaceReleaseChecked(a->pTarget); a->pTarget=NULL;}
+	if(a->pFont){xuiFontReleaseChecked(a->pFont); a->pFont=NULL;}
 	if(a->pContext){xuiDestroy(a->pContext); a->pContext=NULL;}
 }
 
@@ -297,13 +295,13 @@ int SpritePackerFrame(void* pUser) {
 	(void)xuiDispatchPendingEvents(a->pContext);
 	(void)xuiLayout(a->pContext);
 	(void)xuiUpdate(a->pContext,xgeGetDelta());
-	(void)a->tProxy.surfaceClear(&a->tProxy,a->pTarget,XUI_COLOR_RGBA(240,244,248,255));
+	(void)xuiSurfaceClear(a->pTarget,XUI_COLOR_RGBA(240,244,248,255));
 	full=(xui_rect_i_t){0,0,a->iTargetW,a->iTargetH};
 	(void)xuiRender(a->pContext,a->pTarget,&full,1);
 	a->bRenderOK=1;
 	xgeClear(XUI_COLOR_RGBA(18,23,32,255));
 	src=(xui_rect_t){0,0,(float)a->iTargetW,(float)a->iTargetH}; dst=src;
-	ret=a->tProxy.surfaceDraw(&a->tProxy,a->pTarget,src,dst,XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);
+	ret=xuiContextXgeDrawSurface(a->pContext, a->pTarget,src,dst,XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if(ret==XUI_OK) ret=xgeEnd();
 	if(ret!=XGE_OK) return ret;
 	a->iFrame++;
