@@ -42,7 +42,7 @@ static const xui_input_bidi_layout* __xuiInputBidiEnsure(xui_widget widget, xui_
 		if ( !composing ) data->bMaybeBidi = false;
 		return NULL;
 	}
-	if ( xuiVisualBidiReady(layout, widget->pContext->pOwnedProxy != NULL) != XUI_OK ) return NULL;
+	if ( xuiVisualBidiReady(layout, widget->pContext->pGroup != NULL) != XUI_OK ) return NULL;
 	int updating = data->bTextUpdating;
 	if ( !updating ) data->bTextUpdating = 2;
 	data->bBidiBuilding = true;
@@ -57,8 +57,8 @@ static const xui_input_bidi_layout* __xuiInputBidiEnsure(xui_widget widget, xui_
 	return result == XUI_OK && data->pBidiLayout && data->pBidiLayout->valid ? data->pBidiLayout : NULL;
 }
 
-static int __xuiInputBidiDraw(xui_proxy proxy, xui_draw_context draw, const xui_input_bidi_layout* layout,
+static int __xuiInputBidiDraw(xui_draw_context draw, const xui_input_bidi_layout* layout,
 	xui_font font, const char* text, xui_rect_t content, double origin, uint32_t color)
 {
-	return xuiVisualBidiDraw(proxy, draw, layout, font, text, content, origin, content.fY, color, true);
+	return xuiVisualBidiDraw(draw, layout, font, text, content, origin, content.fY, color, true);
 }

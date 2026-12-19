@@ -524,15 +524,15 @@ static float __xuiDockStringWidthGuess(const char* s)
 	return w;
 }
 
-static float __xuiDockMeasureTitle(xui_proxy pProxy, xui_font pFont, uint32_t iDpiGeneration,
+static float __xuiDockMeasureTitle(xui_font pFont, uint32_t iDpiGeneration,
 	xui_dock_window_slot_t* pWin)
 {
 	xui_text_item_t tItem = {.iSize = sizeof(tItem), .pFont = pFont, .sText = pWin->sTitle,
 		.iTextSize = -1, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
 	xui_vec2_t tSize;
-	if ( pFont == NULL || pProxy == NULL || pProxy->textMeasure == NULL ) return __xuiDockStringWidthGuess(pWin->sTitle);
+	if (pFont == NULL) return __xuiDockStringWidthGuess(pWin->sTitle);
 	if ( pWin->pTitleWidthFont == pFont && pWin->iTitleWidthDpiGeneration == iDpiGeneration ) return pWin->fTitleWidth;
-	if ( xuiInternalXgeTextMeasure(pProxy, &tItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
+	if ( xuiInternalXgeTextMeasure(&tItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
 		pWin->pTitleWidthFont = pFont;
 		pWin->iTitleWidthDpiGeneration = iDpiGeneration;
 		pWin->fTitleWidth = tSize.fX;
@@ -743,90 +743,82 @@ static void __xuiDockApplyDesc(xui_dock_panel_data_t* pData, const xui_dock_pane
 	pData->tMetrics.iSize = sizeof(pData->tMetrics);
 }
 
-static int __xuiDockDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c)
+static int __xuiDockDrawFill(xui_draw_context pDraw, xui_rect_t r, uint32_t c)
 {
 	if ( (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(r), c);
-	}
+	return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(r), c);
 	return XUI_OK;
 }
 
-static int __xuiDockDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, float w, uint32_t c)
+static int __xuiDockDrawStroke(xui_draw_context pDraw, xui_rect_t r, float w, uint32_t c)
 {
 	if ( (w <= 0.0f) || (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(r), w, c);
-	}
+	return xuiInternalDrawRectStroke(pDraw, xuiInternalSnapRect(r), w, c);
 	return XUI_OK;
 }
 
-static int __xuiDockDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c)
+static int __xuiDockDrawRectFill(xui_draw_context pDraw, xui_rect_t r, uint32_t c)
 {
 	if ( (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(r), c);
-	}
-	return __xuiDockDrawFill(pProxy, pDraw, r, c);
+	return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(r), c);
+	return __xuiDockDrawFill(pDraw, r, c);
 }
 
-static int __xuiDockDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, float w, uint32_t c)
+static int __xuiDockDrawRectStroke(xui_draw_context pDraw, xui_rect_t r, float w, uint32_t c)
 {
 	if ( (w <= 0.0f) || (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(r), w, c);
-	}
-	return __xuiDockDrawStroke(pProxy, pDraw, r, w, c);
+	return xuiInternalDrawRectStroke(pDraw, xuiInternalSnapRect(r), w, c);
+	return __xuiDockDrawStroke(pDraw, r, w, c);
 }
 
-static int __xuiDockDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float x0, float y0, float x1, float y1, float w, uint32_t c)
+static int __xuiDockDrawLine(xui_draw_context pDraw, float x0, float y0, float x1, float y1, float w, uint32_t c)
 {
-	if ( (pProxy != NULL) && (__xuiDockAlpha(c) != 0) ) {
-		return xuiInternalDrawLine(pProxy, pDraw, x0, y0, x1, y1, w, c);
+	if ((__xuiDockAlpha(c) != 0)) {
+		return xuiInternalDrawLine(pDraw, x0, y0, x1, y1, w, c);
 	}
 	return XUI_OK;
 }
 
-static int __xuiDockDrawEdgeRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c, int bLeft, int bTop, int bRight, int bBottom)
+static int __xuiDockDrawEdgeRect(xui_draw_context pDraw, xui_rect_t r, uint32_t c, int bLeft, int bTop, int bRight, int bBottom)
 {
 	int ret;
 	if ( (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
 	if ( bTop ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(r.fX, r.fY, r.fW, 1.0f), c);
+		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX, r.fY, r.fW, 1.0f), c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( bLeft ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(r.fX, r.fY, 1.0f, r.fH), c);
+		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX, r.fY, 1.0f, r.fH), c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( bRight ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(r.fX + r.fW - 1.0f, r.fY, 1.0f, r.fH), c);
+		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX + r.fW - 1.0f, r.fY, 1.0f, r.fH), c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( bBottom ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(r.fX, r.fY + r.fH - 1.0f, r.fW, 1.0f), c);
+		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX, r.fY + r.fH - 1.0f, r.fW, 1.0f), c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	return XUI_OK;
 }
 
-static int __xuiDockDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int __xuiDockDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( (pProxy != NULL) && (pFont != NULL) && (text != NULL) && (__xuiDockAlpha(c) != 0) && __xuiDockRectRenderable(r) ) {
-		return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(r), c, flags);
+	if ((pFont != NULL) && (text != NULL) && (__xuiDockAlpha(c) != 0) && __xuiDockRectRenderable(r)) {
+		return xuiInternalDrawText(pDraw, pTextItem, xuiInternalSnapRect(r), c, flags);
 	}
 	return XUI_OK;
 }
 
-static int __xuiDockDrawBuiltinAsset(xui_widget pWidget, xui_proxy pProxy, xui_draw_context pDraw, const char* sName, xui_rect_t tDst, uint32_t iColor)
+static int __xuiDockDrawBuiltinAsset(xui_widget pWidget, xui_draw_context pDraw, const char* sName, xui_rect_t tDst, uint32_t iColor)
 {
 	xui_surface pSurface;
 	xui_rect_t tSrc;
 	int iRet;
-	if ( (pWidget == NULL) || (pProxy == NULL) || (sName == NULL) || !__xuiDockRectRenderable(tDst) || (__xuiDockAlpha(iColor) == 0) ) {
+	if ((pWidget == NULL) || (sName == NULL) || !(__xuiDockRectRenderable(tDst)) || (__xuiDockAlpha(iColor) == 0)) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pSurface = NULL;
@@ -834,13 +826,13 @@ static int __xuiDockDrawBuiltinAsset(xui_widget pWidget, xui_proxy pProxy, xui_d
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiBuiltinAssetGetRect(sName, &tSrc);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
+	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
 }
 
-static int __xuiDockReleaseAutoHideLabel(xui_proxy pProxy, xui_dock_window_slot_t* pWin)
+static int __xuiDockReleaseAutoHideLabel(xui_resource_group pGroup, xui_dock_window_slot_t* pWin)
 {
     if(pWin==NULL)return XUI_OK;
-    if(pProxy && xuiProxyIsOwned(pProxy) && !xuiInternalProxyCreator(pProxy))return XUI_ERROR_BUSY;
+    if(pGroup && !(xuiInternalGroupCreator(pGroup)))return XUI_ERROR_BUSY;
     if(pWin->bAutoHideLabelUpdating){
         if(pWin->pOwner && pWin->pOwner->pWidget)xuiInternalContextRecordOutcome(pWin->pOwner->pWidget->pContext,XUI_ERROR_BUSY,xrtGetError());
         return XUI_ERROR_BUSY;
@@ -851,10 +843,8 @@ static int __xuiDockReleaseAutoHideLabel(xui_proxy pProxy, xui_dock_window_slot_
     /* The cache owns the producer's reference, unlike external icon slots.
      * Detach before a finalizer can reenter, but keep an unconsumed owner. */
     pWin->pAutoHideLabelSurface=NULL;
-    if(surface && pProxy){
-        if(xuiProxyIsOwned(pProxy))status=xuiSurfaceReleaseOwnerChecked(surface,&consumed);
-        else if(pProxy->surfaceDestroy)xuiInternalXgeSurfaceDestroy(pProxy,surface);
-        else{status=XUI_ERROR_UNSUPPORTED;consumed=false;}
+    if(surface && pGroup){
+        status=xuiSurfaceReleaseOwnerChecked(surface,&consumed);
     }else if(surface){status=XUI_ERROR_INVALID_STATE;consumed=false;}
     if(!consumed)pWin->pAutoHideLabelSurface=surface;
     pWin->bAutoHideLabelUpdating=0;
@@ -869,7 +859,7 @@ static int __xuiDockReleaseAutoHideLabel(xui_proxy pProxy, xui_dock_window_slot_
     return status;
 }
 
-static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_dock_window_slot_t* pWin)
+static int __xuiDockPrepareAutoHideLabel(xui_resource_group pGroup, xui_font pFont, xui_dock_window_slot_t* pWin)
 {
 	xui_surface_desc_t tDesc;
 	xui_rect_t tTextRect;
@@ -877,23 +867,21 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 	int iHeight;
 	int iRet;
 
-	if ( pProxy == NULL || pWin == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-    if(xuiProxyIsOwned(pProxy) && !xuiInternalProxyCreator(pProxy))return XUI_ERROR_BUSY;
+	if ( pGroup == NULL || pWin == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+    if(!(xuiInternalGroupCreator(pGroup)))return XUI_ERROR_BUSY;
     if(pWin->bAutoHideLabelUpdating)return XUI_ERROR_BUSY;
 	if ( pWin->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ||
 	     (__xuiDockWindowAutoHideRegion(pWin) != XUI_DOCK_PANEL_REGION_LEFT &&
 	      __xuiDockWindowAutoHideRegion(pWin) != XUI_DOCK_PANEL_REGION_RIGHT) ) return XUI_OK;
-	if ( pFont == NULL ) return pWin->pAutoHideLabelSurface != NULL ? __xuiDockReleaseAutoHideLabel(pProxy, pWin) : XUI_OK;
-	if ( pProxy->surfaceCreate == NULL || pProxy->surfaceDestroy == NULL ||
-	     pProxy->surfaceClear == NULL || pProxy->textDraw == NULL ) return XUI_ERROR_UNSUPPORTED;
+	if ( pFont == NULL ) return pWin->pAutoHideLabelSurface != NULL ? __xuiDockReleaseAutoHideLabel(pGroup, pWin) : XUI_OK;
 	iWidth = xuiInternalPixelCeil(__xuiDockMax(0.0f, pWin->tAutoHideRect.fH - 26.0f));
 	iHeight = xuiInternalPixelCeil(__xuiDockMax(0.0f, pWin->tAutoHideRect.fW - 6.0f));
 	if ( iWidth <= 0 || iHeight <= 0 ) {
-		return __xuiDockReleaseAutoHideLabel(pProxy, pWin);
+		return __xuiDockReleaseAutoHideLabel(pGroup, pWin);
 	}
 	if ( pWin->pAutoHideLabelSurface == NULL ||
 	     pWin->iAutoHideLabelWidth != iWidth || pWin->iAutoHideLabelHeight != iHeight ) {
-        iRet=__xuiDockReleaseAutoHideLabel(pProxy,pWin);
+        iRet=__xuiDockReleaseAutoHideLabel(pGroup,pWin);
         if(iRet!=XUI_OK)return iRet;
 		memset(&tDesc, 0, sizeof(tDesc));
 		tDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
@@ -902,11 +890,11 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 		tDesc.iHeight = iHeight;
 		tDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
         pWin->bAutoHideLabelUpdating=1;
-		iRet = xuiInternalXgeSurfaceCreate(pProxy, &pWin->pAutoHideLabelSurface, &tDesc);
+		iRet = xuiInternalXgeSurfaceCreate(pGroup, &pWin->pAutoHideLabelSurface, &tDesc);
         pWin->bAutoHideLabelUpdating=0;
 		if ( iRet != XUI_OK ) {
 			if(pWin->pOwner && pWin->pOwner->pWidget)xuiInternalContextRecordOutcome(pWin->pOwner->pWidget->pContext,iRet,xrtGetError());
-            (void)__xuiDockReleaseAutoHideLabel(pProxy,pWin);
+            (void)__xuiDockReleaseAutoHideLabel(pGroup,pWin);
 			return iRet;
 		}
 		pWin->iAutoHideLabelWidth = iWidth;
@@ -915,15 +903,15 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 	}
 	if ( !pWin->bAutoHideLabelDirty && pWin->pAutoHideLabelFont == pFont ) return XUI_OK;
     pWin->bAutoHideLabelUpdating=1;
-	iRet = xuiInternalXgeSurfaceClear(pProxy, pWin->pAutoHideLabelSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
+	iRet = xuiInternalXgeSurfaceClear(pGroup, pWin->pAutoHideLabelSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
 	if ( iRet == XUI_OK ) {
 		tTextRect = __xuiDockRect(0.0f, 0.0f, (float)iWidth, (float)iHeight);
-		iRet = xuiInternalXgeTextDraw(pProxy, pWin->pAutoHideLabelSurface, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pWin->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTextRect, XUI_COLOR_WHITE, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalXgeTextDraw(pGroup, pWin->pAutoHideLabelSurface, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pWin->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTextRect, XUI_COLOR_WHITE, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
     pWin->bAutoHideLabelUpdating=0;
 	if ( iRet != XUI_OK ) {
         if(pWin->pOwner && pWin->pOwner->pWidget)xuiInternalContextRecordOutcome(pWin->pOwner->pWidget->pContext,iRet,xrtGetError());
-		(void)__xuiDockReleaseAutoHideLabel(pProxy,pWin);
+		(void)__xuiDockReleaseAutoHideLabel(pGroup,pWin);
 		return iRet;
 	}
 	pWin->bAutoHideLabelDirty = 0;
@@ -931,14 +919,13 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 	return XUI_OK;
 }
 
-static int __xuiDockDrawAutoHideSideTitle(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiDockDrawAutoHideSideTitle(xui_draw_context pDraw,
 	const xui_dock_window_slot_t* pWin, int iRegion, uint32_t iColor)
 {
 	xui_surface_vertex_t v[4];
 	xui_rect_t r;
 	int i;
-	if ( pProxy == NULL || pDraw == NULL || pWin == NULL ||
-	     pWin->pAutoHideLabelSurface == NULL ) return XUI_OK;
+	if (pDraw == NULL || pWin == NULL || pWin->pAutoHideLabelSurface == NULL) return XUI_OK;
 	r = __xuiDockRect(pWin->tAutoHideRect.fX + 3.0f,
 		pWin->tAutoHideRect.fY + ((iRegion == XUI_DOCK_PANEL_REGION_RIGHT) ? 22.0f : 4.0f),
 		__xuiDockMax(0.0f, pWin->tAutoHideRect.fW - 6.0f),
@@ -965,21 +952,21 @@ static int __xuiDockDrawAutoHideSideTitle(xui_proxy pProxy, xui_draw_context pDr
 		v[2].fU = 0.0f; v[2].fV = 0.0f;
 		v[3].fU = 0.0f; v[3].fV = 1.0f;
 	}
-	return xuiInternalDrawSurfaceQuad(pProxy, pDraw, pWin->pAutoHideLabelSurface, v, 0);
+	return xuiInternalDrawSurfaceQuad(pDraw, pWin->pAutoHideLabelSurface, v, 0);
 }
 
-static int __xuiDockDrawCloseGlyph(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c)
+static int __xuiDockDrawCloseGlyph(xui_draw_context pDraw, xui_rect_t r, uint32_t c)
 {
 	float x0 = r.fX + 4.0f;
 	float y0 = r.fY + 4.0f;
 	float x1 = r.fX + r.fW - 4.0f;
 	float y1 = r.fY + r.fH - 4.0f;
-	int ret = __xuiDockDrawLine(pProxy, pDraw, x0, y0, x1, y1, 1.3f, c);
+	int ret = __xuiDockDrawLine(pDraw, x0, y0, x1, y1, 1.3f, c);
 	if ( ret != XUI_OK ) return ret;
-	return __xuiDockDrawLine(pProxy, pDraw, x1, y0, x0, y1, 1.3f, c);
+	return __xuiDockDrawLine(pDraw, x1, y0, x0, y1, 1.3f, c);
 }
 
-static int __xuiDockDrawPinGlyph(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c, int bHorizontal)
+static int __xuiDockDrawPinGlyph(xui_draw_context pDraw, xui_rect_t r, uint32_t c, int bHorizontal)
 {
 	float cx = r.fX + r.fW * 0.5f;
 	float cy = r.fY + r.fH * 0.5f;
@@ -998,59 +985,59 @@ static int __xuiDockDrawPinGlyph(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 		joint = cx - 0.75f * scale;
 		head = __xuiDockRect(joint, cy - halfHead,
 			headDepth, halfHead * 2.0f);
-		ret = __xuiDockDrawStroke(pProxy, pDraw, head, stroke, c);
+		ret = __xuiDockDrawStroke(pDraw, head, stroke, c);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawLine(pProxy, pDraw, joint, cy - arm,
+		ret = __xuiDockDrawLine(pDraw, joint, cy - arm,
 			joint, cy + arm, stroke, c);
 		if ( ret != XUI_OK ) return ret;
-		return __xuiDockDrawLine(pProxy, pDraw, cx - stem, cy,
+		return __xuiDockDrawLine(pDraw, cx - stem, cy,
 			joint, cy, stroke, c);
 	}
 	joint = cy + 0.75f * scale;
 	head = __xuiDockRect(cx - halfHead, joint - headDepth,
 		halfHead * 2.0f, headDepth);
-	ret = __xuiDockDrawStroke(pProxy, pDraw, head, stroke, c);
+	ret = __xuiDockDrawStroke(pDraw, head, stroke, c);
 	if ( ret != XUI_OK ) return ret;
-	ret = __xuiDockDrawLine(pProxy, pDraw, cx - arm, joint,
+	ret = __xuiDockDrawLine(pDraw, cx - arm, joint,
 		cx + arm, joint, stroke, c);
 	if ( ret != XUI_OK ) return ret;
-	return __xuiDockDrawLine(pProxy, pDraw, cx, joint,
+	return __xuiDockDrawLine(pDraw, cx, joint,
 		cx, cy + stem, stroke, c);
 }
 
-static int __xuiDockDrawOptionGlyph(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t r, uint32_t c)
+static int __xuiDockDrawOptionGlyph(xui_draw_context pDraw, xui_rect_t r, uint32_t c)
 {
 	float y = r.fY + r.fH * 0.5f + 2.0f;
 	float cx = r.fX + r.fW * 0.5f;
 	if ( !__xuiDockRectRenderable(r) || (__xuiDockAlpha(c) == 0) ) return XUI_OK;
-	if ( (pProxy != NULL) ) {
+	{
 		xui_vec2_t a = {cx - 4.0f, y - 4.0f};
 		xui_vec2_t b = {cx + 4.0f, y - 4.0f};
 		xui_vec2_t d = {cx, y};
-		return xuiInternalDrawTriangleFill(pProxy, pDraw, a, b, d, c);
+		return xuiInternalDrawTriangleFill(pDraw, a, b, d, c);
 	}
-	return __xuiDockDrawLine(pProxy, pDraw, cx - 4.0f, y - 3.0f, cx, y, 1.0f, c);
+	return __xuiDockDrawLine(pDraw, cx - 4.0f, y - 3.0f, cx, y, 1.0f, c);
 }
 
-static int __xuiDockDrawPaneIconFallback(xui_proxy pProxy, xui_draw_context pDraw, const char* sAsset, xui_rect_t r, uint32_t c)
+static int __xuiDockDrawPaneIconFallback(xui_draw_context pDraw, const char* sAsset, xui_rect_t r, uint32_t c)
 {
 	if ( sAsset == NULL ) return XUI_OK;
-	if ( strcmp(sAsset, "dock_pane_close") == 0 ) return __xuiDockDrawCloseGlyph(pProxy, pDraw, r, c);
-	if ( strcmp(sAsset, "dock_pane_auto_hide") == 0 ) return __xuiDockDrawPinGlyph(pProxy, pDraw, r, c, 0);
-	if ( strcmp(sAsset, "dock_pane_dock") == 0 ) return __xuiDockDrawPinGlyph(pProxy, pDraw, r, c, 1);
-	return __xuiDockDrawOptionGlyph(pProxy, pDraw, r, c);
+	if ( strcmp(sAsset, "dock_pane_close") == 0 ) return __xuiDockDrawCloseGlyph(pDraw, r, c);
+	if ( strcmp(sAsset, "dock_pane_auto_hide") == 0 ) return __xuiDockDrawPinGlyph(pDraw, r, c, 0);
+	if ( strcmp(sAsset, "dock_pane_dock") == 0 ) return __xuiDockDrawPinGlyph(pDraw, r, c, 1);
+	return __xuiDockDrawOptionGlyph(pDraw, r, c);
 }
 
-static int __xuiDockDrawPaneButton(xui_widget pWidget, xui_proxy pProxy, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_rect_t r, const char* sAsset, int bHot, int bEnabled)
+static int __xuiDockDrawPaneButton(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_rect_t r, const char* sAsset, int bHot, int bEnabled)
 {
 	xui_rect_t icon;
 	uint32_t iconColor;
 	int ret;
 	if ( !__xuiDockRectRenderable(r) || (pData == NULL) ) return XUI_OK;
 	if ( bHot && bEnabled ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockInset(r, -1.0f, -1.0f), __xuiDockColors(pData)->iTabHoverColor);
+		ret = __xuiDockDrawFill(pDraw, __xuiDockInset(r, -1.0f, -1.0f), __xuiDockColors(pData)->iTabHoverColor);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawStroke(pProxy, pDraw, __xuiDockInset(r, -1.0f, -1.0f), 1.0f, __xuiDockColors(pData)->iFocusColor);
+		ret = __xuiDockDrawStroke(pDraw, __xuiDockInset(r, -1.0f, -1.0f), 1.0f, __xuiDockColors(pData)->iFocusColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	icon = __xuiDockRect(r.fX + (r.fW - 16.0f) * 0.5f, r.fY + (r.fH - 15.0f) * 0.5f, 16.0f, 15.0f);
@@ -1059,16 +1046,16 @@ static int __xuiDockDrawPaneButton(xui_widget pWidget, xui_proxy pProxy, xui_dra
 	/* Legacy atlas glyphs contain black RGB, which multiplication cannot recolor.
 	 * An explicit chrome style uses the existing vector glyph; unstyled assets stay unchanged. */
 	if ( __xuiDockHasStyleColor(pData, bEnabled ? "dockpanel.button.icon_color" : "dockpanel.button.disabled_color") ) {
-		return __xuiDockDrawPaneIconFallback(pProxy, pDraw, sAsset, icon, iconColor);
+		return __xuiDockDrawPaneIconFallback(pDraw, sAsset, icon, iconColor);
 	}
-	ret = __xuiDockDrawBuiltinAsset(pWidget, pProxy, pDraw, sAsset, icon, iconColor);
+	ret = __xuiDockDrawBuiltinAsset(pWidget, pDraw, sAsset, icon, iconColor);
 	if ( ret == XUI_OK ) return XUI_OK;
-	return __xuiDockDrawPaneIconFallback(pProxy, pDraw, sAsset, r,
+	return __xuiDockDrawPaneIconFallback(pDraw, sAsset, r,
 		__xuiDockStyleColor(pData, bEnabled ? "dockpanel.button.icon_color" : "dockpanel.button.disabled_color",
 		bEnabled ? __xuiDockColors(pData)->iButtonColor : XUI_COLOR_RGBA(120, 138, 153, 160)));
 }
 
-static int __xuiDockDrawTabScrollButton(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiDockDrawTabScrollButton(xui_draw_context pDraw,
 	xui_dock_panel_data_t* pData, xui_rect_t r, int iDirection, int bHot)
 {
 	float cx;
@@ -1080,7 +1067,7 @@ static int __xuiDockDrawTabScrollButton(xui_proxy pProxy, xui_draw_context pDraw
 
 	if ( !__xuiDockRectRenderable(r) || pData == NULL ) return XUI_OK;
 	if ( bHot ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, r, __xuiDockColors(pData)->iTabHoverColor);
+		ret = __xuiDockDrawFill(pDraw, r, __xuiDockColors(pData)->iTabHoverColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	cx = r.fX + r.fW * 0.5f;
@@ -1089,26 +1076,26 @@ static int __xuiDockDrawTabScrollButton(xui_proxy pProxy, xui_draw_context pDraw
 	sign = iDirection < 0 ? -1.0f : 1.0f;
 	color = __xuiDockStyleColor(pData, "dockpanel.button.icon_color",
 		__xuiDockColors(pData)->iButtonColor);
-	ret = __xuiDockDrawLine(pProxy, pDraw,
+	ret = __xuiDockDrawLine(pDraw,
 		cx - sign * size * 0.45f, cy - size,
 		cx + sign * size * 0.55f, cy, 1.0f, color);
-	if ( ret == XUI_OK ) ret = __xuiDockDrawLine(pProxy, pDraw,
+	if ( ret == XUI_OK ) ret = __xuiDockDrawLine(pDraw,
 		cx + sign * size * 0.55f, cy,
 		cx - sign * size * 0.45f, cy + size, 1.0f, color);
 	return ret;
 }
 
-static int __xuiDockDrawTabCloseButton(xui_proxy pProxy, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_rect_t r, uint32_t iColor, int bHot)
+static int __xuiDockDrawTabCloseButton(xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_rect_t r, uint32_t iColor, int bHot)
 {
 	int ret;
 	if ( !__xuiDockRectRenderable(r) || (pData == NULL) ) return XUI_OK;
 	if ( bHot ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockInset(r, -1.0f, -1.0f), __xuiDockColors(pData)->iTabHoverColor);
+		ret = __xuiDockDrawFill(pDraw, __xuiDockInset(r, -1.0f, -1.0f), __xuiDockColors(pData)->iTabHoverColor);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawStroke(pProxy, pDraw, __xuiDockInset(r, -1.0f, -1.0f), 1.0f, __xuiDockColors(pData)->iFocusColor);
+		ret = __xuiDockDrawStroke(pDraw, __xuiDockInset(r, -1.0f, -1.0f), 1.0f, __xuiDockColors(pData)->iFocusColor);
 		if ( ret != XUI_OK ) return ret;
 	}
-	return __xuiDockDrawCloseGlyph(pProxy, pDraw, r, iColor);
+	return __xuiDockDrawCloseGlyph(pDraw, r, iColor);
 }
 
 static const char* __xuiDockPaneIndicatorAssetName(int iSide)
@@ -1611,7 +1598,7 @@ static int __xuiDockNotifyState(xui_widget pWidget, xui_dock_panel_data_t* pData
 
 static int __xuiDockSetWindowState(xui_widget pWidget, xui_dock_panel_data_t* pData, xui_dock_window_slot_t* pWin, int iState)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int oldState;
 	if ( pWin == NULL ) return 0;
 	oldState = pWin->iState;
@@ -1630,8 +1617,8 @@ static int __xuiDockSetWindowState(xui_widget pWidget, xui_dock_panel_data_t* pD
 	pWin->iState = iState;
 	if ( oldState != iState ) __xuiDockModelChanged(pData);
 	if ( oldState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE && iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) {
-		pProxy = (pWidget != NULL) ? xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget)) : NULL;
-		__xuiDockReleaseAutoHideLabel(pProxy, pWin);
+		pGroup = (pWidget != NULL) ? xuiInternalContextGroup(xuiWidgetGetContext(pWidget)) : NULL;
+		__xuiDockReleaseAutoHideLabel(pGroup, pWin);
 	} else if ( iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) {
 		pWin->bAutoHideLabelDirty = 1;
 	}
@@ -3559,7 +3546,6 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 	xui_internal_tab_strip_window_t window;
 	xui_context pContext;
 	xui_font pFont;
-	xui_proxy pProxy;
 	xui_rect_t strip;
 	xui_dock_panel_metrics_t* m;
 	float widths[XUI_DOCK_PANEL_PANE_WINDOW_CAPACITY];
@@ -3594,7 +3580,6 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 	if ( strip.fW <= 0.0f || strip.fH <= 0.0f ) return;
 	pFont = __xuiDockResolveFont(pData->pWidget, pData->pFont);
 	pContext = xuiWidgetGetContext(pData->pWidget);
-	pProxy = xuiInternalContextGetProxy(pContext);
 	right = strip.fX + strip.fW - 3.0f;
 	if ( pPane->tCloseRect.fW > 0.0f && pPane->tCloseRect.fX < right ) right = pPane->tCloseRect.fX - 3.0f;
 	if ( pPane->tPinRect.fW > 0.0f && pPane->tPinRect.fX < right ) right = pPane->tPinRect.fX - 3.0f;
@@ -3604,7 +3589,7 @@ static void __xuiDockLayoutTabs(xui_dock_panel_data_t* pData, xui_dock_pane_slot
 	for ( i = 0; i < pPane->iWindowCount; i++ ) {
 		xui_dock_window_slot_t* win = __xuiDockWindowAt(pData, pPane->arrWindows[i]);
 		float closeW = (win != NULL && win->bClosable) ? (m->fButtonSize + 6.0f) : 0.0f;
-		float nw = (win != NULL) ? (__xuiDockMeasureTitle(pProxy, pFont, pContext->iDpiGeneration, win) + m->fTabPaddingX * 2.0f + closeW + 8.0f) : m->fTabMinWidth;
+		float nw = (win != NULL) ? (__xuiDockMeasureTitle(pFont, pContext->iDpiGeneration, win) + m->fTabPaddingX * 2.0f + closeW + 8.0f) : m->fTabMinWidth;
 		widths[i] = __xuiDockClamp(nw, m->fTabMinWidth, m->fTabMaxWidth);
 	}
 	button = __xuiDockMin(m->fButtonSize, __xuiDockMax(0.0f, strip.fH - 4.0f));
@@ -4167,7 +4152,6 @@ static void __xuiDockLayoutAutoHide(xui_dock_panel_data_t* pData, xui_rect_t r)
 {
 	xui_context pContext = xuiWidgetGetContext(pData->pWidget);
 	xui_font pFont = __xuiDockResolveFont(pData->pWidget, pData->pFont);
-	xui_proxy pProxy = xuiInternalContextGetProxy(pContext);
 	float s = pData->tMetrics.fAutoHideStripSize;
 	const float labelGap = 3.0f;
 	float panel;
@@ -4190,7 +4174,7 @@ static void __xuiDockLayoutAutoHide(xui_dock_panel_data_t* pData, xui_rect_t r)
 		if ( !w->bUsed || w->iState != XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) continue;
 		iAutoHideRegion = __xuiDockWindowAutoHideRegion(w);
 		labelLength = (iAutoHideRegion == XUI_DOCK_PANEL_REGION_LEFT || iAutoHideRegion == XUI_DOCK_PANEL_REGION_RIGHT) ?
-			__xuiDockClamp(__xuiDockMeasureTitle(pProxy, pFont, pContext->iDpiGeneration, w) + 34.0f, s, 160.0f) : 118.0f;
+			__xuiDockClamp(__xuiDockMeasureTitle(pFont, pContext->iDpiGeneration, w) + 34.0f, s, 160.0f) : 118.0f;
 		switch ( iAutoHideRegion ) {
 		case XUI_DOCK_PANEL_REGION_LEFT:
 			w->tAutoHideRect = __xuiDockRect(r.fX, yLeft, s, __xuiDockMin(labelLength, __xuiDockMax(0.0f, content.fY + content.fH - yLeft)));
@@ -4363,19 +4347,19 @@ static int __xuiDockPanelLayoutChildren(xui_widget pWidget, xui_rect_t tRect, vo
 static int __xuiDockPanelLayoutComplete(xui_widget pWidget, xui_rect_t tContentRect, void* pUser)
 {
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xui_font pFont;
 	int i;
 	(void)tContentRect;
 	(void)pUser;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
+	pGroup = xuiInternalContextGroup(xuiWidgetGetContext(pWidget));
 	pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; ++i ) {
 		xui_dock_window_slot_t* pWin = &pData->arrWindows[i];
 		if ( !pWin->bUsed || pWin->pHostWidget == NULL ) continue;
 		if ( pWin->iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE ) {
-			(void)__xuiDockPrepareAutoHideLabel(pProxy, pFont, pWin);
+			(void)__xuiDockPrepareAutoHideLabel(pGroup, pFont, pWin);
 		}
 		__xuiDockSetHostLayer(pWin);
 		(void)xuiWidgetInvalidate(pWin->pHostWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -6052,7 +6036,6 @@ static int __xuiDockHostButtonRender(xui_widget pButton, xui_draw_context pDraw,
 {
 	xui_dock_window_slot_t* pWin = (xui_dock_window_slot_t*)pUser;
 	xui_dock_panel_data_t* pData;
-	xui_proxy pProxy;
 	xui_rect_t rect;
 	xui_rect_t icon;
 	uint32_t fill;
@@ -6063,15 +6046,13 @@ static int __xuiDockHostButtonRender(xui_widget pButton, xui_draw_context pDraw,
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pData = pWin->pOwner;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pButton));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	rect = xuiWidgetGetRect(pButton);
 	rect.fX = 0.0f;
 	rect.fY = 0.0f;
 	fill = __xuiDockColors(pData)->iButtonColor;
 	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0u ) fill = __xuiDockColors(pData)->iButtonActiveColor;
 	else if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0u ) fill = __xuiDockColors(pData)->iButtonHoverColor;
-	ret = __xuiDockDrawRectFill(pProxy, pDraw, rect, fill);
+	ret = __xuiDockDrawRectFill(pDraw, rect, fill);
 	if ( ret != XUI_OK ) return ret;
 	icon.fW = __xuiDockMin(12.0f, __xuiDockMax(0.0f, rect.fW - 4.0f));
 	icon.fH = __xuiDockMin(12.0f, __xuiDockMax(0.0f, rect.fH - 4.0f));
@@ -6084,10 +6065,10 @@ static int __xuiDockHostButtonRender(xui_widget pButton, xui_draw_context pDraw,
 		__xuiDockColors(pData)->iActiveCaptionTextColor);
 	if ( __xuiDockHasStyleColor(pData, __xuiDockHostButtonIsClose(pWin, pButton) ?
 		"dockpanel.button.close_icon_color" : "dockpanel.button.icon_color") ) {
-		return __xuiDockDrawPaneIconFallback(pProxy, pDraw, asset, icon, color);
+		return __xuiDockDrawPaneIconFallback(pDraw, asset, icon, color);
 	}
-	ret = __xuiDockDrawBuiltinAsset(pWin->pPanelWidget, pProxy, pDraw, asset, icon, color);
-	if ( ret != XUI_OK ) ret = __xuiDockDrawPaneIconFallback(pProxy, pDraw, asset, icon, color);
+	ret = __xuiDockDrawBuiltinAsset(pWin->pPanelWidget, pDraw, asset, icon, color);
+	if ( ret != XUI_OK ) ret = __xuiDockDrawPaneIconFallback(pDraw, asset, icon, color);
 	return ret;
 }
 
@@ -6355,7 +6336,6 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 {
 	xui_dock_window_slot_t* w = (xui_dock_window_slot_t*)pUser;
 	xui_dock_panel_data_t* pData;
-	xui_proxy pProxy;
 	xui_font pFont;
 	xui_rect_t r;
 	xui_rect_t title;
@@ -6373,7 +6353,6 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 	(void)iStateId;
 	if ( (pHost == NULL) || (pDraw == NULL) || (w == NULL) || (w->pOwner == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = w->pOwner;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pHost));
 	r = xuiWidgetGetContentRect(pHost);
 	r.fX = 0.0f;
 	r.fY = 0.0f;
@@ -6389,11 +6368,11 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 	titleTextColor = bActive ? __xuiDockColors(pData)->iActiveCaptionTextColor : __xuiDockColors(pData)->iCaptionTextColor;
 	borderColor = bActive ? __xuiDockColors(pData)->iFloatBorderColor : __xuiDockColors(pData)->iBorderColor;
 	borderWidth = bAutoHide ? pData->tMetrics.fBorderWidth : pData->tMetrics.fFloatBorderWidth;
-	ret = __xuiDockDrawRectFill(pProxy, pDraw, r, __xuiDockColors(pData)->iClientColor);
+	ret = __xuiDockDrawRectFill(pDraw, r, __xuiDockColors(pData)->iClientColor);
 	if ( ret != XUI_OK ) return ret;
 	title = __xuiDockRect(0.0f, 0.0f, r.fW,
 		bAutoHide ? pData->tMetrics.fCaptionHeight : pData->tMetrics.fFloatTitleHeight);
-	ret = __xuiDockDrawFill(pProxy, pDraw, title, titleColor);
+	ret = __xuiDockDrawFill(pDraw, title, titleColor);
 	if ( ret != XUI_OK ) return ret;
 	text = title;
 	text.fX += 8.0f;
@@ -6413,18 +6392,18 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 		icon.fH = icon.fW;
 		icon = __xuiDockRect(title.fX + 8.0f,
 			title.fY + (title.fH - icon.fH) * 0.5f, icon.fW, icon.fH);
-		ret = xuiInternalDrawSurface(pProxy, pDraw, w->pIconSurface, w->tIconSrc,
+		ret = xuiInternalDrawSurface(pDraw, w->pIconSurface, w->tIconSrc,
 			xuiInternalSnapRect(icon), XUI_COLOR_RGBA(255, 255, 255, 255), 0);
 		if ( ret != XUI_OK ) return ret;
 		text.fX = icon.fX + icon.fW + 6.0f;
 		text.fW = __xuiDockMax(0.0f, textRight - text.fX);
 	}
-	ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, titleTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	ret = __xuiDockDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, titleTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	if ( ret != XUI_OK ) return ret;
-	return __xuiDockDrawRectStroke(pProxy, pDraw, r, borderWidth, borderColor);
+	return __xuiDockDrawRectStroke(pDraw, r, borderWidth, borderColor);
 }
 
-static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_dock_pane_slot_t* pPane, xui_proxy pProxy)
+static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_dock_pane_slot_t* pPane)
 {
 	const xui_dock_panel_colors_t* c = __xuiDockColors(pData);
 	xui_dock_panel_metrics_t* m = &pData->tMetrics;
@@ -6439,10 +6418,10 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 	pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	activeWindow = __xuiDockPaneActiveWindow(pPane);
 	bTabs = __xuiDockPaneUsesTabs(pPane);
-	ret = __xuiDockDrawFill(pProxy, pDraw, pPane->tRect, c->iPaneColor);
+	ret = __xuiDockDrawFill(pDraw, pPane->tRect, c->iPaneColor);
 	if ( ret != XUI_OK ) return ret;
 	if ( pPane->tClientRect.fW > 0.0f && pPane->tClientRect.fH > 0.0f ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, pPane->tClientRect, c->iClientColor);
+		ret = __xuiDockDrawFill(pDraw, pPane->tClientRect, c->iClientColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( !bTabs && __xuiDockRectRenderable(pPane->tCaptionRect) ) {
@@ -6452,17 +6431,17 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 		if ( pPane->tOptionRect.fW > 0.0f && pPane->tOptionRect.fX < textRight ) textRight = pPane->tOptionRect.fX - 4.0f;
 		if ( pPane->tPinRect.fW > 0.0f && pPane->tPinRect.fX < textRight ) textRight = pPane->tPinRect.fX - 4.0f;
 		if ( pPane->tCloseRect.fW > 0.0f && pPane->tCloseRect.fX < textRight ) textRight = pPane->tCloseRect.fX - 4.0f;
-		ret = __xuiDockDrawFill(pProxy, pDraw, caption, c->iCaptionColor);
+		ret = __xuiDockDrawFill(pDraw, caption, c->iCaptionColor);
 		if ( ret != XUI_OK ) return ret;
 		if ( active != NULL ) {
-			ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(caption.fX + 8.0f, caption.fY, __xuiDockMax(0.0f, textRight - caption.fX - 8.0f), caption.fH), c->iCaptionTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			ret = __xuiDockDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(caption.fX + 8.0f, caption.fY, __xuiDockMax(0.0f, textRight - caption.fX - 8.0f), caption.fH), c->iCaptionTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( ret != XUI_OK ) return ret;
 		}
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(caption.fX, caption.fY + caption.fH - 1.0f, caption.fW, 1.0f), c->iBorderColor);
+		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(caption.fX, caption.fY + caption.fH - 1.0f, caption.fW, 1.0f), c->iBorderColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( __xuiDockRectRenderable(pPane->tTabStripRect) ) {
-		ret = __xuiDockDrawFill(pProxy, pDraw, pPane->tTabStripRect, c->iPaneColor);
+		ret = __xuiDockDrawFill(pDraw, pPane->tTabStripRect, c->iPaneColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	activeTab = __xuiDockRect(0.0f, 0.0f, 0.0f, 0.0f);
@@ -6480,15 +6459,15 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 		line = __xuiDockRect(pPane->tTabStripRect.fX, pPane->tTabStripRect.fY + pPane->tTabStripRect.fH - 1.0f, pPane->tTabStripRect.fW, 1.0f);
 		if ( __xuiDockRectRenderable(activeTab) ) {
 			if ( activeTab.fX > pPane->tTabStripRect.fX ) {
-				ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(pPane->tTabStripRect.fX, line.fY, activeTab.fX - pPane->tTabStripRect.fX, 1.0f), c->iBorderColor);
+				ret = __xuiDockDrawFill(pDraw, __xuiDockRect(pPane->tTabStripRect.fX, line.fY, activeTab.fX - pPane->tTabStripRect.fX, 1.0f), c->iBorderColor);
 				if ( ret != XUI_OK ) return ret;
 			}
 			if ( activeTab.fX + activeTab.fW < pPane->tTabStripRect.fX + pPane->tTabStripRect.fW ) {
-				ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(activeTab.fX + activeTab.fW, line.fY, pPane->tTabStripRect.fX + pPane->tTabStripRect.fW - (activeTab.fX + activeTab.fW), 1.0f), c->iBorderColor);
+				ret = __xuiDockDrawFill(pDraw, __xuiDockRect(activeTab.fX + activeTab.fW, line.fY, pPane->tTabStripRect.fX + pPane->tTabStripRect.fW - (activeTab.fX + activeTab.fW), 1.0f), c->iBorderColor);
 				if ( ret != XUI_OK ) return ret;
 			}
 		} else {
-			ret = __xuiDockDrawFill(pProxy, pDraw, line, c->iBorderColor);
+			ret = __xuiDockDrawFill(pDraw, line, c->iBorderColor);
 			if ( ret != XUI_OK ) return ret;
 		}
 	}
@@ -6510,62 +6489,62 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 			border = __xuiDockStyleColor(pData, "dockpanel.tab.disabled_border_color", XUI_COLOR_RGBA(150, 174, 198, 155));
 			text = __xuiDockStyleColor(pData, "dockpanel.tab.disabled_text_color", XUI_COLOR_RGBA(112, 132, 154, 185));
 		}
-		ret = __xuiDockDrawFill(pProxy, pDraw, tab, fill);
+		ret = __xuiDockDrawFill(pDraw, tab, fill);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawEdgeRect(pProxy, pDraw, tab, border, 1, 1, 1, 1);
+		ret = __xuiDockDrawEdgeRect(pDraw, tab, border, 1, 1, 1, 1);
 		if ( ret != XUI_OK ) return ret;
 		close = w->tTabCloseRect;
 		textRight = tab.fX + tab.fW - m->fTabPaddingX;
 		if ( __xuiDockRectRenderable(close) && close.fX < textRight ) textRight = close.fX - 3.0f;
-		ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(tab.fX + m->fTabPaddingX, tab.fY, __xuiDockMax(0.0f, textRight - tab.fX - m->fTabPaddingX), tab.fH), text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		ret = __xuiDockDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(tab.fX + m->fTabPaddingX, tab.fY, __xuiDockMax(0.0f, textRight - tab.fX - m->fTabPaddingX), tab.fH), text, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawTabCloseButton(pProxy, pDraw, pData, close, text, pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_TAB_CLOSE && pData->iHoverWindow == w->iWindow);
+		ret = __xuiDockDrawTabCloseButton(pDraw, pData, close, text, pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_TAB_CLOSE && pData->iHoverWindow == w->iWindow);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( __xuiDockRectRenderable(activeTab) ) {
 		xui_dock_window_slot_t* active = __xuiDockWindowAt(pData, activeWindow);
-		ret = __xuiDockDrawFill(pProxy, pDraw, activeTab, c->iActiveTabColor);
+		ret = __xuiDockDrawFill(pDraw, activeTab, c->iActiveTabColor);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawEdgeRect(pProxy, pDraw, activeTab, c->iBorderColor, 1, 1, 1, 0);
+		ret = __xuiDockDrawEdgeRect(pDraw, activeTab, c->iBorderColor, 1, 1, 1, 0);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockRect(activeTab.fX + 1.0f, activeTab.fY + 1.0f, __xuiDockMax(0.0f, activeTab.fW - 2.0f), 2.0f),
+		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(activeTab.fX + 1.0f, activeTab.fY + 1.0f, __xuiDockMax(0.0f, activeTab.fW - 2.0f), 2.0f),
 			__xuiDockStyleColor(pData, "dockpanel.tab.indicator_color", XUI_COLOR_RGBA(238, 126, 24, 255)));
 		if ( ret != XUI_OK ) return ret;
 		if ( active != NULL ) {
 			xui_rect_t close = active->tTabCloseRect;
 			float textRight = activeTab.fX + activeTab.fW - m->fTabPaddingX;
 			if ( __xuiDockRectRenderable(close) && close.fX < textRight ) textRight = close.fX - 3.0f;
-			ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(activeTab.fX + m->fTabPaddingX, activeTab.fY + 2.0f, __xuiDockMax(0.0f, textRight - activeTab.fX - m->fTabPaddingX), __xuiDockMax(0.0f, activeTab.fH - 2.0f)), c->iActiveTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			ret = __xuiDockDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(activeTab.fX + m->fTabPaddingX, activeTab.fY + 2.0f, __xuiDockMax(0.0f, textRight - activeTab.fX - m->fTabPaddingX), __xuiDockMax(0.0f, activeTab.fH - 2.0f)), c->iActiveTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( ret != XUI_OK ) return ret;
-			ret = __xuiDockDrawTabCloseButton(pProxy, pDraw, pData, close, c->iActiveTabTextColor, pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_TAB_CLOSE && pData->iHoverWindow == active->iWindow);
+			ret = __xuiDockDrawTabCloseButton(pDraw, pData, close, c->iActiveTabTextColor, pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_TAB_CLOSE && pData->iHoverWindow == active->iWindow);
 			if ( ret != XUI_OK ) return ret;
 		}
 	}
 	if ( pPane->bOverflow && pPane->tOverflowRect.fW > 0.0f && pPane->tOverflowRect.fH > 0.0f ) {
-		ret = __xuiDockDrawPaneButton(pWidget, pProxy, pDraw, pData, pPane->tOverflowRect, "dock_pane_option_overflow", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_OVERFLOW && pData->iHoverPane == pPane->iPane, 1);
+		ret = __xuiDockDrawPaneButton(pWidget, pDraw, pData, pPane->tOverflowRect, "dock_pane_option_overflow", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_OVERFLOW && pData->iHoverPane == pPane->iPane, 1);
 		if ( ret != XUI_OK ) return ret;
 	}
-	ret = __xuiDockDrawTabScrollButton(pProxy, pDraw, pData,
+	ret = __xuiDockDrawTabScrollButton(pDraw, pData,
 		pPane->tScrollBackwardRect, -1,
 		pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_SCROLL_BACKWARD &&
 		pData->iHoverPane == pPane->iPane);
 	if ( ret != XUI_OK ) return ret;
-	ret = __xuiDockDrawTabScrollButton(pProxy, pDraw, pData,
+	ret = __xuiDockDrawTabScrollButton(pDraw, pData,
 		pPane->tScrollForwardRect, 1,
 		pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_SCROLL_FORWARD &&
 		pData->iHoverPane == pPane->iPane);
 	if ( ret != XUI_OK ) return ret;
-	ret = __xuiDockDrawPaneButton(pWidget, pProxy, pDraw, pData, pPane->tCloseRect, "dock_pane_close", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_CLOSE && pData->iHoverPane == pPane->iPane, 1);
+	ret = __xuiDockDrawPaneButton(pWidget, pDraw, pData, pPane->tCloseRect, "dock_pane_close", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_CLOSE && pData->iHoverPane == pPane->iPane, 1);
 	if ( ret != XUI_OK ) return ret;
-	ret = __xuiDockDrawPaneButton(pWidget, pProxy, pDraw, pData, pPane->tPinRect, "dock_pane_auto_hide", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_PIN && pData->iHoverPane == pPane->iPane, __xuiDockPaneCanAutoHide(pData, pPane));
+	ret = __xuiDockDrawPaneButton(pWidget, pDraw, pData, pPane->tPinRect, "dock_pane_auto_hide", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_PIN && pData->iHoverPane == pPane->iPane, __xuiDockPaneCanAutoHide(pData, pPane));
 	if ( ret != XUI_OK ) return ret;
-	ret = __xuiDockDrawPaneButton(pWidget, pProxy, pDraw, pData, pPane->tOptionRect, "dock_pane_option", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_OPTION && pData->iHoverPane == pPane->iPane, 1);
+	ret = __xuiDockDrawPaneButton(pWidget, pDraw, pData, pPane->tOptionRect, "dock_pane_option", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_OPTION && pData->iHoverPane == pPane->iPane, 1);
 	if ( ret != XUI_OK ) return ret;
-	ret = __xuiDockDrawStroke(pProxy, pDraw, pPane->tRect, m->fBorderWidth, c->iBorderColor);
+	ret = __xuiDockDrawStroke(pDraw, pPane->tRect, m->fBorderWidth, c->iBorderColor);
 	return ret;
 }
 
-static int __xuiDockDrawAutoHide(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_proxy pProxy)
+static int __xuiDockDrawAutoHide(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData)
 {
 	xui_font pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	int i;
@@ -6587,9 +6566,9 @@ static int __xuiDockDrawAutoHide(xui_widget pWidget, xui_draw_context pDraw, xui
 		fill = (hot || active) ? __xuiDockColors(pData)->iAutoHideHoverColor : __xuiDockColors(pData)->iAutoHideColor;
 		border = (hot || active) ? __xuiDockStyleColor(pData, "dockpanel.auto_hide.border_color",
 			XUI_COLOR_RGBA(229, 195, 101, 255)) : __xuiDockColors(pData)->iBorderColor;
-		ret = __xuiDockDrawFill(pProxy, pDraw, w->tAutoHideRect, fill);
+		ret = __xuiDockDrawFill(pDraw, w->tAutoHideRect, fill);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawStroke(pProxy, pDraw, w->tAutoHideRect, 1.0f, border);
+		ret = __xuiDockDrawStroke(pDraw, w->tAutoHideRect, 1.0f, border);
 		if ( ret != XUI_OK ) return ret;
 		if ( iRegion == XUI_DOCK_PANEL_REGION_RIGHT ) {
 			icon = __xuiDockRect(w->tAutoHideRect.fX + (w->tAutoHideRect.fW - 16.0f) * 0.5f,
@@ -6602,23 +6581,23 @@ static int __xuiDockDrawAutoHide(xui_widget pWidget, xui_draw_context pDraw, xui
 		}
 		if ( icon.fX + icon.fW <= w->tAutoHideRect.fX + w->tAutoHideRect.fW && icon.fY + icon.fH <= w->tAutoHideRect.fY + w->tAutoHideRect.fH ) {
 			if ( __xuiDockHasStyleColor(pData, "dockpanel.button.icon_color") ) {
-				ret = __xuiDockDrawPaneIconFallback(pProxy, pDraw, "dock_pane_dock", icon,
+				ret = __xuiDockDrawPaneIconFallback(pDraw, "dock_pane_dock", icon,
 					__xuiDockStyleColor(pData, "dockpanel.button.icon_color", XUI_COLOR_WHITE));
 			} else {
-				ret = __xuiDockDrawBuiltinAsset(pWidget, pProxy, pDraw, "dock_pane_dock", icon, XUI_COLOR_WHITE);
+				ret = __xuiDockDrawBuiltinAsset(pWidget, pDraw, "dock_pane_dock", icon, XUI_COLOR_WHITE);
 			}
-			if ( ret != XUI_OK ) ret = __xuiDockDrawPaneIconFallback(pProxy, pDraw, "dock_pane_dock", icon,
+			if ( ret != XUI_OK ) ret = __xuiDockDrawPaneIconFallback(pDraw, "dock_pane_dock", icon,
 				__xuiDockStyleColor(pData, "dockpanel.button.icon_color", __xuiDockColors(pData)->iButtonColor));
 			if ( ret != XUI_OK ) return ret;
 		}
 		if ( iRegion == XUI_DOCK_PANEL_REGION_LEFT || iRegion == XUI_DOCK_PANEL_REGION_RIGHT ) {
 			if ( pFont == NULL || w->bAutoHideLabelDirty || w->pAutoHideLabelFont != pFont ) continue;
-			ret = __xuiDockDrawAutoHideSideTitle(pProxy, pDraw, w, iRegion, __xuiDockColors(pData)->iTabTextColor);
+			ret = __xuiDockDrawAutoHideSideTitle(pDraw, w, iRegion, __xuiDockColors(pData)->iTabTextColor);
 			if ( ret != XUI_OK ) return ret;
 		} else {
 			text = __xuiDockRect(w->tAutoHideRect.fX + 22.0f, w->tAutoHideRect.fY, __xuiDockMax(0.0f, w->tAutoHideRect.fW - 26.0f), w->tAutoHideRect.fH);
 			if ( text.fW > 8.0f ) {
-				ret = __xuiDockDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, __xuiDockColors(pData)->iTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				ret = __xuiDockDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=w->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, text, __xuiDockColors(pData)->iTabTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( ret != XUI_OK ) return ret;
 			}
 		}
@@ -6626,7 +6605,7 @@ static int __xuiDockDrawAutoHide(xui_widget pWidget, xui_draw_context pDraw, xui
 	return XUI_OK;
 }
 
-static int __xuiDockDrawDragPreview(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_proxy pProxy, float fOffsetX, float fOffsetY)
+static int __xuiDockDrawDragPreview(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, float fOffsetX, float fOffsetY)
 {
 	xui_rect_t r;
 	xui_dock_drop_info_t indicator;
@@ -6638,18 +6617,18 @@ static int __xuiDockDrawDragPreview(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( bHasPreview ) {
 		r = __xuiDockOffsetRect(pData->tDragPreview.tRect, fOffsetX, fOffsetY);
 		if ( pData->iDragInsertIndex >= 0 ) {
-			ret = __xuiDockDrawFill(pProxy, pDraw, __xuiDockInset(r, -1.0f, 0.0f),
+			ret = __xuiDockDrawFill(pDraw, __xuiDockInset(r, -1.0f, 0.0f),
 				__xuiDockStyleColor(pData, "dockpanel.drag.insert_border_color", XUI_COLOR_RGBA(255, 255, 255, 210)));
 			if ( ret != XUI_OK ) return ret;
-			return __xuiDockDrawFill(pProxy, pDraw, r, __xuiDockColors(pData)->iFocusColor);
+			return __xuiDockDrawFill(pDraw, r, __xuiDockColors(pData)->iFocusColor);
 		}
-		ret = __xuiDockDrawFill(pProxy, pDraw, r,
+		ret = __xuiDockDrawFill(pDraw, r,
 			__xuiDockStyleColor(pData, "dockpanel.drag.preview_color", XUI_COLOR_RGBA(47, 125, 214, 54)));
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawStroke(pProxy, pDraw, r, 2.0f,
+		ret = __xuiDockDrawStroke(pDraw, r, 2.0f,
 			__xuiDockStyleColor(pData, "dockpanel.drag.preview_border_color", XUI_COLOR_RGBA(47, 125, 214, 220)));
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawStroke(pProxy, pDraw, __xuiDockInset(r, 3.0f, 3.0f), 1.0f,
+		ret = __xuiDockDrawStroke(pDraw, __xuiDockInset(r, 3.0f, 3.0f), 1.0f,
 			__xuiDockStyleColor(pData, "dockpanel.drag.preview_inner_border_color", XUI_COLOR_RGBA(255, 255, 255, 150)));
 		if ( ret != XUI_OK ) return ret;
 	}
@@ -6663,7 +6642,7 @@ static int __xuiDockDrawDragPreview(xui_widget pWidget, xui_draw_context pDraw, 
 			target = __xuiDockOffsetRect(pData->arrPanes[indicator.iPane].tRect, fOffsetX, fOffsetY);
 			dst = __xuiDockRect(target.fX + (target.fW - 88.0f) * 0.5f, target.fY + (target.fH - 88.0f) * 0.5f, 88.0f, 88.0f);
 			asset = __xuiDockPaneIndicatorAssetName(indicator.iSide);
-			(void)__xuiDockDrawBuiltinAsset(pWidget, pProxy, pDraw, asset, dst,
+			(void)__xuiDockDrawBuiltinAsset(pWidget, pDraw, asset, dst,
 				__xuiDockStyleColor(pData, "dockpanel.drag.indicator_color", XUI_COLOR_WHITE));
 		} else {
 			target = __xuiDockOffsetRect(xuiWidgetGetContentRect(pWidget), fOffsetX, fOffsetY);
@@ -6685,7 +6664,7 @@ static int __xuiDockDrawDragPreview(xui_widget pWidget, xui_draw_context pDraw, 
 				break;
 			}
 			asset = __xuiDockPanelIndicatorAssetName(indicator.iRegion);
-			(void)__xuiDockDrawBuiltinAsset(pWidget, pProxy, pDraw, asset, dst,
+			(void)__xuiDockDrawBuiltinAsset(pWidget, pDraw, asset, dst,
 				__xuiDockStyleColor(pData, "dockpanel.drag.indicator_color", XUI_COLOR_WHITE));
 		}
 	}
@@ -6706,11 +6685,11 @@ static int __xuiDockPreparePaint(xui_widget pWidget)
 	iRet = __xuiDockSyncMenuFonts(pData, pFont, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bFontChanged ) {
-		xui_proxy pProxy = xuiInternalContextGetProxy(pContext);
+		xui_resource_group pGroup = xuiInternalContextGroup(pContext);
 		for ( int i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; ++i ) {
 			xui_dock_window_slot_t* pWin = &pData->arrWindows[i];
 			if ( pWin->bUsed && pWin->iState == XUI_DOCK_PANEL_WINDOW_AUTO_HIDE )
-				(void)__xuiDockPrepareAutoHideLabel(pProxy, pFont, pWin);
+				(void)__xuiDockPrepareAutoHideLabel(pGroup, pFont, pWin);
 		}
 	}
 	(void)__xuiDockColors(pData);
@@ -6731,27 +6710,24 @@ static int __xuiDockPreparePaint(xui_widget pWidget)
 static int __xuiDockCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_dock_panel_data_t* pData;
-	xui_proxy pProxy;
 	xui_rect_t r;
 	int i;
 	int ret;
 	(void)iStateId;
 	pData = (xui_dock_panel_data_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	r = xuiWidgetGetContentRect(pWidget);
-	ret = __xuiDockDrawFill(pProxy, pDraw, r, __xuiDockColors(pData)->iBackgroundColor);
+	ret = __xuiDockDrawFill(pDraw, r, __xuiDockColors(pData)->iBackgroundColor);
 	if ( ret != XUI_OK ) return ret;
 	for ( i = 0; i < XUI_DOCK_PANEL_REGION_COUNT; i++ ) {
 		if ( pData->arrRegions[i].iRootNode >= 0 ) {
-			ret = __xuiDockDrawFill(pProxy, pDraw, pData->arrRegions[i].tRect, __xuiDockColors(pData)->iPaneColor);
+			ret = __xuiDockDrawFill(pDraw, pData->arrRegions[i].tRect, __xuiDockColors(pData)->iPaneColor);
 			if ( ret != XUI_OK ) return ret;
 		}
 		if ( pData->arrRegions[i].tSplitterRect.fW > 0.0f && pData->arrRegions[i].tSplitterRect.fH > 0.0f ) {
 			uint32_t color = (pData->iDragType == XUI_DOCK_DRAG_SPLITTER && pData->iDragRegion == i) ? __xuiDockColors(pData)->iSplitterActiveColor :
 				((pData->iHoverType == XUI_DOCK_PANEL_HIT_SPLITTER && pData->iHoverRegion == i) ? __xuiDockColors(pData)->iSplitterHoverColor : __xuiDockColors(pData)->iSplitterColor);
-			ret = __xuiDockDrawFill(pProxy, pDraw, pData->arrRegions[i].tSplitterRect, color);
+			ret = __xuiDockDrawFill(pDraw, pData->arrRegions[i].tSplitterRect, color);
 			if ( ret != XUI_OK ) return ret;
 		}
 	}
@@ -6761,14 +6737,14 @@ static int __xuiDockCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 		if ( !n->bUsed || n->iType != XUI_DOCK_NODE_SPLIT ) continue;
 		color = (pData->iDragType == XUI_DOCK_DRAG_SPLITTER && pData->iDragNode == i) ? __xuiDockColors(pData)->iSplitterActiveColor :
 			((pData->iHoverType == XUI_DOCK_PANEL_HIT_SPLITTER && pData->iHoverNode == i) ? __xuiDockColors(pData)->iSplitterHoverColor : __xuiDockColors(pData)->iSplitterColor);
-		ret = __xuiDockDrawFill(pProxy, pDraw, n->tSplitterRect, color);
+		ret = __xuiDockDrawFill(pDraw, n->tSplitterRect, color);
 		if ( ret != XUI_OK ) return ret;
 	}
 	for ( i = 0; i < XUI_DOCK_PANEL_PANE_CAPACITY; i++ ) {
-		ret = __xuiDockDrawPane(pWidget, pDraw, pData, &pData->arrPanes[i], pProxy);
+		ret = __xuiDockDrawPane(pWidget, pDraw, pData, &pData->arrPanes[i]);
 		if ( ret != XUI_OK ) return ret;
 	}
-	ret = __xuiDockDrawAutoHide(pWidget, pDraw, pData, pProxy);
+	ret = __xuiDockDrawAutoHide(pWidget, pDraw, pData);
 	if ( ret != XUI_OK ) return ret;
 	return XUI_OK;
 }
@@ -6777,15 +6753,12 @@ static int __xuiDockDragOverlayRender(xui_widget pOverlay, xui_draw_context pDra
 {
 	xui_widget pWidget;
 	xui_dock_panel_data_t* pData;
-	xui_proxy pProxy;
 	(void)iStateId;
 	pWidget = (xui_widget)pUser;
 	if ( (pOverlay == NULL) || (pDraw == NULL) || (pWidget == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = __xuiDockPanelGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
-	return __xuiDockDrawDragPreview(pWidget, pDraw, pData, pProxy, 0.0f, 0.0f);
+	return __xuiDockDrawDragPreview(pWidget, pDraw, pData, 0.0f, 0.0f);
 }
 
 static void __xuiDockDefaultLayout(xui_layout_t* pLayout)
@@ -6924,7 +6897,7 @@ static int __xuiDockPanelInit(xui_widget pWidget, void* pTypeData, const void* p
 static void __xuiDockPanelDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 {
 	xui_dock_panel_data_t* pData = (xui_dock_panel_data_t*)pTypeData;
-	xui_proxy pProxy = (pWidget != NULL) ? xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget)) : NULL;
+	xui_resource_group pGroup = (pWidget != NULL) ? xuiInternalContextGroup(xuiWidgetGetContext(pWidget)) : NULL;
 	int i;
 	(void)pUser;
 	if ( pData != NULL ) {
@@ -6943,7 +6916,7 @@ static void __xuiDockPanelDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 			pData->arrTooltipText[i] = NULL;
 		}
 		for ( i = 0; i < XUI_DOCK_PANEL_WINDOW_CAPACITY; ++i ) {
-			__xuiDockReleaseAutoHideLabel(pProxy, &pData->arrWindows[i]);
+			__xuiDockReleaseAutoHideLabel(pGroup, &pData->arrWindows[i]);
 		}
 		for ( i = 0; i < XUI_DOCK_PANEL_NODE_CAPACITY; ++i ) {
 			if ( pData->arrNodes[i].bUsed ) __xuiDockDestroyLayoutNode(pData, &pData->arrNodes[i]);
@@ -6998,7 +6971,7 @@ static bool __xuiDockTraceCaches(xui_widget widget,const void* raw,xrtownershipv
             xvalue* value=data->ppWindowValues[i];
             if(value && !visit(xrtValueOwnership(value),user))return false;
         }
-    if(!widget->pContext->pOwnedProxy)return true;
+    if(!widget->pContext->pGroup)return true;
     for(size_t i=0;i<XUI_DOCK_PANEL_WINDOW_CAPACITY;++i){
         const xui_dock_window_slot_t* window=&data->arrWindows[i];
         if(window->bAutoHideLabelUpdating)return false;
@@ -7018,13 +6991,13 @@ static int __xuiDockDestroyReady(xui_widget widget,const void* raw)
 static int __xuiDockDestroyPrepare(xui_widget widget,void* raw,bool* complete)
 {
     xui_dock_panel_data_t* data=raw;
-    xui_proxy proxy=xuiInternalContextGetProxy(widget->pContext);
-    if(proxy && xuiProxyIsOwned(proxy) && !xuiInternalProxyCreator(proxy)){
+    xui_resource_group group=xuiInternalContextGroup(widget->pContext);
+    if(group && !(xuiInternalGroupCreator(group))){
         *complete=false;return XUI_ERROR_BUSY;
     }
     int status=XUI_OK;xerror* first=NULL;*complete=true;
     for(size_t i=0;i<XUI_DOCK_PANEL_WINDOW_CAPACITY;++i){
-        int next=__xuiDockReleaseAutoHideLabel(proxy,&data->arrWindows[i]);
+        int next=__xuiDockReleaseAutoHideLabel(group,&data->arrWindows[i]);
         xuiInternalContextCleanupOutcome(widget->pContext,next,&status,&first);
         if(data->arrWindows[i].pAutoHideLabelSurface || data->arrWindows[i].bAutoHideLabelUpdating){
             *complete=false;break;
@@ -7185,7 +7158,7 @@ XUI_API int xuiDockPanelCreate(xui_context pContext, xui_widget* ppWidget, const
 
 static int __xuiDockClear(xui_widget pWidget, xui_dock_panel_data_t* pData, xvalue*** pppRetired)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xlayout_context_t* pLayoutContext;
 	xui_font pFont;
 	xui_font pMenuFont;
@@ -7223,9 +7196,9 @@ static int __xuiDockClear(xui_widget pWidget, xui_dock_panel_data_t* pData, xval
     int surfaceStatus=xuiInternalSurfaceSlotsPrepare(pWidget,XUI_DOCK_PANEL_WINDOW_CAPACITY,slots,values,surfaces);
     if(surfaceStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,surfaceStatus);
 	(void)__xuiDockCancelPointerInteraction(pWidget, pData);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
+	pGroup = xuiInternalContextGroup(xuiWidgetGetContext(pWidget));
     for(i=0;i<XUI_DOCK_PANEL_WINDOW_CAPACITY;++i){
-        surfaceStatus=__xuiDockReleaseAutoHideLabel(pProxy,&pData->arrWindows[i]);
+        surfaceStatus=__xuiDockReleaseAutoHideLabel(pGroup,&pData->arrWindows[i]);
         if(surfaceStatus!=XUI_OK){
             surfaceStatus=xuiInternalSurfaceSlotsEnd(surfaces,XUI_DOCK_PANEL_WINDOW_CAPACITY,false,surfaceStatus);
             return xuiInternalFontSlotEnd(&fontUpdate,true,surfaceStatus);
@@ -7806,8 +7779,8 @@ XUI_API int xuiDockPanelGetWindowValue(xui_widget pWidget, int iWindow, xvalue**
 	if ( ppValue == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppValue = NULL;
 	if ( !xuiInternalWidgetIsValid(pWidget) ) return XUI_ERROR_INVALID_ARGUMENT;
-	xui_proxy proxy = pWidget->pContext->pOwnedProxy;
-	if ( proxy != NULL && !xuiInternalProxyCreator(proxy) ) return XUI_ERROR_BUSY;
+	xui_resource_group group = pWidget->pContext->pGroup;
+	if ( group != NULL && !xuiInternalGroupCreator(group) ) return XUI_ERROR_BUSY;
 	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
 	const xui_dock_window_slot_t* w = __xuiDockWindowAt(pData, iWindow);
 	if ( w == NULL ) return XUI_ERROR_INVALID_ARGUMENT;

@@ -40,11 +40,6 @@ static int render(void)
 
 static void paths(void)
 {
-	xui_proxy_caps_t caps = {.iSize = sizeof(caps)};
-	unsigned mask = XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE |
-		XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA;
-	OK(xuiGetProxyCaps(ui, &caps));
-	REQUIRE((caps.iCaps & mask) == (XGE_ENABLE_SHAPE_EX ? mask : 0));
 	xui_path path = NULL;
 	xui_painter painter = NULL;
 	xui_path_style_t style = {.iSize = sizeof(style), .iStrokeColor = 0xffffffff, .fStrokeWidth = 2};

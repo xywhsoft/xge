@@ -451,7 +451,6 @@ static xui_font __xuiMenuResolveFont(xui_widget pWidget, xui_menu_data_t* pData)
 static xui_vec2_t __xuiMenuMeasureText(xui_widget pWidget, xui_font pFont, const char* sText)
 {
 	xui_vec2_t tSize;
-	xui_proxy pProxy;
 	const unsigned char* pScan;
 	float fAsciiW;
 	float fWideW;
@@ -462,12 +461,11 @@ static xui_vec2_t __xuiMenuMeasureText(xui_widget pWidget, xui_font pFont, const
 	if ( (sText == NULL) || (sText[0] == '\0') ) {
 		return tSize;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	fAsciiW = 7.0f;
 	fWideW = 14.0f;
-	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (pFont != NULL) ) {
+	if ((pFont != NULL)) {
 		xui_font_metrics_t tMetrics;
-		if ( (xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) && (tMetrics.fSize > 0.0f) ) {
+		if ( (xuiInternalXgeFontGetMetrics(pFont, &tMetrics) == XUI_OK) && (tMetrics.fSize > 0.0f) ) {
 			fAsciiW = tMetrics.fSize * 0.5f;
 			fWideW = tMetrics.fSize;
 			tSize.fY = (tMetrics.fLineHeight > 0.0f) ? tMetrics.fLineHeight : tMetrics.fSize;
@@ -495,10 +493,7 @@ static xui_vec2_t __xuiMenuMeasureText(xui_widget pWidget, xui_font pFont, const
 			}
 		}
 	}
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) &&
-	     (xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
-	     isfinite(tSize.fX) && isfinite(tSize.fY) &&
-	     (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) ) {
+	if ((pFont != NULL) && (xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) && isfinite(tSize.fX) && isfinite(tSize.fY) && (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f)) {
 		return tSize;
 	}
 	tSize.fX = fEstimate;
@@ -831,23 +826,23 @@ static int __xuiMenuShouldDeferHover(xui_widget pWidget, xui_menu_data_t* pData,
 		fEdgeX, tPopup.fY + tPopup.fH + 6.0f);
 }
 
-static int __xuiMenuDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiMenuDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiMenuAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiMenuDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiMenuDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiMenuAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
-static int __xuiMenuDrawCheck(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiMenuDrawCheck(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	float fX0;
 	float fY0;
@@ -863,12 +858,12 @@ static int __xuiMenuDrawCheck(xui_proxy pProxy, xui_draw_context pDraw, xui_rect
 	fY1 = tRect.fY + tRect.fH * 0.72f;
 	fX2 = tRect.fX + tRect.fW * 0.78f;
 	fY2 = tRect.fY + tRect.fH * 0.28f;
-	iRet = xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, 2.0f, iColor);
+	iRet = xuiInternalDrawLine(pDraw, fX0, fY0, fX1, fY1, 2.0f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawLine(pProxy, pDraw, fX1, fY1, fX2, fY2, 2.0f, iColor);
+	return xuiInternalDrawLine(pDraw, fX1, fY1, fX2, fY2, 2.0f, iColor);
 }
 
-static int __xuiMenuDrawRadio(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiMenuDrawRadio(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	float fCx;
 	float fCy;
@@ -878,12 +873,12 @@ static int __xuiMenuDrawRadio(xui_proxy pProxy, xui_draw_context pDraw, xui_rect
 	fCx = tRect.fX + tRect.fW * 0.5f;
 	fCy = tRect.fY + tRect.fH * 0.5f;
 	fR = (tRect.fW < tRect.fH ? tRect.fW : tRect.fH) * 0.32f;
-	iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, fCx, fCy, fR, 1.4f, iColor);
+	iRet = xuiInternalDrawCircleStroke(pDraw, fCx, fCy, fR, 1.4f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawCircleFill(pProxy, pDraw, fCx, fCy, fR * 0.48f, iColor);
+	return xuiInternalDrawCircleFill(pDraw, fCx, fCy, fR * 0.48f, iColor);
 }
 
-static int __xuiMenuDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiMenuDrawArrow(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	xui_vec2_t tA;
 	xui_vec2_t tB;
@@ -896,8 +891,8 @@ static int __xuiMenuDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xui_rect
 	tA = (xui_vec2_t){fCx - 2.0f, fCy - 4.0f};
 	tB = (xui_vec2_t){fCx - 2.0f, fCy + 4.0f};
 	tC = (xui_vec2_t){fCx + 3.0f, fCy};
-	return xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
-	return xuiInternalDrawLine(pProxy, pDraw, tA.fX, tA.fY, tC.fX, tC.fY, 1.4f, iColor);
+	return xuiInternalDrawTriangleFill(pDraw, tA, tB, tC, iColor);
+	return xuiInternalDrawLine(pDraw, tA.fX, tA.fY, tC.fX, tC.fY, 1.4f, iColor);
 	return XUI_OK;
 }
 
@@ -905,7 +900,6 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 {
 	xui_menu_data_t* pData;
 	xui_menu_colors_t tColors;
-	xui_proxy pProxy;
 	xui_font pFont;
 	xui_rect_t tRect;
 	xui_rect_t tItem;
@@ -927,22 +921,18 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	iRet = __xuiMenuMeasureData(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	pFont = __xuiMenuResolveFont(pWidget, pData);
 	__xuiMenuResolveColors(pWidget, pData, &tColors);
 	tRect = (xui_rect_t){0.0f, 0.0f, pData->fContentW, pData->fContentH};
-	iRet = __xuiMenuDrawRectFill(pProxy, pDraw, tRect, tColors.iPanelColor);
+	iRet = __xuiMenuDrawRectFill(pDraw, tRect, tColors.iPanelColor);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		tItem = pData->arrItemRect[i];
 		if ( pData->arrItems[i].iType == XUI_MENU_ITEM_SEPARATOR ) {
 			if ( (__xuiMenuAlpha(tColors.iSeparatorColor) != 0) ) {
-				iRet = xuiInternalDrawLine(pProxy, pDraw,
+				iRet = xuiInternalDrawLine(pDraw,
 					tItem.fX + pData->tMetrics.fMarkWidth + 4.0f,
 					tItem.fY + tItem.fH * 0.5f,
 					tItem.fX + tItem.fW - 6.0f,
@@ -954,7 +944,7 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 			continue;
 		}
 		if ( i == pData->iHover ) {
-			iRet = __xuiMenuDrawRectFill(pProxy, pDraw, tItem, tColors.iHoverColor);
+			iRet = __xuiMenuDrawRectFill(pDraw, tItem, tColors.iHoverColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		tMark = (xui_rect_t){
@@ -979,9 +969,9 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 		      (pData->arrItems[i].iType == XUI_MENU_ITEM_RADIO)) &&
 		     ((pData->arrItems[i].iState & XUI_MENU_ITEM_CHECKED) != 0u) ) {
 			if ( pData->arrItems[i].iType == XUI_MENU_ITEM_RADIO ) {
-				iRet = __xuiMenuDrawRadio(pProxy, pDraw, tMark, (i == pData->iHover) ? tColors.iHoverTextColor : tColors.iMarkColor);
+				iRet = __xuiMenuDrawRadio(pDraw, tMark, (i == pData->iHover) ? tColors.iHoverTextColor : tColors.iMarkColor);
 			} else {
-				iRet = __xuiMenuDrawCheck(pProxy, pDraw, tMark, (i == pData->iHover) ? tColors.iHoverTextColor : tColors.iMarkColor);
+				iRet = __xuiMenuDrawCheck(pDraw, tMark, (i == pData->iHover) ? tColors.iHoverTextColor : tColors.iMarkColor);
 			}
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -992,7 +982,7 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 				6.0f,
 				6.0f
 			};
-			iRet = __xuiMenuDrawRectFill(pProxy, pDraw, tIcon, (i == pData->iHover) ? tColors.iHoverTextColor : tColors.iMarkColor);
+			iRet = __xuiMenuDrawRectFill(pDraw, tIcon, (i == pData->iHover) ? tColors.iHoverTextColor : tColors.iMarkColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		fTextX = tItem.fX + pData->tMetrics.fMarkWidth + pData->tMetrics.fIconWidth + 4.0f;
@@ -1009,7 +999,7 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 			tItem.fH
 		};
 		if ( (pFont != NULL) && (pData->arrItems[i].sText != NULL) ) {
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( (pFont != NULL) && (pData->arrItems[i].sShortcut != NULL) && (pData->arrItems[i].sShortcut[0] != '\0') ) {
@@ -1019,12 +1009,12 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 				__xuiMenuMax(1.0f, fShortcutW),
 				tItem.fH
 			};
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->arrItems[i].sShortcut, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tShortcut, iShortcutColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->arrItems[i].sShortcut, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tShortcut, iShortcutColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( pData->arrItems[i].iType == XUI_MENU_ITEM_SUBMENU ) {
 			tArrow = (xui_rect_t){tItem.fX + tItem.fW - pData->tMetrics.fArrowWidth, tItem.fY, pData->tMetrics.fArrowWidth, tItem.fH};
-			iRet = __xuiMenuDrawArrow(pProxy, pDraw, tArrow, iShortcutColor);
+			iRet = __xuiMenuDrawArrow(pDraw, tArrow, iShortcutColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1032,7 +1022,7 @@ static int __xuiMenuCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	 * caller request and remains effective while the popup is open. */
 	if ( (xuiWidgetGetInputState(pWidget) & XUI_WIDGET_STATE_FOCUS) != 0u &&
 	     (tColors.iFocusColor & 0xffu) != 0u )
-		return __xuiMenuDrawRectStroke(pProxy, pDraw, tRect, 1.0f, tColors.iFocusColor);
+		return __xuiMenuDrawRectStroke(pDraw, tRect, 1.0f, tColors.iFocusColor);
 	return XUI_OK;
 }
 

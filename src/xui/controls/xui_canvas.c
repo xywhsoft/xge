@@ -132,11 +132,11 @@ static int __xuiCanvasNoDraw(xui_widget pWidget)
 	return (__xuiCanvasGetData(pWidget) != NULL) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static xui_proxy __xuiCanvasProxy(xui_widget pWidget)
+static xui_resource_group __xuiCanvasGroup(xui_widget pWidget)
 {
 	/* Cleanup also runs after the widget has become logically invalid. Its
-	 * physical Context/Proxy carrier remains alive until Prepare completes. */
-	return xuiInternalContextGetProxy(pWidget ? pWidget->pContext:NULL);
+	 * physical context and group carrier remains alive until Prepare completes. */
+	return xuiInternalContextGroup(pWidget ? pWidget->pContext:NULL);
 }
 
 static int __xuiCanvasStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
@@ -182,9 +182,8 @@ static int __xuiCanvasReadSurfaceGeneration(xui_widget pWidget,
 	const xui_canvas_data_t* pData, uint32_t* pGeneration)
 {
 	if ( pData->pSurface == NULL ) return 0;
-	xui_proxy pProxy = __xuiCanvasProxy(pWidget);
-	return pProxy != NULL && pProxy->surfaceGetGeneration != NULL &&
-		xuiInternalXgeSurfaceGetGeneration(pProxy, pData->pSurface, pGeneration) == XUI_OK;
+	xui_resource_group pGroup = __xuiCanvasGroup(pWidget);
+	return pGroup != NULL && xuiInternalXgeSurfaceGetGeneration(pData->pSurface, pGeneration) == XUI_OK;
 }
 
 static void __xuiCanvasRememberSurfaceGeneration(xui_widget pWidget,
@@ -293,10 +292,10 @@ static int __xuiCanvasPreparePaint(xui_widget pWidget)
 static int __xuiCanvasReleaseSurface(xui_widget widget,xui_surface* slot)
 {
 	if (!*slot) return XUI_OK;
-	xui_proxy proxy=__xuiCanvasProxy(widget);
+	xui_resource_group group=__xuiCanvasGroup(widget);
 	bool consumed=false;int status;
-	if (proxy && xuiProxyIsOwned(proxy)) status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
-	else if (proxy && proxy->surfaceDestroy) {xuiInternalXgeSurfaceDestroy(proxy,*slot);consumed=true;status=XUI_OK;}
+	if (group) status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
+	else if (group) {xuiInternalXgeSurfaceDestroy(group,*slot);consumed=true;status=XUI_OK;}
 	else status=XUI_ERROR_NOT_INITIALIZED;
 	if (consumed) *slot=NULL;
 	return !consumed && status==XUI_OK ? XUI_ERROR_BUSY : status;
@@ -305,17 +304,17 @@ static int __xuiCanvasReleaseSurface(xui_widget widget,xui_surface* slot)
 static int __xuiCanvasEndDraw(xui_widget widget,xui_canvas_data_t* data)
 {
 	if (!data->pPendingDraw) return XUI_OK;
-	xui_proxy proxy=__xuiCanvasProxy(widget);
+	xui_resource_group group=__xuiCanvasGroup(widget);
 	bool consumed=false;int status=XUI_OK;xerror* first=NULL;
-	if (proxy && xuiProxyIsOwned(proxy)) {
+	if (group) {
 		status=xuiDrawEndChecked(data->pPendingDraw);first=xrtTakeError();
 		if(status==XUI_OK && first)status=XUI_ERROR_CALLBACK_FAILED;
 		/* A non-top/wrong-thread rejection has not requested End. Preserve the
 		 * owner for retry. A finalized draw may still report its backend error. */
 		if (status==XUI_OK || xuiDrawEnded(data->pPendingDraw))
 			xuiInternalContextCleanupOutcome(widget->pContext,xuiDrawReleaseOwnerChecked(data->pPendingDraw,&consumed),&status,&first);
-	} else if (proxy && proxy->drawEnd) {
-		status=xuiInternalXgeDrawEnd(proxy,data->pPendingDraw);first=xrtTakeError();
+	} else if (group) {
+		status=xuiInternalXgeDrawEnd(group,data->pPendingDraw);first=xrtTakeError();
 		consumed=status!=XUI_ERROR_BUSY;
 	} else status=XUI_ERROR_NOT_INITIALIZED;
 	if (consumed) data->pPendingDraw=NULL;
@@ -346,8 +345,8 @@ static int __xuiCanvasDrainPending(xui_widget widget,xui_canvas_data_t* data,int
 
 static int __xuiCanvasOperationBegin(xui_widget widget,xui_canvas_data_t* data,xui_call_scope_t* scope)
 {
-	xui_proxy proxy=__xuiCanvasProxy(widget);
-	if(proxy && xuiProxyIsOwned(proxy) && !xuiInternalProxyCreator(proxy))return XUI_ERROR_BUSY;
+	xui_resource_group group=__xuiCanvasGroup(widget);
+	if(group && !(xuiInternalGroupCreator(group)))return XUI_ERROR_BUSY;
 	if (data->bSurfaceMutationActive) return XUI_ERROR_BUSY;
 	int status=xuiCallScopeBegin(widget->pContext,scope);
 	if (status!=XUI_OK) return status;
@@ -367,28 +366,22 @@ static int __xuiCanvasOperationEnd(xui_widget widget,xui_canvas_data_t* data,xui
 static int __xuiCanvasClearSurface(xui_widget widget,xui_canvas_data_t* data,xui_surface pSurface,float fWidth,
 	float fHeight, uint32_t iColor)
 {
-	xui_proxy pProxy=__xuiCanvasProxy(widget);
+	xui_resource_group pGroup=__xuiCanvasGroup(widget);
 	xui_rect_t tRect;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pSurface == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pProxy->surfaceClear != NULL ) {
-		iRet = xuiInternalXgeSurfaceClear(pProxy, pSurface, iColor);
-		if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet==XUI_OK ? __xuiCanvasHealth(widget):iRet;
-		iRet=__xuiCanvasHealth(widget);if(iRet!=XUI_OK)return iRet;
-	}
-	if ( (pProxy->drawBegin == NULL) || (pProxy->drawEnd == NULL) ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
+	if ( (pGroup == NULL) || (pSurface == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	iRet = xuiInternalXgeSurfaceClear(pGroup, pSurface, iColor);
+	if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet==XUI_OK ? __xuiCanvasHealth(widget):iRet;
+	iRet=__xuiCanvasHealth(widget);if(iRet!=XUI_OK)return iRet;
 	if (data->pPendingDraw) return XUI_ERROR_BUSY;
-	iRet = xuiInternalXgeDrawBegin(pProxy, &data->pPendingDraw, pSurface);
+	iRet = xuiInternalXgeDrawBegin(pGroup, &data->pPendingDraw, pSurface);
 	if (iRet==XUI_OK) iRet=__xuiCanvasHealth(widget);
 	if (iRet==XUI_OK && !data->pPendingDraw) iRet=XUI_ERROR_NOT_INITIALIZED;
-	if(iRet==XUI_OK && xuiProxyIsOwned(pProxy) &&
-	   (xuiDrawGetProxy(data->pPendingDraw)!=xuiInternalProxyCanonical(pProxy) || xuiDrawGetTarget(data->pPendingDraw)!=pSurface))iRet=XUI_ERROR_INVALID_ARGUMENT;
+	if(iRet==XUI_OK && (xuiInternalDrawGroup(data->pPendingDraw)!=pGroup || xuiDrawGetTarget(data->pPendingDraw)!=pSurface))iRet=XUI_ERROR_INVALID_ARGUMENT;
 	if (iRet!=XUI_OK) return __xuiCanvasDrainPending(widget,data,iRet);
 	tRect = (xui_rect_t){0, 0, __xuiCanvasToIntSize(fWidth), __xuiCanvasToIntSize(fHeight)};
-	iRet = xuiInternalDrawClearRect(pProxy, data->pPendingDraw, tRect, iColor);
+	iRet = xuiInternalDrawClearRect(data->pPendingDraw, tRect, iColor);
 	if(iRet==XUI_OK)iRet=__xuiCanvasHealth(widget);
 	return __xuiCanvasCleanup(widget,data,iRet,false);
 }
@@ -397,7 +390,7 @@ static int __xuiCanvasCreateSurface(xui_widget pWidget,xui_canvas_data_t* data,f
 	uint32_t iClearColor,int bClear)
 {
 	xui_surface_desc_t tDesc;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int iRet;
 
 	if ( (pWidget == NULL) || (data == NULL) || !isfinite(fWidth) || !isfinite(fHeight) ||
@@ -406,8 +399,8 @@ static int __xuiCanvasCreateSurface(xui_widget pWidget,xui_canvas_data_t* data,f
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if(data->pPendingSurface || data->pPendingDraw)return XUI_ERROR_BUSY;
-	pProxy = __xuiCanvasProxy(pWidget);
-	if ( (pProxy == NULL) || (pProxy->surfaceCreate == NULL) || (pProxy->surfaceDestroy == NULL) ) {
+	pGroup = __xuiCanvasGroup(pWidget);
+	if ((pGroup == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));
@@ -416,10 +409,10 @@ static int __xuiCanvasCreateSurface(xui_widget pWidget,xui_canvas_data_t* data,f
 	tDesc.iWidth = __xuiCanvasToIntSize(fWidth);
 	tDesc.iHeight = __xuiCanvasToIntSize(fHeight);
 	tDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = xuiInternalXgeSurfaceCreate(pProxy, &data->pPendingSurface, &tDesc);
+	iRet = xuiInternalXgeSurfaceCreate(pGroup, &data->pPendingSurface, &tDesc);
 	if(iRet==XUI_OK)iRet=__xuiCanvasHealth(pWidget);
 	if(iRet==XUI_OK && !data->pPendingSurface)iRet=XUI_ERROR_NOT_INITIALIZED;
-	if(iRet==XUI_OK && xuiProxyIsOwned(pProxy) && xuiSurfaceGetProxy(data->pPendingSurface)!=xuiInternalProxyCanonical(pProxy))iRet=XUI_ERROR_INVALID_ARGUMENT;
+	if(iRet==XUI_OK && xuiInternalSurfaceGroup(data->pPendingSurface)!=pGroup)iRet=XUI_ERROR_INVALID_ARGUMENT;
 	if(iRet==XUI_OK && bClear)iRet=__xuiCanvasClearSurface(pWidget,data,data->pPendingSurface,fWidth,fHeight,iClearColor);
 	if(iRet!=XUI_OK)return __xuiCanvasDrainPending(pWidget,data,iRet);
 	return XUI_OK;
@@ -438,25 +431,24 @@ static int __xuiCanvasEnsureSurface(xui_widget pWidget, xui_canvas_data_t* pData
 	return XUI_OK;
 }
 
-static int __xuiCanvasWithDraw(xui_widget pWidget, int (*onDraw)(xui_proxy, xui_draw_context, void*), void* pUser)
+static int __xuiCanvasWithDraw(xui_widget pWidget, int (*onDraw)(xui_resource_group, xui_draw_context, void*), void* pUser)
 {
 	xui_canvas_data_t* pData;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int iRet;
 
 	pData = __xuiCanvasGetData(pWidget);
 	if ( (pData == NULL) || (onDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = __xuiCanvasProxy(pWidget);
-	if ( (pProxy == NULL) || (pProxy->drawBegin == NULL) || (pProxy->drawEnd == NULL) ) return XUI_ERROR_NOT_INITIALIZED;
+	pGroup = __xuiCanvasGroup(pWidget);
+	if ((pGroup == NULL)) return XUI_ERROR_NOT_INITIALIZED;
 	xui_call_scope_t scope={0};iRet=__xuiCanvasOperationBegin(pWidget,pData,&scope);
 	if(iRet!=XUI_OK)return scope.pSelf ? __xuiCanvasOperationEnd(pWidget,pData,&scope,iRet):iRet;
 	iRet = __xuiCanvasEnsureSurface(pWidget, pData, 1);
-	if (iRet==XUI_OK)iRet=xuiInternalXgeDrawBegin(pProxy,&pData->pPendingDraw,pData->pSurface);
+	if (iRet==XUI_OK)iRet=xuiInternalXgeDrawBegin(pGroup,&pData->pPendingDraw,pData->pSurface);
 	if (iRet==XUI_OK)iRet=__xuiCanvasHealth(pWidget);
 	if (iRet==XUI_OK && !pData->pPendingDraw)iRet=XUI_ERROR_NOT_INITIALIZED;
-	if(iRet==XUI_OK && xuiProxyIsOwned(pProxy) &&
-	   (xuiDrawGetProxy(pData->pPendingDraw)!=xuiInternalProxyCanonical(pProxy) || xuiDrawGetTarget(pData->pPendingDraw)!=pData->pSurface))iRet=XUI_ERROR_INVALID_ARGUMENT;
-	if (iRet==XUI_OK)iRet=onDraw(pProxy,pData->pPendingDraw,pUser);
+	if(iRet==XUI_OK && (xuiInternalDrawGroup(pData->pPendingDraw)!=pGroup || xuiDrawGetTarget(pData->pPendingDraw)!=pData->pSurface))iRet=XUI_ERROR_INVALID_ARGUMENT;
+	if (iRet==XUI_OK)iRet=onDraw(pGroup,pData->pPendingDraw,pUser);
 	if(iRet==XUI_OK)iRet=__xuiCanvasHealth(pWidget);
 	iRet=__xuiCanvasDrainPending(pWidget,pData,iRet);
 	if ( iRet == XUI_OK ) {
@@ -495,7 +487,7 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 	xui_widget pWidget;
 	xui_canvas_data_t* pData;
 	xui_canvas_viewport_colors_t tResolved;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xui_rect_t tViewport;
 	xui_rect_t tSrc;
 	xui_rect_t tDst;
@@ -506,13 +498,13 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 	pWidget = (xui_widget)pUser;
 	pData = __xuiCanvasGetData(pWidget);
 	if ( (pData == NULL) || (pViewport == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = __xuiCanvasProxy(pWidget);
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
+	pGroup = __xuiCanvasGroup(pWidget);
+	if ( pGroup == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	tResolved = __xuiCanvasResolveViewportColors(pWidget, pData);
 	tViewport = xuiWidgetGetContentRect(pViewport);
 	iRet = XUI_OK;
 	if ( (__xuiCanvasAlpha(tResolved.iBackgroundColor) != 0) ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tViewport, tResolved.iBackgroundColor);
+		iRet = xuiInternalDrawRectFill(pDraw, tViewport, tResolved.iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiCanvasEnsureSurface(pWidget, pData, 1);
@@ -523,11 +515,11 @@ static int __xuiCanvasViewportRenderOperation(xui_widget pViewport, xui_draw_con
 	if ( (tSrc.fW > 0) && (tSrc.fH > 0) ) {
 		tDst = (xui_rect_t){tViewport.fX + tSrc.fX - tOffset.fX,
 			tViewport.fY + tSrc.fY - tOffset.fY, tSrc.fW, tSrc.fH};
-		iRet = xuiInternalDrawSurface(pProxy, pDraw, pData->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pDraw, pData->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (__xuiCanvasAlpha(tResolved.iBorderColor) != 0) ) {
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tViewport, 1.0f, tResolved.iBorderColor);
+		iRet = xuiInternalDrawRectStroke(pDraw, tViewport, 1.0f, tResolved.iBorderColor);
 	}
 	return iRet;
 }
@@ -940,7 +932,7 @@ static bool __xuiCanvasTrace(xui_widget widget,const void* raw,xrtownershipvisit
 {
 	const xui_canvas_data_t* data=raw;
 	if(data->bSurfaceMutationActive)return false;
-	if(!widget->pContext->pOwnedProxy)return true;
+	if(!widget->pContext->pGroup)return true;
 	if(data->pSurface && !visit(xuiSurfaceOwnership(data->pSurface),user))return false;
 	if(data->pPendingSurface && !visit(xuiSurfaceOwnership(data->pPendingSurface),user))return false;
 	return !data->pPendingDraw || visit(xuiDrawOwnership(data->pPendingDraw),user);
@@ -950,8 +942,8 @@ static int __xuiCanvasDestroyReady(xui_widget widget,const void* raw)
 {
 	const xui_canvas_data_t* data=raw;
 	if(data->bSurfaceMutationActive)return XUI_ERROR_BUSY;
-	if(widget->pContext->pOwnedProxy && data->pPendingDraw &&
-	   xuiProxyResourceOwnershipBusy(xuiDrawOwnership(data->pPendingDraw)))return XUI_ERROR_BUSY;
+	if(widget->pContext->pGroup && data->pPendingDraw &&
+	   xuiResourceOwnershipBusy(xuiDrawOwnership(data->pPendingDraw)))return XUI_ERROR_BUSY;
 	return XUI_OK;
 }
 
@@ -959,8 +951,8 @@ static int __xuiCanvasDestroyPrepare(xui_widget widget,void* raw,bool* complete)
 {
 	xui_canvas_data_t* data=raw;*complete=false;
 	if(data->bSurfaceMutationActive)return XUI_ERROR_BUSY;
-	xui_proxy proxy=__xuiCanvasProxy(widget);
-	if(proxy && xuiProxyIsOwned(proxy) && !xuiInternalProxyCreator(proxy))return XUI_ERROR_BUSY;
+	xui_resource_group group=__xuiCanvasGroup(widget);
+	if(group && !(xuiInternalGroupCreator(group)))return XUI_ERROR_BUSY;
 	data->bSurfaceMutationActive=1;
 	int status=__xuiCanvasDrainPending(widget,data,XUI_OK);xerror* first=xrtTakeError();
 	if(!data->pPendingDraw && !data->pPendingSurface)
@@ -1237,13 +1229,13 @@ XUI_API int xuiCanvasEnsureRectVisible(xui_widget pWidget, xui_rect_t tContentRe
 XUI_API int xuiCanvasClear(xui_widget pWidget, uint32_t iColor)
 {
 	xui_canvas_data_t* pData;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int iRet;
 
 	pData = __xuiCanvasGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = __xuiCanvasProxy(pWidget);
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
+	pGroup = __xuiCanvasGroup(pWidget);
+	if ( pGroup == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	xui_call_scope_t scope={0};iRet=__xuiCanvasOperationBegin(pWidget,pData,&scope);
 	if(iRet!=XUI_OK)return scope.pSelf ? __xuiCanvasOperationEnd(pWidget,pData,&scope,iRet):iRet;
 	if ( pData->pSurface == NULL ) {
@@ -1263,10 +1255,10 @@ XUI_API int xuiCanvasClear(xui_widget pWidget, uint32_t iColor)
 }
 
 typedef struct xui_canvas_clear_rect_args_t { xui_rect_t tRect; uint32_t iColor; } xui_canvas_clear_rect_args_t;
-static int __xuiCanvasDoClearRect(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoClearRect(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_clear_rect_args_t* pArgs = (xui_canvas_clear_rect_args_t*)pUser;
-	return xuiInternalDrawClearRect(pProxy, pDraw, pArgs->tRect, pArgs->iColor);
+	return xuiInternalDrawClearRect(pDraw, pArgs->tRect, pArgs->iColor);
 }
 XUI_API int xuiCanvasClearRect(xui_widget pWidget, xui_rect_t tRect, uint32_t iColor)
 {
@@ -1279,14 +1271,14 @@ XUI_API int xuiCanvasClearRect(xui_widget pWidget, xui_rect_t tRect, uint32_t iC
 }
 
 typedef struct xui_canvas_surface_args_t { xui_surface pSurface; xui_rect_t tSrc; xui_rect_t tDst; uint32_t iColor; uint32_t iFlags; } xui_canvas_surface_args_t;
-static int __xuiCanvasDoSurface(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoSurface(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_surface_args_t* pArgs = (xui_canvas_surface_args_t*)pUser;
 	if ( (__xuiCanvasAlpha(pArgs->iColor) == 0) || (pArgs->tSrc.fW <= 0) ||
 	     (pArgs->tSrc.fH <= 0) || (pArgs->tDst.fW <= 0) || (pArgs->tDst.fH <= 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, pArgs->pSurface, pArgs->tSrc, pArgs->tDst, pArgs->iColor, pArgs->iFlags);
+	return xuiInternalDrawSurface(pDraw, pArgs->pSurface, pArgs->tSrc, pArgs->tDst, pArgs->iColor, pArgs->iFlags);
 }
 XUI_API int xuiCanvasDrawSurface(xui_widget pWidget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
@@ -1302,13 +1294,13 @@ XUI_API int xuiCanvasDrawSurface(xui_widget pWidget, xui_surface pSurface, xui_r
 }
 
 typedef struct xui_canvas_quad_args_t { xui_surface pSurface; const xui_surface_vertex_t* pVertices; uint32_t iFlags; } xui_canvas_quad_args_t;
-static int __xuiCanvasDoSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoSurfaceQuad(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_quad_args_t* pArgs = (xui_canvas_quad_args_t*)pUser;
 	if ( ((pArgs->pVertices[0].iColor | pArgs->pVertices[1].iColor | pArgs->pVertices[2].iColor | pArgs->pVertices[3].iColor) & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawSurfaceQuad(pProxy, pDraw, pArgs->pSurface, pArgs->pVertices, pArgs->iFlags);
+	return xuiInternalDrawSurfaceQuad(pDraw, pArgs->pSurface, pArgs->pVertices, pArgs->iFlags);
 }
 XUI_API int xuiCanvasDrawSurfaceQuad(xui_widget pWidget, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
@@ -1331,7 +1323,7 @@ XUI_API int xuiCanvasDrawSurfaceQuad(xui_widget pWidget, xui_surface pSurface, c
 }
 
 typedef struct xui_canvas_mesh_args_t { const xui_mesh_vertex_t* pVertices; int iVertexCount; const uint32_t* pIndices; int iIndexCount; uint32_t iFlags; } xui_canvas_mesh_args_t;
-static int __xuiCanvasDoMesh(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoMesh(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_mesh_args_t* pArgs = (xui_canvas_mesh_args_t*)pUser;
 	int i;
@@ -1344,7 +1336,7 @@ static int __xuiCanvasDoMesh(xui_proxy pProxy, xui_draw_context pDraw, void* pUs
 	if ( (iAlphaMask & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawMeshTriangles(pProxy, pDraw, pArgs->pVertices, pArgs->iVertexCount, pArgs->pIndices, pArgs->iIndexCount, pArgs->iFlags);
+	return xuiInternalDrawMeshTriangles(pDraw, pArgs->pVertices, pArgs->iVertexCount, pArgs->pIndices, pArgs->iIndexCount, pArgs->iFlags);
 }
 XUI_API int xuiCanvasDrawMeshTriangles(xui_widget pWidget, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags)
 {
@@ -1367,21 +1359,21 @@ XUI_API int xuiCanvasDrawMeshTriangles(xui_widget pWidget, const xui_mesh_vertex
 }
 
 typedef struct xui_canvas_line_args_t { float fX0; float fY0; float fX1; float fY1; float fWidth; uint32_t iColor; } xui_canvas_line_args_t;
-static int __xuiCanvasDoPoint(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoPoint(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_line_args_t* pArgs = (xui_canvas_line_args_t*)pUser;
 	if ( (pArgs->fWidth <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawPoint(pProxy, pDraw, pArgs->fX0, pArgs->fY0, pArgs->fWidth, pArgs->iColor);
+	return xuiInternalDrawPoint(pDraw, pArgs->fX0, pArgs->fY0, pArgs->fWidth, pArgs->iColor);
 }
-static int __xuiCanvasDoLine(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoLine(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_line_args_t* pArgs = (xui_canvas_line_args_t*)pUser;
 	if ( (pArgs->fWidth <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawLine(pProxy, pDraw, pArgs->fX0, pArgs->fY0, pArgs->fX1, pArgs->fY1, pArgs->fWidth, pArgs->iColor);
+	return xuiInternalDrawLine(pDraw, pArgs->fX0, pArgs->fY0, pArgs->fX1, pArgs->fY1, pArgs->fWidth, pArgs->iColor);
 }
 XUI_API int xuiCanvasDrawPoint(xui_widget pWidget, float fX, float fY, float fSize, uint32_t iColor)
 {
@@ -1402,21 +1394,21 @@ XUI_API int xuiCanvasDrawLine(xui_widget pWidget, float fX0, float fY0, float fX
 }
 
 typedef struct xui_canvas_triangle_args_t { xui_vec2_t tA; xui_vec2_t tB; xui_vec2_t tC; float fWidth; uint32_t iColor; } xui_canvas_triangle_args_t;
-static int __xuiCanvasDoTriangleFill(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoTriangleFill(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_triangle_args_t* pArgs = (xui_canvas_triangle_args_t*)pUser;
 	if ( __xuiCanvasAlpha(pArgs->iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawTriangleFill(pProxy, pDraw, pArgs->tA, pArgs->tB, pArgs->tC, pArgs->iColor);
+	return xuiInternalDrawTriangleFill(pDraw, pArgs->tA, pArgs->tB, pArgs->tC, pArgs->iColor);
 }
-static int __xuiCanvasDoTriangleStroke(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoTriangleStroke(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_triangle_args_t* pArgs = (xui_canvas_triangle_args_t*)pUser;
 	if ( (pArgs->fWidth <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawTriangleStroke(pProxy, pDraw, pArgs->tA, pArgs->tB, pArgs->tC, pArgs->fWidth, pArgs->iColor);
+	return xuiInternalDrawTriangleStroke(pDraw, pArgs->tA, pArgs->tB, pArgs->tC, pArgs->fWidth, pArgs->iColor);
 }
 XUI_API int xuiCanvasDrawTriangleFill(xui_widget pWidget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
@@ -1439,21 +1431,21 @@ XUI_API int xuiCanvasDrawTriangleStroke(xui_widget pWidget, xui_vec2_t tA, xui_v
 }
 
 typedef struct xui_canvas_rect_args_t { xui_rect_t tRect; float fA; float fB; uint32_t iColor; } xui_canvas_rect_args_t;
-static int __xuiCanvasDoRectFill(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoRectFill(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_rect_args_t* pArgs = (xui_canvas_rect_args_t*)pUser;
 	if ( (pArgs->tRect.fW <= 0.0f) || (pArgs->tRect.fH <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, pArgs->tRect, pArgs->iColor);
+	return xuiInternalDrawRectFill(pDraw, pArgs->tRect, pArgs->iColor);
 }
-static int __xuiCanvasDoRectStroke(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoRectStroke(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_rect_args_t* pArgs = (xui_canvas_rect_args_t*)pUser;
 	if ( (pArgs->tRect.fW <= 0.0f) || (pArgs->tRect.fH <= 0.0f) || (pArgs->fA <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, pArgs->tRect, pArgs->fA, pArgs->iColor);
+	return xuiInternalDrawRectStroke(pDraw, pArgs->tRect, pArgs->fA, pArgs->iColor);
 }
 XUI_API int xuiCanvasDrawRectFill(xui_widget pWidget, xui_rect_t tRect, uint32_t iColor)
 {
@@ -1475,21 +1467,21 @@ XUI_API int xuiCanvasDrawRectStroke(xui_widget pWidget, xui_rect_t tRect, float 
 	return __xuiCanvasWithDraw(pWidget, __xuiCanvasDoRectStroke, &tArgs);
 }
 typedef struct xui_canvas_circle_args_t { float fX; float fY; float fRadius; float fWidth; uint32_t iColor; } xui_canvas_circle_args_t;
-static int __xuiCanvasDoCircleFill(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoCircleFill(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_circle_args_t* pArgs = (xui_canvas_circle_args_t*)pUser;
 	if ( (pArgs->fRadius <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawCircleFill(pProxy, pDraw, pArgs->fX, pArgs->fY, pArgs->fRadius, pArgs->iColor);
+	return xuiInternalDrawCircleFill(pDraw, pArgs->fX, pArgs->fY, pArgs->fRadius, pArgs->iColor);
 }
-static int __xuiCanvasDoCircleStroke(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoCircleStroke(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_circle_args_t* pArgs = (xui_canvas_circle_args_t*)pUser;
 	if ( (pArgs->fRadius <= 0.0f) || (pArgs->fWidth <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawCircleStroke(pProxy, pDraw, pArgs->fX, pArgs->fY, pArgs->fRadius, pArgs->fWidth, pArgs->iColor);
+	return xuiInternalDrawCircleStroke(pDraw, pArgs->fX, pArgs->fY, pArgs->fRadius, pArgs->fWidth, pArgs->iColor);
 }
 XUI_API int xuiCanvasDrawCircleFill(xui_widget pWidget, float fX, float fY, float fRadius, uint32_t iColor)
 {
@@ -1512,13 +1504,13 @@ XUI_API int xuiCanvasDrawCircleStroke(xui_widget pWidget, float fX, float fY, fl
 }
 
 typedef struct xui_canvas_text_args_t { xui_font pFont; const char* sText; xui_rect_t tRect; uint32_t iColor; uint32_t iFlags; } xui_canvas_text_args_t;
-static int __xuiCanvasDoText(xui_proxy pProxy, xui_draw_context pDraw, void* pUser)
+static int __xuiCanvasDoText(xui_resource_group pGroup, xui_draw_context pDraw, void* pUser)
 {
 	xui_canvas_text_args_t* pArgs = (xui_canvas_text_args_t*)pUser;
 	if ( (pArgs->sText[0] == '\0') || (pArgs->tRect.fW <= 0.0f) || (pArgs->tRect.fH <= 0.0f) || (__xuiCanvasAlpha(pArgs->iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pArgs->pFont, .sText=pArgs->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((pArgs->iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pArgs->tRect, pArgs->iColor, pArgs->iFlags);
+	return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pArgs->pFont, .sText=pArgs->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((pArgs->iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pArgs->tRect, pArgs->iColor, pArgs->iFlags);
 }
 XUI_API int xuiCanvasDrawText(xui_widget pWidget, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {

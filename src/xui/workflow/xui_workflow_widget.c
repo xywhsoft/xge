@@ -337,7 +337,7 @@ XUI_API int xuiWorkflowWidgetCreateShared(xui_context context,xui_widget* output
     *output=NULL;
     if(!xuiInternalContextIsValid(context) || !__xuiWorkflowWidgetDescValid(desc) || (desc && desc->bOwnWorkflow))
         return XUI_ERROR_INVALID_ARGUMENT;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     xui_widget_type type=xuiWorkflowGetType(context);
     if(!type)return XUI_ERROR_NOT_INITIALIZED;
     if(type->onInit!=__xuiWorkflowWidgetInit)return XUI_ERROR_INVALID_STATE;

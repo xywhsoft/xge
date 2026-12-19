@@ -178,26 +178,22 @@ static int __xuiImageStyleInt(xui_widget pWidget, const char* sName, int* pValue
 	return 0;
 }
 
-static xui_proxy __xuiImageProxy(xui_widget pWidget)
+static xui_resource_group __xuiImageGroup(xui_widget pWidget)
 {
-	return xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
+	return xuiInternalContextGroup(xuiWidgetGetContext(pWidget));
 }
 
 static int __xuiImageReadSurfaceGeneration(xui_widget pWidget, xui_surface pSurface, uint32_t* pGeneration)
 {
-	xui_proxy pProxy;
 
 	if ( (pWidget == NULL) || (pSurface == NULL) || (pGeneration == NULL) ) {
 		return 0;
 	}
-	pProxy = __xuiImageProxy(pWidget);
-	return (pProxy != NULL) && (pProxy->surfaceGetGeneration != NULL) &&
-		(xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
+	return (xuiInternalXgeSurfaceGetGeneration(pSurface, pGeneration) == XUI_OK);
 }
 
 static int __xuiImageSurfaceDesc(xui_widget pWidget, xui_surface pSurface, xui_surface_desc_t* pDesc)
 {
-	xui_proxy pProxy;
 
 	if ( pDesc == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -206,11 +202,7 @@ static int __xuiImageSurfaceDesc(xui_widget pWidget, xui_surface pSurface, xui_s
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = __xuiImageProxy(pWidget);
-	if ( (pProxy == NULL) || (pProxy->surfaceGetDesc == NULL) ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	return xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, pDesc);
+	return xuiInternalXgeSurfaceGetDesc(pSurface, pDesc);
 }
 
 static xui_vec2_t __xuiImageNaturalSize(xui_widget pWidget, xui_surface pSurface)
@@ -375,7 +367,6 @@ static int __xuiImageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 {
 	xui_image_data_t* pData;
 	xui_image_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tSrc;
 	xui_rect_t tDst;
 
@@ -391,10 +382,6 @@ static int __xuiImageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	if ( pData->pSurface == NULL ) {
 		return XUI_OK;
 	}
-	pProxy = __xuiImageProxy(pWidget);
-	if ( (pProxy == NULL) ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiImageResolve(pWidget, pData, &tResolved);
 	if ( (tResolved.pSurface == NULL) || (__xuiImageColorAlpha(tResolved.iColor) == 0) ) {
 		return XUI_OK;
@@ -403,7 +390,7 @@ static int __xuiImageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	if ( (tDst.fW <= 0) || (tDst.fH <= 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, tResolved.pSurface, tSrc, tDst, tResolved.iColor, 0);
+	return xuiInternalDrawSurface(pDraw, tResolved.pSurface, tSrc, tDst, tResolved.iColor, 0);
 }
 
 static int __xuiImageInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)

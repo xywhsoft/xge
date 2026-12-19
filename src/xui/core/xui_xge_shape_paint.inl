@@ -6,26 +6,23 @@ typedef struct xui_xge_shape_paint {
     xui_font font;
     uint64_t iCreatorThread;
 } xui_xge_shape_paint;
-static bool __xuiProxyXgeShapePaintDropReady(const void* raw)
+static bool __xuiXgeShapePaintDropReady(const void* raw)
 {return raw && ((const xui_xge_shape_paint*)raw)->iCreatorThread==xrtThreadCurrentId();}
-static int __xuiProxyXgeShapePaintFreeChecked(void* owned,bool* consumed)
+static int __xuiXgeShapePaintFreeChecked(void* owned,bool* consumed)
 {
     if(consumed)*consumed=false;
     if(!owned || !consumed)return XUI_ERROR_INVALID_ARGUMENT;
     xui_xge_shape_paint* paint=owned;
-    if(!__xuiProxyXgeShapePaintDropReady(paint))return XUI_ERROR_BUSY;
+    if(!__xuiXgeShapePaintDropReady(paint))return XUI_ERROR_BUSY;
     xui_font font=paint->font;
     xerror* previous=xrtTakeError();int status=XUI_OK;xerror* first=NULL;
     xgeGlyphRunFree(&paint->run);
     first=xrtTakeError();if(first)status=XUI_ERROR_BACKEND_FAILED;
     bool fontConsumed=true;
-    if(xuiInternalProxyResourceManaged(font,XUI_OWNED_FONT)){
+    {
         int next=xuiFontReleaseOwnerChecked(font,&fontConsumed);xerror* error=xrtTakeError();
         if(status==XUI_OK && (next!=XUI_OK || error)){status=next==XUI_OK ? XUI_ERROR_CALLBACK_FAILED:next;first=error;}
         else xrtErrorFree(error);
-    }else if(--font->iPaintRefs==0 && font->bDestroyPending){
-        __xuiProxyXgeFontRelease(font);xerror* error=xrtTakeError();
-        if(status==XUI_OK && error){status=XUI_ERROR_BACKEND_FAILED;first=error;}else xrtErrorFree(error);
     }
     if(!fontConsumed){
         if(status==XUI_OK)status=XUI_ERROR_INVALID_STATE;
@@ -36,32 +33,32 @@ static int __xuiProxyXgeShapePaintFreeChecked(void* owned,bool* consumed)
     if(status!=XUI_OK){xrtErrorFree(previous);xrtSetErrorTake(first);}else xrtSetErrorTake(previous);
     return status;
 }
-static void __xuiProxyXgeShapePaintFree(void* owned)
+static void __xuiXgeShapePaintFree(void* owned)
 {
-    bool consumed=false;int status=__xuiProxyXgeShapePaintFreeChecked(owned,&consumed);
+    bool consumed=false;int status=__xuiXgeShapePaintFreeChecked(owned,&consumed);
     if(status!=XUI_OK && !xrtGetError())xrtSetErrorKind(XERR_STATE);
 }
-static bool __xuiProxyXgeShapePaintTrace(const void* raw,xrtownershipvisitor visit,void* user)
+static bool __xuiXgeShapePaintTrace(const void* raw,xrtownershipvisitor visit,void* user)
 {
     if(!raw || !visit)return false;
     const xui_xge_shape_paint* paint=raw;
-    if(!xuiInternalProxyResourceManaged(paint->font,XUI_OWNED_FONT))return true;
+    if(!xuiInternalResourceManaged(paint->font,XUI_OWNED_FONT))return true;
     return visit(xuiFontOwnership(paint->font),user);
 }
-static int __xuiProxyXgeShapePaintDrop(void* raw)
+static int __xuiXgeShapePaintDrop(void* raw)
 {
-    bool consumed=false;int status=__xuiProxyXgeShapePaintFreeChecked(raw,&consumed);
+    bool consumed=false;int status=__xuiXgeShapePaintFreeChecked(raw,&consumed);
     /* The caller admitted this unique owner on its creator thread and calls
      * outside Freeze. It owns one real Font reference, whose release consumes
      * on every semantic result. A diagnostic failure never changes that bit. */
     if(!consumed)abort();
     return status;
 }
-static const xui_text_paint_ownership_v1_t __xuiProxyXgeShapePaintOwnership={
+static const xui_text_paint_ownership_v1_t __xuiXgeShapePaintOwnership={
     sizeof(xui_text_paint_ownership_v1_t),XUI_TEXT_PAINT_OWNERSHIP_V1_TAG,
-    __xuiProxyXgeShapePaintDropReady,__xuiProxyXgeShapePaintTrace,__xuiProxyXgeShapePaintDrop
+    __xuiXgeShapePaintDropReady,__xuiXgeShapePaintTrace,__xuiXgeShapePaintDrop
 };
-static int __xuiProxyXgeShapeGlyphAt(const xge_glyph_run_t* run,int offset)
+static int __xuiXgeShapeGlyphAt(const xge_glyph_run_t* run,int offset)
 {
     int lo=0,hi=run->iGlyphCount;
     while(lo<hi){int mid=lo+(hi-lo)/2;
@@ -69,20 +66,20 @@ static int __xuiProxyXgeShapeGlyphAt(const xge_glyph_run_t* run,int offset)
     }
     return lo;
 }
-static int __xuiProxyXgeShapeRange(const xui_text_shape_t* shape,int start,int end,
+static int __xuiXgeShapeRange(const xui_text_shape_t* shape,int start,int end,
     const xui_xge_shape_paint** output,int* first_out,int* last_out)
 {
     const xui_xge_shape_paint* paint;
     int first,last,i;
     if(!shape || shape->iSize<sizeof(*shape) || start<0 || end<start || end>shape->iTextSize)
         return XUI_ERROR_INVALID_ARGUMENT;
-    if(!shape->pPaint || shape->paintFree!=__xuiProxyXgeShapePaintFree)return XUI_ERROR_UNSUPPORTED;
+    if(!shape->pPaint || shape->paintFree!=__xuiXgeShapePaintFree)return XUI_ERROR_UNSUPPORTED;
     paint=shape->pPaint;
-    if(xuiInternalProxyResourceManaged(paint->font,XUI_OWNED_FONT) &&
-       !xuiInternalProxyResourceReady(paint->font,XUI_OWNED_FONT))return XUI_ERROR_INVALID_STATE;
+    if(xuiInternalResourceManaged(paint->font,XUI_OWNED_FONT) &&
+       !xuiInternalResourceReady(paint->font,XUI_OWNED_FONT))return XUI_ERROR_INVALID_STATE;
     if(end>paint->run.iTextSize)return XUI_ERROR_INVALID_ARGUMENT;
-    first=__xuiProxyXgeShapeGlyphAt(&paint->run,start);
-    last=__xuiProxyXgeShapeGlyphAt(&paint->run,end);
+    first=__xuiXgeShapeGlyphAt(&paint->run,start);
+    last=__xuiXgeShapeGlyphAt(&paint->run,end);
     /* A caret can divide a ligature but the underlying glyph cannot be
      * submitted twice on separate rows. Reject before any GPU/clip mutation. */
     if(start!=end && (first==last || paint->run.pGlyphs[first].iCluster!=(uint32_t)start ||
@@ -94,28 +91,25 @@ static int __xuiProxyXgeShapeRange(const xui_text_shape_t* shape,int start,int e
 /* Glyphs remain in logical cluster order. An RTL subset keeps the whole run's
  * visual positions, so its last cluster supplies the subset's left origin.
  * Use the cluster's first glyph, not a mark's position within that cluster. */
-static float __xuiProxyXgeShapeRangeOrigin(const xge_glyph_run_t* run,int first,int last)
+static float __xuiXgeShapeRangeOrigin(const xge_glyph_run_t* run,int first,int last)
 {
     if(!(run->iFlags & XGE_TEXT_SHAPE_RTL) || first==last ||
         (first==0 && last==run->iGlyphCount))return 0;
-    return run->pGlyphs[__xuiProxyXgeShapeGlyphAt(run,(int)run->pGlyphs[last-1].iCluster)].fVisualX;
+    return run->pGlyphs[__xuiXgeShapeGlyphAt(run,(int)run->pGlyphs[last-1].iCluster)].fVisualX;
 }
-int xuiInternalXgeTextShapeRangeMeasure(xui_proxy proxy,const xui_text_shape_t* shape,
+int xuiInternalXgeTextShapeRangeMeasure(const xui_text_shape_t* shape,
     int start,int end,xui_vec2_t* size)
 {
-	if ( proxy && proxy->drawBegin != xuiInternalXgeDrawBegin && proxy->textShapeRangeMeasure != xuiInternalXgeTextShapeRangeMeasure ) {
-		return proxy && proxy->textShapeRangeMeasure ? proxy->textShapeRangeMeasure(proxy, shape, start, end, size) : XUI_ERROR_UNSUPPORTED;
-	}
     const xui_xge_shape_paint* paint;int first,last,i,result;float pen=0,right=0;
     if(!size)return XUI_ERROR_INVALID_ARGUMENT;
     memset(size,0,sizeof(*size));
-    if(!proxy)return XUI_ERROR_INVALID_ARGUMENT;
-    result=__xuiProxyXgeShapeRange(shape,start,end,&paint,&first,&last);
+
+    result=__xuiXgeShapeRange(shape,start,end,&paint,&first,&last);
     if(result!=XUI_OK)return result;
     if((paint->run.iFlags & XGE_TEXT_SHAPE_RTL) && start==0 && end==paint->run.iTextSize){
         size->fX=paint->run.fWidth;size->fY=paint->run.fHeight;return XUI_OK;
     }
-    float origin=__xuiProxyXgeShapeRangeOrigin(&paint->run,first,last);
+    float origin=__xuiXgeShapeRangeOrigin(&paint->run,first,last);
     for(i=first;i<last;i++){
         const xge_glyph_position_t* glyph=&paint->run.pGlyphs[i];
         float edge,x=(paint->run.iFlags & XGE_TEXT_SHAPE_RTL)?glyph->fVisualX-origin:pen;
@@ -131,26 +125,26 @@ int xuiInternalXgeTextShapeRangeMeasure(xui_proxy proxy,const xui_text_shape_t* 
     }
     size->fX=fmaxf(pen,right);size->fY=paint->run.fHeight;return XUI_OK;
 }
-static int __xuiProxyXgeDrawTextShapeRangeSpansClip(xui_proxy proxy,xui_draw_context draw,
+static int __xuiXgeDrawTextShapeRangeSpansClip(xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
     uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count,xui_rect_t clip_rect)
 {
     const xui_xge_shape_paint* paint;xge_glyph_run_t view;
-    xge_text_paint_span_t small[XUI_PROXY_XGE_PAINT_SPAN_STACK_CAPACITY],*native=small;
+    xge_text_paint_span_t small[XUI_XGE_PAINT_SPAN_STACK_CAPACITY],*native=small;
     xge_rect_t saved={0},clip;
     int first,last,i,had_clip=0,clipped=0,result;
     float origin;
-    if(!proxy || !(offset>=-.5f && offset<=.5f) || count<0 || (count && !spans))return XUI_ERROR_INVALID_ARGUMENT;
-    result=__xuiProxyXgeShapeRange(shape,start,end,&paint,&first,&last);
+    if(!(offset>=-.5f && offset<=.5f) || count<0 || (count && !spans))return XUI_ERROR_INVALID_ARGUMENT;
+    result=__xuiXgeShapeRange(shape,start,end,&paint,&first,&last);
     if(result!=XUI_OK)return result;
     if(flags & ~(XUI_TEXT_CLIP|XUI_TEXT_UNDERLINE|XUI_TEXT_RTL))return XUI_ERROR_UNSUPPORTED;
     for(i=0;i<count;i++)if(spans[i].iSize<sizeof(*spans) || spans[i].iStart<0 ||
         spans[i].iEnd<spans[i].iStart || spans[i].iEnd>shape->iTextSize ||
         (i && spans[i].iStart<spans[i-1].iEnd))return XUI_ERROR_INVALID_ARGUMENT;
-    if(!__xuiProxyXgeDrawValid(draw))return XUI_ERROR_INVALID_ARGUMENT;
+    if(!__xuiXgeDrawValid(draw))return XUI_ERROR_INVALID_ARGUMENT;
     if(start==end || rect.fW<=0 || rect.fH<=0 || !XGE_COLOR_GET_A(color))return XUI_OK;
     view=paint->run;view.pGlyphs+=first;view.iGlyphCount=last-first;
-    origin=__xuiProxyXgeShapeRangeOrigin(&paint->run,first,last);
+    origin=__xuiXgeShapeRangeOrigin(&paint->run,first,last);
     if(count>(int)(sizeof(small)/sizeof(*small))){
         if((size_t)count>SIZE_MAX/sizeof(*native))return XUI_ERROR_OUT_OF_MEMORY;
         native=xrtMalloc((size_t)count*sizeof(*native));if(!native)return XUI_ERROR_OUT_OF_MEMORY;
@@ -162,7 +156,7 @@ static int __xuiProxyXgeDrawTextShapeRangeSpansClip(xui_proxy proxy,xui_draw_con
     if(flags & XUI_TEXT_CLIP){
         float left,right,top,bottom;
         saved=xgeClipGet();had_clip=saved.fW>0 && saved.fH>0;
-        clip=__xuiProxyXgeRect(clip_rect);
+        clip=__xuiXgeRect(clip_rect);
         if(had_clip){
             left=fmaxf(clip.fX,saved.fX);right=fminf(clip.fX+clip.fW,saved.fX+saved.fW);
             top=fmaxf(clip.fY,saved.fY);bottom=fminf(clip.fY+clip.fH,saved.fY+saved.fH);
@@ -184,22 +178,16 @@ static int __xuiProxyXgeDrawTextShapeRangeSpansClip(xui_proxy proxy,xui_draw_con
     xgeFlush();
     if(clipped){if(had_clip)xgeClipSet(saved);else xgeClipClear();}
     if(native!=small)xrtFree(native);
-    __xuiProxyXgeDrawMarkDirty(draw);return XUI_OK;
+    __xuiXgeDrawMarkDirty(draw);return XUI_OK;
 }
-int xuiInternalXgeDrawTextShapeRangeSpans(xui_proxy proxy,xui_draw_context draw,
+int xuiInternalXgeDrawTextShapeRangeSpans(xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
     uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count)
 {
-	if ( proxy && proxy->drawBegin != xuiInternalXgeDrawBegin && proxy->drawTextShapeRangeSpans != xuiInternalXgeDrawTextShapeRangeSpans ) {
-		return proxy && proxy->drawTextShapeRangeSpans ? proxy->drawTextShapeRangeSpans(proxy, draw, shape, start, end, rect, color, flags, offset, spans, count) : XUI_ERROR_UNSUPPORTED;
-	}
-    return __xuiProxyXgeDrawTextShapeRangeSpansClip(proxy,draw,shape,start,end,rect,color,flags,offset,spans,count,rect);
+    return __xuiXgeDrawTextShapeRangeSpansClip(draw,shape,start,end,rect,color,flags,offset,spans,count,rect);
 }
-int xuiInternalXgeDrawTextShapeRange(xui_proxy proxy,xui_draw_context draw,
+int xuiInternalXgeDrawTextShapeRange(xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags)
 {
-	if ( proxy && proxy->drawBegin != xuiInternalXgeDrawBegin && proxy->drawTextShapeRange != xuiInternalXgeDrawTextShapeRange ) {
-		return proxy && proxy->drawTextShapeRange ? proxy->drawTextShapeRange(proxy, draw, shape, start, end, rect, color, flags) : XUI_ERROR_UNSUPPORTED;
-	}
-    return xuiInternalXgeDrawTextShapeRangeSpans(proxy,draw,shape,start,end,rect,color,flags,0,NULL,0);
+    return xuiInternalXgeDrawTextShapeRangeSpans(draw,shape,start,end,rect,color,flags,0,NULL,0);
 }

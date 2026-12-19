@@ -853,26 +853,25 @@ static int __xuiIconPickerDrawIcon(xui_widget pWidget, xui_draw_context pDraw, x
 	return xuiIconDraw(&tPainter, pIcon, xuiInternalSnapRect(tRect), &tDesc);
 }
 
-static int __xuiIconPickerDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int bOpen, uint32_t iColor)
+static int __xuiIconPickerDrawChevron(xui_draw_context pDraw, xui_rect_t tRect, int bOpen, uint32_t iColor)
 {
 	float fCX;
 	float fCY;
 	float fStep;
 	int iRet;
 
-	if ( pProxy->drawLine == NULL || __xuiIconPickerAlpha(iColor) == 0u ||
-	     tRect.fW < 6.0f || tRect.fH < 6.0f ) return XUI_OK;
+	if (__xuiIconPickerAlpha(iColor) == 0u || tRect.fW < 6.0f || tRect.fH < 6.0f) return XUI_OK;
 	fCX = tRect.fX + tRect.fW * 0.5f;
 	fCY = tRect.fY + tRect.fH * 0.5f;
 	fStep = __xuiIconPickerMin(4.0f, __xuiIconPickerMin(tRect.fW, tRect.fH) * 0.18f);
 	if ( bOpen ) {
-		iRet = xuiInternalDrawLine(pProxy, pDraw, fCX - fStep, fCY + 1.5f, fCX, fCY - 1.5f, 1.0f, iColor);
+		iRet = xuiInternalDrawLine(pDraw, fCX - fStep, fCY + 1.5f, fCX, fCY - 1.5f, 1.0f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return xuiInternalDrawLine(pProxy, pDraw, fCX, fCY - 1.5f, fCX + fStep, fCY + 1.5f, 1.0f, iColor);
+		return xuiInternalDrawLine(pDraw, fCX, fCY - 1.5f, fCX + fStep, fCY + 1.5f, 1.0f, iColor);
 	}
-	iRet = xuiInternalDrawLine(pProxy, pDraw, fCX - fStep, fCY - 1.5f, fCX, fCY + 1.5f, 1.0f, iColor);
+	iRet = xuiInternalDrawLine(pDraw, fCX - fStep, fCY - 1.5f, fCX, fCY + 1.5f, 1.0f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawLine(pProxy, pDraw, fCX, fCY + 1.5f, fCX + fStep, fCY - 1.5f, 1.0f, iColor);
+	return xuiInternalDrawLine(pDraw, fCX, fCY + 1.5f, fCX + fStep, fCY - 1.5f, 1.0f, iColor);
 }
 
 static int __xuiIconPickerCacheRenderBody(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser,
@@ -881,7 +880,6 @@ static int __xuiIconPickerCacheRenderBody(xui_widget pWidget, xui_draw_context p
 	xui_icon_picker_data_t* pData;
 	xui_icon_picker_data_t tResolved;
 	xui_context pContext;
-	xui_proxy pProxy;
 	xui_icon pIcon;
 	xui_font pFont;
 	xui_rect_t tRect;
@@ -911,8 +909,6 @@ static int __xuiIconPickerCacheRenderBody(xui_widget pWidget, xui_draw_context p
 	iRet = __xuiIconPickerUpdateRects(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiIconPickerResolve(pWidget, pData, &tResolved);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	bEnabled = xuiWidgetGetEffectiveEnabled(pWidget);
 	bOpen = (pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup));
 	bHover = (xuiWidgetGetInputState(pWidget) & XUI_WIDGET_STATE_HOVER) != 0u;
@@ -930,12 +926,10 @@ static int __xuiIconPickerCacheRenderBody(xui_widget pWidget, xui_draw_context p
 	tRect = xuiWidgetGetContentRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	if ( pProxy->drawRectFill != NULL ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iBackground);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, pData->tButtonRect, iButton);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), iBackground);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawRectFill(pDraw, pData->tButtonRect, iButton);
+	if ( iRet != XUI_OK ) return iRet;
 	pIcon = (pData->pCategory != NULL && pData->iSelectedId != XUI_ICON_ID_INVALID) ?
 	        xuiIconFindById(pData->pCategory, pData->iSelectedId) : NULL;
 	sValue[0] = '\0';
@@ -982,14 +976,14 @@ static int __xuiIconPickerCacheRenderBody(xui_widget pWidget, xui_draw_context p
 		iTextColor = bEnabled ? tResolved.iPlaceholderColor : tResolved.iDisabledTextColor;
 	}
 	pFont = tResolved.pFont;
-	if ( sValue[0] != '\0' && tText.fW > 0.0f && pFont != NULL && pProxy->drawText != NULL ) {
-		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sValue, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if (sValue[0] != '\0' && tText.fW > 0.0f && pFont != NULL) {
+		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sValue, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tText), iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	iRet = __xuiIconPickerDrawChevron(pProxy, pDraw, pData->tButtonRect, bOpen, iArrow);
+	iRet = __xuiIconPickerDrawChevron(pDraw, pData->tButtonRect, bOpen, iArrow);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pProxy->drawRectStroke != NULL && tResolved.fBorderWidth > 0.0f ) {
-		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), tResolved.fBorderWidth, iBorder);
+	if (tResolved.fBorderWidth > 0.0f) {
+		return xuiInternalDrawRectStroke(pDraw, xuiInternalSnapRect(tRect), tResolved.fBorderWidth, iBorder);
 	}
 	return XUI_OK;
 }
@@ -1010,7 +1004,6 @@ static int __xuiIconPickerViewportRender(xui_widget pViewport, xui_draw_context 
 	xui_icon_picker_data_t tResolved;
 	xui_context pContext;
 	xui_icon_category pCategory;
-	xui_proxy pProxy;
 	xui_icon pIcon;
 	xui_rect_t tViewport;
 	xui_rect_t tCell;
@@ -1040,15 +1033,11 @@ static int __xuiIconPickerViewportRender(xui_widget pViewport, xui_draw_context 
 	iRet = __xuiIconPickerSyncCategory(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiIconPickerAlive(pContext, pWidget, pData) ) return iRet;
 	__xuiIconPickerResolve(pWidget, pData, &tResolved);
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	tViewport = xuiWidgetGetRect(pViewport);
 	tViewport.fX = 0.0f;
 	tViewport.fY = 0.0f;
-	if ( pProxy->drawRectFill != NULL ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tViewport), tResolved.iPopupPanelColor);
-		if ( iRet != XUI_OK ) return iRet;
-	}
+	iRet = xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tViewport), tResolved.iPopupPanelColor);
+	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiIconPickerAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iCount = pData->iIconCount;
 	if ( iCount <= 0 || pData->fCellWidth < 1.0f || pData->fCellHeight < 1.0f ||
@@ -1077,19 +1066,18 @@ static int __xuiIconPickerViewportRender(xui_widget pViewport, xui_draw_context 
 			i = iStart + iColumn;
 			tCell = __xuiIconPickerItemViewportRect(pData, i, iOffsetX, iOffsetY);
 			tFill = xuiInternalInsetRect(tCell, 1.0f);
-			bool bDrawFocus = i == pData->iFocusIndex && pProxy->drawRectStroke != NULL &&
-				xuiGetFocusWidget(pContext) == pViewport;
-			if ( i == pData->iSelectedIndex && pProxy->drawRectFill != NULL ) {
-				iRet = xuiInternalDrawRectFill(pProxy, pDraw, tFill, tResolved.iItemSelectedColor);
+			bool bDrawFocus = i == pData->iFocusIndex && xuiGetFocusWidget(pContext) == pViewport;
+			if (i == pData->iSelectedIndex) {
+				iRet = xuiInternalDrawRectFill(pDraw, tFill, tResolved.iItemSelectedColor);
 				if ( iRet != XUI_OK ) return iRet;
 				bDrewDecoration = true;
-			} else if ( i == pData->iHoverIndex && pProxy->drawRectFill != NULL ) {
-				iRet = xuiInternalDrawRectFill(pProxy, pDraw, tFill, tResolved.iItemHoverColor);
+			} else if (i == pData->iHoverIndex) {
+				iRet = xuiInternalDrawRectFill(pDraw, tFill, tResolved.iItemHoverColor);
 				if ( iRet != XUI_OK ) return iRet;
 				bDrewDecoration = true;
 			}
 			if ( bDrawFocus && (!bDrewDecoration || __xuiIconPickerAlive(pContext, pWidget, pData)) ) {
-				iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tFill, 1.0f, tResolved.iItemFocusColor);
+				iRet = xuiInternalDrawRectStroke(pDraw, tFill, 1.0f, tResolved.iItemFocusColor);
 				if ( iRet != XUI_OK ) return iRet;
 				bDrewDecoration = true;
 			}
@@ -1771,7 +1759,6 @@ static int __xuiIconPickerContentMeasure(xui_widget pWidget, xui_vec2_t tConstra
 {
 	xui_icon_picker_data_t* pData;
 	xui_icon_picker_data_t tResolved;
-	xui_proxy pProxy;
 	xui_font_metrics_t tMetrics;
 	xui_font pFont;
 
@@ -1780,11 +1767,9 @@ static int __xuiIconPickerContentMeasure(xui_widget pWidget, xui_vec2_t tConstra
 	if ( pData == NULL || pSize == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pSize->fX = 190.0f;
 	pSize->fY = 32.0f;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	__xuiIconPickerResolve(pWidget, pData, &tResolved);
 	pFont = tResolved.pFont;
-	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL && pFont != NULL &&
-	     xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK ) {
+	if (pFont != NULL && xuiInternalXgeFontGetMetrics(pFont, &tMetrics) == XUI_OK) {
 		pSize->fY = __xuiIconPickerMax(32.0f, tMetrics.fLineHeight + 12.0f);
 	}
 	pSize->fX = xuiInternalSnapSize(pSize->fX);

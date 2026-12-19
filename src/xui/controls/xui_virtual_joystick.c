@@ -895,11 +895,11 @@ static int __xuiVirtualJoystickEvent(xui_widget pWidget, const xui_event_t* pEve
 	return XUI_OK;
 }
 
-static int __xuiVirtualJoystickDrawCircleFallback(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor, int bStroke)
+static int __xuiVirtualJoystickDrawCircleFallback(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor, int bStroke)
 {
 	float fRadius;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || !__xuiVirtualJoystickRectValid(tRect) ) {
+	if ((pDraw == NULL) || !(__xuiVirtualJoystickRectValid(tRect))) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( __xuiVirtualJoystickAlpha(iColor) == 0u ) {
@@ -911,31 +911,29 @@ static int __xuiVirtualJoystickDrawCircleFallback(xui_proxy pProxy, xui_draw_con
 	}
 	if ( bStroke ) {
 		if ( fRadius <= 1.0f ) return XUI_OK;
-		return xuiInternalDrawCircleStroke(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius - 1.0f, 2.0f, iColor);
-		return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, 2.0f, iColor);
+		return xuiInternalDrawCircleStroke(pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius - 1.0f, 2.0f, iColor);
+		return xuiInternalDrawRectStroke(pDraw, tRect, 2.0f, iColor);
 	} else {
-		return xuiInternalDrawCircleFill(pProxy, pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, iColor);
-		return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+		return xuiInternalDrawCircleFill(pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, iColor);
+		return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 	}
 	return XUI_OK;
 }
 
-static int __xuiVirtualJoystickResolveSurfaceSource(xui_proxy pProxy,
-	xui_surface pSurface, xui_rect_t tSrc, xui_rect_t* pResolved)
+static int __xuiVirtualJoystickResolveSurfaceSource(xui_surface pSurface, xui_rect_t tSrc, xui_rect_t* pResolved)
 {
 	xui_surface_desc_t tDesc;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pSurface == NULL) || (pResolved == NULL) ) {
+	if ((pSurface == NULL) || (pResolved == NULL)) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( __xuiVirtualJoystickRectValid(tSrc) ) {
 		*pResolved = tSrc;
 		return XUI_OK;
 	}
-	if ( pProxy->surfaceGetDesc == NULL ) return XUI_ERROR_UNSUPPORTED;
 	memset(&tDesc, 0, sizeof(tDesc));
-	iRet = xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc);
+	iRet = xuiInternalXgeSurfaceGetDesc(pSurface, &tDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (tDesc.iWidth <= 0) || (tDesc.iHeight <= 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -947,7 +945,6 @@ static int __xuiVirtualJoystickResolveSurfaceSource(xui_proxy pProxy,
 
 static int __xuiVirtualJoystickDrawAsset(
 	xui_widget pWidget,
-	xui_proxy pProxy,
 	xui_draw_context pDraw,
 	xui_surface pSurface,
 	xui_rect_t tSrc,
@@ -960,7 +957,7 @@ static int __xuiVirtualJoystickDrawAsset(
 	xui_rect_t tAssetSrc;
 	int iRet;
 
-	if ( (pWidget == NULL) || (pProxy == NULL) || (pDraw == NULL) || !__xuiVirtualJoystickRectValid(tDst) ) {
+	if ((pWidget == NULL) || (pDraw == NULL) || !(__xuiVirtualJoystickRectValid(tDst))) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pDrawAttempted != NULL ) *pDrawAttempted = 0;
@@ -968,11 +965,11 @@ static int __xuiVirtualJoystickDrawAsset(
 		return XUI_OK;
 	}
 	if ( pSurface != NULL ) {
-		iRet = __xuiVirtualJoystickResolveSurfaceSource(pProxy, pSurface,
+		iRet = __xuiVirtualJoystickResolveSurfaceSource(pSurface,
 			tSrc, &tAssetSrc);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pDrawAttempted != NULL ) *pDrawAttempted = 1;
-		return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tAssetSrc, tDst, iColor, 0);
+		return xuiInternalDrawSurface(pDraw, pSurface, tAssetSrc, tDst, iColor, 0);
 	}
 	if ( sBuiltinName == NULL ) {
 		return XUI_ERROR_FILE_NOT_FOUND;
@@ -986,14 +983,13 @@ static int __xuiVirtualJoystickDrawAsset(
 		return iRet;
 	}
 	if ( pDrawAttempted != NULL ) *pDrawAttempted = 1;
-	return xuiInternalDrawSurface(pProxy, pDraw, pAtlas, tAssetSrc, tDst, iColor, 0);
+	return xuiInternalDrawSurface(pDraw, pAtlas, tAssetSrc, tDst, iColor, 0);
 }
 
 static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_virtual_joystick_data_t* pData;
 	xui_virtual_joystick_style_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tContent;
 	xui_rect_t tFocus;
 	xui_rect_t tBaseSrc;
@@ -1012,10 +1008,6 @@ static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context 
 	pData = __xuiVirtualJoystickGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiVirtualJoystickResolve(pWidget, pData, &tResolved);
 	tContent = xuiWidgetGetContentRect(pWidget);
@@ -1043,7 +1035,6 @@ static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context 
 	if ( tResolved.bUseBuiltinAtlas || tResolved.pBaseSurface != NULL || tResolved.pBaseActiveSurface != NULL ) {
 		iRet = __xuiVirtualJoystickDrawAsset(
 			pWidget,
-			pProxy,
 			pDraw,
 			pBaseSurface,
 			tBaseSrc,
@@ -1053,23 +1044,22 @@ static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context 
 			&bDrawAttempted);
 		if ( iRet != XUI_OK ) {
 			if ( bDrawAttempted ) return iRet;
-			iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tBaseRect,
+			iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tBaseRect,
 				__xuiVirtualJoystickColorWithAlpha(iBaseColor, 86), 0);
 			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tBaseRect, iBaseColor, 1);
+			iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tBaseRect, iBaseColor, 1);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	} else {
-		iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tBaseRect,
+		iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tBaseRect,
 			__xuiVirtualJoystickColorWithAlpha(iBaseColor, 86), 0);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tBaseRect, iBaseColor, 1);
+		iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tBaseRect, iBaseColor, 1);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (bActive || pData->tState.fMagnitude > 0.0f) && (tResolved.bUseBuiltinAtlas || tResolved.pRippleSurface != NULL) ) {
 		iRet = __xuiVirtualJoystickDrawAsset(
 			pWidget,
-			pProxy,
 			pDraw,
 			tResolved.pRippleSurface,
 			tResolved.tRippleSrc,
@@ -1079,7 +1069,7 @@ static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context 
 			&bDrawAttempted);
 		if ( iRet != XUI_OK ) {
 			if ( bDrawAttempted ) return iRet;
-			iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tBaseRect,
+			iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tBaseRect,
 				__xuiVirtualJoystickColorWithAlpha(iRippleColor, 55), 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -1087,7 +1077,6 @@ static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context 
 	if ( tResolved.bUseBuiltinAtlas || tResolved.pKnobSurface != NULL || tResolved.pKnobActiveSurface != NULL ) {
 		iRet = __xuiVirtualJoystickDrawAsset(
 			pWidget,
-			pProxy,
 			pDraw,
 			pKnobSurface,
 			tKnobSrc,
@@ -1097,22 +1086,22 @@ static int __xuiVirtualJoystickCacheRender(xui_widget pWidget, xui_draw_context 
 			&bDrawAttempted);
 		if ( iRet != XUI_OK ) {
 			if ( bDrawAttempted ) return iRet;
-			iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tKnobRect, iKnobColor, 0);
+			iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tKnobRect, iKnobColor, 0);
 			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tKnobRect,
+			iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tKnobRect,
 				tResolved.iKnobBorderColor, 1);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	} else {
-		iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tKnobRect, iKnobColor, 0);
+		iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tKnobRect, iKnobColor, 0);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiVirtualJoystickDrawCircleFallback(pProxy, pDraw, pData->tKnobRect,
+		iRet = __xuiVirtualJoystickDrawCircleFallback(pDraw, pData->tKnobRect,
 			tResolved.iKnobBorderColor, 1);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && !bDisabled && (__xuiVirtualJoystickAlpha(tResolved.iFocusColor) != 0u) ) {
 		tFocus = xuiInternalInsetRect(tContent, 1.0f);
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tFocus, 1.5f, tResolved.iFocusColor);
+		iRet = xuiInternalDrawRectStroke(pDraw, tFocus, 1.5f, tResolved.iFocusColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -1373,21 +1362,19 @@ static void __xuiVirtualJoystickRegisterStyleProperties(xui_context pContext, xu
 static int __xuiVirtualJoystickPreparePaint(xui_widget pWidget)
 {
 	xui_virtual_joystick_data_t* pData;
-	xui_proxy pProxy;
 	int bChanged;
 
 	pData = __xuiVirtualJoystickGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	bChanged = xuiInternalSurfaceDependencySync(pProxy, pData->pBaseSurface,
+	bChanged = xuiInternalSurfaceDependencySync(pData->pBaseSurface,
 		pData->arrSurfaceDependencies, 0);
-	bChanged |= xuiInternalSurfaceDependencySync(pProxy, pData->pBaseActiveSurface,
+	bChanged |= xuiInternalSurfaceDependencySync(pData->pBaseActiveSurface,
 		pData->arrSurfaceDependencies, 1);
-	bChanged |= xuiInternalSurfaceDependencySync(pProxy, pData->pKnobSurface,
+	bChanged |= xuiInternalSurfaceDependencySync(pData->pKnobSurface,
 		pData->arrSurfaceDependencies, 2);
-	bChanged |= xuiInternalSurfaceDependencySync(pProxy, pData->pKnobActiveSurface,
+	bChanged |= xuiInternalSurfaceDependencySync(pData->pKnobActiveSurface,
 		pData->arrSurfaceDependencies, 3);
-	bChanged |= xuiInternalSurfaceDependencySync(pProxy, pData->pRippleSurface,
+	bChanged |= xuiInternalSurfaceDependencySync(pData->pRippleSurface,
 		pData->arrSurfaceDependencies, 4);
 	return bChanged ? xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;

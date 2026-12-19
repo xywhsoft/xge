@@ -1629,7 +1629,6 @@ static int __xuiComboBoxContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	xui_combobox_data_t* pData;
 	xui_combobox_data_t tResolved;
 	xui_font_metrics_t tMetrics;
-	xui_proxy pProxy;
 
 	pData = (xui_combobox_data_t*)pUser;
 	if ( (pWidget == NULL) || (pData == NULL) || (pSize == NULL) ) {
@@ -1638,10 +1637,7 @@ static int __xuiComboBoxContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	__xuiComboBoxResolve(pWidget, pData, &tResolved);
 	pSize->fX = 148.0f;
 	pSize->fY = 28.0f;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (tResolved.pFont != NULL) &&
-	     (xuiInternalXgeFontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
-	     (tMetrics.fLineHeight > 0.0f) ) {
+	if ((tResolved.pFont != NULL) && (xuiInternalXgeFontGetMetrics(tResolved.pFont, &tMetrics) == XUI_OK) && (tMetrics.fLineHeight > 0.0f)) {
 		pSize->fY = __xuiComboBoxMaxFloat(28.0f, tMetrics.fLineHeight + 10.0f);
 	}
 	pSize->fX = xuiInternalSnapSize(pSize->fX);
@@ -1685,7 +1681,7 @@ static int __xuiComboBoxLayoutComplete(xui_widget pWidget, xui_rect_t tContentRe
 	return XUI_OK;
 }
 
-static int __xuiComboBoxDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int bOpen, uint32_t iColor)
+static int __xuiComboBoxDrawChevron(xui_draw_context pDraw, xui_rect_t tRect, int bOpen, uint32_t iColor)
 {
 	float fCx;
 	float fCy;
@@ -1706,20 +1702,19 @@ static int __xuiComboBoxDrawChevron(xui_proxy pProxy, xui_draw_context pDraw, xu
 	fTop = fCy - 2.0f;
 	fBottom = fCy + 2.0f;
 	if ( bOpen ) {
-		iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fBottom, fCx, fTop, 1.7f, iColor);
+		iRet = xuiInternalDrawLine(pDraw, fLeft, fBottom, fCx, fTop, 1.7f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return xuiInternalDrawLine(pProxy, pDraw, fCx, fTop, fRight, fBottom, 1.7f, iColor);
+		return xuiInternalDrawLine(pDraw, fCx, fTop, fRight, fBottom, 1.7f, iColor);
 	}
-	iRet = xuiInternalDrawLine(pProxy, pDraw, fLeft, fTop, fCx, fBottom, 1.7f, iColor);
+	iRet = xuiInternalDrawLine(pDraw, fLeft, fTop, fCx, fBottom, 1.7f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawLine(pProxy, pDraw, fCx, fBottom, fRight, fTop, 1.7f, iColor);
+	return xuiInternalDrawLine(pDraw, fCx, fBottom, fRight, fTop, 1.7f, iColor);
 }
 
 static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_combobox_data_t* pData;
 	xui_combobox_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tButton;
 	const char* sText;
@@ -1739,10 +1734,6 @@ static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	pData = __xuiComboBoxGetData(pWidget);
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiComboBoxResolve(pWidget, pData, &tResolved);
 	__xuiComboBoxUpdateRects(pWidget, pData);
@@ -1775,10 +1766,10 @@ static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	/* Embedded editors share the enclosing control's rectangular content area. */
 	float fRadius = pWidget->pInternalOwner ? 0.0f :
 		xuiInternalStyleRadius(pWidget, "combobox.radius", pData->fRadius);
-	iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, iBackground, 0, 0);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBackground, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	tButton = pData->tButtonRect;
-	iRet = xuiInternalFillBoxPart(pProxy, pDraw, tRect, tButton, fRadius, iButton);
+	iRet = xuiInternalFillBoxPart(pDraw, tRect, tButton, fRadius, iButton);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iMode == XUI_COMBOBOX_MODE_EDIT ) {
 		sText = "";
@@ -1789,12 +1780,12 @@ static int __xuiComboBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	}
 	if ( tResolved.pFont != NULL && sText[0] != '\0' &&
 	     __xuiComboBoxAlpha(iText) != 0 ) {
-		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	iRet = __xuiComboBoxDrawChevron(pProxy, pDraw, tButton, (iState & XUI_COMBOBOX_STATE_OPEN) != 0, iArrow);
+	iRet = __xuiComboBoxDrawChevron(pDraw, tButton, (iState & XUI_COMBOBOX_STATE_OPEN) != 0, iArrow);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, 0, tResolved.fBorderWidth, iBorder);
+	return xuiInternalDrawBox(pDraw, tRect, fRadius, 0, tResolved.fBorderWidth, iBorder);
 }
 
 static void __xuiComboBoxDefaultLayout(xui_layout_t* pLayout)

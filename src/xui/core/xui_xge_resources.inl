@@ -4,7 +4,7 @@ int xuiCreateShared(xui_context pSource, const xui_context_desc_t* pDesc, xui_co
 {
 	if ( !ppContext ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppContext = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pSource);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pSource);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalCreateXgeContext(pOwner, pDesc, ppContext);
 }
@@ -13,7 +13,7 @@ int xuiSurfaceCreate(xui_context pContext, xui_surface* ppSurface, const xui_sur
 {
 	if ( !ppSurface ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppSurface = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeSurfaceCreate(pOwner, ppSurface, pDesc);
 }
@@ -22,7 +22,7 @@ int xuiSurfaceLoadFile(xui_context pContext, xui_surface* ppSurface, const char*
 {
 	if ( !ppSurface ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppSurface = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeSurfaceLoadFile(pOwner, ppSurface, sPath, iFlags);
 }
@@ -31,7 +31,7 @@ int xuiSurfaceLoadMemory(xui_context pContext, xui_surface* ppSurface, const voi
 {
 	if ( !ppSurface ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppSurface = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeSurfaceLoadMemory(pOwner, ppSurface, pData, iSize, iFlags);
 }
@@ -40,10 +40,10 @@ int xuiSurfaceLoadSvgFile(xui_context pContext, xui_surface* ppSurface, const ch
 {
 	if ( !ppSurface ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppSurface = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 #if XGE_ENABLE_SVG
-	return __xuiProxyXgeSurfaceLoadSvgFile(pOwner, ppSurface, sPath, iWidth, iHeight, iFlags);
+	return __xuiXgeSurfaceLoadSvgFile(pOwner, ppSurface, sPath, iWidth, iHeight, iFlags);
 #else
 	(void)sPath; (void)iWidth; (void)iHeight; (void)iFlags;
 	return XUI_ERROR_UNSUPPORTED;
@@ -54,10 +54,10 @@ int xuiSurfaceLoadSvgMemory(xui_context pContext, xui_surface* ppSurface, const 
 {
 	if ( !ppSurface ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppSurface = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 #if XGE_ENABLE_SVG
-	return __xuiProxyXgeSurfaceLoadSvgMemory(pOwner, ppSurface, pData, iSize, iWidth, iHeight, iFlags);
+	return __xuiXgeSurfaceLoadSvgMemory(pOwner, ppSurface, pData, iSize, iWidth, iHeight, iFlags);
 #else
 	(void)pData; (void)iSize; (void)iWidth; (void)iHeight; (void)iFlags;
 	return XUI_ERROR_UNSUPPORTED;
@@ -68,88 +68,88 @@ int xuiFontLoadMemory(xui_context pContext, xui_font* ppFont, const void* pData,
 {
 	if ( !ppFont ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppFont = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeFontLoadMemory(pOwner, ppFont, pData, iSize, fSize, iFlags);
+	return __xuiXgeFontLoadMemory(pOwner, ppFont, pData, iSize, fSize, iFlags);
 }
 
 int xuiFontLoadSystem(xui_context pContext, xui_font* ppFont, const xui_system_font_desc_t* pDesc)
 {
 	if ( !ppFont ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppFont = NULL;
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeFontLoadSystem(pOwner, ppFont, pDesc);
 }
 
-static xui_proxy __xuiSurfaceOwner(xui_surface pSurface)
+static xui_resource_group __xuiSurfaceOwner(xui_surface pSurface)
 {
-	if ( !xuiInternalProxyResourceReady(pSurface, XUI_OWNED_SURFACE) ||
-	     pSurface->tOwned.onFinalize != __xuiProxyXgeSurfacePayloadFinalize ) return NULL;
-	return pSurface->tOwned.pProxy;
+	if ( !xuiInternalResourceReady(pSurface, XUI_OWNED_SURFACE) ||
+	     pSurface->tOwned.onFinalize != __xuiXgeSurfacePayloadFinalize ) return NULL;
+	return pSurface->tOwned.pGroup;
 }
 
-static xui_proxy __xuiFontOwner(xui_font pFont)
+static xui_resource_group __xuiFontOwner(xui_font pFont)
 {
-	if ( !xuiInternalProxyResourceReady(pFont, XUI_OWNED_FONT) ||
-	     pFont->tOwned.onFinalize != __xuiProxyXgeFontPayloadFinalize ) return NULL;
-	return pFont->tOwned.pProxy;
+	if ( !xuiInternalResourceReady(pFont, XUI_OWNED_FONT) ||
+	     pFont->tOwned.onFinalize != __xuiXgeFontPayloadFinalize ) return NULL;
+	return pFont->tOwned.pGroup;
 }
 
 int xuiSurfaceGetDesc(xui_surface pSurface, xui_surface_desc_t* pDesc)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiInternalXgeSurfaceGetDesc(pOwner, pSurface, pDesc);
+	return xuiInternalXgeSurfaceGetDesc(pSurface, pDesc);
 }
 
 int xuiSurfaceGetGeneration(xui_surface pSurface, uint32_t* pGeneration)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiInternalXgeSurfaceGetGeneration(pOwner, pSurface, pGeneration);
+	return xuiInternalXgeSurfaceGetGeneration(pSurface, pGeneration);
 }
 
 int xuiSurfaceGetSampler(xui_surface pSurface, xui_surface_sampler_t* pSampler)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceGetSampler(pOwner, pSurface, pSampler);
+	return __xuiXgeSurfaceGetSampler(pOwner, pSurface, pSampler);
 }
 
 int xuiSurfaceSetSampler(xui_surface pSurface, const xui_surface_sampler_t* pSampler)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceSetSampler(pOwner, pSurface, pSampler);
+	return __xuiXgeSurfaceSetSampler(pOwner, pSurface, pSampler);
 }
 
 int xuiSurfaceReadRGBA(xui_surface pSurface, void* pPixels, int iStride)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeSurfaceReadRGBA(pOwner, pSurface, pPixels, iStride);
 }
 
 int xuiSurfaceUpdateRGBA(xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceUpdateRGBA(pOwner, pSurface, tRect, pPixels, iStride);
+	return __xuiXgeSurfaceUpdateRGBA(pOwner, pSurface, tRect, pPixels, iStride);
 }
 
 int xuiSurfaceClear(xui_surface pTarget, uint32_t iColor)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pTarget);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pTarget);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeSurfaceClear(pOwner, pTarget, iColor);
 }
 
 int xuiSurfaceClearRect(xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
 {
-	xui_proxy pOwner = __xuiSurfaceOwner(pTarget);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pTarget);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceClearRect(pOwner, pTarget, tRect, iColor);
+	return __xuiXgeSurfaceClearRect(pOwner, pTarget, tRect, iColor);
 }
 
 int xuiSurfaceGetReadExtent(xui_surface pSurface, xui_surface_read_extent_t* pExtent)
@@ -166,31 +166,31 @@ int xuiFontCreateSized(xui_font pSource, xui_font* ppFont, float fSize)
 	if ( !ppFont ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppFont = NULL;
 	if ( !isfinite(fSize) || fSize <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	xui_proxy pOwner = __xuiFontOwner(pSource);
+	xui_resource_group pOwner = __xuiFontOwner(pSource);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeFontCreateSized(pOwner, ppFont, pSource, fSize);
 }
 
 int xuiFontGetMetrics(xui_font pFont, xui_font_metrics_t* pMetrics)
 {
-	xui_proxy pOwner = __xuiFontOwner(pFont);
+	xui_resource_group pOwner = __xuiFontOwner(pFont);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiInternalXgeFontGetMetrics(pOwner, pFont, pMetrics);
+	return xuiInternalXgeFontGetMetrics(pFont, pMetrics);
 }
 
 int xuiTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
 	if ( !pTextItem || pTextItem->iSize < sizeof(*pTextItem) ) return XUI_ERROR_INVALID_ARGUMENT;
-	xui_proxy pOwner = __xuiFontOwner(pTextItem->pFont);
+	xui_resource_group pOwner = __xuiFontOwner(pTextItem->pFont);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiInternalXgeTextMeasure(pOwner, pTextItem, pSize);
+	return xuiInternalXgeTextMeasure(pTextItem, pSize);
 }
 
 int xuiDrawBegin(xui_surface pTarget, xui_draw_context* ppDraw)
 {
 	if ( !ppDraw ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppDraw = NULL;
-	xui_proxy pOwner = __xuiSurfaceOwner(pTarget);
+	xui_resource_group pOwner = __xuiSurfaceOwner(pTarget);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeDrawBegin(pOwner, ppDraw, pTarget);
 }
@@ -201,7 +201,7 @@ static int __xuiNativeDrawEnter(xui_draw_context pDraw, xui_draw_scope_t* pScope
 {
 	int iRet = xuiDrawCallScopeBegin(pDraw, pScope);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiProxyXgeDrawValid(pDraw) ) {
+	if ( !__xuiXgeDrawValid(pDraw) ) {
 		(void)xuiDrawCallScopeEnd(pScope);
 		return XUI_ERROR_INVALID_STATE;
 	}
@@ -226,7 +226,7 @@ XUI_API int xuiDrawBox(xui_draw_context pDraw, xui_rect_t tRect, float fRadius,
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawBox(pDraw->tOwned.tResource.pProxy, pDraw, tRect, fRadius, iFillColor, fBorderWidth, iBorderColor);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iFillColor, fBorderWidth, iBorderColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -235,7 +235,7 @@ int xuiDrawPoint(xui_draw_context pDraw, float fX, float fY, float fSize, uint32
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawPoint(pDraw->tOwned.tResource.pProxy, pDraw, fX, fY, fSize, iColor);
+	iRet = xuiInternalDrawPoint(pDraw, fX, fY, fSize, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -244,7 +244,7 @@ int xuiDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float f
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawLine(pDraw->tOwned.tResource.pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+	iRet = xuiInternalDrawLine(pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -253,7 +253,7 @@ int xuiDrawTriangleFill(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xu
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawTriangleFill(pDraw->tOwned.tResource.pProxy, pDraw, tA, tB, tC, iColor);
+	iRet = xuiInternalDrawTriangleFill(pDraw, tA, tB, tC, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -262,7 +262,7 @@ int xuiDrawTriangleStroke(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, 
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawTriangleStroke(pDraw->tOwned.tResource.pProxy, pDraw, tA, tB, tC, fWidth, iColor);
+	iRet = xuiInternalDrawTriangleStroke(pDraw, tA, tB, tC, fWidth, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -271,7 +271,7 @@ int xuiDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawRectFill(pDraw->tOwned.tResource.pProxy, pDraw, tRect, iColor);
+	iRet = xuiInternalDrawRectFill(pDraw, tRect, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -280,7 +280,7 @@ int xuiDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, ui
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawRectStroke(pDraw->tOwned.tResource.pProxy, pDraw, tRect, fWidth, iColor);
+	iRet = xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -289,7 +289,7 @@ int xuiDrawCircleFill(xui_draw_context pDraw, float fX, float fY, float fRadius,
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawCircleFill(pDraw->tOwned.tResource.pProxy, pDraw, fX, fY, fRadius, iColor);
+	iRet = xuiInternalDrawCircleFill(pDraw, fX, fY, fRadius, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -298,7 +298,7 @@ int xuiDrawCircleStroke(xui_draw_context pDraw, float fX, float fY, float fRadiu
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawCircleStroke(pDraw->tOwned.tResource.pProxy, pDraw, fX, fY, fRadius, fWidth, iColor);
+	iRet = xuiInternalDrawCircleStroke(pDraw, fX, fY, fRadius, fWidth, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -307,7 +307,7 @@ int xuiDrawMeshTriangles(xui_draw_context pDraw, const xui_mesh_vertex_t* pVerti
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawMeshTriangles(pDraw->tOwned.tResource.pProxy, pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags);
+	iRet = xuiInternalDrawMeshTriangles(pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -317,10 +317,10 @@ int xuiDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTextItem, x
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( __xuiFontOwner(pTextItem->pFont) != pDraw->tOwned.tResource.pProxy )
+	if ( __xuiFontOwner(pTextItem->pFont) != pDraw->tOwned.tResource.pGroup )
 		iRet = XUI_ERROR_INVALID_ARGUMENT;
 	else
-		iRet = xuiInternalDrawTextSpans(pDraw->tOwned.tResource.pProxy, pDraw, pTextItem, tRect, iColor, iFlags, pSpans, iSpanCount);
+		iRet = xuiInternalDrawTextSpans(pDraw, pTextItem, tRect, iColor, iFlags, pSpans, iSpanCount);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -329,7 +329,7 @@ int xuiDrawClipGet(xui_draw_context pDraw, xui_rect_t* pRect, int* pHasClip)
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawClipGet(pDraw->tOwned.tResource.pProxy, pDraw, pRect, pHasClip);
+	iRet = xuiInternalDrawClipGet(pDraw, pRect, pHasClip);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -338,7 +338,7 @@ int xuiDrawClipSet(xui_draw_context pDraw, xui_rect_t tRect)
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawClipSet(pDraw->tOwned.tResource.pProxy, pDraw, tRect);
+	iRet = xuiInternalDrawClipSet(pDraw, tRect);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -347,7 +347,7 @@ int xuiDrawClipClear(xui_draw_context pDraw)
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawClipClear(pDraw->tOwned.tResource.pProxy, pDraw);
+	iRet = xuiInternalDrawClipClear(pDraw);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -357,7 +357,7 @@ int xuiDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( tRect.fW > 0 && tRect.fH > 0 )
-		iRet = xuiInternalDrawClearRect(pDraw->tOwned.tResource.pProxy, pDraw, tRect, iColor);
+		iRet = xuiInternalDrawClearRect(pDraw, tRect, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -367,11 +367,11 @@ int xuiDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	xui_proxy pOwner = pDraw->tOwned.tResource.pProxy;
+	xui_resource_group pOwner = pDraw->tOwned.tResource.pGroup;
 	if ( pSurface == pDraw->tOwned.pTarget || __xuiSurfaceOwner(pSurface) != pOwner )
 		iRet = XUI_ERROR_INVALID_ARGUMENT;
 	else
-		iRet = xuiInternalDrawSurface(pOwner, pDraw, pSurface, tSrc, tDst, iColor, iFlags);
+		iRet = xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, iColor, iFlags);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -380,19 +380,19 @@ int xuiDrawSurfaceQuad(xui_draw_context pDraw, xui_surface pSurface, const xui_s
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	xui_proxy pOwner = pDraw->tOwned.tResource.pProxy;
+	xui_resource_group pOwner = pDraw->tOwned.tResource.pGroup;
 	if ( !pVertices || pSurface == pDraw->tOwned.pTarget || __xuiSurfaceOwner(pSurface) != pOwner )
 		iRet = XUI_ERROR_INVALID_ARGUMENT;
 	else
-		iRet = xuiInternalDrawSurfaceQuad(pOwner, pDraw, pSurface, pVertices, iFlags);
+		iRet = xuiInternalDrawSurfaceQuad(pDraw, pSurface, pVertices, iFlags);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
 int xuiContextXgeDrawSurfaceQuad(xui_context pContext, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner || !pVertices || __xuiSurfaceOwner(pSurface) != pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceDrawQuad(pOwner, pSurface, pVertices, iFlags);
+	return __xuiXgeSurfaceDrawQuad(pSurface, pVertices, iFlags);
 }
 
 int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem,
@@ -402,52 +402,52 @@ int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem,
 	xui_draw_scope_t tScope = {0};
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
-	xui_proxy pOwner = pDraw->tOwned.tResource.pProxy;
+	xui_resource_group pOwner = pDraw->tOwned.tResource.pGroup;
 	if ( __xuiFontOwner(pTextItem->pFont) != pOwner )
 		iRet = XUI_ERROR_INVALID_ARGUMENT;
 	else
-		iRet = xuiInternalDrawText(pOwner, pDraw, pTextItem, tRect, iColor, iFlags);
+		iRet = xuiInternalDrawText(pDraw, pTextItem, tRect, iColor, iFlags);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
 int xuiSurfaceDrawText(xui_surface target, const xui_text_item_t* item, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
-	xui_proxy owner = __xuiSurfaceOwner(target);
+	xui_resource_group owner = __xuiSurfaceOwner(target);
 	if ( !owner || !item || item->iSize < sizeof(*item) || __xuiFontOwner(item->pFont) != owner )
 		return XUI_ERROR_INVALID_ARGUMENT;
 	return xuiInternalXgeTextDraw(owner, target, item, rect, color, flags);
 }
 
-static int __xuiShapeOwner(const xui_text_shape_t* shape, xui_proxy* owner)
+static int __xuiShapeOwner(const xui_text_shape_t* shape, xui_resource_group* owner)
 {
 	if ( !shape || shape->iSize < sizeof(*shape) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !shape->pPaint || shape->paintFree != __xuiProxyXgeShapePaintFree ) return XUI_ERROR_UNSUPPORTED;
+	if ( !shape->pPaint || shape->paintFree != __xuiXgeShapePaintFree ) return XUI_ERROR_UNSUPPORTED;
 	const xui_xge_shape_paint* paint = shape->pPaint;
-	if ( !__xuiProxyXgeShapePaintDropReady(paint) ) return XUI_ERROR_BUSY;
+	if ( !__xuiXgeShapePaintDropReady(paint) ) return XUI_ERROR_BUSY;
 	*owner = __xuiFontOwner(paint->font);
 	return *owner ? XUI_OK : XUI_ERROR_INVALID_STATE;
 }
 
 int xuiTextShapeRangeMeasure(const xui_text_shape_t* shape, int start, int end, xui_vec2_t* size)
 {
-	xui_proxy owner;
+	xui_resource_group owner;
 	int status = __xuiShapeOwner(shape, &owner);
 	if ( status != XUI_OK ) return status;
-	return xuiInternalXgeTextShapeRangeMeasure(owner, shape, start, end, size);
+	return xuiInternalXgeTextShapeRangeMeasure(shape, start, end, size);
 }
 
 int xuiDrawTextShapeRangeSpans(xui_draw_context draw, const xui_text_shape_t* shape,
 	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags,
 	float offset, const xui_text_paint_span_t* spans, int count)
 {
-	xui_proxy owner;
+	xui_resource_group owner;
 	int status = __xuiShapeOwner(shape, &owner);
 	if ( status != XUI_OK ) return status;
 	xui_draw_scope_t scope = {0};
 	status = __xuiNativeDrawEnter(draw, &scope);
 	if ( status != XUI_OK ) return status;
-	if ( draw->tOwned.tResource.pProxy != owner ) status = XUI_ERROR_INVALID_ARGUMENT;
-	else status = xuiInternalXgeDrawTextShapeRangeSpans(owner, draw, shape,
+	if ( draw->tOwned.tResource.pGroup != owner ) status = XUI_ERROR_INVALID_ARGUMENT;
+	else status = xuiInternalXgeDrawTextShapeRangeSpans(draw, shape,
 		start, end, rect, color, flags, offset, spans, count);
 	return __xuiNativeDrawLeave(&scope, status);
 }
@@ -468,7 +468,7 @@ int xuiDrawVisitXge(xui_draw_context pDraw, xui_draw_xge_visit_proc onDraw, void
 	xge_rect_i_t tViewport = xgeViewportGetPixels();
 	xge_camera_t tCamera = xgeCameraGet();
 	/* Direct XGE writes are invisible to XUI, including partial writes on failure. */
-	__xuiProxyXgeDrawMarkDirty(pDraw);
+	__xuiXgeDrawMarkDirty(pDraw);
 	iRet = onDraw(pDraw, pUser);
 	if ( xgePassIsCurrent(&pDraw->tPass) ) {
 		xgeCameraSet(&tCamera);

@@ -4,6 +4,7 @@
 #include "xui_document_internal.h"
 #include "xui_document_ui.h"
 #include "xui_text_bidi.h"
+#include "xui_resource_group.h"
 
 /* The following fragment belongs to the same paragraph grapheme. Text-node
  * boundaries and a scalar-only shaper must not expose an interior caret. */
@@ -253,7 +254,6 @@ struct xui_document_renderer_t {
     uint64_t creator_thread;
     xui_lifetime_link_t context_link;
     xui_lifetime_link_t* lifetime_links;
-    xui_proxy owned_proxy;
     size_t calls;
     uint8_t owned_font_mask;
     bool destroying,retiring;
@@ -283,8 +283,7 @@ struct xui_document_renderer_t {
     int has_named_images;
     int uses_default_font;
     int freeze_dynamic_refresh; /* Capture the last layout during a metric transition. */
-    xui_proxy_t proxy_storage;
-    xui_proxy proxy;
+    xui_resource_group group;
     xui_document_snapshot snapshot;
     xui_document_prepare input;
     xui_doc_renderer_desc_t desc;

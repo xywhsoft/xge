@@ -320,7 +320,7 @@ static int __xuiLabelContentMeasureImpl(xui_widget pWidget, xui_vec2_t tConstrai
 	pData->bMeasuring = 1;
 	iRet = xuiInternalTextLayoutEnsure(xuiWidgetGetContext(pWidget), &pData->pLayout, &tDesc);
     if(iRet==XUI_OK)*pSize=xuiTextLayoutGetSize(pData->pLayout);
-	/* Proxy callbacks may change or retire the label while shaping text. */
+	/* The label can retire during text layout. */
 	if ( !xuiInternalWidgetIsValid(pWidget) || pWidget->bDestroyPending || pWidget->pTypeData != pData ) {
 		return XUI_ERROR_INVALID_STATE;
 	}
@@ -364,7 +364,6 @@ static int __xuiLabelCacheRenderImpl(xui_widget pWidget, xui_draw_context pDraw,
 	xui_label_data_t* pData;
 	xui_text_layout_desc_t tDesc;
 	xui_rect_t tContent;
-	xui_proxy pProxy;
 	uint32_t iTextColor;
 	int iRet;
 
@@ -376,10 +375,6 @@ static int __xuiLabelCacheRenderImpl(xui_widget pWidget, xui_draw_context pDraw,
 	pData = __xuiLabelGetData(pWidget);
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiLabelResolve(pWidget, pData, &tDesc, &iTextColor);
 	if ( (tDesc.pFont == NULL) || ((iTextColor & 0xffu) == 0u) ||

@@ -3924,16 +3924,14 @@ static int doc_editor_render(xui_widget w, xui_draw_context draw, uint32_t state
             int bottom = caret.fY + caret.fH; caret.fY = caret.fY < content.fY ? content.fY : caret.fY;
             if (bottom > content.fY + content.fH) bottom = content.fY + content.fH;
             caret.fH = bottom > caret.fY ? bottom - caret.fY : 0;
-            if (caret.fH && e->view.renderer->proxy->drawRectFill) xuiInternalDrawRectFill(e->view.renderer->proxy, draw, caret,
+            if (caret.fH) xuiInternalDrawRectFill(draw, caret,
                 doc_view_style_color(w, "document.caret.color", e->desc.iCaretColor));
         }
     }
-    if (xuiGetFocusWidget(xuiWidgetGetContext(w)) == w &&
-        e->view.renderer->proxy->drawRectStroke) {
+    if (xuiGetFocusWidget(xuiWidgetGetContext(w)) == w) {
         uint32_t focus_border = doc_view_style_color(w,
             "document.border.focus_color", 0);
-        if (focus_border) return xuiInternalDrawRectStroke(
-            e->view.renderer->proxy, draw, content, 1, focus_border);
+        if (focus_border) return xuiInternalDrawRectStroke(draw, content, 1, focus_border);
     }
     return XUI_OK;
 }

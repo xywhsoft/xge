@@ -694,7 +694,7 @@ static int __xuiInputTextEditEnd(xui_widget widget,xui_input_data_t* data,xui_ca
 static int __xuiInputTextShapeClearOutcome(xui_widget widget,xui_input_data_t* data,int prior,bool chunks)
 {
     if(!data)return prior;
-    xui_context context=widget->pContext;bool managed=context->pOwnedProxy!=NULL;
+    xui_context context=widget->pContext;bool managed=context->pGroup!=NULL;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prior);
     int ready=xuiInternalTextShapeReady(&data->tTextShape,managed);
     if(ready==XUI_OK)ready=xuiVisualBidiReady(data->pBidiLayout,managed);
@@ -929,17 +929,13 @@ static const char* __xuiInputDisplayPrefix(xui_input_data_t* pData, int iEnd)
 static xui_vec2_t __xuiInputMeasureText(xui_widget pWidget, xui_font pFont, const char* sText)
 {
 	xui_vec2_t tSize;
-	xui_proxy pProxy;
 
 	tSize.fX = 0.0f;
 	tSize.fY = 18.0f;
 	if ( (sText == NULL) || (sText[0] == '\0') ) {
 		return tSize;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) &&
-	     (xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
-	     (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) ) {
+	if ((pFont != NULL) && (xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) && (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f)) {
 		return tSize;
 	}
 	tSize.fX = (float)strlen(sText) * 7.0f;
@@ -2120,13 +2116,13 @@ static int __xuiInputDecorationSetHover(xui_widget pWidget, xui_input_data_t* pD
 	return __xuiInputInvalidatePaint(pWidget);
 }
 
-static int __xuiInputDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiInputDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiInputAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
 	tRect = xuiInternalSnapRect(tRect);
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
 static const char* __xuiInputDecorationIconAssetName(int iIcon)
@@ -2200,7 +2196,7 @@ static uint32_t __xuiInputDecorationColor(xui_widget pWidget, xui_input_decorati
 	return iColor;
 }
 
-static xui_rect_t __xuiInputDecorationSurfaceSrc(xui_proxy pProxy, xui_surface pSurface, xui_rect_t tSrc)
+static xui_rect_t __xuiInputDecorationSurfaceSrc(xui_surface pSurface, xui_rect_t tSrc)
 {
 	xui_surface_desc_t tDesc;
 
@@ -2208,9 +2204,7 @@ static xui_rect_t __xuiInputDecorationSurfaceSrc(xui_proxy pProxy, xui_surface p
 		return tSrc;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));
-	if ( (pProxy != NULL) && (pProxy->surfaceGetDesc != NULL) &&
-	     (pSurface != NULL) &&
-	     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) ) {
+	if ((pSurface != NULL) && (xuiInternalXgeSurfaceGetDesc(pSurface, &tDesc) == XUI_OK)) {
 		return (xui_rect_t){0.0f, 0.0f, (float)tDesc.iWidth, (float)tDesc.iHeight};
 	}
 	return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
@@ -2250,21 +2244,18 @@ static xui_rect_t __xuiInputDecorationIconRect(xui_input_decoration pDecoration,
 	return __xuiInputDecorationCenterRect(tOuter, fSize, fSize);
 }
 
-static int __xuiInputDecorationDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tRect, uint32_t iColor)
+static int __xuiInputDecorationDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tRect, uint32_t iColor)
 {
 	xui_rect_t tDst;
 
-	if ( (pProxy == NULL) || (pSurface == NULL) ||
-	     (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ||
-	     (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ||
-	     (__xuiInputAlpha(iColor) == 0) ) {
+	if ((pSurface == NULL) || (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiInputAlpha(iColor) == 0)) {
 		return XUI_OK;
 	}
 	tDst = __xuiInputDecorationCenterRect(tRect, tSrc.fW, tSrc.fH);
-	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
+	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, xuiInternalSnapRect(tDst), iColor, 0);
 }
 
-static int __xuiInputDecorationDrawClearFallback(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiInputDecorationDrawClearFallback(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	xui_rect_t tIcon;
 	float fX0;
@@ -2272,7 +2263,7 @@ static int __xuiInputDecorationDrawClearFallback(xui_proxy pProxy, xui_draw_cont
 	float fX1;
 	float fY1;
 
-	if ( (pProxy == NULL) || (__xuiInputAlpha(iColor) == 0) ) {
+	if ((__xuiInputAlpha(iColor) == 0)) {
 		return XUI_OK;
 	}
 	tIcon = __xuiInputDecorationCenterRect(tRect, 9.5f, 9.5f);
@@ -2280,8 +2271,8 @@ static int __xuiInputDecorationDrawClearFallback(xui_proxy pProxy, xui_draw_cont
 	fY0 = tIcon.fY + 2.0f;
 	fX1 = tIcon.fX + tIcon.fW - 2.0f;
 	fY1 = tIcon.fY + tIcon.fH - 2.0f;
-	(void)xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, 1.2f, iColor);
-	return xuiInternalDrawLine(pProxy, pDraw, fX1, fY0, fX0, fY1, 1.2f, iColor);
+	(void)xuiInternalDrawLine(pDraw, fX0, fY0, fX1, fY1, 1.2f, iColor);
+	return xuiInternalDrawLine(pDraw, fX1, fY0, fX0, fY1, 1.2f, iColor);
 }
 
 static uint32_t __xuiInputDecorationState(xui_widget pWidget, xui_input_data_t* pData, xui_input_decoration pDecoration)
@@ -2299,7 +2290,7 @@ static uint32_t __xuiInputDecorationState(xui_widget pWidget, xui_input_data_t* 
 	return iState;
 }
 
-static int __xuiInputDecorationDrawOne(xui_widget pWidget, xui_draw_context pDraw, xui_proxy pProxy, xui_input_data_t* pData, xui_input_decoration pDecoration)
+static int __xuiInputDecorationDrawOne(xui_widget pWidget, xui_draw_context pDraw, xui_input_data_t* pData, xui_input_decoration pDecoration)
 {
 	const char* sVectorIcon;
 	const char* sAsset;
@@ -2310,8 +2301,7 @@ static int __xuiInputDecorationDrawOne(xui_widget pWidget, xui_draw_context pDra
 	uint32_t iColor;
 	int iRet;
 
-	if ( (pWidget == NULL) || (pDraw == NULL) || (pProxy == NULL) || (pData == NULL) || (pDecoration == NULL) ||
-	     (pDecoration->tRect.fW <= 0.0f) || (pDecoration->tRect.fH <= 0.0f) ) {
+	if ((pWidget == NULL) || (pDraw == NULL) || (pData == NULL) || (pDecoration == NULL) || (pDecoration->tRect.fW <= 0.0f) || (pDecoration->tRect.fH <= 0.0f)) {
 		return XUI_OK;
 	}
 	iState = __xuiInputDecorationState(pWidget, pData, pDecoration);
@@ -2326,13 +2316,13 @@ static int __xuiInputDecorationDrawOne(xui_widget pWidget, xui_draw_context pDra
 		if ( (pFont != NULL) &&
 		     (pDecoration->sText != NULL) && (pDecoration->sText[0] != '\0') &&
 		     (__xuiInputAlpha(iColor) != 0) ) {
-			return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pDecoration->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(pDecoration->tRect), iColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pDecoration->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(pDecoration->tRect), iColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		}
 		return XUI_OK;
 	}
 	if ( pDecoration->iKind == XUI_INPUT_DECORATION_TEXTURE ) {
-		tSrc = __xuiInputDecorationSurfaceSrc(pProxy, pDecoration->pSurface, pDecoration->tSrc);
-		return __xuiInputDecorationDrawSurface(pProxy, pDraw, pDecoration->pSurface, tSrc, pDecoration->tRect, iColor);
+		tSrc = __xuiInputDecorationSurfaceSrc(pDecoration->pSurface, pDecoration->tSrc);
+		return __xuiInputDecorationDrawSurface(pDraw, pDecoration->pSurface, tSrc, pDecoration->tRect, iColor);
 	}
 	if ( pDecoration->iKind == XUI_INPUT_DECORATION_ICON ) {
 		sAsset = __xuiInputDecorationIconAssetName(pDecoration->iIcon);
@@ -2368,20 +2358,20 @@ static int __xuiInputDecorationDrawOne(xui_widget pWidget, xui_draw_context pDra
 		iRet = xuiBuiltinAssetGetRect(sAsset, &tSrc);
 	}
 	if ( (iRet == XUI_OK) && (pAtlas != NULL) ) {
-		return __xuiInputDecorationDrawSurface(pProxy, pDraw, pAtlas, tSrc, pDecoration->tRect, iColor);
+		return __xuiInputDecorationDrawSurface(pDraw, pAtlas, tSrc, pDecoration->tRect, iColor);
 	}
 	if ( pDecoration->iKind == XUI_INPUT_DECORATION_CLEAR ) {
-		return __xuiInputDecorationDrawClearFallback(pProxy, pDraw, pDecoration->tRect, iColor);
+		return __xuiInputDecorationDrawClearFallback(pDraw, pDecoration->tRect, iColor);
 	}
 	return XUI_OK;
 }
 
-static int __xuiInputDecorationDrawList(xui_widget pWidget, xui_draw_context pDraw, xui_proxy pProxy, xui_input_data_t* pData, xui_input_decoration pDecoration)
+static int __xuiInputDecorationDrawList(xui_widget pWidget, xui_draw_context pDraw, xui_input_data_t* pData, xui_input_decoration pDecoration)
 {
 	int iRet;
 
 	while ( pDecoration != NULL ) {
-		iRet = __xuiInputDecorationDrawOne(pWidget, pDraw, pProxy, pData, pDecoration);
+		iRet = __xuiInputDecorationDrawOne(pWidget, pDraw, pData, pDecoration);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
@@ -2395,7 +2385,6 @@ static int __xuiInputImplContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 	xui_input_data_t* pData;
 	xui_input_data_t tResolved;
 	xui_font_metrics_t tMetrics;
-	xui_proxy pProxy;
 
 	(void)pUser;
 	if ( (pWidget == NULL) || (pSize == NULL) ) {
@@ -2408,10 +2397,7 @@ static int __xuiInputImplContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 	__xuiInputResolve(pWidget, pData, &tResolved);
 	pSize->fX = 180.0f;
 	pSize->fY = 20.0f;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (tResolved.pFont != NULL) &&
-	     (xuiInternalXgeFontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
-	     (tMetrics.fLineHeight > 0.0f) ) {
+	if ((tResolved.pFont != NULL) && (xuiInternalXgeFontGetMetrics(tResolved.pFont, &tMetrics) == XUI_OK) && (tMetrics.fLineHeight > 0.0f)) {
 		pSize->fY = tMetrics.fLineHeight + 4.0f;
 	}
 	if ( pSize->fY < 22.0f ) {
@@ -2430,7 +2416,7 @@ static int __xuiInputImplContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 	return XUI_OK;
 }
 
-static int __xuiInputDrawBidiRange(xui_proxy proxy, xui_draw_context draw, const xui_input_bidi_layout* bidi,
+static int __xuiInputDrawBidiRange(xui_draw_context draw, const xui_input_bidi_layout* bidi,
 	xui_rect_t content, double origin, int first, int last, int y, int height, uint32_t color)
 {
 	double left, right;
@@ -2439,27 +2425,25 @@ static int __xuiInputDrawBidiRange(xui_proxy proxy, xui_draw_context draw, const
 		left = fmax(content.fX, origin + left);
 		right = fmin((double)content.fX + content.fW, origin + right);
 		if ( right <= left ) continue;
-		int result = __xuiInputDrawRectFill(proxy, draw,
+		int result = __xuiInputDrawRectFill(draw,
 			xuiInternalRectFromFloatNearest((float)left, y, (float)(right - left), height), color);
 		if ( result != XUI_OK ) return result;
 	}
 	return XUI_OK;
 }
 
-static int __xuiInputDrawImeRange(xui_widget widget, xui_input_data_t* data, xui_proxy proxy,
-	xui_draw_context draw, const xui_input_bidi_layout* bidi, xui_font font, const char* display,
+static int __xuiInputDrawImeRange(xui_widget widget, xui_input_data_t* data, xui_draw_context draw, const xui_input_bidi_layout* bidi, xui_font font, const char* display,
 	xui_rect_t content, double origin, int first, int last, int y, int height, uint32_t color)
 {
-	if ( bidi ) return __xuiInputDrawBidiRange(proxy, draw, bidi, content, origin, first, last, y, height, color);
+	if ( bidi ) return __xuiInputDrawBidiRange(draw, bidi, content, origin, first, last, y, height, color);
 	double left = fmax(content.fX, origin + __xuiInputMeasureDisplayPrefix(widget, data, font, display, first));
 	double right = fmin((double)content.fX + content.fW,
 		origin + __xuiInputMeasureDisplayPrefix(widget, data, font, display, last));
-	return left < right ? __xuiInputDrawRectFill(proxy, draw,
+	return left < right ? __xuiInputDrawRectFill(draw,
 		xuiInternalRectFromFloatNearest((float)left, y, (float)(right - left), height), color) : XUI_OK;
 }
 
-static int __xuiInputDrawSelection(xui_widget pWidget, xui_draw_context pDraw, xui_proxy pProxy,
-	xui_input_data_t* pData, xui_input_data_t* pResolved, xui_rect_t tContent, float fOffset,
+static int __xuiInputDrawSelection(xui_widget pWidget, xui_draw_context pDraw, xui_input_data_t* pData, xui_input_data_t* pResolved, xui_rect_t tContent, float fOffset,
 	const xui_input_bidi_layout* bidi)
 {
 	xui_rect_t tSel;
@@ -2472,7 +2456,7 @@ static int __xuiInputDrawSelection(xui_widget pWidget, xui_draw_context pDraw, x
 		return XUI_OK;
 	}
 	__xuiInputSelectionRange(pData, &iStart, &iEnd);
-	if ( bidi ) return __xuiInputDrawBidiRange(pProxy, pDraw, bidi, tContent,
+	if ( bidi ) return __xuiInputDrawBidiRange(pDraw, bidi, tContent,
 		tContent.fX + fOffset - pData->fScrollX, iStart, iEnd, tContent.fY + 3, tContent.fH - 6,
 		pResolved->iSelectionColor);
 	fX0 = tContent.fX + fOffset + __xuiInputMeasurePrefix(pWidget, pData, pResolved->pFont, iStart) - pData->fScrollX;
@@ -2484,7 +2468,7 @@ static int __xuiInputDrawSelection(xui_widget pWidget, xui_draw_context pDraw, x
 	}
 	tSel = xuiInternalRectFromFloatNearest(fX0, tContent.fY + 3.0f,
 		fX1 - fX0, tContent.fH - 6.0f);
-	return __xuiInputDrawRectFill(pProxy, pDraw, tSel, pResolved->iSelectionColor);
+	return __xuiInputDrawRectFill(pDraw, tSel, pResolved->iSelectionColor);
 }
 
 static int __xuiInputFirstVisibleByte(xui_widget pWidget, xui_input_data_t* pData, xui_font pFont)
@@ -2517,7 +2501,6 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 {
 	xui_input_data_t* pData;
 	xui_input_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tContent;
 	xui_rect_t tText;
@@ -2543,10 +2526,6 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	pData = __xuiInputGetData(pWidget);
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiInputResolve(pWidget, pData, &tResolved);
 	iState = xuiInputGetState(pWidget);
@@ -2574,12 +2553,12 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	/* Embedded editors share the enclosing control's rectangular content area. */
 	float fRadius = pWidget->pInternalOwner ? 0.0f :
 		xuiInternalStyleRadius(pWidget, "input.radius", pData->fRadius);
-	iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, iBackground, tResolved.fBorderWidth, iBorder);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBackground, tResolved.fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiInputUpdateTextScroll(pWidget, pData, 0);
-	iRet = __xuiInputDecorationDrawList(pWidget, pDraw, pProxy, pData, pData->pLeadingDecoration);
+	iRet = __xuiInputDecorationDrawList(pWidget, pDraw, pData, pData->pLeadingDecoration);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiInputDecorationDrawList(pWidget, pDraw, pProxy, pData, pData->pTrailingDecoration);
+	iRet = __xuiInputDecorationDrawList(pWidget, pDraw, pData, pData->pTrailingDecoration);
 	if ( iRet != XUI_OK ) return iRet;
 
 	tContent = xuiWidgetGetContentRect(pWidget);
@@ -2596,10 +2575,10 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	fOffset = (tDisplaySize.fX <= tContent.fW && pData->fScrollX <= 0.0f) ? __xuiInputAlignOffset(pData, tContent.fW, tDisplaySize.fX) : 0.0f;
 	double origin = (double)tContent.fX + fOffset - pData->fScrollX;
 	if ( !pData->bImeComposing ) {
-		iRet = __xuiInputDrawSelection(pWidget, pDraw, pProxy, pData, &tResolved, tContent, fOffset, bidi);
+		iRet = __xuiInputDrawSelection(pWidget, pDraw, pData, &tResolved, tContent, fOffset, bidi);
 		if ( iRet != XUI_OK ) return iRet;
 	} else if ( pData->iImeSelectionEnd > pData->iImeSelectionStart ) {
-		iRet = __xuiInputDrawImeRange(pWidget, pData, pProxy, pDraw, bidi, tResolved.pFont, sDisplay,
+		iRet = __xuiInputDrawImeRange(pWidget, pData, pDraw, bidi, tResolved.pFont, sDisplay,
 			tContent, origin, pData->iImeAnchorStart + pData->iImeSelectionStart,
 			pData->iImeAnchorStart + pData->iImeSelectionEnd, tContent.fY + 3, tContent.fH - 6,
 			tResolved.iSelectionColor);
@@ -2621,25 +2600,21 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 			iText = ((iState & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iTextColor;
 			if ( (__xuiInputAlpha(iText) != 0) && (tText.fW > 0.0f) && (tText.fH > 0.0f) ) {
 				iRet = XUI_ERROR_UNSUPPORTED;
-				if ( bidi ) iRet = __xuiInputBidiDraw(pProxy, pDraw, bidi, tResolved.pFont, sDisplay, tContent, origin, iText);
+				if ( bidi ) iRet = __xuiInputBidiDraw(pDraw, bidi, tResolved.pFont, sDisplay, tContent, origin, iText);
 				if ( bChunked ) {
-					iRet = xuiInternalTextChunkCacheDraw(pProxy, pDraw,
+					iRet = xuiInternalTextChunkCacheDraw(pDraw,
 						&pData->tTextChunks, tContent,
 						tContent.fX + fOffset - pData->fScrollX,
 						tContent.fY, tContent.fH, iText,
 						XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				}
-				if ( iRet == XUI_ERROR_UNSUPPORTED && !bidi && !bChunked &&
-				     !pData->bPassword && !pData->bImeComposing &&
-				     pProxy->drawTextShapeRange != NULL &&
-				     __xuiInputTextShapeEnsure(pWidget, pData, tResolved.pFont) == XUI_OK &&
-				     pData->tTextShape.pPaint != NULL ) {
-					iRet = xuiInternalXgeDrawTextShapeRange(pProxy, pDraw, &pData->tTextShape,
+				if (iRet == XUI_ERROR_UNSUPPORTED && !(bidi) && !(bChunked) && !(pData->bPassword) && !(pData->bImeComposing) && __xuiInputTextShapeEnsure(pWidget, pData, tResolved.pFont) == XUI_OK && pData->tTextShape.pPaint != NULL) {
+					iRet = xuiInternalXgeDrawTextShapeRange(pDraw, &pData->tTextShape,
 						iDrawStart, pData->iTextLength, tText, iText,
 						XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				}
 				if ( iRet == XUI_ERROR_UNSUPPORTED ) {
-					iRet = xuiInternalDrawText(pProxy, pDraw,
+					iRet = xuiInternalDrawText(pDraw,
 						&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont,
 						.sText=sDrawText, .iTextSize=(int)strlen(sDrawText),
 						.iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)},
@@ -2652,14 +2627,14 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 			uint32_t iFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
 			if ( pData->iTextAlign == XUI_INPUT_ALIGN_CENTER ) iFlags = XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
 			if ( pData->iTextAlign == XUI_INPUT_ALIGN_RIGHT ) iFlags = XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sPlaceholder, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tContent, tResolved.iPlaceholderColor, iFlags);
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sPlaceholder, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tContent, tResolved.iPlaceholderColor, iFlags);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
 	if ( pData->bImeComposing && pData->sImeText != NULL && pData->sImeText[0] != '\0' ) {
 		uint32_t color = pData->iImeAttribute == XUI_IME_ATTRIBUTE_INPUT_ERROR ?
 			XUI_COLOR_RGBA(220, 38, 38, 255) : tResolved.iCursorColor;
-		iRet = __xuiInputDrawImeRange(pWidget, pData, pProxy, pDraw, bidi, tResolved.pFont, sDisplay,
+		iRet = __xuiInputDrawImeRange(pWidget, pData, pDraw, bidi, tResolved.pFont, sDisplay,
 			tContent, origin, pData->iImeAnchorStart, pData->iImeAnchorStart + (int)strlen(pData->sImeText),
 			tContent.fY + tContent.fH - 2, 1, color);
 		if ( iRet != XUI_OK ) return iRet;
@@ -2672,7 +2647,7 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	    xuiInternalCaretBlinkVisible(pWidget) &&
 	     (__xuiInputAlpha(tResolved.iCursorColor) != 0) &&
 	     (tCursor.fH > 0.0f) ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tCursor), tResolved.iCursorColor);
+		iRet = xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tCursor), tResolved.iCursorColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -3934,7 +3909,7 @@ static int __xuiInputDestroyPrepare(xui_widget widget,void* raw,bool* complete)
 }
 static int __xuiInputDestroyReady(xui_widget widget,const void* raw)
 {
-    const xui_input_data_t* data=raw;bool managed=widget->pContext->pOwnedProxy!=NULL;
+    const xui_input_data_t* data=raw;bool managed=widget->pContext->pGroup!=NULL;
     if(data->bTextUpdating || data->bDecorationUpdating)return XUI_ERROR_BUSY;
     int status=xuiInternalTextShapeReady(&data->tTextShape,managed);
     if(status==XUI_OK)status=xuiVisualBidiReady(data->pBidiLayout,managed);
@@ -4747,8 +4722,8 @@ static int __xuiInputDecorationConfigure(xui_widget pWidget, xui_input_decoratio
 	}
 	if ( iRet == XUI_OK && bOwned && tPrepared.pSurface != NULL ) {
 		xrtownershipref tRef = xuiSurfaceOwnership(tPrepared.pSurface);
-		if ( !pContext->pOwnedProxy || !tRef.Data ) iRet = XUI_ERROR_INVALID_ARGUMENT;
-		else if ( xuiProxyResourceOwnershipBusy(tRef) ) iRet = XUI_ERROR_BUSY;
+		if ( !pContext->pGroup || !tRef.Data ) iRet = XUI_ERROR_INVALID_ARGUMENT;
+		else if ( xuiResourceOwnershipBusy(tRef) ) iRet = XUI_ERROR_BUSY;
 		else {
 			iRet = xuiInternalSurfaceAdmit(pContext, tPrepared.pSurface);
 			tPrepared.bOwnsSurface = iRet == XUI_OK;

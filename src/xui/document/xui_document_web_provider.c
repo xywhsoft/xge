@@ -45,11 +45,11 @@ struct xui_doc_web_provider_t {
     xui_lifetime_link_t parent_watch,worker_watch;
     xui_lifetime_link_t* object_observers;
     unsigned working;
-    bool proxy_owned;
+    bool group_owned;
     xui_surface pending_surface,pending_crop;
     xui_context context;
     xui_widget parent, worker;
-    xui_proxy proxy;
+    xui_resource_group group;
     char* assets_folder;
     char* user_data_folder;
     xui_doc_web_invalidate_proc on_invalidate;
@@ -164,13 +164,13 @@ static void doc_web_set_error(doc_web_entry* entry, const xvalue* value)
 static int doc_web_surface_release(xui_doc_web_provider provider,xui_surface* slot)
 {
     if(!*slot)return XUI_OK;
-    if(provider->proxy_owned){
+    if(provider->group_owned){
         bool consumed=false;
         int status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
         if(consumed)*slot=NULL;
         return status;
     }
-    xuiInternalXgeSurfaceDestroy(provider->proxy,*slot);*slot=NULL;
+    xuiInternalXgeSurfaceDestroy(provider->group,*slot);*slot=NULL;
     return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
 }
 
@@ -243,8 +243,8 @@ static int doc_web_prepare_error_card(xui_doc_web_provider provider,
                 next++;
             memcpy(candidate, entry->error_text + start, next - start);
             candidate[next - start] = 0;
-            if(font && provider->proxy->textMeasure){
-                status=xuiInternalXgeTextMeasure(provider->proxy,
+            if(font){
+                status=xuiInternalXgeTextMeasure(
                     &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,.sText=candidate,.iTextSize=-1,.iFlags=XUI_TEXT_SHAPE_DEFAULT},&measured);
                 if(status!=XUI_OK)goto end;
                 if(measured.fX>max_width && fit>start)break;
@@ -545,18 +545,17 @@ static int doc_web_reserve_surface(xui_doc_web_provider provider, size_t bytes)
 static int doc_web_crop_surface(xui_doc_web_provider provider,xui_surface_desc_t* desc,int width,int height)
 {
     if(desc->iWidth==width && desc->iHeight==height)return XUI_OK;
-    if(!provider->proxy->surfaceCreate || !provider->proxy->surfaceDrawTo)return XUI_ERROR_UNSUPPORTED;
     if(provider->pending_crop)return XUI_ERROR_BUSY;
     xui_surface_desc_t crop={.iKind=XUI_SURFACE_KIND_TEXTURE,.iFormat=XUI_SURFACE_FORMAT_RGBA8,.iWidth=width,.iHeight=height,
         .iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED};
-    int status=xuiInternalXgeSurfaceCreate(provider->proxy,&provider->pending_crop,&crop);
+    int status=xuiInternalXgeSurfaceCreate(provider->group,&provider->pending_crop,&crop);
     if(status==XUI_OK && !provider->pending_crop)status=XUI_ERROR_BACKEND_FAILED;
-    if(status==XUI_OK && provider->proxy_owned &&
-        xuiSurfaceGetProxy(provider->pending_crop)!=provider->proxy)status=XUI_ERROR_INVALID_ARGUMENT;
+    if(status==XUI_OK && provider->group_owned &&
+        xuiInternalSurfaceGroup(provider->pending_crop)!=provider->group)status=XUI_ERROR_INVALID_ARGUMENT;
     if(status==XUI_OK && !doc_web_business_alive(provider))status=XUI_ERROR_INVALID_STATE;
     if(status==XUI_OK){
         xui_rect_t bounds={0,0,(float)width,(float)height};
-        status=xuiInternalXgeSurfaceDrawTo(provider->proxy,provider->pending_crop,provider->pending_surface,bounds,bounds,XUI_COLOR_WHITE,0);
+        status=xuiInternalXgeSurfaceDrawTo(provider->group,provider->pending_crop,provider->pending_surface,bounds,bounds,XUI_COLOR_WHITE,0);
     }
     if(status==XUI_OK && !doc_web_business_alive(provider))status=XUI_ERROR_INVALID_STATE;
     if(status!=XUI_OK)return status;
@@ -694,12 +693,12 @@ static bool doc_web_trace(const void* raw,xrtownershipvisitor visit,void* user)
 {
     const struct xui_doc_web_provider_t* provider=raw;
     if(provider->working)return false;
-    if(provider->proxy_owned && !visit(xuiProxyOwnership(provider->proxy),user))return false;
+    if(provider->group_owned && !visit(xuiInternalGroupOwnership(provider->group),user))return false;
     for(size_t i=0;i<provider->entry_count;++i)
-        if(provider->proxy_owned && provider->entries[i].surface &&
+        if(provider->group_owned && provider->entries[i].surface &&
             !visit(xuiSurfaceOwnership(provider->entries[i].surface),user))return false;
-    if(provider->proxy_owned && provider->pending_surface && !visit(xuiSurfaceOwnership(provider->pending_surface),user))return false;
-    if(provider->proxy_owned && provider->pending_crop && !visit(xuiSurfaceOwnership(provider->pending_crop),user))return false;
+    if(provider->group_owned && provider->pending_surface && !visit(xuiSurfaceOwnership(provider->pending_surface),user))return false;
+    if(provider->group_owned && provider->pending_crop && !visit(xuiSurfaceOwnership(provider->pending_crop),user))return false;
     return !provider->invalidate_owner.tReference.Data || visit(provider->invalidate_owner.tReference,user);
 }
 static int doc_web_ready(const void* raw)
@@ -744,7 +743,7 @@ static int doc_web_finalize(void* raw)
     xui_doc_web_provider provider=raw;xui_context context=provider->context;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     xuiInternalCleanupAdd(&receipt,xuiInternalCallbackOwnerDropOutcome(context,&provider->invalidate_owner,receipt.status,receipt.error));
-    if(provider->proxy_owned)xuiInternalCleanupAdd(&receipt,xuiProxyReleaseChecked(provider->proxy));
+    if(provider->group_owned)xuiInternalCleanupAdd(&receipt,xuiInternalGroupReleaseChecked(provider->group));
     free(provider->user_data_folder);free(provider->assets_folder);free(provider);
     return xuiInternalCleanupEnd(context,&receipt);
 }
@@ -782,13 +781,13 @@ XUI_API int xuiDocumentWebProviderCreate(const xui_doc_web_provider_desc_t* desc
     provider->foreground=XUI_COLOR_RGBA(17,17,17,255);provider->background=XUI_COLOR_WHITE;
     provider->palette_generation=1;provider->timeout_ms=desc->iTimeoutMs ? desc->iTimeoutMs:DOC_WEB_DEFAULT_TIMEOUT_MS;
     provider->startup_started=xgeClockMicroseconds();
-    provider->proxy=provider->context->pOwnedProxy ? provider->context->pOwnedProxy:xuiInternalContextGetProxy(provider->context);
-    if(!provider->proxy || !provider->proxy->surfaceLoadMemory || !provider->proxy->surfaceDestroy || !provider->proxy->drawSurface)
+    provider->group=provider->context->pGroup;
+    if(!(provider->group))
         return doc_web_construct_end(&scope,XUI_ERROR_NOT_INITIALIZED,&watch,&alive,provider,out);
-    if(provider->context->pOwnedProxy){
-        status=xuiProxyAddRef(provider->proxy);
+    if(provider->context->pGroup){
+        status=xuiInternalGroupAddRef(provider->group);
         if(status!=XUI_OK)return doc_web_construct_end(&scope,status,&watch,&alive,provider,out);
-        provider->proxy_owned=true;
+        provider->group_owned=true;
     }
     provider->assets_folder=malloc(strlen(desc->sAssetsFolder)+1);
     if(provider->assets_folder)strcpy(provider->assets_folder,desc->sAssetsFolder);
@@ -926,13 +925,13 @@ static int xuiDocumentWebProviderUpdate_impl(xui_doc_web_provider provider)
         }
         result=state==XUI_WEB_REQUEST_COMPLETED ? xuiWebRequestGetResultPng(provider->capture,&png,&bytes):XUI_ERROR_BACKEND_FAILED;
         if(result==XUI_OK && bytes>DOC_WEB_MAX_PNG)result=XUI_ERROR_LIMIT_EXCEEDED;
-        if(result==XUI_OK)result=xuiInternalXgeSurfaceLoadMemory(provider->proxy,&provider->pending_surface,png,(int)bytes,0);
-        if(result==XUI_OK && provider->proxy_owned && provider->pending_surface &&
-            xuiSurfaceGetProxy(provider->pending_surface)!=provider->proxy)result=XUI_ERROR_INVALID_ARGUMENT;
+        if(result==XUI_OK)result=xuiInternalXgeSurfaceLoadMemory(provider->group,&provider->pending_surface,png,(int)bytes,0);
+        if(result==XUI_OK && provider->group_owned && provider->pending_surface &&
+            xuiInternalSurfaceGroup(provider->pending_surface)!=provider->group)result=XUI_ERROR_INVALID_ARGUMENT;
         if(result==XUI_OK && (!doc_web_business_alive(provider) || provider->active!=entry))result=XUI_ERROR_INVALID_STATE;
         if(result==XUI_OK){
-            if(!provider->pending_surface || !provider->proxy->surfaceGetDesc)result=XUI_ERROR_BACKEND_FAILED;
-            else result=xuiInternalXgeSurfaceGetDesc(provider->proxy,provider->pending_surface,&surface_desc);
+            if(!(provider->pending_surface))result=XUI_ERROR_BACKEND_FAILED;
+            else result=xuiInternalXgeSurfaceGetDesc(provider->pending_surface,&surface_desc);
         }
         if(result==XUI_OK && (surface_desc.iWidth!=(entry->width>512 ? entry->width:512) ||
             surface_desc.iHeight!=(entry->height>350 ? entry->height:350)))result=XUI_ERROR_BACKEND_FAILED;
@@ -1094,13 +1093,14 @@ static int xuiDocumentWebObjectMeasure_impl(xui_document_snapshot snapshot,
 }
 
 static int xuiDocumentWebObjectDraw_impl(xui_document_snapshot snapshot,
-    xui_doc_node_id node, xui_proxy proxy, xui_draw_context draw,
+    xui_doc_node_id node, xui_draw_context draw,
     xui_rect_t bounds, void* user)
 {
     xui_doc_web_provider provider = user;
     uint64_t document_id, revision;
     size_t i;
-    if (!snapshot || !provider || !proxy || !proxy->drawSurface)
+    xui_resource_group group=xuiInternalDrawGroup(draw);
+    if (!snapshot || !provider || !group || group!=provider->group)
         return XUI_ERROR_UNSUPPORTED;
     document_id = xuiDocumentSnapshotGetIdentity(snapshot);
     revision = xuiDocumentSnapshotGetRevision(snapshot);
@@ -1131,14 +1131,13 @@ static int xuiDocumentWebObjectDraw_impl(xui_document_snapshot snapshot,
                     fmaxf(0, bounds.fW - 16), 20};
                 size_t line;
                 int result;
-                if (!font || !proxy->drawRectFill || !proxy->drawRectStroke ||
-                        !proxy->drawText) return XUI_ERROR_UNSUPPORTED;
+                if (!(font)) return XUI_ERROR_UNSUPPORTED;
                 result=xuiInternalFontAdmit(provider->context,font);
                 if(result!=XUI_OK)return result;
-                result = xuiInternalDrawRectFill(proxy, draw, bounds, fill);
-                if (result == XUI_OK) result = xuiInternalDrawRectStroke(proxy,
+                result = xuiInternalDrawRectFill(draw, bounds, fill);
+                if (result == XUI_OK) result = xuiInternalDrawRectStroke(
                     draw, bounds, 1.0f, border);
-                if (result == XUI_OK) result = xuiInternalDrawText(proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=heading, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, label, ink, XUI_TEXT_CLIP);
+                if (result == XUI_OK) result = xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=heading, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, label, ink, XUI_TEXT_CLIP);
                 for (line = 0; result == XUI_OK &&
                         line < entry->error_line_count; line++) {
                     char text[sizeof(entry->error_text)];
@@ -1147,7 +1146,7 @@ static int xuiDocumentWebObjectDraw_impl(xui_document_snapshot snapshot,
                     memcpy(text, entry->error_text + start, bytes);
                     text[bytes] = 0;
                     detail.fY = bounds.fY + 24 + (float)(20 * line);
-                    result = xuiInternalDrawText(proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, detail, ink, XUI_TEXT_CLIP);
+                    result = xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, detail, ink, XUI_TEXT_CLIP);
                 }
                 if (result == XUI_OK) provider->draw_calls++;
                 xerror* first=xrtTakeError();
@@ -1157,7 +1156,7 @@ static int xuiDocumentWebObjectDraw_impl(xui_document_snapshot snapshot,
                 xuiInternalCleanupPrefixEnd(&prefix);
                 xrtSetErrorTake(first);return result;
             }
-            int result = xuiInternalDrawSurface(proxy, draw, entry->surface,
+            int result = xuiInternalDrawSurface(draw, entry->surface,
                 (xui_rect_t){0, 0, (float)entry->width, (float)entry->height},
                 bounds, XUI_COLOR_WHITE, 0);
             if (result == XUI_OK) { provider->draw_calls++; entry->drawn = 1; }
@@ -1238,11 +1237,11 @@ XUI_API int xuiDocumentWebProviderDrawObject(xui_doc_web_provider provider,
     bool rendered = false;
     status = xuiDrawCallScopeBegin(draw, &drawing);
     if (status == XUI_OK) {
-        xui_proxy proxy = xuiDrawGetProxy(draw);
-        if (!proxy || proxy != provider->proxy) {
+        xui_resource_group group = xuiInternalDrawGroup(draw);
+        if (!group || group != provider->group) {
             status = XUI_ERROR_INVALID_ARGUMENT;
         } else {
-            status = xuiDocumentWebObjectDraw_impl(snapshot, node, proxy, draw, bounds, provider);
+            status = xuiDocumentWebObjectDraw_impl(snapshot, node, draw, bounds, provider);
             rendered = status == XUI_OK;
             if (status == XUI_ERROR_UNSUPPORTED && !xrtGetError()) status = XUI_OK;
         }
@@ -1261,10 +1260,10 @@ XUI_API int xuiDocumentWebObjectMeasure(xui_document_snapshot snapshot,xui_doc_n
     xui_doc_web_provider provider=raw;xui_manager_scope_t scope={0};int status=doc_web_business_begin(provider,&scope);if(status!=XUI_OK)return status;
     return doc_web_business_end(provider,&scope,xuiDocumentWebObjectMeasure_impl(snapshot,node,width,zoom,size,baseline,raw));
 }
-XUI_API int xuiDocumentWebObjectDraw(xui_document_snapshot snapshot,xui_doc_node_id node,xui_proxy proxy,xui_draw_context draw,xui_rect_t bounds,void* raw)
+XUI_API int xuiDocumentWebObjectDraw(xui_document_snapshot snapshot,xui_doc_node_id node,xui_draw_context draw,xui_rect_t bounds,void* raw)
 {
     xui_doc_web_provider provider=raw;xui_manager_scope_t scope={0};int status=doc_web_business_begin(provider,&scope);if(status!=XUI_OK)return status;
-    return doc_web_business_end(provider,&scope,xuiDocumentWebObjectDraw_impl(snapshot,node,proxy,draw,bounds,raw));
+    return doc_web_business_end(provider,&scope,xuiDocumentWebObjectDraw_impl(snapshot,node,draw,bounds,raw));
 }
 
 #endif

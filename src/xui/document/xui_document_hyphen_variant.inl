@@ -142,8 +142,8 @@ static int doc_layout_variant_row(xui_document_renderer r,const doc_render_block
             if(stop<=span->end_fragment && span->bidi_level==block->fragments[at].bidi_level){
                 uint32_t start=span->offsets[at-span->first_fragment],finish=span->offsets[stop-span->first_fragment];
                 xui_vec2_t measured={0};
-                result=start==finish && r->proxy->textShapeRangeMeasure && r->proxy->drawTextShapeRangeSpans?XUI_OK:span->shape.pPaint && r->proxy->textShapeRangeMeasure && r->proxy->drawTextShapeRangeSpans?
-                    xuiInternalXgeTextShapeRangeMeasure(r->proxy,&span->shape,(int)start,(int)finish,&measured):XUI_ERROR_UNSUPPORTED;
+                result=start==finish?XUI_OK:span->shape.pPaint?
+                    xuiInternalXgeTextShapeRangeMeasure(&span->shape,(int)start,(int)finish,&measured):XUI_ERROR_UNSUPPORTED;
                 if(result==XUI_ERROR_UNSUPPORTED){
                     xui_text_item_t item;doc_hyphen_lease lease;xui_text_shape_t* selected=NULL;
                     result=doc_layout_paint_input(r,block,at,stop,row,hyphen,variant);

@@ -58,7 +58,7 @@ static int __xuiTextShapeProjection(xui_text_layout pLayout, int caret_fragments
     if ( iDisplaySize > 0 )
         set_graphemebreaks(sDisplay, (size_t)iDisplaySize, pGraphemes, __xuiTextBreakDecode);
     /* Deletion can join graphemes. Do not expose those new interiors in CHAR
-     * mode even when a scalar-only shaping proxy reports separate clusters. */
+     * mode even when a scalar-only shaping group reports separate clusters. */
     for ( i = 0, iAt = 0; i < pLayout->iTextSize; i++ ) {
         XUI_TEXT_BREAK_TEST_COUNT(iMap, 1);
         if ( iAt > 0 && iAt < iDisplaySize && pGraphemes[iAt - 1] != GRAPHEMEBREAK_BREAK )

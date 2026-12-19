@@ -823,43 +823,42 @@ static int __xuiMessageAlpha(uint32_t iColor)
 	return (int)(iColor & 0xffu);
 }
 
-static int __xuiMessageDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiMessageDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) || (__xuiMessageAlpha(iColor) == 0) ) {
+	if ((pDraw == NULL) || (__xuiMessageAlpha(iColor) == 0)) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiMessageDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiMessageDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiMessageAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return __xuiMessageDrawFill(pProxy, pDraw, tRect, iColor);
+	return __xuiMessageDrawFill(pDraw, tRect, iColor);
 }
 
-static int __xuiMessageDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiMessageDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiMessageAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
-static int __xuiMessageDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiMessageDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == 0) ||
-	     (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiMessageAlpha(iColor) == 0) ) {
+	if ((pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == 0) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiMessageAlpha(iColor) == 0)) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawText(pProxy, pDraw, pTextItem, tRect, iColor, iFlags);
+	return xuiInternalDrawText(pDraw, pTextItem, tRect, iColor, iFlags);
 }
 
 static float __xuiMessageClamp(float fValue, float fMin, float fMax)
@@ -1273,12 +1272,10 @@ static xui_message_node_t __xuiMessagePublicNode(const xui_message_node_data_t* 
 
 static float __xuiMessageTextWidth(xui_widget pWidget, xui_font pFont, const char* sText)
 {
-	xui_proxy pProxy;
 	xui_vec2_t tSize;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) ) {
+	if ((pFont != NULL)) {
 		tSize = (xui_vec2_t){0.0f, 0.0f};
-		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK ) {
+		if ( xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK ) {
 			return tSize.fX;
 		}
 	}
@@ -1287,12 +1284,10 @@ static float __xuiMessageTextWidth(xui_widget pWidget, xui_font pFont, const cha
 
 static float __xuiMessageLineHeight(xui_context pContext, xui_font pFont)
 {
-	xui_proxy pProxy;
 	xui_font_metrics_t tMetrics;
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (pFont != NULL) ) {
+	if ((pFont != NULL)) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
+		if ( xuiInternalXgeFontGetMetrics(pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
 			return tMetrics.fLineHeight;
 		}
 	}
@@ -4593,7 +4588,7 @@ static int __xuiMessageContentMeasure(xui_widget widget,xui_vec2_t constraint,xu
 }
 
 
-static int __xuiMessageDrawWrappedText(xui_widget pWidget, xui_message_list_data_t* pData, xui_proxy pProxy, xui_draw_context pDraw, xui_text_layout pLayout, int iNodeIndex, xui_rect_t tRect, uint32_t iColor, int bCenter, uint32_t iSelectionColor)
+static int __xuiMessageDrawWrappedText(xui_widget pWidget, xui_message_list_data_t* pData, xui_draw_context pDraw, xui_text_layout pLayout, int iNodeIndex, xui_rect_t tRect, uint32_t iColor, int bCenter, uint32_t iSelectionColor)
 {
 	xui_text_line_t tLine;
 	xui_font pFont;
@@ -4608,7 +4603,7 @@ static int __xuiMessageDrawWrappedText(xui_widget pWidget, xui_message_list_data
 	int iEnd;
 	int iLine;
 	int iRet;
-	if ( pWidget == NULL || pData == NULL || pProxy == NULL || pDraw == NULL || tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return XUI_OK;
+	if (pWidget == NULL || pData == NULL || pDraw == NULL || tRect.fW <= 0.0f || tRect.fH <= 0.0f) return XUI_OK;
 	pFont = __xuiMessageFont(pWidget, pData);
 	/* Headless callers may intentionally omit a font; preserve the old no-op rendering behavior. */
 	if ( pFont == NULL ) return XUI_OK;
@@ -4639,12 +4634,12 @@ static int __xuiMessageDrawWrappedText(xui_widget pWidget, xui_message_list_data
 				tSelectionRect = xuiInternalRectFromFloatNearest(
 					tLineRect.fX + fStart, tLineRect.fY,
 					fEnd - fStart, tLineRect.fH);
-				if ( fEnd > fStart ) (void)__xuiMessageDrawFill(pProxy, pDraw, tSelectionRect, iSelectionColor);
+				if ( fEnd > fStart ) (void)__xuiMessageDrawFill(pDraw, tSelectionRect, iSelectionColor);
 			}
 		}
 		iRet = xuiInternalTextLayoutGetDisplayLine(pLayout, iLine, &sDisplay, &iDisplaySize);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiMessageDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sDisplay, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLineRect, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+		iRet = __xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sDisplay, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLineRect, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -4837,7 +4832,6 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 	xui_message_paint_t tPaint;
 	xui_message_node_data_t* pNode;
 	xui_message_node_t tPublicNode;
-	xui_proxy pProxy;
 	xui_font pFont;
 	xui_rect_t tContent;
 	xui_rect_t tNode;
@@ -4857,14 +4851,12 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 	pData = __xuiMessageListGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	__xuiMessageResolvePaint(pWidget, pData, &tPaint);
 	pFont = __xuiMessageFont(pWidget, pData);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	iRet = __xuiMessageLayoutNodes(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	(void)__xuiMessageDrawFill(pProxy, pDraw, tContent, tPaint.tColors.iBackgroundColor);
+	(void)__xuiMessageDrawFill(pDraw, tContent, tPaint.tColors.iBackgroundColor);
 	for ( i = __xuiMessageLowerBoundY(pData, pData->fScrollY); i < pData->iNodeCount; i++ ) {
 		XUI_MESSAGE_LIST_AUDIT_STEP(RenderNode);
 		pNode = &pData->arrNodes[i];
@@ -4894,33 +4886,33 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 			if ( iHandled < 0 ) return iHandled;
 			if ( iHandled ) continue;
 		}
-		if ( i == pData->iHover ) (void)__xuiMessageDrawFill(pProxy, pDraw, tNode, tPaint.tColors.iHoverColor);
-		if ( i == pData->iSelected ) (void)__xuiMessageDrawFill(pProxy, pDraw, tNode, tPaint.tColors.iSelectedColor);
+		if ( i == pData->iHover ) (void)__xuiMessageDrawFill(pDraw, tNode, tPaint.tColors.iHoverColor);
+		if ( i == pData->iSelected ) (void)__xuiMessageDrawFill(pDraw, tNode, tPaint.tColors.iSelectedColor);
 		tBubble = pNode->tBubbleRect;
 		tBubble.fX += tContent.fX;
 		tBubble.fY += tContent.fY - pData->fScrollY;
 		if ( pNode->iType == XUI_MESSAGE_NODE_SYSTEM ) {
-			(void)__xuiMessageDrawRectFill(pProxy, pDraw, tBubble, tPaint.tColors.iSystemBubbleColor);
+			(void)__xuiMessageDrawRectFill(pDraw, tBubble, tPaint.tColors.iSystemBubbleColor);
 			tText = pNode->tTextRect;
 			tText.fX += tContent.fX;
 			tText.fY += tContent.fY - pData->fScrollY;
 			iRet = pNode->pDocumentBinding != NULL ?
 				__xuiMessageDrawDocument(pData, i, pNode, pDraw, tText, tContent, tPaint.iTextSelectionColor) :
-				__xuiMessageDrawWrappedText(pWidget, pData, pProxy, pDraw, pNode->pTextLayout, i, tText, tPaint.tColors.iSystemTextColor, 1, tPaint.iTextSelectionColor);
+				__xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTextLayout, i, tText, tPaint.tColors.iSystemTextColor, 1, tPaint.iTextSelectionColor);
 			if ( iRet != XUI_OK ) return iRet;
 			continue;
 		}
 		if ( pNode->iType == XUI_MESSAGE_NODE_AUXILIARY ) {
-			(void)__xuiMessageDrawRectFill(pProxy, pDraw, tBubble, tPaint.iAuxiliaryColor);
-			(void)__xuiMessageDrawRectStroke(pProxy, pDraw, tBubble, 1.0f, tPaint.tColors.iBorderColor);
+			(void)__xuiMessageDrawRectFill(pDraw, tBubble, tPaint.iAuxiliaryColor);
+			(void)__xuiMessageDrawRectStroke(pDraw, tBubble, 1.0f, tPaint.tColors.iBorderColor);
 			tHeader = pNode->tHeaderRect;
 			tHeader.fX += tContent.fX;
 			tHeader.fY += tContent.fY - pData->fScrollY;
-			(void)__xuiMessageDrawFill(pProxy, pDraw, tHeader, tPaint.iAuxiliaryHeaderColor);
-			(void)__xuiMessageDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=(pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED) ? ">" : "v", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tHeader.fX + 7.0f, tHeader.fY, 12.0f, tHeader.fH}, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			(void)__xuiMessageDrawFill(pDraw, tHeader, tPaint.iAuxiliaryHeaderColor);
+			(void)__xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=(pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED) ? ">" : "v", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tHeader.fX + 7.0f, tHeader.fY, 12.0f, tHeader.fH}, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			tText = (xui_rect_t){tHeader.fX + 23.0f, tHeader.fY + (tHeader.fH - pNode->tMeasuredTitle.fY) * 0.5f,
 				__xuiMessageMin(pNode->fTitleLayoutWidth, __xuiMessageMax(0.0f, tHeader.fW - 30.0f)), pNode->tMeasuredTitle.fY};
-			iRet = __xuiMessageDrawWrappedText(pWidget, pData, pProxy, pDraw, pNode->pTitleLayout, -1, tText, tPaint.tColors.iMetaTextColor, 0, tPaint.iTextSelectionColor);
+			iRet = __xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTitleLayout, -1, tText, tPaint.tColors.iMetaTextColor, 0, tPaint.iTextSelectionColor);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED) == 0 ) {
 				tText = pNode->tTextRect;
@@ -4928,7 +4920,7 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 				tText.fY += tContent.fY - pData->fScrollY;
 				iRet = pNode->pDocumentBinding != NULL ?
 					__xuiMessageDrawDocument(pData, i, pNode, pDraw, tText, tContent, tPaint.iTextSelectionColor) :
-					__xuiMessageDrawWrappedText(pWidget, pData, pProxy, pDraw, pNode->pTextLayout, i, tText, tPaint.tColors.iOtherTextColor, 0, tPaint.iTextSelectionColor);
+					__xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTextLayout, i, tText, tPaint.tColors.iOtherTextColor, 0, tPaint.iTextSelectionColor);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 			continue;
@@ -4941,25 +4933,25 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 		tAvatar.fX = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? (tContent.fX + tContent.fW - pData->tMetrics.fPaddingX - pData->tMetrics.fAvatarSize) : (tContent.fX + pData->tMetrics.fPaddingX);
 		iAvatarColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iAvatarSelfColor : tPaint.tColors.iAvatarOtherColor;
 		if ( __xuiMessageAlpha(iAvatarColor) != 0 ) {
-			(void)xuiInternalDrawCircleFill(pProxy, pDraw, tAvatar.fX + tAvatar.fW * 0.5f, tAvatar.fY + tAvatar.fH * 0.5f, pData->tMetrics.fAvatarSize * 0.5f, iAvatarColor);
+			(void)xuiInternalDrawCircleFill(pDraw, tAvatar.fX + tAvatar.fW * 0.5f, tAvatar.fY + tAvatar.fH * 0.5f, pData->tMetrics.fAvatarSize * 0.5f, iAvatarColor);
 		}
 		tMeta.fY = tNode.fY;
 		tMeta.fH = pData->tMetrics.fMetaHeight;
 		tMeta.fX = tBubble.fX;
 		tMeta.fW = tBubble.fW;
 		if ( pNode->iType == XUI_MESSAGE_NODE_SELF ) {
-			(void)__xuiMessageDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(pNode->sSender), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tMeta, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			(void)__xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(pNode->sSender), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tMeta, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		} else {
-			(void)__xuiMessageDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(pNode->sSender), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tMeta, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			(void)__xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(pNode->sSender), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tMeta, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		}
-		(void)__xuiMessageDrawRectFill(pProxy, pDraw, tBubble, iBubbleColor);
-		(void)__xuiMessageDrawRectStroke(pProxy, pDraw, tBubble, 1.0f, tPaint.tColors.iBorderColor);
+		(void)__xuiMessageDrawRectFill(pDraw, tBubble, iBubbleColor);
+		(void)__xuiMessageDrawRectStroke(pDraw, tBubble, 1.0f, tPaint.tColors.iBorderColor);
 		tText = pNode->tTextRect;
 		tText.fX += tContent.fX;
 		tText.fY += tContent.fY - pData->fScrollY;
 		iRet = pNode->pDocumentBinding != NULL ?
 			__xuiMessageDrawDocument(pData, i, pNode, pDraw, tText, tContent, tPaint.iTextSelectionColor) :
-			__xuiMessageDrawWrappedText(pWidget, pData, pProxy, pDraw, pNode->pTextLayout, i, tText, iTextColor, 0, tPaint.iTextSelectionColor);
+			__xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTextLayout, i, tText, iTextColor, 0, tPaint.iTextSelectionColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -4968,18 +4960,16 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 static int __xuiMessageCacheRenderClipped(xui_widget pWidget, xui_draw_context pDraw,
 	uint32_t iStateId, void* pUser)
 {
-	xui_proxy pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	xui_rect_t tClip = xuiWidgetGetContentRect(pWidget), tOldClip;
 	int bHadClip, iRet, iRestore;
-	if ( pProxy == NULL ) return __xuiMessageCacheRenderImpl(pWidget, pDraw, iStateId, pUser);
-	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadClip);
+	iRet = xuiInternalDrawClipGet(pDraw, &tOldClip, &bHadClip);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bHadClip ) tClip = xuiInternalRectIntersect(tClip, tOldClip);
 	if ( tClip.fW <= 0 || tClip.fH <= 0 ) return XUI_OK;
-	iRet = xuiInternalDrawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
+	iRet = xuiInternalDrawClipSet(pDraw, xuiInternalSnapRect(tClip));
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiMessageCacheRenderImpl(pWidget, pDraw, iStateId, pUser);
-	iRestore = bHadClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) : xuiInternalDrawClipClear(pProxy, pDraw);
+	iRestore = bHadClip ? xuiInternalDrawClipSet(pDraw, tOldClip) : xuiInternalDrawClipClear(pDraw);
 	return iRet != XUI_OK ? iRet : iRestore;
 }
 
@@ -5172,7 +5162,7 @@ static int __xuiMessageDestroyReady(xui_widget widget,const void* raw)
 {
     (void)widget;const xui_message_list_data_t* data=raw;int status;
     if(data->iCacheActivity)return XUI_ERROR_BUSY;
-    status=xuiInternalTextShapeReady(&data->tCaretShape,widget->pContext->pOwnedProxy!=NULL);if(status!=XUI_OK)return status;
+    status=xuiInternalTextShapeReady(&data->tCaretShape,widget->pContext->pGroup!=NULL);if(status!=XUI_OK)return status;
     for(int i=0;i<data->iNodeCount;++i){
         const xui_message_node_data_t* node=&data->arrNodes[i];
         if(node->pTextLayout){status=xuiInternalTextLayoutDestroyReady(node->pTextLayout);if(status!=XUI_OK)return status;}

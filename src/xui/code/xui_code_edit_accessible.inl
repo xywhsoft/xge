@@ -3,7 +3,7 @@ typedef struct code_access_layout {
 	xui_widget widget;
 	xui_context context;
 	xui_code_edit_data_t* data;
-	xui_proxy proxy;
+	xui_resource_group group;
 	xui_font font;
 	xui_rect_t body, clip;
 	float line_height, column_width;
@@ -56,7 +56,7 @@ static int code_access_begin(xui_widget widget, code_access_layout* layout)
 	layout->widget = widget;
 	layout->context = widget->pContext;
 	layout->data = data;
-	layout->proxy = xuiInternalContextGetProxy(layout->context);
+	layout->group = xuiInternalContextGroup(layout->context);
 	layout->font = __xuiCodeEditResolveFont(widget, data);
 	layout->line_height = __xuiCodeEditLineHeight(widget, data);
 	layout->column_width = __xuiCodeEditColumnWidth(widget, data);
@@ -90,7 +90,7 @@ static int code_access_get_row(const code_access_layout* layout, int visual_row,
 	if ( status != XUI_OK ) return status;
 	status = __xuiCodeEditReadRange(data, row->line_start, row->line_end, &row->text);
 	if ( status != XUI_OK ) return status;
-	if ( !row->layout ) row->layout = __xuiCodeEditLineLayoutEnsure(layout->proxy, layout->font, data,
+	if ( !row->layout ) row->layout = __xuiCodeEditLineLayoutEnsure(layout->font, data,
 		row->text, row->line_end - row->line_start, layout->column_width);
 	if ( !row->layout ) return XUI_ERROR_OUT_OF_MEMORY;
 	row->wrap = __xuiCodeEditWrapBidi(row->layout, wrap_row);

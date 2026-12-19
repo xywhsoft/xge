@@ -3,7 +3,7 @@
 #include "xui_internal.h"
 #include "xui_text_internal.h"
 #include "xui_text_item_internal.h"
-#include "xui_proxy_resource.h"
+#include "xui_resource_group.h"
 #include "xui_text_display.h"
 
 #include <limits.h>
@@ -366,14 +366,11 @@ int xuiInternalTextShapeProjection(xui_context context, xui_font font,
     if (!text || bytes < 0 || !shape) return XUI_ERROR_INVALID_ARGUMENT;
     if (xuiInternalTextCopyDisplay(text, bytes, NULL) == bytes) {
         uint32_t flags=XUI_TEXT_SHAPE_DEFAULT;
-        xui_proxy proxy=xuiInternalContextGetProxy(context);
         int i;
         /* Start with printable ASCII: no deletion/source remapping, BiDi or
          * mandatory break. Other projections retain their existing paint path. */
-        if(proxy && proxy->drawTextShapeRange){
-            for(i=0;i<bytes;i++)if((unsigned char)text[i]<32 || (unsigned char)text[i]>126)break;
-            if(i==bytes)flags|=XUI_TEXT_SHAPE_RETAIN_PAINT;
-        }
+        for(i=0;i<bytes;i++)if((unsigned char)text[i]<32 || (unsigned char)text[i]>126)break;
+        if(i==bytes)flags|=XUI_TEXT_SHAPE_RETAIN_PAINT;
         result = xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=text, .iTextSize=bytes, .sLanguage=language, .iFlags=flags}, shape);
         if (result == XUI_OK) result = xuiInternalTextShapeCaretFragments(text, bytes, shape);
         return result;
@@ -723,7 +720,7 @@ int xuiInternalTextChunkCachePrepareEdit(xui_context context,xui_internal_text_c
      * the first physical owner consumption. */
     cache->iPreparation=1;
     for(int i=first;i<=last;++i){
-        int ready=xuiInternalTextShapeReady(&cache->pChunks[i].tShape,context->pOwnedProxy!=NULL);
+        int ready=xuiInternalTextShapeReady(&cache->pChunks[i].tShape,context->pGroup!=NULL);
         if(ready!=XUI_OK){cache->iPreparation=0;return ready;}
     }
     cache->bValid=0;
@@ -914,8 +911,7 @@ float xuiInternalTextChunkCacheWidth(const xui_internal_text_chunk_cache_t* pCac
 	return (float)pCache->pChunkAdvances[pCache->iChunkCount];
 }
 
-static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
-	xui_draw_context pDraw,
+static int __xuiInternalTextChunkCacheDraw(xui_draw_context pDraw,
 	const xui_internal_text_chunk_cache_t* pCache, xui_rect_t tViewport,
 	float fOriginX, float fY, float fHeight, uint32_t iColor, uint32_t iFlags,
 	const xui_text_paint_span_t* pSpans, int iSpanCount)
@@ -934,12 +930,8 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 	int iSpanEnd;
 	int iSpan;
 	int i;
-	if ( pProxy == NULL || pDraw == NULL || pCache == NULL || (!pCache->bValid || pCache->iPreparation) ||
-	     pProxy->drawClipGet == NULL ||
-	     pProxy->drawClipSet == NULL || pProxy->drawClipClear == NULL ) return XUI_ERROR_UNSUPPORTED;
+	if (pDraw == NULL || pCache == NULL || (!((pCache->bValid)) || pCache->iPreparation)) return XUI_ERROR_UNSUPPORTED;
 	if ( iSpanCount < 0 || (iSpanCount > 0 && pSpans == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( iSpanCount > 0 && pProxy->drawTextShapeRangeSpans == NULL ) return XUI_ERROR_UNSUPPORTED;
-	if ( iSpanCount == 0 && pProxy->drawTextShapeRange == NULL ) return XUI_ERROR_UNSUPPORTED;
 	for ( i = 0; i < iSpanCount; i++ ) {
 		if ( pSpans[i].iSize < sizeof(pSpans[i]) || pSpans[i].iStart < 0 ||
 		     pSpans[i].iEnd < pSpans[i].iStart ||
@@ -949,7 +941,7 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 		}
 	}
 	if ( tViewport.fW <= 0.0f || tViewport.fH <= 0.0f ) return XUI_OK;
-	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bOldClip);
+	iRet = xuiInternalDrawClipGet(pDraw, &tOldClip, &bOldClip);
 	if ( iRet != XUI_OK ) goto cleanup;
 	tClip = tViewport;
 	if ( bOldClip ) {
@@ -963,7 +955,7 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 		iRet = XUI_OK;
 		goto cleanup;
 	}
-	iRet = xuiInternalDrawClipSet(pProxy, pDraw, tClip);
+	iRet = xuiInternalDrawClipSet(pDraw, tClip);
 	if ( iRet != XUI_OK ) goto cleanup;
 	iRet = XUI_OK;
 	iFirst = 0;
@@ -1037,19 +1029,19 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 				pLocal[iLocalCount].iEnd = iEnd - pChunk->iStart;
 				iLocalCount++;
 			}
-			iRet = xuiInternalXgeDrawTextShapeRangeSpans(pProxy, pDraw,
+			iRet = xuiInternalXgeDrawTextShapeRangeSpans(pDraw,
 				&pChunk->tShape, 0, pChunk->iEnd - pChunk->iStart,
 				tRect, iColor, iFlags & ~XUI_TEXT_CLIP, 0.0f,
 				pLocal, iLocalCount);
 		} else {
-			iRet = xuiInternalXgeDrawTextShapeRange(pProxy, pDraw, &pChunk->tShape,
+			iRet = xuiInternalXgeDrawTextShapeRange(pDraw, &pChunk->tShape,
 				0, pChunk->iEnd - pChunk->iStart, tRect, iColor,
 				iFlags & ~XUI_TEXT_CLIP);
 		}
 		if ( iRet != XUI_OK ) break;
 	}
-	iRestore = bOldClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) :
-		xuiInternalDrawClipClear(pProxy, pDraw);
+	iRestore = bOldClip ? xuiInternalDrawClipSet(pDraw, tOldClip) :
+		xuiInternalDrawClipClear(pDraw);
 	if ( iRet == XUI_OK ) iRet = iRestore;
 
 cleanup:
@@ -1057,21 +1049,20 @@ cleanup:
 	return iRet;
 }
 
-int xuiInternalTextChunkCacheDraw(xui_proxy pProxy, xui_draw_context pDraw,
+int xuiInternalTextChunkCacheDraw(xui_draw_context pDraw,
 	const xui_internal_text_chunk_cache_t* pCache, xui_rect_t tViewport,
 	float fOriginX, float fY, float fHeight, uint32_t iColor, uint32_t iFlags)
 {
-	return __xuiInternalTextChunkCacheDraw(pProxy, pDraw, pCache, tViewport,
+	return __xuiInternalTextChunkCacheDraw(pDraw, pCache, tViewport,
 		fOriginX, fY, fHeight, iColor, iFlags, NULL, 0);
 }
 
-int xuiInternalTextChunkCacheDrawSpans(xui_proxy pProxy,
-	xui_draw_context pDraw, const xui_internal_text_chunk_cache_t* pCache,
+int xuiInternalTextChunkCacheDrawSpans(xui_draw_context pDraw, const xui_internal_text_chunk_cache_t* pCache,
 	xui_rect_t tViewport, float fOriginX, float fY, float fHeight,
 	uint32_t iColor, uint32_t iFlags,
 	const xui_text_paint_span_t* pSpans, int iSpanCount)
 {
-	return __xuiInternalTextChunkCacheDraw(pProxy, pDraw, pCache, tViewport,
+	return __xuiInternalTextChunkCacheDraw(pDraw, pCache, tViewport,
 		fOriginX, fY, fHeight, iColor, iFlags, pSpans, iSpanCount);
 }
 
@@ -1743,11 +1734,11 @@ XUI_API int xuiTextShape(xui_context context,const xui_text_item_t* item,xui_tex
 {
     if(!xuiInternalContextIsValid(context) || !shape)return XUI_ERROR_INVALID_ARGUMENT;
     memset(shape,0,sizeof(*shape));
-    xui_proxy owner=xuiInternalContextGetProxy(context);
+    xui_resource_group owner=xuiInternalContextGroup(context);
     if(!owner)return XUI_ERROR_NOT_INITIALIZED;
     if(!item || item->iSize<sizeof(*item) || !item->pFont ||
-        (context->pOwnedProxy && xuiFontGetProxy(item->pFont)!=owner))return XUI_ERROR_INVALID_ARGUMENT;
-    return xuiInternalXgeTextShape(owner,item,shape);
+        (context->pGroup && xuiInternalFontGroup(item->pFont)!=owner))return XUI_ERROR_INVALID_ARGUMENT;
+    return xuiInternalXgeTextShape(item,shape);
 }
 
 XUI_API int xuiTextShapeGetClusters(const xui_text_shape_t* shape,const xui_text_cluster_t** output,size_t* count)
@@ -1786,29 +1777,29 @@ bool xuiInternalOwnedTextShapeReady(const void* payload)
 {return xuiInternalTextShapeReady(payload,true)==XUI_OK;}
 bool xuiInternalOwnedTextShapeTrace(const void* payload,xrtownershipvisitor visit,void* user)
 {return xuiInternalTextShapeTraceOwnership(payload,visit,user);}
-int xuiInternalOwnedTextShapeFinalize(xui_proxy proxy,void* payload)
+int xuiInternalOwnedTextShapeFinalize(xui_resource_group group,void* payload)
 {
-    (void)proxy;
+    (void)group;
     /* Kind5 is admitted only with PaintV1. Its immutable record has exactly
      * one arrays/paint owner. Ready is stable for its caller's operation. */
     return xuiTextShapeFreeChecked(payload);
 }
-static int __xuiTextShapeOwnedInputStatus(xui_proxy proxy, const xui_text_item_t* item)
+static int __xuiTextShapeOwnedInputStatus(xui_resource_group group, const xui_text_item_t* item)
 {
-    if ( !xuiProxyIsOwned(proxy) || !xuiInternalProxyReady(proxy) ) return XUI_ERROR_INVALID_STATE;
+    if (!(xuiInternalGroupReady(group))) return XUI_ERROR_INVALID_STATE;
     if ( !item || !item->pFont ) return XUI_ERROR_INVALID_ARGUMENT;
-    xui_proxy fontProxy = xuiFontGetProxy(item->pFont);
-    if ( !fontProxy || fontProxy->_pCapability != proxy->_pCapability ) return XUI_ERROR_INVALID_ARGUMENT;
+    xui_resource_group fontGroup = xuiInternalFontGroup(item->pFont);
+    if ( !fontGroup || fontGroup != group ) return XUI_ERROR_INVALID_ARGUMENT;
     return XUI_OK;
 }
 
-static int __xuiTextShapeCreate(xui_proxy proxy,
+static int __xuiTextShapeCreate(xui_resource_group group,
     const xui_text_item_t* item, const xui_text_shape_t** output)
 {
     xui_text_shape_t* shape = NULL;
-    int status = xuiInternalTextShapeAllocateOwned(proxy, &shape);
+    int status = xuiInternalTextShapeAllocateOwned(group, &shape);
     if ( status != XUI_OK ) return status;
-    status = xuiInternalXgeTextShape(proxy, item, shape);
+    status = xuiInternalXgeTextShape(item, shape);
     /* Readiness controls cleanup, not validity: an immutable shape with a
      * valid PaintV1 can be returned while an external native lease is busy. */
     if(status==XUI_OK && shape->pPaint && !__xuiTextPaintProtocol(shape->pPaintOwnership))status=XUI_ERROR_UNSUPPORTED;
@@ -1824,15 +1815,6 @@ static int __xuiTextShapeCreate(xui_proxy proxy,
     *output=shape;return XUI_OK;
 }
 
-XUI_API int xuiTextShapeCreateOwned(xui_proxy proxy, const xui_text_item_t* item,
-    const xui_text_shape_t** output)
-{
-    if ( !output ) return XUI_ERROR_INVALID_ARGUMENT;
-    *output = NULL;
-    int status = __xuiTextShapeOwnedInputStatus(proxy, item);
-    return status == XUI_OK ? __xuiTextShapeCreate(proxy, item, output) : status;
-}
-
 XUI_API int xuiContextTextShapeCreateOwned(xui_context context, const xui_text_item_t* item,
     const xui_text_shape_t** output)
 {
@@ -1842,9 +1824,9 @@ XUI_API int xuiContextTextShapeCreateOwned(xui_context context, const xui_text_i
     int status = xuiCallScopeBegin(context, &scope);
     if ( status != XUI_OK ) return status;
 
-    xui_proxy proxy = xuiInternalContextGetProxy(context);
-    status = __xuiTextShapeOwnedInputStatus(proxy, item);
-    if ( status == XUI_OK ) status = __xuiTextShapeCreate(proxy, item, output);
+    xui_resource_group group = xuiInternalContextGroup(context);
+    status = __xuiTextShapeOwnedInputStatus(group, item);
+    if ( status == XUI_OK ) status = __xuiTextShapeCreate(group, item, output);
 
     return xuiInternalCallScopeEndRestored(&scope, status, xrtTakeError());
 }
@@ -1909,7 +1891,7 @@ int xuiInternalTextLayoutDestroyReady(xui_text_layout layout)
     if(!__xuiTextLayoutValid(layout))return XUI_ERROR_INVALID_ARGUMENT;
     if(layout->iCreatorThread!=xrtThreadCurrentId() || layout->bRefreshing || layout->bDestroying ||
         layout->iCalls || layout->pContextScopes)return XUI_ERROR_BUSY;
-    bool managed=layout->pContext && layout->pContext->pOwnedProxy;
+    bool managed=layout->pContext && layout->pContext->pGroup;
     int status=xuiInternalTextShapeReady(&layout->tShape,managed || layout->bOwnedFont);
     return status==XUI_OK ? xuiInternalTextShapeReady(&layout->draft.tShape,managed || layout->draft.bOwnedFont):status;
 }
@@ -1942,7 +1924,7 @@ XUI_API int xuiTextLayoutLifetimeWatch(xui_text_layout layout,xui_lifetime_link_
 XUI_API int xuiTextLayoutCreate(xui_context context,xui_text_layout* output,const xui_text_layout_desc_t* desc)
 {
     if(!output || !xuiInternalContextIsValid(context) || !__xuiTextDescValid(desc))return XUI_ERROR_INVALID_ARGUMENT;
-    *output=NULL;if(!xuiInternalContextGetProxy(context))return XUI_ERROR_NOT_INITIALIZED;
+    *output=NULL;if(!xuiInternalContextGroup(context))return XUI_ERROR_NOT_INITIALIZED;
     xui_text_layout layout=xrtCalloc(1,sizeof(*layout));if(!layout)return XUI_ERROR_OUT_OF_MEMORY;
     layout->iMagic=XUI_TEXT_LAYOUT_MAGIC;layout->pContext=context;layout->iCreatorThread=xrtThreadCurrentId();
     int result=xuiContextLifetimeWatch(context,&layout->tContextLink,__xuiTextLayoutContextGone,layout);
@@ -2006,13 +1988,13 @@ int xuiInternalTextLayoutDestroy(xui_context context,xui_text_layout layout)
     return status;
 }
 
-static int __xuiTextLayoutCompute(xui_text_layout pLayout, xui_proxy pProxy)
+static int __xuiTextLayoutCompute(xui_text_layout pLayout)
 {
 	xui_context context=pLayout->pContext;
     uint32_t iDpiGeneration=context->iDpiGeneration;
 	int iRet, i;
 
-	iRet = xuiInternalXgeFontGetMetrics(pProxy, pLayout->tDesc.pFont, &pLayout->tMetrics);
+	iRet = xuiInternalXgeFontGetMetrics(pLayout->tDesc.pFont, &pLayout->tMetrics);
 	if ( iRet != XUI_OK ) return iRet;
     if(context->bCloseRequested || context->bDestroyPending || context->bDestroying)return XUI_ERROR_INVALID_STATE;
 	if ( pLayout->tMetrics.fLineHeight <= 0.0f ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -2031,9 +2013,8 @@ static int __xuiTextLayoutCompute(xui_text_layout pLayout, xui_proxy pProxy)
 		for ( i = 0; i + 1 < pLayout->iTextSize; i++ ) {
 			if ( (unsigned char)pLayout->sText[i] == 0xc2u && (unsigned char)pLayout->sText[i + 1] == 0xadu ) {
                 xui_vec2_t hyphenSize={0};
-                if(!pProxy->textMeasure)return XUI_ERROR_UNSUPPORTED;
                 xui_text_item_t hyphen={.iSize=sizeof(hyphen),.pFont=pLayout->tDesc.pFont,.sText="-",.iTextSize=1};
-                iRet=xuiInternalXgeTextMeasure(pProxy,&hyphen,&hyphenSize);
+                iRet=xuiInternalXgeTextMeasure(&hyphen,&hyphenSize);
                 if(iRet==XUI_OK){pLayout->fHyphenWidth=hyphenSize.fX;
                     if(!__xuiTextFloatValid(pLayout->fHyphenWidth))iRet=XUI_ERROR_INVALID_ARGUMENT;}
 				if ( iRet != XUI_OK ) return iRet;
@@ -2066,7 +2047,7 @@ static int __xuiTextLayoutEnd(xui_text_layout layout,xui_context context,xui_cal
 static int __xuiTextLayoutRebuild(xui_text_layout layout,const xui_text_layout_desc_t* desc,bool dpi,bool report)
 {
     xui_context context=layout->pContext;
-    xui_proxy proxy=xuiInternalContextGetProxy(context);if(!proxy)return XUI_ERROR_NOT_INITIALIZED;
+    xui_resource_group group=xuiInternalContextGroup(context);if(!group)return XUI_ERROR_NOT_INITIALIZED;
     xui_call_scope_t scope={0};int result=xuiCallScopeBegin(context,&scope);if(result!=XUI_OK)return result;
     layout->bRefreshing=1;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
@@ -2092,12 +2073,12 @@ static int __xuiTextLayoutRebuild(xui_text_layout layout,const xui_text_layout_d
         else {candidate->bOwnedText=true;memcpy(candidate->sText,desc->sText,bytes);candidate->sText[bytes]=0;}
         if(result==XUI_OK){
             result=xuiInternalFontAdmit(context,desc->pFont);
-            if(result==XUI_OK)candidate->bOwnedFont=context->pOwnedProxy!=NULL;
+            if(result==XUI_OK)candidate->bOwnedFont=context->pGroup!=NULL;
         }
     }
     candidate->tDesc.sText=candidate->sText;
     bool swapped=false;
-    if(result==XUI_OK){__xuiTextLayoutSwapPayload(layout);swapped=true;result=__xuiTextLayoutCompute(layout,proxy);}
+    if(result==XUI_OK){__xuiTextLayoutSwapPayload(layout);swapped=true;result=__xuiTextLayoutCompute(layout);}
     if(result==XUI_OK && (layout->bRetiring || layout->pContext!=context || context->bCloseRequested || context->bDestroyPending || context->bDestroying))result=XUI_ERROR_INVALID_STATE;
     if(result==XUI_OK && xrtGetError())result=XUI_ERROR_CALLBACK_FAILED;
     xuiInternalCleanupAdd(&receipt,result);
@@ -2389,7 +2370,7 @@ static int __xuiTextLayoutDrawBody(xui_text_layout pLayout, xui_surface pTarget,
 	xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor,
 	uint32_t iFlags, int bSkipEmptyDisplay)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xui_text_line_t* pLine;
 	xui_text_item_t tItem;
 	xui_rect_t tLineRect;
@@ -2403,13 +2384,9 @@ static int __xuiTextLayoutDrawBody(xui_text_layout pLayout, xui_surface pTarget,
 	     (tRect.fW <= 0) || (tRect.fH <= 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(pLayout->pContext);
-	if ( pProxy == NULL ) {
+	pGroup = xuiInternalContextGroup(pLayout->pContext);
+	if ( pGroup == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	if ( (pDraw != NULL && pProxy->drawText == NULL) ||
-	     (pTarget != NULL && pProxy->textDraw == NULL) ) {
-		return XUI_ERROR_UNSUPPORTED;
 	}
 	iMergedFlags = __xuiTextMergeFlags(pLayout->tDesc.iFlags, iFlags);
 	iLineFlags = (iMergedFlags & (XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_CLIP | XUI_TEXT_UNDERLINE | XUI_TEXT_RTL)) | XUI_TEXT_ALIGN_TOP;
@@ -2436,10 +2413,10 @@ static int __xuiTextLayoutDrawBody(xui_text_layout pLayout, xui_surface pTarget,
 		tItem.iFlags = XUI_TEXT_SHAPE_DEFAULT |
 			((iLineFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0);
 		if ( pDraw != NULL ) {
-			iRet = xuiInternalDrawText(pProxy, pDraw, &tItem, tLineRect,
+			iRet = xuiInternalDrawText(pDraw, &tItem, tLineRect,
 				iColor, iLineFlags);
 		} else {
-			iRet = xuiInternalXgeTextDraw(pProxy, pTarget, &tItem, tLineRect,
+			iRet = xuiInternalXgeTextDraw(pGroup, pTarget, &tItem, tLineRect,
 				iColor, iLineFlags);
 		}
 		if ( iRet != XUI_OK ) return iRet;

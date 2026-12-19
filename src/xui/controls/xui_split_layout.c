@@ -389,22 +389,18 @@ static void __xuiSplitLayoutSyncAllDividerStates(xui_widget pSplit, xui_split_la
 	}
 }
 
-static int __xuiSplitLayoutDrawRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiSplitLayoutDrawRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (__xuiSplitLayoutAlpha(iColor) == 0) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), iColor);
 }
 
 static int __xuiSplitLayoutDividerRender(xui_widget pDivider, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_widget pSplit;
 	xui_split_layout_data_t* pData;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tHit;
 	uint32_t iDivider;
@@ -438,8 +434,7 @@ static int __xuiSplitLayoutDividerRender(xui_widget pDivider, xui_draw_context p
 	tHit = pData->arrDividers[iIndex].tLayoutRect;
 	tRect.fX -= tHit.fX;
 	tRect.fY -= tHit.fY;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pSplit));
-	return __xuiSplitLayoutDrawRect(pProxy, pDraw, tRect, iColor);
+	return __xuiSplitLayoutDrawRect(pDraw, tRect, iColor);
 }
 
 static int __xuiSplitLayoutInitCacheStates(xui_widget pWidget)

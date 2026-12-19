@@ -124,9 +124,6 @@ int xuiInternalFontAdmit(xui_context context,xui_font font);
 int xuiInternalFontRelease(xui_context context,xui_font font);
 int xuiInternalSurfaceAdmit(xui_context context,xui_surface surface);
 int xuiInternalSurfaceRelease(xui_context context,xui_surface surface);
-xui_proxy xuiInternalProxyCanonical(const xui_proxy_t* proxy);
-bool xuiInternalProxyReady(const xui_proxy_t* proxy);
-bool xuiInternalProxyCreator(const xui_proxy_t* proxy);
 bool xuiInternalContextTraceRegistry(xui_context,xrtownershipvisitor,void*);
 bool xuiInternalContextTraceIcons(xui_context,xrtownershipvisitor,void*);
 bool xuiInternalContextIconValuesReady(xui_context context);
@@ -495,10 +492,6 @@ struct xui_context_t {
 	xlayout_track_t* pLayoutTrackScratch;
 	uint32_t iLayoutTrackScratchCapacity;
     xui_internal_destroy_mode_t iPendingDestroyMode; /* Uses pointer-alignment padding. */
-	xui_proxy_t tProxy;
-	xui_proxy_caps_t tProxyCaps;
-	int bHasProxy;
-	bool bXgeDefault;
 	int fViewportWidth;
 	int fViewportHeight;
 	float fDpiScale;
@@ -680,7 +673,7 @@ struct xui_context_t {
 	xui_context_desc_t tCreateDesc;
 	int iSystemFontStatus; /* 0 not attempted, XUI_OK loaded, or a stable negative result. */
 	int bSystemFontLoading;
-    xui_proxy pOwnedProxy; /* one real capability owner; tProxy is a borrowed table copy */
+    xui_resource_group pGroup;
     xui_owned_manager_t* pOwnedManagers;
     xui_owned_manager_t* pPendingManagers;
     xui_cleanup_prefix_t* pCleanupPrefixes;
@@ -1170,11 +1163,11 @@ int xuiInternalLayoutArrange(xui_widget pWidget, xui_rect_t tRect);
 int xuiInternalLayoutArrangeChild(xui_widget pParent, xui_widget pChild, xui_rect_t tRect);
 int xuiInternalLayoutTranslateClippedChild(xui_widget pParent, xui_widget pChild, xui_rect_t tRect, bool* pTranslated);
 int xuiInternalEnsureLayout(xui_context pContext);
-int xuiInternalContextHasProxy(xui_context pContext);
-xui_proxy xuiInternalContextGetProxy(xui_context pContext);
-int xuiInternalXgeLoadSvgIcon(xui_proxy pProxy, xui_surface* ppSurface, const char* sPath,
+xui_resource_group xuiInternalLiveGroup(xui_context pContext);
+xui_resource_group xuiInternalContextGroup(xui_context pContext);
+int xuiInternalXgeLoadSvgIcon(xui_resource_group pGroup, xui_surface* ppSurface, const char* sPath,
     const void* pMemory, int iSize, int iWidth, int iHeight);
-int xuiInternalSurfaceDependencySync(xui_proxy pProxy, xui_surface pSurface,
+int xuiInternalSurfaceDependencySync(xui_surface pSurface,
 	xui_surface_dependency_t* pDependencies, int iIndex);
 void xuiInternalUtf8TrimIncomplete(char* sText);
 size_t xuiInternalUtf8CopyGraphemes(char* sDst, size_t iCapacity, const char* sSource);
@@ -1285,8 +1278,8 @@ int xuiInternalEditEmitSized(xui_widget pWidget, int iType, const char* sText, i
 int xuiInternalColorPickerCommitPendingEdit(xui_widget pWidget);
 void xuiInternalContextPressCancel(xui_context pContext);
 int xuiInternalContextPressUpdate(xui_context pContext, float fDelta);
-int xuiInternalDrawPath(xui_proxy pProxy, xui_draw_context pDraw, xui_path pPath, const xui_path_style_t* pStyle, float fTolerance);
-int xuiInternalDrawDisclosureChevron(xui_proxy pProxy, xui_draw_context pDraw,
+int xuiInternalDrawPath(xui_draw_context pDraw, xui_path pPath, const xui_path_style_t* pStyle, float fTolerance);
+int xuiInternalDrawDisclosureChevron(xui_draw_context pDraw,
 	xui_rect_t tRect, int bExpanded, uint32_t iColor);
 int xuiInternalTooltipPointerMove(xui_context pContext, xui_widget pHitWidget);
 void xuiInternalTooltipCancel(xui_context pContext);

@@ -1549,20 +1549,20 @@ static int __xuiListViewLayoutComplete(xui_widget pWidget, xui_rect_t tContentRe
 	return iRet;
 }
 
-static int __xuiListViewDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiListViewDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiListViewAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiListViewDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiListViewDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiListViewAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiListViewPreparePaint(xui_widget pWidget)
@@ -1586,7 +1586,6 @@ static int __xuiListViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 {
 	xui_list_view_data_t* pData;
 	xui_list_view_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	int bFocused;
 	int iRet;
@@ -1600,22 +1599,18 @@ static int __xuiListViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiListViewResolve(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = __xuiListViewDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = __xuiListViewDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiListViewDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
+	iRet = __xuiListViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
 	if ( iRet != XUI_OK ) return iRet;
 	bFocused = ((xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) && xuiWidgetGetEffectiveEnabled(pWidget)) ? 1 : 0;
 	if ( bFocused ) {
-		iRet = __xuiListViewDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, tResolved.iFocusColor);
+		iRet = __xuiListViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iFocusColor);
 	}
 	return iRet;
 }
@@ -1627,7 +1622,6 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	xui_list_view_data_t tResolved;
 	xui_list_view_item_proc onRenderItem;
 	void* pRenderItemUser;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tRow;
 	xui_rect_t tFill;
@@ -1649,10 +1643,6 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	if ( (pViewport == NULL) || (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiListViewResolve(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pViewport);
 	fViewportW = __xuiListViewMaxFloat(0.0f, tRect.fW);
@@ -1660,7 +1650,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = xuiInternalDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (pData->iItemCount <= 0) || (tResolved.fItemHeight <= 0.0f) || fViewportW <= 0 || fViewportH <= 0 ) {
 		return XUI_OK;
@@ -1704,16 +1694,16 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 			tFill = xuiInternalRectFromFloatNearest((float)tRow.fX + 3.0f,
 				(float)tRow.fY + 2.0f, __xuiListViewMaxFloat(1.0f, (float)tRow.fW - 6.0f),
 				__xuiListViewMaxFloat(1.0f, (float)tRow.fH - 4.0f));
-			iRet = __xuiListViewDrawRectFill(pProxy, pDraw, tFill, tResolved.iSelectedColor);
+			iRet = __xuiListViewDrawRectFill(pDraw, tFill, tResolved.iSelectedColor);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( (iState & XUI_LIST_ITEM_HOVER) != 0 ) {
 			tFill = xuiInternalRectFromFloatNearest((float)tRow.fX + 3.0f,
 				(float)tRow.fY + 2.0f, __xuiListViewMaxFloat(1.0f, (float)tRow.fW - 6.0f),
 				__xuiListViewMaxFloat(1.0f, (float)tRow.fH - 4.0f));
-			iRet = __xuiListViewDrawRectFill(pProxy, pDraw, tFill, tResolved.iHoverColor);
+			iRet = __xuiListViewDrawRectFill(pDraw, tFill, tResolved.iHoverColor);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( __xuiListViewAlpha(tResolved.iRowColor) != 0 ) {
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRow, tResolved.iRowColor);
+			iRet = xuiInternalDrawRectFill(pDraw, tRow, tResolved.iRowColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( ((iState & XUI_LIST_ITEM_FOCUS) != 0) &&
@@ -1722,7 +1712,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 			tFill = xuiInternalRectFromFloatNearest((float)tRow.fX + 3.0f,
 				(float)tRow.fY + 2.0f, __xuiListViewMaxFloat(1.0f, (float)tRow.fW - 6.0f),
 				__xuiListViewMaxFloat(1.0f, (float)tRow.fH - 4.0f));
-			iRet = __xuiListViewDrawRectStroke(pProxy, pDraw, tFill, 1.0f, tResolved.iFocusColor);
+			iRet = __xuiListViewDrawRectStroke(pDraw, tFill, 1.0f, tResolved.iFocusColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		iTextColor = ((iState & XUI_LIST_ITEM_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iTextColor;
@@ -1744,7 +1734,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 				tResolved.pFont = __xuiListViewResolveFont(pWidget, pData);
 			}
 			if ( tResolved.pFont != NULL )
-				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiListViewText(tLabel.sText), .iTextSize=tLabel.iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiListViewText(tLabel.sText), .iTextSize=tLabel.iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			__xuiListViewTextRelease(&tLabel);
 			if ( iRet != XUI_OK ) return iRet;
 		}

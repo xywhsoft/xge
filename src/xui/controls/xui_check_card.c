@@ -407,16 +407,16 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	return XUI_OK;
 }
 
-static int __xuiCheckCardDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiCheckCardDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiCheckCardAlpha(iColor) == 0 ) return XUI_OK;
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiCheckCardDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiCheckCardDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( fWidth <= 0.0f || __xuiCheckCardAlpha(iColor) == 0 ) return XUI_OK;
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
 static xui_rect_t __xuiCheckCardLocalRect(xui_widget pWidget)
@@ -450,7 +450,6 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 {
 	xui_check_card_data_t* pData;
 	xui_check_card_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tCorner;
 	xui_vec2_t tA;
@@ -471,8 +470,6 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	(void)pUser;
 	pData = __xuiCheckCardGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	tRect = __xuiCheckCardLocalRect(pWidget);
 	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return XUI_OK;
 	__xuiCheckCardResolve(pWidget, pData, &tResolved);
@@ -485,9 +482,9 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	else if ( !bChecked && ((iStateId & XUI_WIDGET_STATE_HOVER) != 0) ) iBorder = tResolved.iHoverBorderColor;
 	fBorderWidth = __xuiCheckCardClampBorderWidth(tRect,
 		bChecked ? tResolved.fCheckedBorderWidth : tResolved.fBorderWidth);
-	iRet = __xuiCheckCardDrawRectFill(pProxy, pDraw, tRect, iBg);
+	iRet = __xuiCheckCardDrawRectFill(pDraw, tRect, iBg);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCheckCardDrawRectStroke(pProxy, pDraw, xuiInternalInsetRect(tRect, fBorderWidth * 0.5f), fBorderWidth, iBorder);
+	iRet = __xuiCheckCardDrawRectStroke(pDraw, xuiInternalInsetRect(tRect, fBorderWidth * 0.5f), fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bChecked && (tCorner = __xuiCheckCardCornerRect(tRect, fBorderWidth, tResolved.fCornerSize)).fW > 0.0f ) {
 		fCorner = tCorner.fW;
@@ -496,10 +493,10 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		tA = (xui_vec2_t){tCorner.fX, fCornerTop};
 		tB = (xui_vec2_t){fCornerRight, fCornerTop};
 		tC = (xui_vec2_t){fCornerRight, fCornerTop + fCorner};
-		iRet = xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, tResolved.iCornerColor);
+		iRet = xuiInternalDrawTriangleFill(pDraw, tA, tB, tC, tResolved.iCornerColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiInternalDrawLine(pProxy, pDraw, fCornerRight - fCorner * 0.40f, fCornerTop + fCorner * 0.32f, fCornerRight - fCorner * 0.28f, fCornerTop + fCorner * 0.46f, 1.7f, tResolved.iCheckColor);
-		if ( iRet == XUI_OK ) iRet = xuiInternalDrawLine(pProxy, pDraw, fCornerRight - fCorner * 0.28f, fCornerTop + fCorner * 0.46f, fCornerRight - fCorner * 0.12f, fCornerTop + fCorner * 0.24f, 1.7f, tResolved.iCheckColor);
+		iRet = xuiInternalDrawLine(pDraw, fCornerRight - fCorner * 0.40f, fCornerTop + fCorner * 0.32f, fCornerRight - fCorner * 0.28f, fCornerTop + fCorner * 0.46f, 1.7f, tResolved.iCheckColor);
+		if ( iRet == XUI_OK ) iRet = xuiInternalDrawLine(pDraw, fCornerRight - fCorner * 0.28f, fCornerTop + fCorner * 0.46f, fCornerRight - fCorner * 0.12f, fCornerTop + fCorner * 0.24f, 1.7f, tResolved.iCheckColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
@@ -507,7 +504,7 @@ static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		fMetricMax = (tFocusRect.fW < tFocusRect.fH) ? tFocusRect.fW : tFocusRect.fH;
 		if ( fMetricMax < 0.0f ) fMetricMax = 0.0f;
 		fFocusWidth = (tResolved.fFocusWidth < fMetricMax) ? tResolved.fFocusWidth : fMetricMax;
-		iRet = __xuiCheckCardDrawRectStroke(pProxy, pDraw, tFocusRect, fFocusWidth, tResolved.iFocusColor);
+		iRet = __xuiCheckCardDrawRectStroke(pDraw, tFocusRect, fFocusWidth, tResolved.iFocusColor);
 	}
 	return iRet;
 }

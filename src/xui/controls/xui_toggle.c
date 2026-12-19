@@ -439,17 +439,13 @@ static int __xuiToggleStateVisual(uint32_t iStateId)
 static xui_vec2_t __xuiToggleMeasureText(xui_widget pWidget, xui_font pFont,
 	const char* sText, uint32_t iTextFlags)
 {
-	xui_proxy pProxy;
 	xui_vec2_t tSize;
 
 	memset(&tSize, 0, sizeof(tSize));
 	if ( (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
 		return tSize;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) ) {
-		(void)xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, &tSize);
-	}
+	(void)xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, &tSize);
 	return tSize;
 }
 
@@ -754,12 +750,10 @@ static int __xuiToggleDrawSurfaceIndicator(xui_widget pWidget,
 	xui_draw_context pDraw, xui_toggle_data_t* pResolved, int bChecked,
 	xui_rect_t tDst)
 {
-	xui_proxy pProxy;
 	xui_surface pSurface;
 	xui_rect_t tSrc;
 	int iRet;
 
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	pSurface = bChecked ? pResolved->pCheckedSurface : pResolved->pUncheckedSurface;
 	tSrc = bChecked ? pResolved->tCheckedSrc : pResolved->tUncheckedSrc;
 	if ( pSurface == NULL && pResolved->bUseBuiltinAtlas ) {
@@ -774,7 +768,7 @@ static int __xuiToggleDrawSurfaceIndicator(xui_widget pWidget,
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 }
 
 static int __xuiToggleDrawDefaultIndicator(xui_widget pWidget,
@@ -782,19 +776,17 @@ static int __xuiToggleDrawDefaultIndicator(xui_widget pWidget,
 	xui_toggle_data_t* pResolved, int iVisual, int bChecked)
 {
 	xui_toggle_visual_t tVisual;
-	xui_proxy pProxy;
 	xui_rect_t tTrack;
 	xui_rect_t tThumb;
 	const char* sInnerText;
 	uint32_t iInnerColor;
 	int iRet;
 
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	tTrack = pGeometry->tTrackRect;
 	tThumb = pGeometry->tThumbRect;
 	tVisual = __xuiToggleVisual(pResolved, iVisual);
 	float fTrackRadius = xuiInternalBoxRadius(tTrack, pResolved->fTrackRadius);
-	iRet = xuiInternalDrawBox(pProxy, pDraw, tTrack, fTrackRadius, tVisual.iTrackColor,
+	iRet = xuiInternalDrawBox(pDraw, tTrack, fTrackRadius, tVisual.iTrackColor,
 		tVisual.fTrackBorderWidth, tVisual.iTrackBorderColor);
 	if ( (iRet == XUI_OK) && __xuiToggleHasInnerText(pResolved) &&
 	     (pGeometry->tInnerTextRect.fW > 0.0f) && (pResolved->pFont != NULL) ) {
@@ -805,7 +797,7 @@ static int __xuiToggleDrawDefaultIndicator(xui_widget pWidget,
 				iInnerColor = pResolved->iDisabledTextColor;
 			}
 			if ( __xuiToggleColorAlpha(iInnerColor) != 0 ) {
-				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sInnerText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((pResolved->iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, pGeometry->tInnerTextRect, iInnerColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP | (pResolved->iTextFlags & XUI_TEXT_RTL));
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sInnerText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((pResolved->iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, pGeometry->tInnerTextRect, iInnerColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP | (pResolved->iTextFlags & XUI_TEXT_RTL));
 			}
 		}
 	}
@@ -816,7 +808,7 @@ static int __xuiToggleDrawDefaultIndicator(xui_widget pWidget,
 			float fInset = (tTrack.fH - tThumb.fH) * 0.5f;
 			fThumbRadius = fTrackRadius > fInset ? fTrackRadius - fInset : 0.0f;
 		}
-		iRet = xuiInternalDrawBox(pProxy, pDraw, tThumb, fThumbRadius, tVisual.iThumbColor,
+		iRet = xuiInternalDrawBox(pDraw, tThumb, fThumbRadius, tVisual.iThumbColor,
 			tVisual.fThumbBorderWidth, tVisual.iThumbBorderColor);
 	}
 	return iRet;
@@ -848,7 +840,6 @@ static int __xuiToggleCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	xui_toggle_data_t tResolved;
 	xui_toggle_geometry_t tGeometry;
 	xui_toggle_visual_t tVisual;
-	xui_proxy pProxy;
 	uint32_t iRenderState;
 	int iVisual;
 	int bChecked;
@@ -861,10 +852,6 @@ static int __xuiToggleCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	pData = __xuiToggleGetData(pWidget);
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiToggleResolve(pWidget, pData, &tResolved);
 	iRenderState = __xuiToggleStateId(iStateId);
@@ -883,7 +870,7 @@ static int __xuiToggleCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	     (tResolved.fFocusWidth > 0.0f) && (tGeometry.tTrackRect.fW > 0.0f) &&
 	     (tGeometry.tTrackRect.fH > 0.0f) && (__xuiToggleColorAlpha(tResolved.iFocusColor) != 0) ) {
 		float fRadius = xuiInternalBoxRadius(tGeometry.tTrackRect, tResolved.fTrackRadius);
-		iRet = xuiInternalDrawBox(pProxy, pDraw, xuiInternalInsetRect(tGeometry.tTrackRect, -2.0f),
+		iRet = xuiInternalDrawBox(pDraw, xuiInternalInsetRect(tGeometry.tTrackRect, -2.0f),
 			fRadius > 0.0f ? fRadius + 2.0f : 0.0f, 0, tResolved.fFocusWidth, tResolved.iFocusColor);
 		if ( iRet != XUI_OK ) {
 			return iRet;
@@ -891,7 +878,7 @@ static int __xuiToggleCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	}
 	tVisual = __xuiToggleVisual(&tResolved, iVisual);
 	if ( (tResolved.pFont != NULL) && (pData->sText != NULL) && (pData->sText[0] != '\0') && (tGeometry.tTextRect.fW > 0.0f) && (__xuiToggleColorAlpha(tVisual.iTextColor) != 0) ) {
-		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tGeometry.tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tGeometry.tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return iRet;
 }
@@ -1293,15 +1280,13 @@ static void __xuiToggleRegisterStyleProperties(xui_context pContext, xui_widget_
 static int __xuiTogglePreparePaint(xui_widget pWidget)
 {
 	xui_toggle_data_t* pData;
-	xui_proxy pProxy;
 	int bChanged;
 
 	pData = __xuiToggleGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	bChanged = xuiInternalSurfaceDependencySync(pProxy, pData->pUncheckedSurface,
+	bChanged = xuiInternalSurfaceDependencySync(pData->pUncheckedSurface,
 		pData->arrSurfaceDependencies, 0);
-	bChanged |= xuiInternalSurfaceDependencySync(pProxy, pData->pCheckedSurface,
+	bChanged |= xuiInternalSurfaceDependencySync(pData->pCheckedSurface,
 		pData->arrSurfaceDependencies, 1);
 	return bChanged ? xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;

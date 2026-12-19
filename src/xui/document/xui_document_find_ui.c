@@ -117,12 +117,9 @@ static xui_rect_t doc_find_ui_fit(doc_find_ui* ui, xui_rect_t rect)
 
 static int doc_find_ui_line_height(xui_context c, xui_font font)
 {
-    xui_proxy proxy = xuiInternalContextGetProxy(c);
+    xui_resource_group group = xuiInternalContextGroup(c);
     xui_font_metrics_t metrics = {0};
-    if (font && proxy && proxy->fontGetMetrics &&
-        xuiInternalXgeFontGetMetrics(proxy, font, &metrics) == XUI_OK &&
-        isfinite(metrics.fLineHeight) && metrics.fLineHeight >= 1 &&
-        metrics.fLineHeight <= XUI_LAYOUT_UNBOUNDED)
+    if (font && group && xuiInternalXgeFontGetMetrics(font, &metrics) == XUI_OK && isfinite(metrics.fLineHeight) && metrics.fLineHeight >= 1 && metrics.fLineHeight <= XUI_LAYOUT_UNBOUNDED)
         return (int)ceilf(metrics.fLineHeight);
     return 16;
 }

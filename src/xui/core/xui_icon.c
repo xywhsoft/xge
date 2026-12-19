@@ -1,7 +1,7 @@
 #include "xui_config.h"
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
-#include "xui_proxy_resource.h"
+#include "xui_resource_group.h"
 #include "xui_callback_hold_internal.h"
 
 #include <limits.h>
@@ -278,23 +278,21 @@ static int __xuiIconCacheCapacity(xui_icon pIcon)
 
 static void __xuiIconDestroySurface(xui_icon pIcon, xui_surface pSurface)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 
 	if ( (pIcon == NULL) || (pSurface == NULL) ||
 	     !__xuiIconContextValid(pIcon->pContext) ||
-	     !pIcon->pContext->bHasProxy ) {
+	     !pIcon->pContext->pGroup ) {
 		return;
 	}
-    if(pIcon->pContext->pOwnedProxy){
+    if(pIcon->pContext->pGroup){
         /* The bound backend's synchronous Surface producer owns one creator-
          * affine reference; finalizer status and owner consumption are separate.
          * Normal slots receiving an external Surface acquire their own AddRef. */
         (void)xuiInternalSurfaceRelease(pIcon->pContext,pSurface);return;
     }
-	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
-	if ( pProxy->surfaceDestroy != NULL ) {
-		xuiInternalXgeSurfaceDestroy(pProxy, pSurface);
-	}
+	pGroup = xuiInternalContextGroup(pIcon->pContext);
+	xuiInternalXgeSurfaceDestroy(pGroup, pSurface);
 }
 
 static void __xuiIconClearCache(xui_icon pIcon)
@@ -639,18 +637,13 @@ static uint32_t __xuiIconColorMultiply(uint32_t iA, uint32_t iB)
 
 static int __xuiIconGetSurfaceDesc(xui_icon pIcon, xui_surface pSurface, xui_surface_desc_t* pDesc)
 {
-	xui_proxy pProxy;
 	int iRet;
 
 	if ( !__xuiIconValid(pIcon) || pSurface == NULL || pDesc == NULL )
 		return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !pIcon->pContext->bHasProxy ) return XUI_ERROR_NOT_INITIALIZED;
-	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
-	if ( pProxy->surfaceGetDesc == NULL ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
+	if ( !pIcon->pContext->pGroup ) return XUI_ERROR_NOT_INITIALIZED;
 	memset(pDesc, 0, sizeof(*pDesc));
-	iRet = xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, pDesc);
+	iRet = xuiInternalXgeSurfaceGetDesc(pSurface, pDesc);
 	if ( iRet == XUI_OK && (pDesc->iWidth <= 0 || pDesc->iHeight <= 0) )
 		return XUI_ERROR_BACKEND_FAILED;
 	return iRet;
@@ -658,24 +651,22 @@ static int __xuiIconGetSurfaceDesc(xui_icon pIcon, xui_surface pSurface, xui_sur
 
 static int __xuiIconEnsureRasterSurface(xui_icon pIcon)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xui_surface pSurface;
 	int iRet;
 
 	if ( pIcon->pSurface != NULL ) {
 		return XUI_OK;
 	}
-	if ( !pIcon->pContext->bHasProxy ) {
+	if ( !pIcon->pContext->pGroup ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
-	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
+	pGroup = xuiInternalContextGroup(pIcon->pContext);
 	pSurface = NULL;
 	if ( pIcon->iSourceType == XUI_ICON_SOURCE_RASTER_FILE ) {
-		if ( pProxy->surfaceLoadFile == NULL ) return XUI_ERROR_UNSUPPORTED;
-		iRet = xuiInternalXgeSurfaceLoadFile(pProxy, &pSurface, pIcon->sPath, 0);
+		iRet = xuiInternalXgeSurfaceLoadFile(pGroup, &pSurface, pIcon->sPath, 0);
 	} else {
-		if ( pProxy->surfaceLoadMemory == NULL ) return XUI_ERROR_UNSUPPORTED;
-		iRet = xuiInternalXgeSurfaceLoadMemory(pProxy, &pSurface, pIcon->pMemory,
+		iRet = xuiInternalXgeSurfaceLoadMemory(pGroup, &pSurface, pIcon->pMemory,
 			pIcon->iMemorySize, 0);
 	}
 	if ( iRet != XUI_OK || pSurface == NULL ) {
@@ -723,27 +714,16 @@ static xui_icon_cache_entry_t* __xuiIconFindCache(xui_icon pIcon, int iWidth, in
 
 static int __xuiIconLoadSvgSurface(xui_icon pIcon, int iWidth, int iHeight, xui_surface* ppSurface)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int iRet;
 
-	if ( (ppSurface == NULL) || !pIcon->pContext->bHasProxy ) {
+	if ( (ppSurface == NULL) || !pIcon->pContext->pGroup ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	*ppSurface = NULL;
-	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
-    if(pIcon->pContext->bXgeDefault){
-        iRet=xuiInternalXgeLoadSvgIcon(pProxy,ppSurface,pIcon->sPath,pIcon->pMemory,pIcon->iMemorySize,iWidth,iHeight);
-    } else if((pIcon->pContext->tProxyCaps.iCaps & XUI_PROXY_CAP_SVG_SURFACE)==0){
-        return XUI_ERROR_UNSUPPORTED;
-    } else if ( pIcon->iSourceType == XUI_ICON_SOURCE_SVG_FILE ) {
-		if ( pProxy->surfaceLoadSvgFile == NULL ) return XUI_ERROR_UNSUPPORTED;
-		iRet = pProxy->surfaceLoadSvgFile(pProxy, ppSurface, pIcon->sPath,
-			iWidth, iHeight, 0);
-	} else {
-		if ( pProxy->surfaceLoadSvgMemory == NULL ) return XUI_ERROR_UNSUPPORTED;
-		iRet = pProxy->surfaceLoadSvgMemory(pProxy, ppSurface, pIcon->pMemory,
-			pIcon->iMemorySize, iWidth, iHeight, 0);
-	}
+	pGroup = xuiInternalContextGroup(pIcon->pContext);
+	iRet = xuiInternalXgeLoadSvgIcon(pGroup, ppSurface, pIcon->sPath, pIcon->pMemory,
+		pIcon->iMemorySize, iWidth, iHeight);
 	if ( iRet != XUI_OK || *ppSurface == NULL ) {
 		if ( *ppSurface != NULL ) __xuiIconDestroySurface(pIcon, *ppSurface);
 		*ppSurface = NULL;
@@ -1337,7 +1317,7 @@ bool xuiInternalContextTraceIcons(xui_context context,xrtownershipvisitor visit,
      * category/alias handles do not duplicate the Surface ownership slot. */
     for(xui_icon icon=context->pIcons;icon;icon=icon->pNextAll){
         if(icon->pUserValue && !visit(xrtValueOwnership(icon->pUserValue),user))return false;
-        if(context->pOwnedProxy){
+        if(context->pGroup){
             if(icon->bOwnSurface && icon->pSurface && !visit(xuiSurfaceOwnership(icon->pSurface),user))return false;
             for(int i=0;i<icon->iCacheCount;++i)
                 if(icon->pCache[i].pSurface && !visit(xuiSurfaceOwnership(icon->pCache[i].pSurface),user))return false;
@@ -1809,12 +1789,12 @@ static inline int __xuiIconAddSurface(xui_icon_category pCategory, const char* s
 	}
     if(!__xuiIconCategoryValid(pCategory))return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context=pCategory->pContext;
-    if(requireOwned && !context->pOwnedProxy)return XUI_ERROR_INVALID_ARGUMENT;
+    if(requireOwned && !context->pGroup)return XUI_ERROR_INVALID_ARGUMENT;
     bool retained=false;
-    if(context->pOwnedProxy){
+    if(context->pGroup){
         if(iSurfaceFlags&XUI_ICON_SURFACE_TAKE_OWNERSHIP){
-            if(xuiSurfaceGetProxy(pSurface)!=context->pOwnedProxy ||
-               !xuiInternalProxyResourceReady(pSurface,XUI_OWNED_SURFACE))return XUI_ERROR_INVALID_ARGUMENT;
+            if(xuiInternalSurfaceGroup(pSurface)!=context->pGroup ||
+               !xuiInternalResourceReady(pSurface,XUI_OWNED_SURFACE))return XUI_ERROR_INVALID_ARGUMENT;
         }else{
             iRet=xuiInternalSurfaceAdmit(context,pSurface);if(iRet!=XUI_OK)return iRet;retained=true;
         }
@@ -1827,7 +1807,7 @@ static inline int __xuiIconAddSurface(xui_icon_category pCategory, const char* s
     }
 	pIcon->pSurface = pSurface;
 	pIcon->tSource = tSource;
-    pIcon->bOwnSurface=context->pOwnedProxy || (iSurfaceFlags&XUI_ICON_SURFACE_TAKE_OWNERSHIP);
+    pIcon->bOwnSurface=context->pGroup || (iSurfaceFlags&XUI_ICON_SURFACE_TAKE_OWNERSHIP);
 	if ( ppIcon != NULL ) *ppIcon = pIcon;
 	return XUI_OK;
 }
@@ -2122,7 +2102,7 @@ XUI_API int xuiIconGetUserValue(xui_icon pIcon, xvalue** ppValue)
     *ppValue = NULL;
     if ( !__xuiIconValid(pIcon) ) return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context = pIcon->pContext;
-    if ( context->pOwnedProxy != NULL && !xuiInternalProxyCreator(context->pOwnedProxy) )
+    if ( context->pGroup != NULL && !xuiInternalGroupCreator(context->pGroup) )
         return XUI_ERROR_BUSY;
     if ( context->bCloseRequested ) return XUI_ERROR_INVALID_STATE;
     return xuiInternalGetUserValue(context, &pIcon->pUserValue, ppValue);
@@ -2299,7 +2279,7 @@ XUI_API int xuiIconCategoryLifetimeWatch(xui_icon_category category,xui_lifetime
 {
     if(!__xuiIconCategoryMemoryValid(category) || !link || !invalidate)return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context=category->pContext;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     if(category->iMagic!=XUI_ICON_CATEGORY_MAGIC || context->bDestroying || context->bDestroyPending || context->bCloseRequested)return XUI_ERROR_INVALID_STATE;
     return xuiInternalLifetimeWatch(&category->pLifetimeLinks,link,invalidate,user);
 }
@@ -2307,7 +2287,7 @@ XUI_API int xuiIconLifetimeWatch(xui_icon icon,xui_lifetime_link_t* link,xui_lif
 {
     if(!__xuiIconMemoryValid(icon) || !link || !invalidate)return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context=icon->pContext;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     if(icon->iMagic!=XUI_ICON_MAGIC || context->bDestroying || context->bDestroyPending || context->bCloseRequested)return XUI_ERROR_INVALID_STATE;
     return xuiInternalLifetimeWatch(&icon->pLifetimeLinks,link,invalidate,user);
 }

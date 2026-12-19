@@ -4,7 +4,7 @@
 #include "xui_callback_hold_internal.h"
 #include "xui_choice_internal.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_proxy_resource.h"
+#include "xui_resource_group.h"
 #include "xui_xge_features.h"
 
 #include <limits.h>
@@ -1834,12 +1834,12 @@ static int __xuiWidgetReleaseCacheSlot(xui_widget widget,xui_widget_cache_slot_t
     if(!slot->pSurface){memset(slot,0,sizeof(*slot));return XUI_OK;}
     xui_surface surface=slot->pSurface;slot->pSurface=NULL;
     int result=XUI_OK;
-    if(widget->pContext->pOwnedProxy){
+    if(widget->pContext->pGroup){
         bool consumed=false;result=xuiSurfaceReleaseOwnerChecked(surface,&consumed);
         if(!consumed){slot->pSurface=surface;*complete=false;}
     }else{
-        xui_proxy proxy=xuiInternalContextGetProxy(widget->pContext);
-        if(proxy && proxy->surfaceDestroy)xuiInternalXgeSurfaceDestroy(proxy,surface);
+        xui_resource_group group=xuiInternalContextGroup(widget->pContext);
+        if(group)xuiInternalXgeSurfaceDestroy(group,surface);
         else {slot->pSurface=surface;*complete=false;result=XUI_ERROR_NOT_INITIALIZED;}
     }
     if(*complete)memset(slot,0,sizeof(*slot));
@@ -1960,7 +1960,7 @@ void xuiInternalWidgetReleaseTransientCaches(xui_context pContext)
 				(void)__xuiWidgetDestroyCacheSlot(pWidget, pSlot);
 				pSlot->iStateId = iStateId;
 			}
-			/* A checked proxy release can fail without consuming the surface. */
+			/* A checked group release can fail without consuming the surface. */
 			if ( pSlot->pSurface != NULL ) pContext->bHasTransientCaches = true;
 		}
 	}
@@ -2060,7 +2060,7 @@ static int __xuiWidgetEndActiveUpdate(xui_widget widget)
     widget->bCacheMutationActive=1;
     xui_draw_context draw=widget->pActiveUpdateDraw;
     bool consumed=false;int status=XUI_OK;
-    if(widget->pContext->pOwnedProxy){
+    if(widget->pContext->pGroup){
         status=xuiDrawEndChecked(draw);xerror* first=xrtTakeError();
         if(status==XUI_OK || xuiDrawEnded(draw)){
             int released=xuiDrawReleaseOwnerChecked(draw,&consumed);xerror* error=xrtTakeError();
@@ -2069,8 +2069,8 @@ static int __xuiWidgetEndActiveUpdate(xui_widget widget)
         }
         xrtSetErrorTake(first);
     }else {
-        xui_proxy proxy=xuiInternalContextGetProxy(widget->pContext);
-        if(proxy && proxy->drawEnd){status=xuiInternalXgeDrawEnd(proxy,draw);consumed=status!=XUI_ERROR_BUSY;}
+        xui_resource_group group=xuiInternalContextGroup(widget->pContext);
+        if(group){status=xuiInternalXgeDrawEnd(group,draw);consumed=status!=XUI_ERROR_BUSY;}
         else status=XUI_ERROR_NOT_INITIALIZED;
     }
     if(consumed){widget->pActiveUpdateDraw=NULL;widget->pActiveUpdateSlot=NULL;widget->iActiveUpdateStateId=0;}
@@ -2443,7 +2443,7 @@ static int __xuiWidgetBuildRenderChainRecursive(xui_context pContext, xui_widget
 static int __xuiWidgetEnsureCacheSurface(xui_widget pWidget, xui_widget_cache_slot_t* pSlot)
 {
 	xui_surface_desc_t tDesc;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int iWidth;
 	int iHeight;
 	int iRet;
@@ -2459,8 +2459,8 @@ static int __xuiWidgetEnsureCacheSurface(xui_widget pWidget, xui_widget_cache_sl
     /* Epoch never wraps: a reused allocator address cannot resurrect an old
      * cache identity. Exhaustion refuses a rebuild while preserving its slot. */
     if(pWidget->iCacheEpoch==UINT32_MAX)return XUI_ERROR_INVALID_STATE;
-	pProxy = xuiInternalContextGetProxy(pWidget->pContext);
-	if ( pProxy == NULL ) {
+	pGroup = xuiInternalContextGroup(pWidget->pContext);
+	if ( pGroup == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
     if(pSlot->pSurface){
@@ -2476,7 +2476,7 @@ static int __xuiWidgetEnsureCacheSurface(xui_widget pWidget, xui_widget_cache_sl
 	tDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
     ++pWidget->iCacheEpoch;
     pWidget->bCacheMutationActive=1;
-	iRet = xuiInternalXgeSurfaceCreate(pProxy, &pSlot->pSurface, &tDesc);
+	iRet = xuiInternalXgeSurfaceCreate(pGroup, &pSlot->pSurface, &tDesc);
     pWidget->bCacheMutationActive=0;
     if(iRet==XUI_OK && (!__xuiWidgetValid(pWidget) || pWidget->pContext->bCloseRequested))iRet=XUI_ERROR_INVALID_STATE;
 	if ( iRet != XUI_OK ) {
@@ -2686,7 +2686,7 @@ static int __xuiWidgetTypeDescValid(xui_context pContext, const xui_widget_type_
 		return 0;
 	}
 	if ( ((pDesc->iFlags | pParent->iFlags) & XUI_WIDGET_TYPE_MANAGED_STATE) != 0 &&
-	     pContext->pOwnedProxy == NULL ) {
+	     pContext->pGroup == NULL ) {
 		return 0;
 	}
 	if ( pDesc->iTypeDataSize < pParent->iTypeDataSize ) {
@@ -3200,7 +3200,7 @@ static void* __xuiTypeResource(xui_widget widget,const xui_type_resource_view_t*
     return *(xui_surface*)((char*)array->data+(index/array->fields)*array->stride+array->offsets[index%array->fields]);
 }
 static int __xuiTypeResourceRelease(bool surface,void* value)
-{return xuiInternalProxyResourceRetireSlot(value,surface ? XUI_OWNED_SURFACE:XUI_OWNED_FONT);}
+{return xuiInternalResourceRetireSlot(value,surface ? XUI_OWNED_SURFACE:XUI_OWNED_FONT);}
 static void __xuiTypeResourceRollback(xui_widget widget,xui_widget_type type,int* status,xerror** first)
 {
     if(!__xuiWidgetTypeValid(type))return;
@@ -3214,7 +3214,7 @@ static void __xuiTypeResourceRollback(xui_widget widget,xui_widget_type type,int
 }
 static int __xuiTypeResourceAdmit(xui_widget widget,xui_widget_type type)
 {
-    if(!__xuiWidgetTypeValid(type) || !widget->pContext->pOwnedProxy)return XUI_OK;
+    if(!__xuiWidgetTypeValid(type) || !widget->pContext->pGroup)return XUI_OK;
     int status=__xuiTypeResourceAdmit(widget,type->pParent);if(status!=XUI_OK)return status;
     xui_type_resource_view_t view;
     if(!__xuiTypeResourceView(widget,type,&view)){
@@ -3286,7 +3286,7 @@ int xuiInternalSetUserValue(xui_context context, xvalue** slot, xvalue* pValue)
 
 int xuiInternalGetUserValue(xui_context context, xvalue* const* slot, xvalue** out)
 {
-    if ( context->pOwnedProxy != NULL && !xuiInternalProxyCreator(context->pOwnedProxy) )
+    if ( context->pGroup != NULL && !xuiInternalGroupCreator(context->pGroup) )
         return XUI_ERROR_BUSY;
     xvalue* value = *slot;
     if ( value != NULL && (*out = xrtValueRetain(value)) == NULL )
@@ -3380,7 +3380,7 @@ static void __xuiWidgetTypeDestroyChain(xui_widget pWidget, xui_widget_type pTyp
 	if ( !__xuiWidgetTypeValid(pType) ) {
 		return;
 	}
-    if(pWidget->bTypeInitialized && pWidget->pContext->pOwnedProxy)
+    if(pWidget->bTypeInitialized && pWidget->pContext->pGroup)
         __xuiTypeDestroyFrames(pWidget,pType,pType,NULL);
     else __xuiTypeDestroyCallbacks(pWidget,pType);
 }
@@ -3847,7 +3847,7 @@ XUI_API int xuiWidgetRegisterTypeOwned(xui_context pContext, xui_widget_type* pp
 {
 	if ( ppType == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppType=NULL;
-	if ( !xuiInternalContextIsValid(pContext) || pContext->pOwnedProxy==NULL ||
+	if ( !xuiInternalContextIsValid(pContext) || pContext->pGroup==NULL ||
 	     !xuiInternalCallbackOwnerRawValid(pOwner) ) return XUI_ERROR_INVALID_ARGUMENT;
 	xui_call_scope_t scope={0};
 	int status=xuiCallScopeBegin(pContext,&scope);
@@ -4632,7 +4632,7 @@ static int __xuiWidgetCreateInternal(xui_context pContext, xui_widget_type pType
 	}
     /* Init setters only borrow. Admit the final fields exactly once after the
      * full inheritance chain succeeds; partial failure rolls back held slots. */
-    iRet=pContext->pOwnedProxy && !xuiInternalWidgetIsValid(pWidget) ? XUI_ERROR_INVALID_STATE:__xuiTypeResourceAdmit(pWidget,pType);
+    iRet=pContext->pGroup && !xuiInternalWidgetIsValid(pWidget) ? XUI_ERROR_INVALID_STATE:__xuiTypeResourceAdmit(pWidget,pType);
     if(iRet!=XUI_OK){
         xerror* first=xrtTakeError();
         (void)xuiInternalWidgetRequestDestroy(pWidget,pNativeOwner);xrtSetErrorTake(first);return iRet;
@@ -4720,7 +4720,6 @@ int xuiInternalWidgetCreatePart(xui_widget owner,xui_widget_type type,xui_widget
 static int __xuiDragAdornerRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_context pContext;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	int i;
 	int iRet;
@@ -4729,19 +4728,15 @@ static int __xuiDragAdornerRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	(void)iStateId;
 	pContext = (xui_context)pUser;
 	if ( !xuiInternalContextIsValid(pContext) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	for ( i = 0; i < pContext->iDragAdornerPrimitiveCount; i++ ) {
 		const xui_drag_adorner_primitive_t* pPrimitive = &pContext->arrDragAdornerPrimitives[i];
 		tRect = pPrimitive->tRect;
 		tRect.fX -= pContext->tDragAdornerBounds.fX;
 		tRect.fY -= pContext->tDragAdornerBounds.fY;
 		if ( pPrimitive->iType == XUI_DRAG_ADORNER_RECT_FILL ) {
-			if ( pProxy->drawRectFill == NULL ) continue;
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, pPrimitive->iColor);
+			iRet = xuiInternalDrawRectFill(pDraw, tRect, pPrimitive->iColor);
 		} else if ( pPrimitive->iType == XUI_DRAG_ADORNER_RECT_STROKE ) {
-			if ( pProxy->drawRectStroke == NULL ) continue;
-			iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect,
+			iRet = xuiInternalDrawRectStroke(pDraw, tRect,
 				(pPrimitive->fWidth > 0.0f) ? pPrimitive->fWidth : 1.0f, pPrimitive->iColor);
 		} else {
 			continue;
@@ -5198,8 +5193,8 @@ XUI_API int xuiWidgetGetInstanceState(xui_widget widget,xvalue** output)
     *output=NULL;
     if(!__xuiWidgetMemoryValid(widget))return XUI_ERROR_INVALID_ARGUMENT;
     if(!xuiInternalContextIsValid(widget->pContext))return XUI_ERROR_INVALID_STATE;
-    if(!widget->pContext->pOwnedProxy)return XUI_ERROR_UNSUPPORTED;
-    if(!xuiInternalProxyCreator(widget->pContext->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(!widget->pContext->pGroup)return XUI_ERROR_UNSUPPORTED;
+    if(!xuiInternalGroupCreator(widget->pContext->pGroup))return XUI_ERROR_BUSY;
     if(widget->bDestroyPending && !(widget->iDestroyVisitEpoch&XUI_DESTROY_STATE_READ))return XUI_ERROR_INVALID_STATE;
     xvalue** slot=__xuiWidgetStateSlot(widget);
     if(!slot)return XUI_ERROR_UNSUPPORTED;
@@ -7044,8 +7039,8 @@ static int __xuiWidgetDestroyReadySelf(xui_widget widget)
     if(widget->bCacheMutationActive)return XUI_ERROR_BUSY;
     xvalue** state=__xuiWidgetStateSlot(widget);
     if((state && !xuiInternalUserValueReady(*state)) || !xuiInternalUserValueReady(widget->pUserValue))return XUI_ERROR_BUSY;
-    if(widget->pActiveUpdateDraw && widget->pContext->pOwnedProxy &&
-       xuiProxyResourceOwnershipBusy(xuiDrawOwnership(widget->pActiveUpdateDraw)))return XUI_ERROR_BUSY;
+    if(widget->pActiveUpdateDraw && widget->pContext->pGroup &&
+       xuiResourceOwnershipBusy(xuiDrawOwnership(widget->pActiveUpdateDraw)))return XUI_ERROR_BUSY;
     for(xui_widget_type type=widget->pInitializedType;type;type=type->pParent){
         if(type->onDestroyReady){int status=type->onDestroyReady(widget,widget->pTypeData);if(status!=XUI_OK)return status;}
     }
@@ -7077,8 +7072,8 @@ static int __xuiWidgetDestroyPrepareSelf(xui_widget widget,bool* complete)
     xvalue** state=__xuiWidgetStateSlot(widget);
     if((state && !xuiInternalUserValueReady(*state)) || !xuiInternalUserValueReady(widget->pUserValue))return XUI_STATUS_DEFERRED;
     bool all=true;int result=XUI_OK;xerror* first=NULL;
-    bool drawWaiting=widget->pActiveUpdateDraw && widget->pContext->pOwnedProxy &&
-        xuiProxyResourceOwnershipBusy(xuiDrawOwnership(widget->pActiveUpdateDraw));
+    bool drawWaiting=widget->pActiveUpdateDraw && widget->pContext->pGroup &&
+        xuiResourceOwnershipBusy(xuiDrawOwnership(widget->pActiveUpdateDraw));
     if(!drawWaiting){result=__xuiWidgetEndActiveUpdate(widget);first=xrtTakeError();}
     if(widget->pActiveUpdateDraw)all=false;
     else {
@@ -7191,9 +7186,9 @@ int xuiInternalContextPrepareDestroy(xui_context context,bool* complete)
         if(!done)++remaining;
         if(!__xuiWidgetTypeValuesReady(context))++remaining;
         /* Cleanup callbacks above can enqueue refused resource rollbacks.
-         * Keep the Context's Proxy owner until the actual queue retires. */
-        if(context->pOwnedProxy){
-            status=xuiInternalProxyDrainCallbackRollbacks(context->pOwnedProxy,&done);
+         * Keep the Context's Group owner until the actual queue retires. */
+        if(context->pGroup){
+            status=xuiInternalGroupDrainDraws(context->pGroup,&done);
             if(status!=XUI_OK || xrtGetError())
                 xuiInternalContextCleanupOutcome(context,status<0 ? status:XUI_ERROR_CALLBACK_FAILED,&result,&first);
             if(!done)++remaining;
@@ -7209,7 +7204,7 @@ XUI_API bool xuiContextOwnershipBusy(xui_context pContext)
     if(!xuiInternalContextIsValid(pContext) || pContext->iOperationDepth!=0 ||
         pContext->iWidgetCallbackDepth!=0 || pContext->iDestroyFlushDepth!=0 ||
         pContext->bDestroyPending || pContext->bDestroying)return true;
-    if(pContext->pOwnedProxy && !xuiInternalProxyCreator(pContext->pOwnedProxy))return true;
+    if(pContext->pGroup && !xuiInternalGroupCreator(pContext->pGroup))return true;
     if(xuiInternalTextMeasureCacheReady(pContext)!=XUI_OK)return true;
     if(!xuiInternalContextManagersReady(pContext) || !__xuiWidgetTypeValuesReady(pContext) ||
        !xuiInternalContextIconValuesReady(pContext))return true;
@@ -7257,14 +7252,14 @@ XUI_API bool xuiContextTraceOwnership(xui_context pContext, xrtownershipvisitor 
                 if(!onVisit(binding->tOwner.tReference,pUser))return false;
             }
         }
-        if(pContext->pOwnedProxy){
+        if(pContext->pGroup){
             for(int i=0;i<pWidget->iCacheCount;++i){
                 xui_surface surface=pWidget->pCacheSlots[i].pSurface;
                 if(surface && !onVisit(xuiSurfaceOwnership(surface),pUser))return false;
             }
             if(pWidget->pActiveUpdateDraw && !onVisit(xuiDrawOwnership(pWidget->pActiveUpdateDraw),pUser))return false;
         }
-        if(pContext->pOwnedProxy && pWidget->bTypeInitialized){
+        if(pContext->pGroup && pWidget->bTypeInitialized){
             for(xui_widget_type type=pWidget->pType;type;type=type->pParent){
                 xui_type_resource_view_t view;if(!__xuiTypeResourceView(pWidget,type,&view))return false;
                 for(size_t i=0;i<view.count;++i){
@@ -7855,7 +7850,6 @@ static int __xuiTooltipMeasure(xui_context pContext, xui_widget pOwner, xui_vec2
 {
 	const xui_tooltip_desc_t* pDesc = &pContext->tActiveTooltip;
 	xui_vec2_t tSize = {0};
-	xui_proxy pProxy;
 	xui_font pFont;
 
 	if ( pDesc->iType == XUI_TOOLTIP_CUSTOM ) {
@@ -7877,10 +7871,9 @@ static int __xuiTooltipMeasure(xui_context pContext, xui_widget pOwner, xui_vec2
 			tSize.fY = 0.0f;
 		}
 	} else if ( pDesc->iType == XUI_TOOLTIP_TEXT ) {
-		pProxy = xuiInternalContextGetProxy(pContext);
 		pFont = xuiGetDefaultFont(pContext);
-		if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) && (pDesc->sText != NULL) ) {
-			if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pDesc->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) != XUI_OK ) {
+		if ((pFont != NULL) && (pDesc->sText != NULL)) {
+			if ( xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pDesc->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) != XUI_OK ) {
 				tSize.fX = 0.0f;
 				tSize.fY = 0.0f;
 			}
@@ -7977,7 +7970,6 @@ static void __xuiTooltipStyleColor(xui_widget pWidget, const char* sName, uint32
 static int __xuiTooltipCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_context pContext;
-	xui_proxy pProxy;
 	xui_chrome_style_t tChrome;
 	xui_rect_t tRect;
 	xui_rect_t tText;
@@ -7988,10 +7980,6 @@ static int __xuiTooltipCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	pContext = (xui_context)pUser;
 	if ( !xuiInternalContextIsValid(pContext) || (pDraw == NULL) || (pContext->bTooltipOpen == 0) ) {
 		return XUI_OK;
-	}
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	memset(&tChrome, 0, sizeof(tChrome));
 	tChrome.iSize = sizeof(tChrome);
@@ -8004,12 +7992,12 @@ static int __xuiTooltipCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	tRect.fW = pContext->tTooltipRect.fW;
 	tRect.fH = pContext->tTooltipRect.fH;
 	uint64_t iPaintRevision = pContext->iTooltipRevision;
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, tChrome.iTooltipColor);
+	iRet = xuiInternalDrawRectFill(pDraw, tRect, tChrome.iTooltipColor);
 	if ( iRet != XUI_OK || iPaintRevision != pContext->iTooltipRevision ) {
 		return iRet;
 	}
 	if ( (tChrome.fBorderWidth > 0.0f) && ((tChrome.iPopupBorderColor & 0xffu) != 0u) ) {
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect, tChrome.fBorderWidth, tChrome.iPopupBorderColor);
+		iRet = xuiInternalDrawRectStroke(pDraw, tRect, tChrome.fBorderWidth, tChrome.iPopupBorderColor);
 		if ( iRet != XUI_OK || iPaintRevision != pContext->iTooltipRevision ) {
 			return iRet;
 		}
@@ -8035,7 +8023,7 @@ static int __xuiTooltipCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 		tText.fY = tRect.fY + 3.0f;
 		tText.fW = tRect.fW - 12.0f;
 		tText.fH = tRect.fH - 6.0f;
-		return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pContext->tActiveTooltip.sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tChrome.iTooltipTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pContext->tActiveTooltip.sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tChrome.iTooltipTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -9220,7 +9208,7 @@ static int __xuiWidgetEnsureCacheStateSlot(xui_widget pWidget, uint32_t iStateId
 static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId, uint32_t iFlags, uint32_t iClearColor, xui_draw_context* ppDraw, int bTransient)
 {
 	xui_widget_cache_slot_t* pSlot;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xui_rect_t tClearRect;
 	int iRet;
 
@@ -9235,8 +9223,8 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 	if ( !bTransient && __xuiWidgetCacheSurfaceExceedsBudget(pWidget) ) {
 		return XUI_ERROR_LIMIT_EXCEEDED;
 	}
-	pProxy = xuiInternalContextGetProxy(pWidget->pContext);
-	if ( pProxy == NULL ) {
+	pGroup = xuiInternalContextGroup(pWidget->pContext);
+	if ( pGroup == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	iRet = __xuiWidgetEnsureCacheStateSlot(pWidget, iStateId);
@@ -9268,7 +9256,7 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 		pWidget->pContext->bHasTransientCaches = true;
 	}
     pWidget->bCacheMutationActive=1;
-    iRet=xuiInternalBeginCacheDraw(pProxy,&pWidget->pActiveUpdateDraw,pSlot->pSurface);
+    iRet=xuiInternalBeginCacheDraw(pGroup,&pWidget->pActiveUpdateDraw,pSlot->pSurface);
     pWidget->bCacheMutationActive=0;
     pWidget->pActiveUpdateSlot=pSlot;
     if(iRet==XUI_OK && (!__xuiWidgetValid(pWidget) || pWidget->pContext->bCloseRequested))iRet=XUI_ERROR_INVALID_STATE;
@@ -9286,7 +9274,7 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 		tClearRect.fW = (float)pSlot->iWidth;
 		tClearRect.fH = (float)pSlot->iHeight;
         pWidget->bCacheMutationActive=1;
-		iRet = xuiInternalDrawClearRect(pProxy, *ppDraw, tClearRect, iClearColor);
+		iRet = xuiInternalDrawClearRect(*ppDraw, tClearRect, iClearColor);
         pWidget->bCacheMutationActive=0;
         if(iRet==XUI_OK && (!__xuiWidgetValid(pWidget) || pWidget->pContext->bCloseRequested))iRet=XUI_ERROR_INVALID_STATE;
 		if ( iRet != XUI_OK ) {
@@ -9335,14 +9323,13 @@ XUI_API int xuiWidgetUpdateEnd(xui_widget widget,uint32_t state,xui_draw_context
 {
     if(!__xuiWidgetMemoryValid(widget) || !draw || widget->pActiveUpdateDraw!=draw || widget->iActiveUpdateStateId!=state)return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context=widget->pContext;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     xui_call_scope_t scope={0};int status=xuiInternalCleanupCallScopeBegin(context,&scope);if(status!=XUI_OK)return status;
     xui_widget_cache_slot_t* slot=widget->pActiveUpdateSlot;
     status=__xuiWidgetEndActiveUpdate(widget);
     if(status==XUI_OK && slot && __xuiWidgetValid(widget) && !context->bCloseRequested){
         slot->iFlags&=~XUI_WIDGET_DIRTY_CACHE;
-        xui_proxy proxy=xuiInternalContextGetProxy(context);
-        if(proxy && proxy->surfaceGetGeneration && slot->pSurface)(void)xuiInternalXgeSurfaceGetGeneration(proxy,slot->pSurface,&slot->iSurfaceGeneration);
+        if(slot->pSurface)(void)xuiInternalXgeSurfaceGetGeneration(slot->pSurface,&slot->iSurfaceGeneration);
         status=xuiWidgetInvalidate(widget,XUI_WIDGET_DIRTY_RENDER);
     }
     xerror* first=status<0 ? xrtTakeError():NULL;
@@ -9386,7 +9373,6 @@ static int __xuiWidgetRenderCacheToDraw(xui_widget pWidget, xui_draw_context pDr
 	xui_rect_t tTargetWorld, xui_rect_t tClip)
 {
 	xui_widget_cache_slot_t* pSlot;
-	xui_proxy pProxy;
 	xui_rect_t tSrc;
 	xui_rect_t tDst;
 	xui_rect_t tWorld;
@@ -9403,10 +9389,6 @@ static int __xuiWidgetRenderCacheToDraw(xui_widget pWidget, xui_draw_context pDr
 	if ( (pSlot == NULL) || (pSlot->pSurface == NULL) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pWidget->pContext);
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tDst = __xuiWidgetIntersectRect(tWorld, tClip);
 	if ( tDst.fW <= 0 || tDst.fH <= 0 ) return XUI_OK;
@@ -9416,7 +9398,7 @@ static int __xuiWidgetRenderCacheToDraw(xui_widget pWidget, xui_draw_context pDr
 		(tDst.fY - tWorld.fY) * fScaleY, tDst.fW * fScaleX, tDst.fH * fScaleY);
 	tDst.fX -= tTargetWorld.fX;
 	tDst.fY -= tTargetWorld.fY;
-	iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	iRet = xuiInternalDrawSurface(pDraw, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 	if ( iRet == XUI_OK ) {
 		pWidget->pContext->tRenderStats.iDrawnCaches++;
 	}
@@ -9738,9 +9720,9 @@ static int __xuiRenderPrepareOperation(xui_context pContext)
 	if ( !xuiInternalContextIsValid(pContext) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( !xuiInternalContextHasProxy(pContext) ) {
+	if ( !xuiInternalContextGroup(pContext) ) {
 		xuiInternalReportError(pContext, NULL, XUI_ERROR_NOT_INITIALIZED, XUI_ERROR_STAGE_CACHE, 0,
-			"cache.proxy", "No render proxy is attached to the XUI context.");
+			"cache.group", "The XUI resource group is unavailable.");
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	iGeneration = pContext->tRenderStats.iGeneration + 1;
@@ -10341,7 +10323,7 @@ XUI_API int xuiGetRenderNode(xui_context pContext, int iIndex, xui_render_node_t
 XUI_API int xuiWidgetRenderCache(xui_widget pWidget, xui_surface pTarget)
 {
 	xui_widget_cache_slot_t* pSlot;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xui_rect_t tSrc;
 	xui_rect_t tDst;
 	int iPolicy;
@@ -10358,8 +10340,8 @@ XUI_API int xuiWidgetRenderCache(xui_widget pWidget, xui_surface pTarget)
 	if ( (pSlot == NULL) || (pSlot->pSurface == NULL) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pWidget->pContext);
-	if ( pProxy == NULL ) {
+	pGroup = xuiInternalContextGroup(pWidget->pContext);
+	if ( pGroup == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	tSrc.fX = 0.0f;
@@ -10368,7 +10350,7 @@ XUI_API int xuiWidgetRenderCache(xui_widget pWidget, xui_surface pTarget)
 	tSrc.fH = (float)pSlot->iHeight;
 	tDst = xuiWidgetGetWorldRect(pWidget);
 	tDst = xuiInternalSnapRect(tDst);
-	iRet = xuiInternalXgeSurfaceDrawTo(pProxy, pTarget, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	iRet = xuiInternalXgeSurfaceDrawTo(pGroup, pTarget, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 	if ( iRet == XUI_OK ) {
 		pWidget->pContext->tRenderStats.iDrawnCaches++;
 	}

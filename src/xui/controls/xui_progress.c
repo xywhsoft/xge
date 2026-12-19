@@ -791,18 +791,13 @@ static void __xuiProgressResolve(xui_widget pWidget, const xui_progress_data_t* 
 	}
 }
 
-static xui_rect_t __xuiProgressSurfaceSrc(xui_proxy pProxy, xui_surface pSurface, xui_rect_t tSrc)
+static xui_rect_t __xuiProgressSurfaceSrc(xui_surface pSurface, xui_rect_t tSrc)
 {
 	xui_surface_desc_t tDesc;
 
 	if ( (tSrc.fW == 0) && (tSrc.fH == 0) ) {
 		memset(&tDesc, 0, sizeof(tDesc));
-		if ( (pProxy != NULL) &&
-		     (pProxy->surfaceGetDesc != NULL) &&
-		     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) &&
-		     (tDesc.iWidth > 0) && (tDesc.iHeight > 0) &&
-		     (tDesc.iWidth <= (int)XUI_LAYOUT_UNBOUNDED) &&
-		     (tDesc.iHeight <= (int)XUI_LAYOUT_UNBOUNDED) ) {
+		if ((xuiInternalXgeSurfaceGetDesc(pSurface, &tDesc) == XUI_OK) && (tDesc.iWidth > 0) && (tDesc.iHeight > 0) && (tDesc.iWidth <= (int)XUI_LAYOUT_UNBOUNDED) && (tDesc.iHeight <= (int)XUI_LAYOUT_UNBOUNDED)) {
 			tSrc.fX = 0.0f;
 			tSrc.fY = 0.0f;
 			tSrc.fW = (float)tDesc.iWidth;
@@ -831,16 +826,16 @@ static void __xuiProgressScaleFixed(float fTotal, float* pA, float* pB, float* p
 	}
 }
 
-static int __xuiProgressDrawSurfacePiece(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
+static int __xuiProgressDrawSurfacePiece(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
 {
 	if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) || (tDst.fW <= 0.0f) || (tDst.fH <= 0.0f) ||
 	     (__xuiProgressColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, 0);
+	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, iColor, 0);
 }
 
-static int __xuiProgressDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
+static int __xuiProgressDrawTilePiece(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
 {
 	xui_rect_t tTileSrc;
 	xui_rect_t tTileDst;
@@ -868,7 +863,7 @@ static int __xuiProgressDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, 
 	     (fColumns > (double)XUI_PROGRESS_MAX_TILE_PIECES) ||
 	     (fRows > (double)XUI_PROGRESS_MAX_TILE_PIECES) ||
 	     (fColumns * fRows > (double)XUI_PROGRESS_MAX_TILE_PIECES) ) {
-		return __xuiProgressDrawSurfacePiece(pProxy, pDraw, pSurface,
+		return __xuiProgressDrawSurfacePiece(pDraw, pSurface,
 			tSrc, tDst, iColor);
 	}
 	iColumns = (uint32_t)fColumns;
@@ -893,7 +888,7 @@ static int __xuiProgressDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, 
 			tTileDst.fY += fY;
 			tTileDst.fW = fW;
 			tTileDst.fH = fH;
-			iRet = __xuiProgressDrawSurfacePiece(pProxy, pDraw, pSurface, tTileSrc, tTileDst, iColor);
+			iRet = __xuiProgressDrawSurfacePiece(pDraw, pSurface, tTileSrc, tTileDst, iColor);
 			if ( iRet != XUI_OK ) {
 				return iRet;
 			}
@@ -902,7 +897,7 @@ static int __xuiProgressDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, 
 	return XUI_OK;
 }
 
-static int __xuiProgressDrawNinePatch(xui_proxy pProxy, xui_draw_context pDraw, const xui_nine_patch_t* pPatch, xui_rect_t tDst)
+static int __xuiProgressDrawNinePatch(xui_draw_context pDraw, const xui_nine_patch_t* pPatch, xui_rect_t tDst)
 {
 	xui_rect_t tSrc;
 	xui_rect_t arrSrc[9];
@@ -927,11 +922,10 @@ static int __xuiProgressDrawNinePatch(xui_proxy pProxy, xui_draw_context pDraw, 
 	int bTile;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pPatch == NULL) || (pPatch->pSurface == NULL) ||
-	     (tDst.fW <= 0.0f) || (tDst.fH <= 0.0f) ) {
+	if ((pDraw == NULL) || (pPatch == NULL) || (pPatch->pSurface == NULL) || (tDst.fW <= 0.0f) || (tDst.fH <= 0.0f)) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	tSrc = __xuiProgressSurfaceSrc(pProxy, pPatch->pSurface, pPatch->tSrc);
+	tSrc = __xuiProgressSurfaceSrc(pPatch->pSurface, pPatch->tSrc);
 	if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
@@ -985,9 +979,9 @@ static int __xuiProgressDrawNinePatch(xui_proxy pProxy, xui_draw_context pDraw, 
 	for ( iIndex = 0; iIndex < 9; iIndex++ ) {
 		bTile = (pPatch->iMode == XUI_NINE_PATCH_TILE) && (iIndex != 0) && (iIndex != 2) && (iIndex != 6) && (iIndex != 8);
 		if ( bTile ) {
-			iRet = __xuiProgressDrawTilePiece(pProxy, pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
+			iRet = __xuiProgressDrawTilePiece(pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
 		} else {
-			iRet = __xuiProgressDrawSurfacePiece(pProxy, pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
+			iRet = __xuiProgressDrawSurfacePiece(pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
 		}
 		if ( iRet != XUI_OK ) {
 			return iRet;
@@ -1005,14 +999,14 @@ static int __xuiProgressPatchIsRevealSimple(const xui_nine_patch_t* pPatch)
 	       (pPatch->tSlice.fBottom <= 0.0f);
 }
 
-static int __xuiProgressDrawRevealPatch(xui_proxy pProxy, xui_draw_context pDraw, const xui_nine_patch_t* pPatch, xui_rect_t tFill, int iDirection, float fRate)
+static int __xuiProgressDrawRevealPatch(xui_draw_context pDraw, const xui_nine_patch_t* pPatch, xui_rect_t tFill, int iDirection, float fRate)
 {
 	xui_rect_t tSrc;
 
 	if ( (pPatch == NULL) || (pPatch->pSurface == NULL) || (tFill.fW <= 0.0f) || (tFill.fH <= 0.0f) || (fRate <= 0.0f) ) {
 		return XUI_OK;
 	}
-	tSrc = __xuiProgressSurfaceSrc(pProxy, pPatch->pSurface, pPatch->tSrc);
+	tSrc = __xuiProgressSurfaceSrc(pPatch->pSurface, pPatch->tSrc);
 	if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
@@ -1031,7 +1025,7 @@ static int __xuiProgressDrawRevealPatch(xui_proxy pProxy, xui_draw_context pDraw
 			tSrc.fW = iCrop;
 		}
 	}
-	return __xuiProgressDrawSurfacePiece(pProxy, pDraw, pPatch->pSurface, tSrc, tFill, pPatch->iColor);
+	return __xuiProgressDrawSurfacePiece(pDraw, pPatch->pSurface, tSrc, tFill, pPatch->iColor);
 }
 
 static void __xuiProgressNormalizePatch(xui_nine_patch_t* pPatch)
@@ -1049,14 +1043,11 @@ static void __xuiProgressNormalizePatch(xui_nine_patch_t* pPatch)
 
 static int __xuiProgressReadSurfaceGeneration(xui_widget pWidget, xui_surface pSurface, uint32_t* pGeneration)
 {
-	xui_proxy pProxy;
 
 	if ( (pWidget == NULL) || (pSurface == NULL) || (pGeneration == NULL) ) {
 		return 0;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	return (pProxy != NULL) && (pProxy->surfaceGetGeneration != NULL) &&
-		(xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
+	return (xuiInternalXgeSurfaceGetGeneration(pSurface, pGeneration) == XUI_OK);
 }
 
 static int __xuiProgressUpdatePatchGeneration(xui_widget pWidget, int bHasPatch,
@@ -1169,9 +1160,9 @@ static int __xuiProgressRectContains(xui_rect_t tOuter, xui_rect_t tInner)
 	       ((tInner.fY + tInner.fH) <= (tOuter.fY + tOuter.fH));
 }
 
-static int __xuiProgressCanClipText(xui_proxy pProxy)
+static int __xuiProgressCanClipText(void)
 {
-	return pProxy->drawClipGet != NULL && pProxy->drawClipSet != NULL && pProxy->drawClipClear != NULL;
+	return 1;
 }
 
 static uint32_t __xuiProgressShapeFlags(uint32_t iTextFlags)
@@ -1222,7 +1213,7 @@ static int __xuiProgressFallbackPaintCurrent(xui_widget pWidget, const xui_progr
 }
 
 static int __xuiProgressDrawUnclippedFillText(xui_widget pWidget, xui_progress_data_t* pData,
-	xui_proxy pProxy, xui_draw_context pDraw, const xui_progress_resolved_t* pResolved,
+	xui_draw_context pDraw, const xui_progress_resolved_t* pResolved,
 	xui_rect_t tContent, xui_rect_t tFill)
 {
 	xui_context pContext = pWidget->pContext;
@@ -1236,16 +1227,16 @@ static int __xuiProgressDrawUnclippedFillText(xui_widget pWidget, xui_progress_d
 		.sText=sText, .iTextSize=-1, .iFlags=iShapeFlags};
 	int iRet = XUI_OK;
 
-	/* Cache painting defers destruction. Keep its text alive even if the proxy
+	/* Cache painting defers destruction. Keep its text alive even if the group
 	 * replaces the template or reformats the display during a callback. */
 	if ( pData->sPaintingText != NULL ) return XUI_ERROR_BUSY;
 	pData->sPaintingText = sText;
-	if ( pProxy->textMeasure != NULL && xuiInternalXgeTextMeasure(pProxy, &tItem, &tSize) != XUI_OK ) {
+	if (xuiInternalXgeTextMeasure(&tItem, &tSize) != XUI_OK) {
 		tSize = (xui_vec2_t){0};
 	}
 	if ( __xuiProgressFallbackPaintCurrent(pWidget, pData, pContext, iWidgetGeneration, iDpiGeneration, iFont, sText) ) {
 		if ( __xuiProgressRectContains(tFill, __xuiProgressTextVisualRect(tSize, tContent, pResolved->iTextFlags)) ) {
-			iRet = xuiInternalDrawText(pProxy, pDraw, &tItem, tContent, pResolved->iFillTextColor, pResolved->iTextFlags);
+			iRet = xuiInternalDrawText(pDraw, &tItem, tContent, pResolved->iFillTextColor, pResolved->iTextFlags);
 		}
 		if ( iRet == XUI_OK && __xuiProgressFallbackPaintCurrent(pWidget, pData, pContext, iWidgetGeneration, iDpiGeneration, iFont, sText) ) {
 			pData->tFallbackTextSize = tSize;
@@ -1273,7 +1264,7 @@ static xui_rect_t __xuiProgressIntersectRect(xui_rect_t tA, xui_rect_t tB)
 	return (xui_rect_t){fLeft, fTop, fRight - fLeft, fBottom - fTop};
 }
 
-static int __xuiProgressDrawFillText(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiProgressDrawFillText(xui_draw_context pDraw,
 	xui_font pFont, const char* sText, xui_rect_t tContent, xui_rect_t tFill,
 	uint32_t iColor, uint32_t iTextFlags)
 {
@@ -1285,20 +1276,20 @@ static int __xuiProgressDrawFillText(xui_proxy pProxy, xui_draw_context pDraw,
 
 	memset(&tOldClip, 0, sizeof(tOldClip));
 	bHadOldClip = 0;
-	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadOldClip);
+	iRet = xuiInternalDrawClipGet(pDraw, &tOldClip, &bHadOldClip);
 	if ( iRet != XUI_OK ) return iRet;
 	tClip = bHadOldClip ? __xuiProgressIntersectRect(tFill, tOldClip) : tFill;
 	if ( (tClip.fW <= 0.0f) || (tClip.fH <= 0.0f) ) return XUI_OK;
-	iRet = xuiInternalDrawClipSet(pProxy, pDraw, xuiInternalSnapRect(tClip));
+	iRet = xuiInternalDrawClipSet(pDraw, xuiInternalSnapRect(tClip));
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawText(pProxy, pDraw,
+	iRet = xuiInternalDrawText(pDraw,
 		&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont,
 		.sText=sText, .iTextSize=-1,
 		.iFlags=XUI_TEXT_SHAPE_DEFAULT |
 			((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)},
 		tContent, iColor, iTextFlags);
-	iRestore = bHadOldClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) :
-		xuiInternalDrawClipClear(pProxy, pDraw);
+	iRestore = bHadOldClip ? xuiInternalDrawClipSet(pDraw, tOldClip) :
+		xuiInternalDrawClipClear(pDraw);
 	return (iRet != XUI_OK) ? iRet : iRestore;
 }
 
@@ -1336,7 +1327,6 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 {
 	xui_progress_data_t* pData;
 	xui_progress_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tContent;
 	xui_rect_t tFill;
 	float fRate;
@@ -1352,10 +1342,6 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiProgressResolve(pWidget, pData, &tResolved);
 	tContent = __xuiProgressContentRect(pWidget);
 	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) {
@@ -1364,9 +1350,9 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	float fRadius = (pData->bHasTrackPatch || pData->bHasFillPatch) ? 0.0f :
 		xuiInternalStyleRadius(pWidget, "progress.track.radius", pData->fTrackRadius);
 	if ( pData->bHasTrackPatch ) {
-		iRet = __xuiProgressDrawNinePatch(pProxy, pDraw, &pData->tTrackPatch, tContent);
+		iRet = __xuiProgressDrawNinePatch(pDraw, &pData->tTrackPatch, tContent);
 	} else if ( __xuiProgressColorAlpha(tResolved.iTrackColor) != 0 ) {
-		iRet = xuiInternalDrawBox(pProxy, pDraw, tContent, fRadius, tResolved.iTrackColor, 0, 0);
+		iRet = xuiInternalDrawBox(pDraw, tContent, fRadius, tResolved.iTrackColor, 0, 0);
 	} else {
 		iRet = XUI_OK;
 	}
@@ -1380,19 +1366,19 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	bFillVisible = (tFill.fW > 0.0f) && (tFill.fH > 0.0f);
 	if ( pData->bHasFillPatch && bFillVisible ) {
 		if ( (tResolved.iFillPatchMode == XUI_PROGRESS_FILL_REVEAL) && __xuiProgressPatchIsRevealSimple(&pData->tFillPatch) ) {
-			iRet = __xuiProgressDrawRevealPatch(pProxy, pDraw, &pData->tFillPatch, tFill, tResolved.iFillDirection, fRate);
+			iRet = __xuiProgressDrawRevealPatch(pDraw, &pData->tFillPatch, tFill, tResolved.iFillDirection, fRate);
 		} else {
-			iRet = __xuiProgressDrawNinePatch(pProxy, pDraw, &pData->tFillPatch, tFill);
+			iRet = __xuiProgressDrawNinePatch(pDraw, &pData->tFillPatch, tFill);
 		}
 	} else if ( bFillVisible && (__xuiProgressColorAlpha(tResolved.iFillColor) != 0) ) {
-		iRet = xuiInternalFillBoxPart(pProxy, pDraw, tContent, tFill, fRadius, tResolved.iFillColor);
+		iRet = xuiInternalFillBoxPart(pDraw, tContent, tFill, fRadius, tResolved.iFillColor);
 	}
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
 	if ( (tResolved.pFont != NULL) && (pData->sDisplayText != NULL) && (pData->sDisplayText[0] != '\0') &&
 	     (__xuiProgressColorAlpha(tResolved.iTextColor) != 0) ) {
-		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sDisplayText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tContent, tResolved.iTextColor, tResolved.iTextFlags);
+		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sDisplayText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tContent, tResolved.iTextColor, tResolved.iTextFlags);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
@@ -1400,10 +1386,10 @@ static int __xuiProgressCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( (tResolved.pFont != NULL) && (pData->sDisplayText != NULL) && (pData->sDisplayText[0] != '\0') &&
 	     bFillVisible && (__xuiProgressColorAlpha(tResolved.iFillTextColor) != 0) &&
 	     (pData->bHasFillPatch || (__xuiProgressColorAlpha(tResolved.iFillColor) != 0)) ) {
-		if ( !__xuiProgressCanClipText(pProxy) ) {
-			return __xuiProgressDrawUnclippedFillText(pWidget, pData, pProxy, pDraw, &tResolved, tContent, tFill);
+		if ( !__xuiProgressCanClipText() ) {
+			return __xuiProgressDrawUnclippedFillText(pWidget, pData, pDraw, &tResolved, tContent, tFill);
 		}
-		iRet = __xuiProgressDrawFillText(pProxy, pDraw, tResolved.pFont,
+		iRet = __xuiProgressDrawFillText(pDraw, tResolved.pFont,
 			pData->sDisplayText, tContent, tFill, tResolved.iFillTextColor,
 			tResolved.iTextFlags);
 		if ( iRet != XUI_OK ) {
@@ -1489,7 +1475,6 @@ static void __xuiProgressRequestAnimationFrame(xui_widget pWidget,
 static const char* __xuiProgressAccessibleText(xui_widget pWidget,
 	const xui_progress_data_t* pData, int* pDirection, int* pMarqueeOccluded)
 {
-	xui_proxy pProxy;
 	xui_font pFont;
 	xui_rect_t tContent;
 	xui_rect_t tFill;
@@ -1498,8 +1483,6 @@ static const char* __xuiProgressAccessibleText(xui_widget pWidget,
 
 	if ( pDirection != NULL ) *pDirection = __xuiProgressResolveDirection(pWidget, pData->iFillDirection);
 	if ( pData->sDisplayText == NULL || pData->sDisplayText[0] == '\0' ) return NULL;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return NULL;
 	pFont = __xuiProgressResolveFont(pWidget, pData->pFont, 1);
 	if ( pFont == NULL ) return NULL;
 	if ( __xuiProgressColorAlpha(__xuiProgressResolveTextColor(pWidget, pData->iTextColor)) != 0 ) return pData->sDisplayText;
@@ -1521,7 +1504,7 @@ static const char* __xuiProgressAccessibleText(xui_widget pWidget,
 		tFill = __xuiProgressFillRect(tContent, __xuiProgressRateData(pData), iDirection);
 	}
 	if ( tFill.fW <= 0 || tFill.fH <= 0 ) return NULL;
-	if ( !__xuiProgressCanClipText(pProxy) ) {
+	if ( !__xuiProgressCanClipText() ) {
 		xui_rect_t tText = tContent;
 		uint32_t iTextFlags = __xuiProgressResolveTextFlags(pWidget, pData->iTextFlags);
 		/* Only paint calls textMeasure. With no current measurement (or on
@@ -2348,7 +2331,7 @@ static int __xuiProgressSetPatch(xui_widget pWidget, const xui_nine_patch_t* pPa
 	if ( (pData->iUpdatingPatchMask & iPatchBit) != 0u ) return XUI_ERROR_BUSY;
 	pHasPatch = bFill ? &pData->bHasFillPatch : &pData->bHasTrackPatch;
 	if ( pPatch == NULL && !*pHasPatch ) return XUI_OK;
-	/* Borrowed proxy slots do not open their own diagnostic receipt. */
+	/* Borrowed group slots do not open their own diagnostic receipt. */
 	iRet = xuiCallScopeBegin(pWidget->pContext, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
 	pData->iUpdatingPatchMask |= iPatchBit;

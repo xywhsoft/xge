@@ -38,9 +38,9 @@ static inline float xuiInternalBoxRadius(xui_rect_t tRect, float fRadius)
 	return (fRadius == XUI_RADIUS_CAPSULE || fRadius > fLimit) ? fLimit : fRadius;
 }
 
-int xuiInternalDrawBox(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect,
+int xuiInternalDrawBox(xui_draw_context pDraw, xui_rect_t tRect,
 	float fRadius, uint32_t iFill, float fWidth, uint32_t iBorder);
-int xuiInternalFillBoxPart(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tBox,
+int xuiInternalFillBoxPart(xui_draw_context pDraw, xui_rect_t tBox,
 	xui_rect_t tPart, float fRadius, uint32_t iFill);
 
 #endif

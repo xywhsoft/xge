@@ -382,25 +382,21 @@ static int __xuiPanelPreparePaint(xui_widget pWidget)
 	return __xuiPanelSyncChildrenMask(pWidget, pData, &tResolved, iMask, NULL);
 }
 
-static int __xuiPanelDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiPanelDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( tRect.fW <= 0 || tRect.fH <= 0 || (iColor & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
-	}
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiPanelDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiPanelDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || ((iColor & 0xffu) == 0u) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
-	}
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
@@ -408,7 +404,6 @@ static int __xuiPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 {
 	xui_panel_data_t* pData;
 	xui_panel_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tHeader;
 	xui_rect_t tClient;
@@ -424,23 +419,19 @@ static int __xuiPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiPanelResolve(pWidget, pData, &tResolved, XUI_PANEL_RESOLVE_CHROME);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = __xuiPanelDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	tHeader = __xuiPanelPartPaintRect(pData->pHeader);
-	iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tHeader, tResolved.iHeaderColor);
+	iRet = __xuiPanelDrawRectFill(pDraw, tHeader, tResolved.iHeaderColor);
 	if ( iRet != XUI_OK ) return iRet;
 	tClient = __xuiPanelPartPaintRect(pData->pClient);
-	iRet = __xuiPanelDrawRectFill(pProxy, pDraw, tClient, tResolved.iClientColor);
+	iRet = __xuiPanelDrawRectFill(pDraw, tClient, tResolved.iClientColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiPanelDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
+	return __xuiPanelDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
 }
 
 static int __xuiPanelPrepareLayout(xui_widget pWidget, void* pUser)
@@ -1055,7 +1046,7 @@ XUI_API int xuiPanelSetIcon(xui_widget pWidget, xui_surface pSurface, xui_rect_t
 		return XUI_OK;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
-	bGuardOld = pContext->pOwnedProxy != NULL && pOldSurface != NULL && pOldSurface != pSurface;
+	bGuardOld = pContext->pGroup != NULL && pOldSurface != NULL && pOldSurface != pSurface;
 	bHeldOld = 0;
 	iRet = XUI_OK;
 	if ( bGuardOld ) {

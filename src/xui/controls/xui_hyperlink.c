@@ -412,7 +412,6 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 	xui_rect_t tContent;
 	xui_rect_t tFocusRect;
 	xui_context pContext;
-	xui_proxy pProxy;
 	uint32_t iTextColor;
 	float fFocusWidth;
 	uint32_t iFocusColor;
@@ -427,10 +426,6 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tContent = xuiWidgetGetContentRect(pWidget);
 	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) {
 		return XUI_OK;
@@ -463,7 +458,7 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 			if ( tContent.fW > fFocusWidth && tContent.fH > fFocusWidth ) {
 				tFocusRect = xuiInternalStrokeCenterRectInside(tContent,
 					fFocusWidth, NULL);
-				return xuiInternalDrawRectStroke(pProxy, pDraw, tFocusRect,
+				return xuiInternalDrawRectStroke(pDraw, tFocusRect,
 					fFocusWidth, iFocusColor);
 			}
 		}

@@ -980,11 +980,11 @@ static void __xuiInventoryClearVisibleRange(xui_inventory_visible_range_t* pRang
 	pRange->iLastColumn = -1;
 }
 
-static int __xuiInventorySyncSlotIcon(xui_proxy pProxy, xui_inventory_grid_data_t* pData, int iSlot)
+static int __xuiInventorySyncSlotIcon(xui_inventory_grid_data_t* pData, int iSlot)
 {
 	if ( (pData == NULL) || (pData->arrIconDependencies == NULL) ||
 	     (iSlot < 0) || (iSlot >= pData->iSlotCount) ) return 0;
-	return xuiInternalSurfaceDependencySync(pProxy, pData->arrSlots[iSlot].pIcon,
+	return xuiInternalSurfaceDependencySync(pData->arrSlots[iSlot].pIcon,
 		&pData->arrIconDependencies[iSlot], 0);
 }
 
@@ -1585,37 +1585,37 @@ static int __xuiInventoryHitWorld(xui_widget pWidget, xui_inventory_grid_data_t*
 	return iRet;
 }
 
-static int __xuiInventoryDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiInventoryDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiInventoryDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiInventoryDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return __xuiInventoryDrawFill(pProxy, pDraw, tRect, iColor);
+	return __xuiInventoryDrawFill(pDraw, tRect, iColor);
 }
 
-static int __xuiInventoryDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiInventoryDrawStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawRectStroke(pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiInventoryDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiInventoryDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -1623,22 +1623,22 @@ static int __xuiInventoryDrawText(xui_proxy pProxy, xui_draw_context pDraw, cons
 	if ( (sText == NULL) || (sText[0] == '\0') || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
+	if ((pDraw == NULL) || (pFont == NULL)) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
 }
 
-static xui_vec2_t __xuiInventoryMeasureText(xui_proxy pProxy, xui_font pFont, const char* sText)
+static xui_vec2_t __xuiInventoryMeasureText(xui_font pFont, const char* sText)
 {
 	xui_vec2_t tSize;
 
 	tSize.fX = 0.0f;
 	tSize.fY = 0.0f;
-	if ( (sText == NULL) || (sText[0] == '\0') || (pProxy == NULL) || (pProxy->textMeasure == NULL) || (pFont == NULL) ) {
+	if ((sText == NULL) || (sText[0] == '\0') || (pFont == NULL)) {
 		return tSize;
 	}
-	(void)xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
+	(void)xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
 	return tSize;
 }
 
@@ -1730,7 +1730,6 @@ static int __xuiInventoryBuildTooltip(xui_widget pWidget, xui_inventory_grid_dat
 static xui_vec2_t __xuiInventoryTooltipMeasure(xui_context pContext, xui_widget pOwner, void* pUser)
 {
 	xui_inventory_grid_data_t* pData;
-	xui_proxy pProxy;
 	xui_font pFont;
 	xui_vec2_t tTitle;
 	xui_vec2_t tBody;
@@ -1746,11 +1745,10 @@ static xui_vec2_t __xuiInventoryTooltipMeasure(xui_context pContext, xui_widget 
 	if ( !xuiInternalContextIsValid(pContext) || (pData == NULL) ) {
 		return tSize;
 	}
-	pProxy = xuiInternalContextGetProxy(pContext);
 	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(pContext);
-	tTitle = __xuiInventoryMeasureText(pProxy, pFont, pData->sTooltipTitle);
-	tBody = __xuiInventoryMeasureText(pProxy, pFont, pData->sTooltipText);
-	tMeta = __xuiInventoryMeasureText(pProxy, pFont, pData->sTooltipMeta);
+	tTitle = __xuiInventoryMeasureText(pFont, pData->sTooltipTitle);
+	tBody = __xuiInventoryMeasureText(pFont, pData->sTooltipText);
+	tMeta = __xuiInventoryMeasureText(pFont, pData->sTooltipMeta);
 	fTextWidth = __xuiInventoryMaxFloat(tTitle.fX, __xuiInventoryMaxFloat(tBody.fX, tMeta.fX));
 	fTextHeight = 18.0f;
 	if ( pData->sTooltipText[0] != '\0' ) fTextHeight += 18.0f;
@@ -1765,7 +1763,6 @@ static int __xuiInventoryTooltipPaint(xui_context pContext, xui_widget pOwner, x
 	xui_inventory_grid_data_t* pData;
 	xui_inventory_grid_style_t tResolved;
 	const xui_inventory_slot_t* pSlot;
-	xui_proxy pProxy;
 	xui_surface_desc_t tSurfaceDesc;
 	xui_font pFont;
 	xui_rect_t tIcon;
@@ -1783,27 +1780,21 @@ static int __xuiInventoryTooltipPaint(xui_context pContext, xui_widget pOwner, x
 	__xuiInventoryResolve(pOwner, pData, &tResolved);
 	(void)__xuiInventoryStyleColor(pOwner, "inventory.tooltip.icon_background_color", &iIconBackground);
 	pSlot = &pData->arrSlots[pData->iTooltipSlot];
-	pProxy = xuiInternalContextGetProxy(pContext);
 	pFont = tResolved.pFont;
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	(void)__xuiInventorySyncSlotIcon(pProxy, pData, pData->iTooltipSlot);
+	(void)__xuiInventorySyncSlotIcon(pData, pData->iTooltipSlot);
 	iQuality = (pSlot->iQualityColor != 0u) ? pSlot->iQualityColor : tResolved.tColors.iQualityColor;
 	if ( iQuality == 0u && !__xuiInventoryStyleColor(pOwner, "inventory.slot.quality_color", &iQuality) ) {
 		iQuality = tResolved.tColors.iBorderColor;
 	}
 	tIcon = (xui_rect_t){tRect.fX + 10.0f, tRect.fY + 10.0f, 36.0f, 36.0f};
-	iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tIcon, iIconBackground);
+	iRet = __xuiInventoryDrawRectFill(pDraw, tIcon, iIconBackground);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiInventoryDrawStroke(pProxy, pDraw, tIcon, 1.0f, iQuality);
+	iRet = __xuiInventoryDrawStroke(pDraw, tIcon, 1.0f, iQuality);
 	if ( iRet != XUI_OK ) return iRet;
 	tIconInner = xuiInternalInsetRect(tIcon, 6.0f);
 	if ( (pSlot->pIcon != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
-		if ( pProxy->surfaceGetDesc != NULL ) {
-			(void)xuiInternalXgeSurfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
-		}
+		(void)xuiInternalXgeSurfaceGetDesc(pSlot->pIcon, &tSurfaceDesc);
 		tSrc = pSlot->tIconSrc;
 		if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
 			tSrc.fX = 0.0f;
@@ -1811,21 +1802,21 @@ static int __xuiInventoryTooltipPaint(xui_context pContext, xui_widget pOwner, x
 			tSrc.fW = (tSurfaceDesc.iWidth > 0) ? (float)tSurfaceDesc.iWidth : tResolved.tLayout.fSlotSize;
 			tSrc.fH = (tSurfaceDesc.iHeight > 0) ? (float)tSurfaceDesc.iHeight : tResolved.tLayout.fSlotSize;
 		}
-		iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIconInner), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIconInner), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	} else {
-		iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tIconInner, iQuality);
+		iRet = __xuiInventoryDrawRectFill(pDraw, tIconInner, iQuality);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	tText = (xui_rect_t){tRect.fX + 56.0f, tRect.fY + 9.0f, tRect.fW - 66.0f, 18.0f};
-	iRet = __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sTooltipTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tResolved.tColors.iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+	iRet = __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sTooltipTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tResolved.tColors.iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 	if ( iRet != XUI_OK ) return iRet;
 	tText.fY += 19.0f;
-	iRet = __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sTooltipText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tResolved.tColors.iMutedTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+	iRet = __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sTooltipText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tResolved.tColors.iMutedTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 	if ( iRet != XUI_OK ) return iRet;
 	tText.fY = tRect.fY + tRect.fH - 23.0f;
 	tText.fH = 16.0f;
-	return __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sTooltipMeta, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tResolved.tColors.iHotkeyColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+	return __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sTooltipMeta, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tResolved.tColors.iHotkeyColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 }
 
 static int __xuiInventoryTooltipResolveBody(xui_context pContext, xui_widget pWidget, xui_tooltip_desc_t* pDesc, void* pUser)
@@ -1881,7 +1872,7 @@ static int __xuiInventoryTooltipResolve(xui_context pContext, xui_widget pWidget
 	return iRet;
 }
 
-static int __xuiInventoryDrawCooldownRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tSlot, float fRate, uint32_t iColor)
+static int __xuiInventoryDrawCooldownRect(xui_draw_context pDraw, xui_rect_t tSlot, float fRate, uint32_t iColor)
 {
 	xui_rect_t tOverlay;
 
@@ -1892,10 +1883,10 @@ static int __xuiInventoryDrawCooldownRect(xui_proxy pProxy, xui_draw_context pDr
 	tOverlay = tSlot;
 	tOverlay.fY += tOverlay.fH * (1.0f - fRate);
 	tOverlay.fH *= fRate;
-	return __xuiInventoryDrawFill(pProxy, pDraw, tOverlay, iColor);
+	return __xuiInventoryDrawFill(pDraw, tOverlay, iColor);
 }
 
-static int __xuiInventoryDrawCooldownRadial(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tSlot, float fRate, uint32_t iColor)
+static int __xuiInventoryDrawCooldownRadial(xui_draw_context pDraw, xui_rect_t tSlot, float fRate, uint32_t iColor)
 {
 	xui_mesh_vertex_t arrVertices[XUI_INVENTORY_COOLDOWN_RADIAL_SEGMENTS + 2];
 	uint32_t arrIndices[XUI_INVENTORY_COOLDOWN_RADIAL_SEGMENTS * 3];
@@ -1910,7 +1901,7 @@ static int __xuiInventoryDrawCooldownRadial(xui_proxy pProxy, xui_draw_context p
 	if ( (fRate <= 0.0f) || (tSlot.fW <= 0.0f) || (tSlot.fH <= 0.0f) || (__xuiInventoryAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	fCenterX = tSlot.fX + tSlot.fW * 0.5f;
@@ -1941,7 +1932,7 @@ static int __xuiInventoryDrawCooldownRadial(xui_proxy pProxy, xui_draw_context p
 		arrIndices[i * 3 + 1] = (uint32_t)(i + 1);
 		arrIndices[i * 3 + 2] = (uint32_t)(i + 2);
 	}
-	return xuiInternalDrawMeshTriangles(pProxy, pDraw, arrVertices, iSegments + 2, arrIndices, iSegments * 3, 0);
+	return xuiInternalDrawMeshTriangles(pDraw, arrVertices, iSegments + 2, arrIndices, iSegments * 3, 0);
 }
 
 static size_t __xuiInventoryPainterPosition(const xui_inventory_grid_data_t* pData, int iSlot)
@@ -2024,7 +2015,7 @@ static int __xuiInventoryPaintCurrent(xui_widget pWidget, xui_inventory_grid_dat
 	return __xuiInventoryDataAlive(pWidget, pData) && pData->iPaintRevision == iRevision;
 }
 
-static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_draw_context pDraw,
 	xui_inventory_grid_data_t* pData, xui_inventory_grid_style_t* pResolved, int iSlot, bool* pInterrupted)
 {
 	const xui_inventory_slot_t* pSlot;
@@ -2047,7 +2038,7 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw
 	tSlotData = pData->arrSlots[iSlot];
 	uint64_t iSlotRevision = pData->iPaintRevision;
 	pSlot = &tSlotData;
-	(void)__xuiInventorySyncSlotIcon(pProxy, pData, iSlot);
+	(void)__xuiInventorySyncSlotIcon(pData, iSlot);
 	tSlot = __xuiInventorySlotLocalRect(pWidget, pData, pResolved, iSlot);
 	iState = 0u;
 	if ( pData->iHoverSlot == iSlot ) iState |= XUI_INVENTORY_STATE_HOVER;
@@ -2080,19 +2071,17 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw
 	if ( (iState & XUI_INVENTORY_STATE_SELECTED) != 0u ) iFill = pResolved->tColors.iSelectedColor;
 	else if ( (iState & XUI_INVENTORY_STATE_ACTIVE) != 0u ) iFill = pResolved->tColors.iActiveColor;
 	else if ( (iState & XUI_INVENTORY_STATE_HOVER) != 0u ) iFill = pResolved->tColors.iHoverColor;
-	iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tSlot, iFill);
+	iRet = __xuiInventoryDrawRectFill(pDraw, tSlot, iFill);
 	if ( iRet != XUI_OK ) return iRet;
 	iBorder = (pSlot->iQualityColor != 0u) ? pSlot->iQualityColor : pResolved->tColors.iBorderColor;
 	if ( (pSlot->iFlags & XUI_INVENTORY_SLOT_HIGHLIGHT) != 0u ) {
 		iBorder = pResolved->tColors.iQualityColor;
 	}
-	iRet = __xuiInventoryDrawStroke(pProxy, pDraw, tSlot, pResolved->tLayout.fBorderWidth, iBorder);
+	iRet = __xuiInventoryDrawStroke(pDraw, tSlot, pResolved->tLayout.fBorderWidth, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (pSlot->pIcon != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
-		if ( pProxy->surfaceGetDesc != NULL ) {
-			(void)xuiInternalXgeSurfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
-		}
+		(void)xuiInternalXgeSurfaceGetDesc(pSlot->pIcon, &tSurfaceDesc);
 		tSrc = pSlot->tIconSrc;
 		if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
 			tSrc.fX = 0.0f;
@@ -2101,12 +2090,12 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw
 			tSrc.fH = (tSurfaceDesc.iHeight > 0) ? (float)tSurfaceDesc.iHeight : pResolved->tLayout.fSlotSize;
 		}
 		tIcon = xuiInternalInsetRect(tSlot, pResolved->tLayout.fIconPadding);
-		iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	} else if ( pSlot->sText[0] != '\0' ) {
 		tText = xuiInternalInsetRect(tSlot, 5.0f);
 		iTextColor = ((iState & XUI_WIDGET_STATE_DISABLED) != 0u) ? pResolved->tColors.iMutedTextColor : pResolved->tColors.iTextColor;
-		iRet = __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pSlot->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
+		iRet = __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pSlot->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( ((pSlot->iFlags & XUI_INVENTORY_SLOT_ANIMATION) != 0u) || pSlot->pAnimation != NULL ) {
@@ -2162,56 +2151,56 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw
 	fCooldownRate = __xuiInventoryClampFloat(pSlot->fCooldownRate, 0.0f, 1.0f);
 	if ( ((pSlot->iFlags & XUI_INVENTORY_SLOT_COOLDOWN) != 0u) && (fCooldownRate > 0.0f) ) {
 		if ( (pSlot->iFlags & XUI_INVENTORY_SLOT_COOLDOWN_RADIAL) != 0u ) {
-			iRet = __xuiInventoryDrawCooldownRadial(pProxy, pDraw, tSlot, fCooldownRate, pResolved->tColors.iCooldownColor);
+			iRet = __xuiInventoryDrawCooldownRadial(pDraw, tSlot, fCooldownRate, pResolved->tColors.iCooldownColor);
 			if ( iRet == XUI_ERROR_UNSUPPORTED ) {
-				iRet = __xuiInventoryDrawCooldownRect(pProxy, pDraw, tSlot, fCooldownRate, pResolved->tColors.iCooldownColor);
+				iRet = __xuiInventoryDrawCooldownRect(pDraw, tSlot, fCooldownRate, pResolved->tColors.iCooldownColor);
 			}
 		} else {
-			iRet = __xuiInventoryDrawCooldownRect(pProxy, pDraw, tSlot, fCooldownRate, pResolved->tColors.iCooldownColor);
+			iRet = __xuiInventoryDrawCooldownRect(pDraw, tSlot, fCooldownRate, pResolved->tColors.iCooldownColor);
 		}
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( ((pSlot->iFlags & XUI_INVENTORY_SLOT_DURABILITY) != 0u) && (pSlot->fDurabilityRate > 0.0f) ) {
 		tBar = (xui_rect_t){tSlot.fX + 5.0f, tSlot.fY + tSlot.fH - 6.0f, (tSlot.fW - 10.0f) * pSlot->fDurabilityRate, 3.0f};
-		iRet = __xuiInventoryDrawFill(pProxy, pDraw, tBar, pResolved->tColors.iDurabilityColor);
+		iRet = __xuiInventoryDrawFill(pDraw, tBar, pResolved->tColors.iDurabilityColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pSlot->sHotkey[0] != '\0' ) {
 		tText = (xui_rect_t){tSlot.fX + 4.0f, tSlot.fY + 2.0f, tSlot.fW - 8.0f, 14.0f};
-		iRet = __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pSlot->sHotkey, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iHotkeyColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP);
+		iRet = __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pSlot->sHotkey, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iHotkeyColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pSlot->iCount > 1 ) {
 		snprintf(sCount, sizeof(sCount), "%d", pSlot->iCount);
 		tText = (xui_rect_t){tSlot.fX + 2.0f, tSlot.fY + tSlot.fH - 17.0f, tSlot.fW - 5.0f, 15.0f};
-		iRet = __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sCount, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iCountColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM);
+		iRet = __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sCount, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iCountColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (pSlot->iFlags & XUI_INVENTORY_SLOT_LOCKED) != 0u ) {
-		iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tSlot, pResolved->tColors.iLockedColor);
+		iRet = __xuiInventoryDrawRectFill(pDraw, tSlot, pResolved->tColors.iLockedColor);
 		if ( iRet != XUI_OK ) return iRet;
 	} else if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0u ) {
-		iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tSlot, pResolved->tColors.iDisabledColor);
+		iRet = __xuiInventoryDrawRectFill(pDraw, tSlot, pResolved->tColors.iDisabledColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (iState & XUI_INVENTORY_STATE_DROP_TARGET) != 0u ) {
-		iRet = __xuiInventoryDrawStroke(pProxy, pDraw, xuiInternalInsetRect(tSlot, 1.0f), 2.0f, pResolved->tColors.iDropColor);
+		iRet = __xuiInventoryDrawStroke(pDraw, xuiInternalInsetRect(tSlot, 1.0f), 2.0f, pResolved->tColors.iDropColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (iState & XUI_INVENTORY_STATE_DRAG_SOURCE) != 0u ) {
-		iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tSlot, pResolved->tColors.iDragColor);
+		iRet = __xuiInventoryDrawRectFill(pDraw, tSlot, pResolved->tColors.iDragColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( ((iState & XUI_INVENTORY_STATE_CURRENT) != 0u) &&
 	     (xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) &&
 	     xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iRet = __xuiInventoryDrawStroke(pProxy, pDraw, xuiInternalInsetRect(tSlot, 1.0f), 1.0f, pResolved->tColors.iFocusColor);
+		iRet = __xuiInventoryDrawStroke(pDraw, xuiInternalInsetRect(tSlot, 1.0f), 1.0f, pResolved->tColors.iFocusColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
 }
 
-static int __xuiInventoryDrawDragPreview(xui_proxy pProxy, xui_draw_context pDraw, xui_inventory_grid_data_t* pData, const xui_inventory_grid_style_t* pResolved)
+static int __xuiInventoryDrawDragPreview(xui_draw_context pDraw, xui_inventory_grid_data_t* pData, const xui_inventory_grid_style_t* pResolved)
 {
 	const xui_inventory_slot_t* pSlot;
 	xui_inventory_slot_t tSlotData;
@@ -2229,22 +2218,20 @@ static int __xuiInventoryDrawDragPreview(xui_proxy pProxy, xui_draw_context pDra
 	}
 	tSlotData = pData->arrSlots[pData->iDragSource];
 	pSlot = &tSlotData;
-	(void)__xuiInventorySyncSlotIcon(pProxy, pData, pData->iDragSource);
+	(void)__xuiInventorySyncSlotIcon(pData, pData->iDragSource);
 	tSlot = xuiInternalSnapRect((xui_rect_t){
 		pData->fDragX - pResolved->tLayout.fSlotSize * 0.5f,
 		pData->fDragY - pResolved->tLayout.fSlotSize * 0.5f,
 		pResolved->tLayout.fSlotSize,
 		pResolved->tLayout.fSlotSize
 	});
-	iRet = __xuiInventoryDrawRectFill(pProxy, pDraw, tSlot, pResolved->tColors.iDragColor);
+	iRet = __xuiInventoryDrawRectFill(pDraw, tSlot, pResolved->tColors.iDragColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiInventoryDrawStroke(pProxy, pDraw, tSlot, 1.0f, (pSlot->iQualityColor != 0u) ? pSlot->iQualityColor : pResolved->tColors.iFocusColor);
+	iRet = __xuiInventoryDrawStroke(pDraw, tSlot, 1.0f, (pSlot->iQualityColor != 0u) ? pSlot->iQualityColor : pResolved->tColors.iFocusColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pSlot->pIcon != NULL) && (pProxy != NULL) ) {
+	if ((pSlot->pIcon != NULL)) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
-		if ( pProxy->surfaceGetDesc != NULL ) {
-			(void)xuiInternalXgeSurfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
-		}
+		(void)xuiInternalXgeSurfaceGetDesc(pSlot->pIcon, &tSurfaceDesc);
 		tSrc = pSlot->tIconSrc;
 		if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
 			tSrc.fX = 0.0f;
@@ -2253,17 +2240,17 @@ static int __xuiInventoryDrawDragPreview(xui_proxy pProxy, xui_draw_context pDra
 			tSrc.fH = (tSurfaceDesc.iHeight > 0) ? (float)tSurfaceDesc.iHeight : pResolved->tLayout.fSlotSize;
 		}
 		tIcon = xuiInternalInsetRect(tSlot, pResolved->tLayout.fIconPadding);
-		iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pDraw, pSlot->pIcon, tSrc, xuiInternalSnapRect(tIcon), (pSlot->iIconTint != 0u) ? pSlot->iIconTint : XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	} else if ( pSlot->sText[0] != '\0' ) {
 		tText = xuiInternalInsetRect(tSlot, 5.0f);
-		iRet = __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pSlot->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
+		iRet = __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pSlot->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pSlot->iCount > 1 ) {
 		snprintf(sCount, sizeof(sCount), "%d", pSlot->iCount);
 		tText = (xui_rect_t){tSlot.fX + 2.0f, tSlot.fY + tSlot.fH - 17.0f, tSlot.fW - 5.0f, 15.0f};
-		iRet = __xuiInventoryDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sCount, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iCountColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM);
+		iRet = __xuiInventoryDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sCount, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, pResolved->tColors.iCountColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_BOTTOM);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -2274,7 +2261,6 @@ static int __xuiInventoryCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	xui_inventory_grid_data_t* pData;
 	xui_inventory_grid_style_t tResolved;
 	xui_inventory_visible_range_t tRange;
-	xui_proxy pProxy;
 	xui_rect_t tViewport;
 	xui_rect_t tSlot;
 	xui_rect_t tOldClip;
@@ -2295,15 +2281,11 @@ static int __xuiInventoryCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiInventoryResolve(pWidget, pData, &tResolved);
 	iRet = __xuiInventorySyncLayout(pWidget, pData, &tResolved);
 	if ( iRet != XUI_OK ) return iRet;
 	tViewport = xuiWidgetGetContentRect(pWidget);
-	iRet = __xuiInventoryDrawFill(pProxy, pDraw, tViewport, tResolved.tColors.iBackgroundColor);
+	iRet = __xuiInventoryDrawFill(pDraw, tViewport, tResolved.tColors.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiInventoryClearVisibleRange(&pData->tLastPaintRange);
 	pData->iLastPaintSlotCount = 0;
@@ -2313,11 +2295,11 @@ static int __xuiInventoryCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		pData->tLastPaintRange = tRange;
 		if ( !pData->bDragging || tViewport.fW <= 0.0f || tViewport.fH <= 0.0f ) return XUI_OK;
 	}
-	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadClip);
+	iRet = xuiInternalDrawClipGet(pDraw, &tOldClip, &bHadClip);
 	if ( iRet != XUI_OK ) return iRet;
 	xui_rect_t tClip = bHadClip ? __xuiInventoryIntersectRect(tViewport, tOldClip) : tViewport;
 	if ( tClip.fW <= 0.0f || tClip.fH <= 0.0f ) return XUI_OK;
-	iRet = xuiInternalDrawClipSet(pProxy, pDraw, tClip);
+	iRet = xuiInternalDrawClipSet(pDraw, tClip);
 	if ( iRet != XUI_OK ) return iRet;
 	bRestoreClip = true;
 	iPainted = 0;
@@ -2334,7 +2316,7 @@ static int __xuiInventoryCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 			     (tSlot.fY >= tViewport.fY + tViewport.fH) ) {
 				continue;
 			}
-			iRet = __xuiInventoryDrawSlot(pWidget, pProxy, pDraw, pData, &tResolved, iSlot, &bInterrupted);
+			iRet = __xuiInventoryDrawSlot(pWidget, pDraw, pData, &tResolved, iSlot, &bInterrupted);
 			if ( iRet != XUI_OK || bInterrupted ) goto restore;
 			iPainted++;
 		}
@@ -2342,10 +2324,10 @@ static int __xuiInventoryCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	tRange.iPaintSlotCount = iPainted;
 	pData->tLastPaintRange = tRange;
 	pData->iLastPaintSlotCount = iPainted;
-	iRet = __xuiInventoryDrawDragPreview(pProxy, pDraw, pData, &tResolved);
+	iRet = __xuiInventoryDrawDragPreview(pDraw, pData, &tResolved);
 restore:
 	if ( bRestoreClip ) {
-		int iClipRet = bHadClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) : xuiInternalDrawClipClear(pProxy, pDraw);
+		int iClipRet = bHadClip ? xuiInternalDrawClipSet(pDraw, tOldClip) : xuiInternalDrawClipClear(pDraw);
 		if ( iRet == XUI_OK ) iRet = iClipRet;
 	}
 	return iRet;
@@ -4044,7 +4026,7 @@ static int __xuiInventoryInit(xui_widget pWidget, void* pTypeData, const void* p
 	}
 	memset(pData, 0, sizeof(*pData));
 	pContext = xuiWidgetGetContext(pWidget);
-	pData->bOwnIcons = pContext->pOwnedProxy != NULL;
+	pData->bOwnIcons = pContext->pGroup != NULL;
 	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
 	__xuiInventoryDefaultLayoutValues(&pData->tLayout);
 	__xuiInventoryDefaultColors(&pData->tColors);
@@ -4159,7 +4141,6 @@ static int __xuiInventoryPreparePaint(xui_widget pWidget)
 {
 	xui_inventory_grid_data_t* pData = __xuiInventoryGetData(pWidget);
 	xui_context pContext = xuiWidgetGetContext(pWidget);
-	xui_proxy pProxy;
 	int bGridChanged;
 	int bTooltipChanged;
 	int iRow;
@@ -4168,16 +4149,15 @@ static int __xuiInventoryPreparePaint(xui_widget pWidget)
 	int iRet;
 
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(pContext);
 	bGridChanged = 0;
 	bTooltipChanged = 0;
 	if ( (xuiWidgetTooltipGetOwner(pContext) == pWidget) &&
 	     (pContext->pTooltipPopupWidget != NULL) ) {
-		bTooltipChanged = __xuiInventorySyncSlotIcon(pProxy, pData, pData->iTooltipSlot);
+		bTooltipChanged = __xuiInventorySyncSlotIcon(pData, pData->iTooltipSlot);
 		bGridChanged |= bTooltipChanged;
 	}
 	if ( pData->bDragging ) {
-		bGridChanged |= __xuiInventorySyncSlotIcon(pProxy, pData, pData->iDragSource);
+		bGridChanged |= __xuiInventorySyncSlotIcon(pData, pData->iDragSource);
 	}
 	if ( pData->tLastPaintRange.iPaintSlotCount > 0 ) {
 		for ( iRow = pData->tLastPaintRange.iFirstRow;
@@ -4187,7 +4167,7 @@ static int __xuiInventoryPreparePaint(xui_widget pWidget)
 			      iColumn <= pData->tLastPaintRange.iLastColumn; iColumn++ ) {
 				if ( iColumn >= pData->iSlotCount - iRowStart ) break;
 				iSlot = iRowStart + iColumn;
-				bGridChanged |= __xuiInventorySyncSlotIcon(pProxy, pData, iSlot);
+				bGridChanged |= __xuiInventorySyncSlotIcon(pData, iSlot);
 			}
 		}
 	}

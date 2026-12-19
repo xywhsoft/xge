@@ -375,17 +375,12 @@ static void __xuiToolbarDefaultColors(xui_toolbar_colors_t* pColors)
 static xui_vec2_t __xuiToolbarMeasureText(xui_widget pWidget, xui_font pFont, const char* sText)
 {
 	xui_vec2_t tSize;
-	xui_proxy pProxy;
 	size_t iLength;
 
 	tSize.fX = 0.0f;
 	tSize.fY = 18.0f;
 	if ( (sText == NULL) || (sText[0] == '\0') ) return tSize;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) &&
-	     (xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
-	     isfinite(tSize.fX) && isfinite(tSize.fY) && (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) &&
-	     (tSize.fX <= XUI_LAYOUT_UNBOUNDED) && (tSize.fY <= XUI_LAYOUT_UNBOUNDED) ) {
+	if ((pFont != NULL) && (xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) && isfinite(tSize.fX) && isfinite(tSize.fY) && (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) && (tSize.fX <= XUI_LAYOUT_UNBOUNDED) && (tSize.fY <= XUI_LAYOUT_UNBOUNDED)) {
 		return tSize;
 	}
 	iLength = strlen(sText);
@@ -1158,16 +1153,16 @@ static int __xuiToolbarSelect(xui_widget pWidget, xui_toolbar_data_t* pData, int
 	return XUI_OK;
 }
 
-static int __xuiToolbarDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiToolbarDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiToolbarAlpha(iColor) == 0 ) return XUI_OK;
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiToolbarDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiToolbarDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiToolbarAlpha(iColor) == 0) ) return XUI_OK;
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
 static xui_rect_t __xuiToolbarInsetRect(xui_rect_t tRect, float fLeft, float fTop, float fRight, float fBottom)
@@ -1181,7 +1176,7 @@ static xui_rect_t __xuiToolbarInsetRect(xui_rect_t tRect, float fLeft, float fTo
 	return tRect;
 }
 
-static int __xuiToolbarDrawSeparator(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int bVerticalToolbar, uint32_t iColor, uint32_t iHighlight)
+static int __xuiToolbarDrawSeparator(xui_draw_context pDraw, xui_rect_t tRect, int bVerticalToolbar, uint32_t iColor, uint32_t iHighlight)
 {
 	xui_rect_t tLine;
 	int iRet;
@@ -1195,17 +1190,17 @@ static int __xuiToolbarDrawSeparator(xui_proxy pProxy, xui_draw_context pDraw, x
 			tRect.fY + 5.0f, 1.0f, tRect.fH - 10.0f);
 	}
 	if ( (tLine.fW <= 0.0f) || (tLine.fH <= 0.0f) ) return XUI_OK;
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tLine, iColor);
+	iRet = xuiInternalDrawRectFill(pDraw, tLine, iColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bVerticalToolbar ) {
 		tLine.fY += 1.0f;
 	} else {
 		tLine.fX += 1.0f;
 	}
-	return __xuiToolbarDrawRectFill(pProxy, pDraw, tLine, iHighlight);
+	return __xuiToolbarDrawRectFill(pDraw, tLine, iHighlight);
 }
 
-static int __xuiToolbarDrawOverflowDots(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiToolbarDrawOverflowDots(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	xui_rect_t tDot;
 	int i;
@@ -1214,14 +1209,14 @@ static int __xuiToolbarDrawOverflowDots(xui_proxy pProxy, xui_draw_context pDraw
 	tDot = xuiInternalRectFromFloatNearest(tRect.fX + (tRect.fW - 10.0f) * 0.5f,
 		tRect.fY + (tRect.fH - 2.0f) * 0.5f, 2.0f, 2.0f);
 	for ( i = 0; i < 3; i++ ) {
-		iRet = __xuiToolbarDrawRectFill(pProxy, pDraw, tDot, iColor);
+		iRet = __xuiToolbarDrawRectFill(pDraw, tDot, iColor);
 		if ( iRet != XUI_OK ) return iRet;
 		tDot.fX += 4.0f;
 	}
 	return XUI_OK;
 }
 
-static int __xuiToolbarDrawItemContent(xui_widget pWidget, xui_proxy pProxy, xui_draw_context pDraw, const xui_toolbar_item_t* pItem, xui_rect_t tRect, const xui_toolbar_resolved_t* pResolved, uint32_t iTextColor, uint32_t iIconColor, int bPressed)
+static int __xuiToolbarDrawItemContent(xui_widget pWidget, xui_draw_context pDraw, const xui_toolbar_item_t* pItem, xui_rect_t tRect, const xui_toolbar_resolved_t* pResolved, uint32_t iTextColor, uint32_t iIconColor, int bPressed)
 {
 	xui_rect_t tIcon;
 	xui_rect_t tText;
@@ -1265,11 +1260,11 @@ static int __xuiToolbarDrawItemContent(xui_widget pWidget, xui_proxy pProxy, xui
 				tRect.fX + tRect.fW - 6.0f - fTextX, tText.fH);
 		}
 		tIcon = xuiInternalRectFromFloatNearest(fIconX, fIconY, fIconSize, fIconSize);
-		iRet = xuiInternalDrawSurface(pProxy, pDraw, pItem->pIcon, pItem->tIconSrc, tIcon, iIconColor, 0);
+		iRet = xuiInternalDrawSurface(pDraw, pItem->pIcon, pItem->tIconSrc, tIcon, iIconColor, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( bHasText && (pResolved->pFont != NULL) && (tText.fW > 0.0f) ) {
-		return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pItem->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | (((bHasIcon ? XUI_TEXT_ALIGN_LEFT : XUI_TEXT_ALIGN_CENTER) | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, (bHasIcon ? XUI_TEXT_ALIGN_LEFT : XUI_TEXT_ALIGN_CENTER) | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=pItem->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | (((bHasIcon ? XUI_TEXT_ALIGN_LEFT : XUI_TEXT_ALIGN_CENTER) | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, (bHasIcon ? XUI_TEXT_ALIGN_LEFT : XUI_TEXT_ALIGN_CENTER) | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -1278,7 +1273,6 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 {
 	xui_toolbar_data_t* pData;
 	xui_toolbar_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tDraw;
 	xui_rect_t tFocus;
@@ -1300,25 +1294,23 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	__xuiToolbarResolve(pWidget, pData, &tResolved);
 	iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
 	if ( iRet != XUI_OK ) return iRet;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	bWidgetEnabled = xuiWidgetGetEffectiveEnabled(pWidget);
 	iKeyboardTarget = bWidgetEnabled && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ?
 		__xuiToolbarKeyboardTarget(pData) : -1;
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = __xuiToolbarDrawRectFill(pProxy, pDraw, tRect, tResolved.tColors.iBackgroundColor);
+	iRet = __xuiToolbarDrawRectFill(pDraw, tRect, tResolved.tColors.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( tResolved.tMetrics.fBorderWidth > 0.0f ) {
-		iRet = __xuiToolbarDrawRectStroke(pProxy, pDraw, tRect, tResolved.tMetrics.fBorderWidth, tResolved.tColors.iBorderColor);
+		iRet = __xuiToolbarDrawRectStroke(pDraw, tRect, tResolved.tMetrics.fBorderWidth, tResolved.tColors.iBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	bVertical = (tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL);
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( (pData->arrItems[i].tRect.fW <= 0.0f) || (pData->arrItems[i].tRect.fH <= 0.0f) ) continue;
 		if ( pData->arrItems[i].iType == XUI_TOOLBAR_ITEM_SEPARATOR ) {
-			iRet = __xuiToolbarDrawSeparator(pProxy, pDraw, pData->arrItems[i].tRect, bVertical, tResolved.tColors.iSeparatorColor, tResolved.iSeparatorHighlightColor);
+			iRet = __xuiToolbarDrawSeparator(pDraw, pData->arrItems[i].tRect, bVertical, tResolved.tColors.iSeparatorColor, tResolved.iSeparatorHighlightColor);
 			if ( iRet != XUI_OK ) return iRet;
 			continue;
 		}
@@ -1349,9 +1341,9 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			__xuiToolbarInsetRect(pData->arrItems[i].tRect, 3.0f, 2.0f, 3.0f, 2.0f) :
 			__xuiToolbarInsetRect(pData->arrItems[i].tRect, 2.0f, 3.0f, 2.0f, 3.0f);
 		if ( bPressed ) tDraw.fY += 1.0f;
-		iRet = __xuiToolbarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tDraw), iFill);
+		iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tDraw), iFill);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiToolbarDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tDraw), tResolved.tMetrics.fBorderWidth, iBorder);
+		iRet = __xuiToolbarDrawRectStroke(pDraw, xuiInternalSnapRect(tDraw), tResolved.tMetrics.fBorderWidth, iBorder);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( i == iKeyboardTarget ) {
 			tFocus = tDraw;
@@ -1360,11 +1352,11 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			tFocus.fW -= 10.0f;
 			tFocus.fH = 2.0f;
 			if ( tFocus.fW > 0.0f ) {
-				iRet = __xuiToolbarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tFocus), tResolved.tColors.iFocusColor);
+				iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tFocus), tResolved.tColors.iFocusColor);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
-		iRet = __xuiToolbarDrawItemContent(pWidget, pProxy, pDraw, &pData->arrItems[i], pData->arrItems[i].tRect, &tResolved, iText, iIcon, bPressed);
+		iRet = __xuiToolbarDrawItemContent(pWidget, pDraw, &pData->arrItems[i], pData->arrItems[i].tRect, &tResolved, iText, iIcon, bPressed);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (pData->iOverflowCount > 0) && (pData->tOverflowRect.fW > 0.0f) && (pData->tOverflowRect.fH > 0.0f) ) {
@@ -1387,9 +1379,9 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			iFill = tResolved.tColors.iHoverColor;
 			iBorder = __xuiToolbarColorAlpha(tResolved.tColors.iFocusColor, 160);
 		}
-		iRet = __xuiToolbarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tDraw), iFill);
+		iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tDraw), iFill);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiToolbarDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tDraw), tResolved.tMetrics.fBorderWidth, iBorder);
+		iRet = __xuiToolbarDrawRectStroke(pDraw, xuiInternalSnapRect(tDraw), tResolved.tMetrics.fBorderWidth, iBorder);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( iKeyboardTarget == XUI_TOOLBAR_TARGET_OVERFLOW ) {
 			tFocus = tDraw;
@@ -1398,11 +1390,11 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 			tFocus.fW -= 10.0f;
 			tFocus.fH = 2.0f;
 			if ( tFocus.fW > 0.0f ) {
-				iRet = __xuiToolbarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tFocus), tResolved.tColors.iFocusColor);
+				iRet = __xuiToolbarDrawRectFill(pDraw, xuiInternalSnapRect(tFocus), tResolved.tColors.iFocusColor);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
-		iRet = __xuiToolbarDrawOverflowDots(pProxy, pDraw, tDraw, iText);
+		iRet = __xuiToolbarDrawOverflowDots(pDraw, tDraw, iText);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -2119,17 +2111,14 @@ static void __xuiToolbarRegisterStyleProperties(xui_context pContext, xui_widget
 static int __xuiToolbarPreparePaint(xui_widget pWidget)
 {
 	xui_toolbar_data_t* pData;
-	xui_proxy pProxy;
 	int bChanged;
 	int i;
 
 	pData = __xuiToolbarGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	bChanged = 0;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
-		bChanged |= xuiInternalSurfaceDependencySync(pProxy,
-			pData->arrItems[i].pIcon, pData->arrIconDependencies, i);
+		bChanged |= xuiInternalSurfaceDependencySync(pData->arrItems[i].pIcon, pData->arrIconDependencies, i);
 	}
 	if ( pData->tPointerOwner.bActive ) {
 		xui_toolbar_resolved_t tResolved;

@@ -194,14 +194,11 @@ static xui_qrcode_data_t* __xuiQrCodeGetData(xui_widget pWidget)
 static int __xuiQrCodeReadSurfaceGeneration(xui_widget pWidget, xui_surface pSurface,
 	uint32_t* pGeneration)
 {
-	xui_proxy pProxy;
 
 	if ( !xuiInternalWidgetIsValid(pWidget) || pSurface == NULL || pGeneration == NULL ) {
 		return 0;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	return pProxy != NULL && pProxy->surfaceGetGeneration != NULL &&
-		xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK;
+	return xuiInternalXgeSurfaceGetGeneration(pSurface, pGeneration) == XUI_OK;
 }
 
 static int __xuiQrCodeRawDataModules(int iVersion)
@@ -913,7 +910,6 @@ static int __xuiQrCodeContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint,
 static int __xuiQrCodeSurfaceSource(xui_widget pWidget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t* pOut)
 {
 	xui_surface_desc_t tDesc;
-	xui_proxy pProxy;
 
 	if ( pOut == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -925,12 +921,8 @@ static int __xuiQrCodeSurfaceSource(xui_widget pWidget, xui_surface pSurface, xu
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->surfaceGetDesc == NULL) ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	memset(&tDesc, 0, sizeof(tDesc));
-	if ( xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) != XUI_OK ) {
+	if ( xuiInternalXgeSurfaceGetDesc(pSurface, &tDesc) != XUI_OK ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*pOut = (xui_rect_t){0.0f, 0.0f, (float)tDesc.iWidth, (float)tDesc.iHeight};
@@ -1007,7 +999,6 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 {
 	xui_qrcode_data_t* pData;
 	xui_qrcode_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tContent;
 	xui_rect_t tField;
 	xui_rect_t tModule;
@@ -1029,15 +1020,11 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiQrCodeResolve(pWidget, pData, &tResolved);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tContent = xuiInternalSnapRect(tContent);
 	if ( __xuiQrCodeAlpha(tResolved.iBackgroundColor) != 0 ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tContent, tResolved.iBackgroundColor);
+		iRet = xuiInternalDrawRectFill(pDraw, tContent, tResolved.iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( tResolved.iModuleCount <= 0 || __xuiQrCodeAlpha(tResolved.iForegroundColor) == 0 ) {
@@ -1059,7 +1046,7 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 					tField.fY + (float)iY * fModuleSize,
 					(float)(iX - iRunStart) * fModuleSize,
 					fModuleSize});
-				iRet = xuiInternalDrawRectFill(pProxy, pDraw, tModule, tResolved.iForegroundColor);
+				iRet = xuiInternalDrawRectFill(pDraw, tModule, tResolved.iForegroundColor);
 				if ( iRet != XUI_OK ) return iRet;
 				iRunStart = -1;
 			}
@@ -1068,10 +1055,10 @@ static int __xuiQrCodeCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( tResolved.pIconSurface != NULL && __xuiQrCodeLayoutIcon(&tResolved, tField, (int)fModuleSize, &tIcon, &tIconPlate) &&
 	     __xuiQrCodeSurfaceSource(pWidget, tResolved.pIconSurface, tResolved.tIconSrc, &tIconSrc) == XUI_OK ) {
 		if ( __xuiQrCodeAlpha(tResolved.iBackgroundColor) != 0 ) {
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tIconPlate, tResolved.iBackgroundColor);
+			iRet = xuiInternalDrawRectFill(pDraw, tIconPlate, tResolved.iBackgroundColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		return xuiInternalDrawSurface(pProxy, pDraw, tResolved.pIconSurface, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
+		return xuiInternalDrawSurface(pDraw, tResolved.pIconSurface, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
 	}
 	return XUI_OK;
 }

@@ -1247,7 +1247,6 @@ static void __xuiPopupCancelAction(xui_widget pWidget, void* pUser)
 static int __xuiPopupPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_popup_data_t* pData;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tShadow;
 	uint32_t iPanel, iBorder, iShadow;
@@ -1258,10 +1257,6 @@ static int __xuiPopupPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw
 	if ( (pWidget == NULL) || (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiWidgetGetContentRect(pWidget);
 	iPanel = __xuiPopupStyleColor(pData->pWidget, "popup.panel.color", pData->iPanelColor);
 	iBorder = __xuiPopupStyleColor(pData->pWidget, "popup.border.color", pData->iBorderColor);
@@ -1270,15 +1265,15 @@ static int __xuiPopupPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw
 		tShadow = tRect;
 		tShadow.fX += pData->fShadowSize;
 		tShadow.fY += pData->fShadowSize;
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tShadow, iShadow);
+		iRet = xuiInternalDrawRectFill(pDraw, tShadow, iShadow);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( __xuiPopupAlpha(iPanel) != 0u ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, iPanel);
+		iRet = xuiInternalDrawRectFill(pDraw, tRect, iPanel);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( (__xuiPopupAlpha(iBorder) != 0u) && (pData->fBorderWidth > 0.0f) ) {
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect, pData->fBorderWidth, iBorder);
+		iRet = xuiInternalDrawRectStroke(pDraw, tRect, pData->fBorderWidth, iBorder);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -1287,7 +1282,6 @@ static int __xuiPopupPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw
 static int __xuiPopupShellCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_popup_data_t* pData;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	uint32_t iBackdrop;
 
@@ -1298,12 +1292,8 @@ static int __xuiPopupShellCacheRender(xui_widget pWidget, xui_draw_context pDraw
 	}
 	iBackdrop = __xuiPopupStyleColor(pData->pWidget, "popup.backdrop.color", pData->iBackdropColor);
 	if ( __xuiPopupAlpha(iBackdrop) == 0u ) return XUI_OK;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iBackdrop);
+	return xuiInternalDrawRectFill(pDraw, tRect, iBackdrop);
 }
 
 static int __xuiPopupPreparePaint(xui_widget pWidget)

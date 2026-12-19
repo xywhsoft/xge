@@ -829,27 +829,26 @@ static int __xuiPageEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 	return XUI_OK;
 }
 
-static int __xuiPageDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiPageDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiPageColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiPageDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiPageDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiPageColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_page_data_t* pData;
 	xui_page_style_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tContent;
 	xui_rect_t tGroup;
 	float fRight;
@@ -859,21 +858,19 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	(void)pUser;
 	pData = __xuiPageGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	__xuiPageResolve(pWidget, pData, &tResolved);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	(void)__xuiPageBuildItems(pData, &tResolved, tContent);
 	if ( pData->iItemCount <= 0 ) return XUI_OK;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
-		iRet = __xuiPageDrawRectFill(pProxy, pDraw, pData->arrItems[i].tRect,
+		iRet = __xuiPageDrawRectFill(pDraw, pData->arrItems[i].tRect,
 			__xuiPageItemBackground(pData, &tResolved, i, iStateId));
 		if ( iRet != XUI_OK ) return iRet;
 		if ( (tResolved.pFont != NULL) && (pData->arrItems[i].sText[0] != 0) ) {
 			uint32_t iTextColor;
 			iTextColor = __xuiPageItemTextColor(pData, &tResolved, i, iStateId);
 			if ( __xuiPageColorAlpha(iTextColor) != 0 ) {
-				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pData->arrItems[i].tRect, iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pData->arrItems[i].tRect, iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -881,20 +878,20 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	tGroup = pData->arrItems[0].tRect;
 	fRight = pData->arrItems[pData->iItemCount - 1].tRect.fX + pData->arrItems[pData->iItemCount - 1].tRect.fW;
 	tGroup.fW = fRight - tGroup.fX;
-	iRet = __xuiPageDrawRectStroke(pProxy, pDraw, tGroup, 1.0f, tResolved.iBorderColor);
+	iRet = __xuiPageDrawRectStroke(pDraw, tGroup, 1.0f, tResolved.iBorderColor);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 1; i < pData->iItemCount; i++ ) {
 		if ( ((pData->arrItems[i - 1].iType == XUI_PAGE_ITEM_PAGE) && (pData->arrItems[i - 1].iPage == pData->iCurrentPage)) ||
 		     ((pData->arrItems[i].iType == XUI_PAGE_ITEM_PAGE) && (pData->arrItems[i].iPage == pData->iCurrentPage)) ) {
 			continue;
 		}
-		iRet = __xuiPageDrawRectFill(pProxy, pDraw, (xui_rect_t){pData->arrItems[i].tRect.fX, tGroup.fY, 1.0f, tGroup.fH}, tResolved.iBorderColor);
+		iRet = __xuiPageDrawRectFill(pDraw, (xui_rect_t){pData->arrItems[i].tRect.fX, tGroup.fY, 1.0f, tGroup.fH}, tResolved.iBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	/* Hover and active win the cache state, but do not clear keyboard focus. */
 	if ( ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) &&
 	     ((xuiWidgetGetInputState(pWidget) & XUI_WIDGET_STATE_FOCUS) != 0) ) {
-		iRet = __xuiPageDrawRectStroke(pProxy, pDraw, tGroup, 1.0f, tResolved.iFocusColor);
+		iRet = __xuiPageDrawRectStroke(pDraw, tGroup, 1.0f, tResolved.iFocusColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;

@@ -674,7 +674,6 @@ static int __xuiFileDialogDrawFileItem(xui_widget pWidget, int iIndex, xui_draw_
 {
 	xui_file_dialog pDialog;
 	xui_file_dialog_entry_t* pEntry;
-	xui_proxy pProxy;
 	xui_surface pAtlas;
 	xui_rect_t tFill;
 	xui_rect_t tIconSrc;
@@ -694,10 +693,6 @@ static int __xuiFileDialogDrawFileItem(xui_widget pWidget, int iIndex, xui_draw_
 		XUI_FILE_DIALOG_EVENT_RETURN(0);
 	}
 	pEntry = &pDialog->arrEntries[iIndex];
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		XUI_FILE_DIALOG_EVENT_RETURN(0);
-	}
 	iRet = xuiBuiltinAssetGetAtlas(xuiWidgetGetContext(pWidget), &pAtlas);
 	if ( iRet != XUI_OK || pAtlas == NULL ) {
 		XUI_FILE_DIALOG_EVENT_RETURN(0);
@@ -718,28 +713,28 @@ static int __xuiFileDialogDrawFileItem(xui_widget pWidget, int iIndex, xui_draw_
 	iSelectedText = __xuiFileDialogStyleColor(pWidget, "listview.text.selected_color", iSelectedText);
 	iSelectedText = __xuiFileDialogStyleColor(pWidget, "file_dialog.text.selected_color", iSelectedText);
 	if ( (iRow & 0xffu) != 0u ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRow, iRow);
+		iRet = xuiInternalDrawRectFill(pDraw, tRow, iRow);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	if ( (iState & XUI_LIST_ITEM_SELECTED) != 0 ) {
 		tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiFileDialogMaxFloat(1.0f, tRow.fW - 6.0f), __xuiFileDialogMaxFloat(1.0f, tRow.fH - 4.0f)});
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tFill, iSelected);
+		iRet = xuiInternalDrawRectFill(pDraw, tFill, iSelected);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	} else if ( (iState & XUI_LIST_ITEM_HOVER) != 0 ) {
 		tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiFileDialogMaxFloat(1.0f, tRow.fW - 6.0f), __xuiFileDialogMaxFloat(1.0f, tRow.fH - 4.0f)});
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tFill, iHover);
+		iRet = xuiInternalDrawRectFill(pDraw, tFill, iHover);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	if ( ((iState & XUI_LIST_ITEM_FOCUS) != 0) &&
 	     (xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) &&
 	     ((iState & XUI_LIST_ITEM_DISABLED) == 0) ) {
 		tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiFileDialogMaxFloat(1.0f, tRow.fW - 6.0f), __xuiFileDialogMaxFloat(1.0f, tRow.fH - 4.0f)});
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tFill, 1.0f, iFocus);
+		iRet = xuiInternalDrawRectStroke(pDraw, tFill, 1.0f, iFocus);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	tIconDst = __xuiFileDialogItemIconRect(tRow, tRow.fX + 8.0f);
 	if ( tIconDst.fW > 0.0f ) {
-		iRet = xuiInternalDrawSurface(pProxy, pDraw, pAtlas, tIconSrc, tIconDst,
+		iRet = xuiInternalDrawSurface(pDraw, pAtlas, tIconSrc, tIconDst,
 			__xuiFileDialogStyleColor(pWidget, "file_dialog.icon.color", XUI_COLOR_WHITE), 0);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
@@ -750,7 +745,7 @@ static int __xuiFileDialogDrawFileItem(xui_widget pWidget, int iIndex, xui_draw_
 	xui_font pFont = __xuiFileDialogRowFont(pWidget, xuiListViewGetFont(pWidget));
 	if ( pFont != NULL ) {
 		tText = xuiInternalSnapRect((xui_rect_t){tRow.fX + 30.0f, tRow.fY, __xuiFileDialogMaxFloat(1.0f, tRow.fW - 38.0f), tRow.fH});
-		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pEntry->sName != NULL ? pEntry->sName : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pEntry->sName != NULL ? pEntry->sName : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	XUI_FILE_DIALOG_EVENT_RETURN(1);
@@ -1573,7 +1568,6 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
     int admission=xuiInternalManagerScopeBegin(&pDialog->tOwned,&managerCall);
     if(admission!=XUI_OK){return admission;}
 	xui_file_dialog_root_t* pRoot;
-	xui_proxy pProxy;
 	xui_surface pAtlas;
 	xui_rect_t tFill, tExpander, tIcon, tIconSrc, tText;
 	float fIndent = 18.0f, fPadding = 6.0f, fBorderWidth = 1.0f;
@@ -1586,8 +1580,6 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 	if ( !__xuiFileDialogValid(pDialog) || pWidget == NULL || pNode == NULL || pDraw == NULL ) XUI_FILE_DIALOG_EVENT_RETURN(0);
 	pRoot = __xuiFileDialogFindRoot(pDialog, iNodeId, NULL);
 	if ( pRoot == NULL ) XUI_FILE_DIALOG_EVENT_RETURN(0);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) XUI_FILE_DIALOG_EVENT_RETURN(0);
 	if ( xuiBuiltinAssetGetAtlas(xuiWidgetGetContext(pWidget), &pAtlas) != XUI_OK ||
 		xuiBuiltinAssetGetRect(pRoot->sIconAsset, &tIconSrc) != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(0);
 	(void)xuiTreeViewGetMetrics(pWidget, NULL, &fIndent, &fPadding, &fBorderWidth);
@@ -1602,21 +1594,21 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 	iDisabled = __xuiFileDialogStyleColor(pWidget, "treeview.text.disabled_color", iDisabled);
 	iExpander = __xuiFileDialogStyleColor(pWidget, "treeview.expander.color", iExpander);
 	if ( (iRow & 0xffu) != 0u ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRow, iRow);
+		iRet = xuiInternalDrawRectFill(pDraw, tRow, iRow);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	if ( (iState & XUI_TREE_ITEM_SELECTED) != 0 ) {
 		tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f,
 			__xuiFileDialogMaxFloat(1.0f, tRow.fW - 6.0f),
 			__xuiFileDialogMaxFloat(1.0f, tRow.fH - 4.0f)});
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tFill, iSelected);
+		iRet = xuiInternalDrawRectFill(pDraw, tFill, iSelected);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 		iText = __xuiFileDialogStyleColor(pWidget, "treeview.text.selected_color", XUI_COLOR_WHITE);
 	} else if ( (iState & XUI_TREE_ITEM_HOVER) != 0 ) {
 		tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f,
 			__xuiFileDialogMaxFloat(1.0f, tRow.fW - 6.0f),
 			__xuiFileDialogMaxFloat(1.0f, tRow.fH - 4.0f)});
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tFill, iHover);
+		iRet = xuiInternalDrawRectFill(pDraw, tFill, iHover);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	if ( (iState & XUI_TREE_ITEM_FOCUS) != 0 &&
@@ -1624,7 +1616,7 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 		tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f,
 			__xuiFileDialogMaxFloat(1.0f, tRow.fW - 6.0f),
 			__xuiFileDialogMaxFloat(1.0f, tRow.fH - 4.0f)});
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tFill, 1.0f, iFocus);
+		iRet = xuiInternalDrawRectStroke(pDraw, tFill, 1.0f, iFocus);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	fSafePadding = __xuiFileDialogMaxFloat(fPadding, fBorderWidth + 2.0f);
@@ -1633,13 +1625,13 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 		(float)pNode->iDepth * fIndent, tRow.fY + (tRow.fH - fExpanderHeight) * 0.5f,
 		14.0f, fExpanderHeight});
 	if ( (iState & XUI_TREE_ITEM_HAS_CHILDREN) != 0 ) {
-		iRet = xuiInternalDrawDisclosureChevron(pProxy, pDraw, tExpander,
+		iRet = xuiInternalDrawDisclosureChevron(pDraw, tExpander,
 			(iState & XUI_TREE_ITEM_EXPANDED) != 0, iExpander);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	tIcon = __xuiFileDialogItemIconRect(tRow, tExpander.fX + tExpander.fW + 4.0f);
 	if ( tIcon.fW > 0.0f ) {
-		iRet = xuiInternalDrawSurface(pProxy, pDraw, pAtlas, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
+		iRet = xuiInternalDrawSurface(pDraw, pAtlas, tIconSrc, tIcon, XUI_COLOR_WHITE, 0);
 		if ( iRet != XUI_OK ) XUI_FILE_DIALOG_EVENT_RETURN(iRet);
 	}
 	xui_font pFont = __xuiFileDialogRowFont(pWidget, xuiTreeViewGetFont(pWidget));
@@ -1648,7 +1640,7 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 		fTextX = tExpander.fX + tExpander.fW + 25.0f;
 		tText = xuiInternalSnapRect((xui_rect_t){fTextX, tRow.fY,
 			__xuiFileDialogMaxFloat(1.0f, tRow.fW - fTextX - fPadding), tRow.fH});
-		iRet = xuiInternalDrawText(pProxy, pDraw,
+		iRet = xuiInternalDrawText(pDraw,
 			&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont,
 			.sText=pRoot->sName, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT},
 			tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
@@ -1659,7 +1651,6 @@ static int __xuiFileDialogDrawRootItem(xui_widget pWidget, int iNodeId, int iVis
 
 static int __xuiFileDialogPathBarRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	int iRet;
 
@@ -1668,16 +1659,12 @@ static int __xuiFileDialogPathBarRender(xui_widget pWidget, xui_draw_context pDr
 	if ( pWidget == NULL || pDraw == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiInternalSnapRect(xuiWidgetGetContentRect(pWidget));
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect,
+	iRet = xuiInternalDrawRectFill(pDraw, tRect,
 		__xuiFileDialogStyleColor(pWidget, "file_dialog.path.background.color",
 			__xuiFileDialogStyleColor(pWidget, "file_dialog.theme.panel", XUI_COLOR_WHITE)));
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect, 1.0f,
+	iRet = xuiInternalDrawRectStroke(pDraw, tRect, 1.0f,
 		__xuiFileDialogStyleColor(pWidget, "file_dialog.path.border.color",
 			__xuiFileDialogStyleColor(pWidget, "file_dialog.theme.border", XUI_COLOR_RGBA(0, 0, 0, 255))));
 	if ( iRet != XUI_OK ) return iRet;
@@ -3030,7 +3017,7 @@ XUI_API int xuiFileDialogCreate(xui_context pContext, xui_file_dialog* ppDialog,
 	pDialog->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
     iRet=xuiInternalFontAdmit(pContext,pDialog->pFont);
     if(iRet!=XUI_OK)return __xuiFileDialogConstructorEnd(&construction,iRet,&constructionWatch,&constructionAlive,pDialog,ppDialog);
-    pDialog->bOwnedFont=pContext->pOwnedProxy && pDialog->pFont;
+    pDialog->bOwnedFont=pContext->pGroup && pDialog->pFont;
 	pDialog->iMode = (pDesc != NULL && pDesc->iMode != 0) ? pDesc->iMode : XUI_FILE_DIALOG_MODE_OPEN_FILE;
 	pDialog->fWidth = (pDesc != NULL && pDesc->fWidth > 0.0f) ? pDesc->fWidth : 720.0f;
 	pDialog->fHeight = (pDesc != NULL && pDesc->fHeight > 0.0f) ? pDesc->fHeight : 520.0f;

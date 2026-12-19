@@ -336,14 +336,13 @@ static float __xuiStatusBarMeasureTextWidth(xui_widget pWidget, xui_statusbar_da
 	xui_font pFont, const char* sText, bool* pStable)
 {
 	xui_vec2_t tSize = {0};
-	xui_proxy pProxy = xuiInternalContextGetProxy(pWidget->pContext);
 	bool bMeasured = false;
 
-	if ( pProxy != NULL && pProxy->textMeasure != NULL && pFont != NULL ) {
+	if (pFont != NULL) {
 		int iRet;
 		/* Reentrant setters may replace this item while its text is borrowed. */
 		pData->sMeasuredText = sText;
-		iRet = xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
+		iRet = xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
 			.pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
 		bMeasured = iRet == XUI_OK && __xuiStatusBarNonNegativeFloatValid(tSize.fX) &&
 			__xuiStatusBarNonNegativeFloatValid(tSize.fY);
@@ -893,19 +892,19 @@ static int __xuiStatusBarSelect(xui_widget pWidget, xui_statusbar_data_t* pData,
 	return XUI_OK;
 }
 
-static int __xuiStatusBarDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiStatusBarDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiStatusBarAlpha(iColor) == 0 ) return XUI_OK;
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiStatusBarDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiStatusBarDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiStatusBarAlpha(iColor) == 0) ) return XUI_OK;
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
-static int __xuiStatusBarDrawProgress(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, const xui_statusbar_item_t* pItem, const xui_statusbar_resolved_t* pResolved)
+static int __xuiStatusBarDrawProgress(xui_draw_context pDraw, xui_rect_t tRect, const xui_statusbar_item_t* pItem, const xui_statusbar_resolved_t* pResolved)
 {
 	xui_rect_t tTrack;
 	xui_rect_t tFill;
@@ -921,7 +920,7 @@ static int __xuiStatusBarDrawProgress(xui_proxy pProxy, xui_draw_context pDraw, 
 	tTrack.fY += (tTrack.fH - fProgressHeight) * 0.5f;
 	tTrack.fH = fProgressHeight;
 	if ( tTrack.fW <= 0.0f || tTrack.fH <= 0.0f ) return XUI_OK;
-	iRet = __xuiStatusBarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tTrack), pResolved->tColors.iProgressTrackColor);
+	iRet = __xuiStatusBarDrawRectFill(pDraw, xuiInternalSnapRect(tTrack), pResolved->tColors.iProgressTrackColor);
 	if ( iRet != XUI_OK ) return iRet;
 	fRange = (double)pItem->fMax - (double)pItem->fMin;
 	fValue = (double)pItem->fValue - (double)pItem->fMin;
@@ -931,17 +930,16 @@ static int __xuiStatusBarDrawProgress(xui_proxy pProxy, xui_draw_context pDraw, 
 	tFill = __xuiStatusBarInsetRect(tTrack, 1.0f, 1.0f, 1.0f, 1.0f);
 	tFill.fW *= fRatio;
 	if ( tFill.fW > 0.0f ) {
-		iRet = __xuiStatusBarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tFill), pResolved->tColors.iProgressFillColor);
+		iRet = __xuiStatusBarDrawRectFill(pDraw, xuiInternalSnapRect(tFill), pResolved->tColors.iProgressFillColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	return __xuiStatusBarDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tTrack), pResolved->tMetrics.fBorderWidth, __xuiStatusBarColorAlpha(pResolved->tColors.iBorderColor, 130));
+	return __xuiStatusBarDrawRectStroke(pDraw, xuiInternalSnapRect(tTrack), pResolved->tMetrics.fBorderWidth, __xuiStatusBarColorAlpha(pResolved->tColors.iBorderColor, 130));
 }
 
 static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_statusbar_data_t* pData;
 	xui_statusbar_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tLine;
 	xui_rect_t tCell;
@@ -961,23 +959,21 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	__xuiStatusBarResolve(pWidget, pData, &tResolved);
 	iRet = __xuiStatusBarLayoutItems(pWidget, pData, &tResolved, 1);
 	if ( iRet != XUI_OK ) return iRet;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	bWidgetEnabled = xuiWidgetGetEffectiveEnabled(pWidget);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = __xuiStatusBarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), tResolved.tColors.iBackgroundColor);
+	iRet = __xuiStatusBarDrawRectFill(pDraw, xuiInternalSnapRect(tRect), tResolved.tColors.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( tResolved.tMetrics.fTopBorderWidth > 0.0f ) {
 		tLine = (xui_rect_t){0.0f, 0.0f, tRect.fW, tResolved.tMetrics.fTopBorderWidth};
 		if ( tLine.fH > tRect.fH ) tLine.fH = tRect.fH;
-		iRet = __xuiStatusBarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tLine), tResolved.tColors.iBorderColor);
+		iRet = __xuiStatusBarDrawRectFill(pDraw, xuiInternalSnapRect(tLine), tResolved.tColors.iBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
 		tLine.fY += tResolved.tMetrics.fTopBorderWidth;
 		tLine.fH = tLine.fY < tRect.fH ? 1.0f : 0.0f;
 		if ( tLine.fH > 0.0f ) {
-			iRet = __xuiStatusBarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tLine), tResolved.tColors.iHighlightColor);
+			iRet = __xuiStatusBarDrawRectFill(pDraw, xuiInternalSnapRect(tLine), tResolved.tColors.iHighlightColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1009,14 +1005,14 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 				tCell.fH--;
 			}
 			if ( (tCell.fW > 0.0f) && (tCell.fH > 0.0f) ) {
-				iRet = __xuiStatusBarDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tCell), iFill);
+				iRet = __xuiStatusBarDrawRectFill(pDraw, xuiInternalSnapRect(tCell), iFill);
 				if ( iRet != XUI_OK ) return iRet;
-				iRet = __xuiStatusBarDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tCell), tResolved.tMetrics.fBorderWidth, iBorder);
+				iRet = __xuiStatusBarDrawRectStroke(pDraw, xuiInternalSnapRect(tCell), tResolved.tMetrics.fBorderWidth, iBorder);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
 		if ( pData->arrItems[i].iType == XUI_STATUSBAR_ITEM_PROGRESS ) {
-			iRet = __xuiStatusBarDrawProgress(pProxy, pDraw, pData->arrItems[i].tRect, &pData->arrItems[i], &tResolved);
+			iRet = __xuiStatusBarDrawProgress(pDraw, pData->arrItems[i].tRect, &pData->arrItems[i], &tResolved);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( (tResolved.pFont != NULL) &&
 		            (pData->arrItems[i].sText != NULL) && (pData->arrItems[i].sText[0] != '\0') ) {
@@ -1026,7 +1022,7 @@ static int __xuiStatusBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 				tText.fH--;
 			}
 			if ( tText.fW > 0 && tText.fH > 0 ) {
-				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}

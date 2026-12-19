@@ -2,7 +2,7 @@
 #define XUI_TEXT_ITEM_INTERNAL_H
 #include "xui.h"
 #include "xge_text_input.h"
-/* Both proxy calls and public shaping use the same validation contract.
+/* Both group calls and public shaping use the same validation contract.
  * No XGE font/runtime dependency; only plain C input validation is shared. */
 static inline int __xuiTextItemNormalize(const xui_text_item_t* item, xui_text_item_t* output)
 {

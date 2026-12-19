@@ -35,14 +35,14 @@ void doc_view_resolve_style(doc_view_data* v)
 int doc_view_paint_background(doc_view_data* v, xui_draw_context draw, xui_rect_t content)
 {
     uint32_t color = doc_view_style_color(v->widget, "document.background.color", v->desc.iBackgroundColor);
-    return color && v->renderer->proxy->drawRectFill ?
-        xuiInternalDrawRectFill(v->renderer->proxy, draw, content, color) : XUI_OK;
+    return color ?
+        xuiInternalDrawRectFill(draw, content, color) : XUI_OK;
 }
 int doc_view_paint_border(doc_view_data* v, xui_draw_context draw, xui_rect_t content)
 {
     uint32_t color = v->renderer->desc.iBorderColor;
-    return color && v->renderer->proxy->drawRectStroke ?
-        xuiInternalDrawRectStroke(v->renderer->proxy, draw,
+    return color ?
+        xuiInternalDrawRectStroke(draw,
             content, 1, color) : XUI_OK;
 }
 static void doc_view_register_styles(xui_context context, xui_widget_type type)
@@ -1611,8 +1611,7 @@ static int doc_view_paint_link(doc_view_data* v, xui_draw_context draw, xui_rect
 {
     doc_view_link_data* links = doc_view_links(v);
     xui_document_renderer r = v->renderer;
-    if (!links || !links->target.node || !r->proxy->drawRectStroke ||
-        xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) != v->widget) return XUI_OK;
+    if (!(links) || !(links->target.node) || xuiGetFocusWidget(xuiWidgetGetContext(v->widget)) != v->widget) return XUI_OK;
     size_t block = doc_render_find(r, links->target.node);
     if (block == SIZE_MAX || block < doc_render_block_at(r, v->scroll_y) ||
         block > doc_render_block_at(r, v->scroll_y + content.fH)) return XUI_OK;
@@ -1636,7 +1635,7 @@ static int doc_view_paint_link(doc_view_data* v, xui_draw_context draw, xui_rect
         rect = xuiInternalRectIntersect(rect, content);
         if (rect.fW > 1 && rect.fH > 1) {
             rect.fX += .5f; rect.fY += .5f; rect.fW -= 1; rect.fH -= 1;
-            result = xuiInternalDrawRectStroke(r->proxy, draw, rect, 1, color);
+            result = xuiInternalDrawRectStroke(draw, rect, 1, color);
         }
     }
     if (rects != local) free(rects);

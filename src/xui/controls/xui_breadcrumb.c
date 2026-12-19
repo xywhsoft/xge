@@ -336,12 +336,9 @@ static int __xuiBreadcrumbCanInteract(xui_widget pWidget)
 
 static int __xuiBreadcrumbReadSurfaceGeneration(xui_widget pWidget, xui_surface pSurface, uint32_t* pGeneration)
 {
-	xui_proxy pProxy;
 
 	if ( (pWidget == NULL) || (pSurface == NULL) || (pGeneration == NULL) ) return 0;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	return (pProxy != NULL) && (pProxy->surfaceGetGeneration != NULL) &&
-		(xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
+	return (xuiInternalXgeSurfaceGetGeneration(pSurface, pGeneration) == XUI_OK);
 }
 
 static int __xuiBreadcrumbCancelPress(xui_widget pWidget, xui_breadcrumb_data_t* pData)
@@ -458,14 +455,14 @@ static const char* __xuiBreadcrumbSeparator(const xui_breadcrumb_data_t* pData)
 	return pData->sSeparator;
 }
 
-static xui_vec2_t __xuiBreadcrumbMeasureText(xui_proxy pProxy, xui_font pFont, const char* sText)
+static xui_vec2_t __xuiBreadcrumbMeasureText(xui_font pFont, const char* sText)
 {
 	xui_vec2_t tSize;
 	double fFallbackWidth;
 
 	tSize = (xui_vec2_t){0.0f, 16.0f};
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) && (sText != NULL) ) {
-		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK &&
+	if ((pFont != NULL) && (sText != NULL)) {
+		if ( xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK &&
 		     isfinite(tSize.fX) && isfinite(tSize.fY) ) {
 			if ( tSize.fX < 0.0f ) tSize.fX = 0.0f;
 			if ( tSize.fX > XUI_LAYOUT_UNBOUNDED ) tSize.fX = XUI_LAYOUT_UNBOUNDED;
@@ -489,13 +486,11 @@ static void __xuiBreadcrumbEnsureMeasurements(xui_widget pWidget,
 	xui_breadcrumb_data_t* pData, xui_font pFont)
 {
 	xui_context pContext;
-	xui_proxy pProxy;
 	int bEnvironmentChanged;
 	int i;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return;
 	pContext = xuiWidgetGetContext(pWidget);
-	pProxy = xuiInternalContextGetProxy(pContext);
 	bEnvironmentChanged = !pData->bMeasureEnvironmentValid ||
 		pData->pMeasuredFont != pFont ||
 		pData->iMeasureDpiGeneration != pContext->iDpiGeneration;
@@ -503,15 +498,14 @@ static void __xuiBreadcrumbEnsureMeasurements(xui_widget pWidget,
 	     (pData->iItemCount < 2 || pData->pSeparatorIcon != NULL || !pData->bSeparatorMeasureDirty) ) return;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( bEnvironmentChanged || pData->arrItems[i].bMeasureDirty ) {
-			pData->arrItems[i].tMeasuredText = __xuiBreadcrumbMeasureText(pProxy,
-				pFont, __xuiBreadcrumbItemText(pData, i));
+			pData->arrItems[i].tMeasuredText = __xuiBreadcrumbMeasureText(pFont, __xuiBreadcrumbItemText(pData, i));
 			pData->arrItems[i].bMeasureDirty = 0;
 			pData->bGeometryValid = 0;
 		}
 	}
 	if ( bEnvironmentChanged ) pData->bSeparatorMeasureDirty = 1;
 	if ( pData->iItemCount > 1 && pData->pSeparatorIcon == NULL && pData->bSeparatorMeasureDirty ) {
-		pData->tMeasuredSeparator = __xuiBreadcrumbMeasureText(pProxy, pFont,
+		pData->tMeasuredSeparator = __xuiBreadcrumbMeasureText(pFont,
 			__xuiBreadcrumbSeparator(pData));
 		pData->bSeparatorMeasureDirty = 0;
 		pData->bGeometryValid = 0;
@@ -686,32 +680,27 @@ static uint32_t __xuiBreadcrumbItemColor(const xui_breadcrumb_data_t* pData,
 	return pColors->iTextColor;
 }
 
-static int __xuiBreadcrumbDrawText(xui_proxy pProxy, xui_draw_context pDraw, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor)
+static int __xuiBreadcrumbDrawText(xui_draw_context pDraw, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) ||
-	     (sText == NULL) || (sText[0] == '\0') || !__xuiBreadcrumbHasArea(tRect) ||
-	     (__xuiBreadcrumbAlpha(iColor) == 0) ) {
+	if ((pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') || !(__xuiBreadcrumbHasArea(tRect)) || (__xuiBreadcrumbAlpha(iColor) == 0)) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tRect, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tRect, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
-static xui_rect_t __xuiBreadcrumbSurfaceSource(xui_proxy pProxy,
-	xui_surface pSurface, xui_rect_t tSrc, float fFallbackSize)
+static xui_rect_t __xuiBreadcrumbSurfaceSource(xui_surface pSurface, xui_rect_t tSrc, float fFallbackSize)
 {
 	xui_surface_desc_t tDesc;
 
 	if ( (tSrc.fW > 0) && (tSrc.fH > 0) ) return tSrc;
 	memset(&tDesc, 0, sizeof(tDesc));
-	if ( (pProxy != NULL) && (pSurface != NULL) && (pProxy->surfaceGetDesc != NULL) &&
-	     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) &&
-	     (tDesc.iWidth > 0) && (tDesc.iHeight > 0) ) {
+	if ((pSurface != NULL) && (xuiInternalXgeSurfaceGetDesc(pSurface, &tDesc) == XUI_OK) && (tDesc.iWidth > 0) && (tDesc.iHeight > 0)) {
 		return (xui_rect_t){0, 0, tDesc.iWidth, tDesc.iHeight};
 	}
 	return (xui_rect_t){0, 0, (int)fFallbackSize, (int)fFallbackSize};
 }
 
-static int __xuiBreadcrumbDrawIcon(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pIcon,
+static int __xuiBreadcrumbDrawIcon(xui_draw_context pDraw, xui_surface pIcon,
 	xui_rect_t tSrc, float fSize, uint32_t iColor, xui_rect_t tRect, xui_rect_t tContent)
 {
 	xui_rect_t tDst;
@@ -730,7 +719,7 @@ static int __xuiBreadcrumbDrawIcon(xui_proxy pProxy, xui_draw_context pDraw, xui
 			tSrc.fY + (tVisible.fY - tDst.fY) * tSrc.fH / tDst.fH,
 			tVisible.fW * tSrc.fW / tDst.fW, tVisible.fH * tSrc.fH / tDst.fH};
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, pIcon, tSrc, tVisible, iColor, 0);
+	return xuiInternalDrawSurface(pDraw, pIcon, tSrc, tVisible, iColor, 0);
 }
 
 static int __xuiBreadcrumbContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -770,7 +759,6 @@ static int __xuiBreadcrumbCacheRender(xui_widget pWidget, xui_draw_context pDraw
 	xui_breadcrumb_data_t* pData;
 	xui_breadcrumb_metrics_t tMetrics;
 	xui_breadcrumb_colors_t tColors;
-	xui_proxy pProxy;
 	xui_rect_t tContent;
 	xui_rect_t tText;
 	xui_rect_t tIconSrc = {0};
@@ -783,8 +771,6 @@ static int __xuiBreadcrumbCacheRender(xui_widget pWidget, xui_draw_context pDraw
 	(void)iStateId;
 	pData = (xui_breadcrumb_data_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	tMetrics = __xuiBreadcrumbResolveMetrics(pWidget, pData);
 	tColors = __xuiBreadcrumbResolveColors(pWidget, pData);
 	__xuiBreadcrumbArrange(pWidget, pData, &tMetrics);
@@ -795,17 +781,17 @@ static int __xuiBreadcrumbCacheRender(xui_widget pWidget, xui_draw_context pDraw
 			__xuiBreadcrumbVisibleContent(pWidget, xuiWidgetGetWorldRect(pWidget)));
 	}
 	if ( (__xuiBreadcrumbAlpha(tColors.iBackgroundColor) != 0) ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tContent), tColors.iBackgroundColor);
+		iRet = xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tContent), tColors.iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		xui_rect_t tSeparator;
 		tText = __xuiBreadcrumbIntersect(tContent, pData->arrItems[i].tRect);
-		iRet = __xuiBreadcrumbDrawText(pProxy, pDraw, tMetrics.pFont, __xuiBreadcrumbItemText(pData, i),
+		iRet = __xuiBreadcrumbDrawText(pDraw, tMetrics.pFont, __xuiBreadcrumbItemText(pData, i),
 			tText, __xuiBreadcrumbItemColor(pData, &tColors, i, bEnabled));
 		if ( iRet != XUI_OK ) return iRet;
 		if ( i == iFocus ) {
-			iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tText, 1.0f, tColors.iActiveTextColor);
+			iRet = xuiInternalDrawRectStroke(pDraw, tText, 1.0f, tColors.iActiveTextColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( i < pData->iItemCount - 1 ) {
@@ -813,14 +799,14 @@ static int __xuiBreadcrumbCacheRender(xui_widget pWidget, xui_draw_context pDraw
 			if ( !__xuiBreadcrumbHasArea(__xuiBreadcrumbIntersect(tContent, tSeparator)) ) continue;
 			if ( pData->pSeparatorIcon != NULL ) {
 				if ( !bIconSourceReady ) {
-					tIconSrc = __xuiBreadcrumbSurfaceSource(pProxy, pData->pSeparatorIcon,
+					tIconSrc = __xuiBreadcrumbSurfaceSource(pData->pSeparatorIcon,
 						pData->tSeparatorIconSrc, tMetrics.fIconSize);
 					bIconSourceReady = 1;
 				}
-				iRet = __xuiBreadcrumbDrawIcon(pProxy, pDraw, pData->pSeparatorIcon, tIconSrc,
+				iRet = __xuiBreadcrumbDrawIcon(pDraw, pData->pSeparatorIcon, tIconSrc,
 					tMetrics.fIconSize, tColors.iSeparatorColor, tSeparator, tContent);
 			} else {
-				iRet = __xuiBreadcrumbDrawText(pProxy, pDraw, tMetrics.pFont, __xuiBreadcrumbSeparator(pData),
+				iRet = __xuiBreadcrumbDrawText(pDraw, tMetrics.pFont, __xuiBreadcrumbSeparator(pData),
 					__xuiBreadcrumbIntersect(tContent, tSeparator), tColors.iSeparatorColor);
 			}
 			if ( iRet != XUI_OK ) return iRet;

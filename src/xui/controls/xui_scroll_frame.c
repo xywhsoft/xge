@@ -707,7 +707,6 @@ static int __xuiScrollFrameCacheRender(xui_widget pWidget, xui_draw_context pDra
 {
 	xui_scroll_frame_data_t* pData;
 	xui_scroll_frame_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tGrip;
 	float fStep;
@@ -724,17 +723,13 @@ static int __xuiScrollFrameCacheRender(xui_widget pWidget, xui_draw_context pDra
 	tResolved.iCornerColor = __xuiScrollFrameStyleColor(pWidget, "scrollframe.corner.color", "scrollview.corner.color", pData->iCornerColor);
 	tResolved.iGripColor = __xuiScrollFrameStyleColor(pWidget, "scrollframe.grip.color", "scrollview.grip.color", pData->iGripColor);
 	pData = &tResolved;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiWidgetGetContentRect(pWidget);
 	if ( __xuiScrollFrameAlpha(pData->iBackgroundColor) != 0 ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, pData->iBackgroundColor);
+		iRet = xuiInternalDrawRectFill(pDraw, tRect, pData->iBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pData->bShowCorner && (__xuiScrollFrameAlpha(pData->iCornerColor) != 0) ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, pData->tCornerRect, pData->iCornerColor);
+		iRet = xuiInternalDrawRectFill(pDraw, pData->tCornerRect, pData->iCornerColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pData->bShowCorner && (pData->iCornerMode == XUI_SCROLL_FRAME_CORNER_GRIP) && (__xuiScrollFrameAlpha(pData->iGripColor) != 0) ) {
@@ -747,7 +742,7 @@ static int __xuiScrollFrameCacheRender(xui_widget pWidget, xui_draw_context pDra
 				pData->tCornerRect.fX + pData->tCornerRect.fW - fStep * (float)i - 2.0f,
 				pData->tCornerRect.fY + pData->tCornerRect.fH - (float)i * 3.0f - 1.0f,
 				fStep * (float)i, 1.0f);
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tGrip, pData->iGripColor);
+			iRet = xuiInternalDrawRectFill(pDraw, tGrip, pData->iGripColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}

@@ -3,7 +3,7 @@
 #include "xui_internal.h"
 #include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_proxy_resource.h"
+#include "xui_resource_group.h"
 #include "xui_xge_features.h"
 
 #include <limits.h>
@@ -11,18 +11,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define XUI_CONTEXT_REQUIRED_CAPS \
-	(XUI_PROXY_CAP_SURFACE_TARGET | \
-	 XUI_PROXY_CAP_SURFACE_READ | \
-	 XUI_PROXY_CAP_SURFACE_QUAD | \
-	 XUI_PROXY_CAP_SURFACE_CLEAR_RECT | \
-	 XUI_PROXY_CAP_SURFACE_SAMPLER | \
-	 XUI_PROXY_CAP_DRAW_CONTEXT | \
-	 XUI_PROXY_CAP_SHAPE | \
-	 XUI_PROXY_CAP_FONT_TTF | \
-	 XUI_PROXY_CAP_FONT_XRF | \
-	 XUI_PROXY_CAP_TEXT)
 
 struct xui_resource_t {
 	uint32_t iMagic;
@@ -645,7 +633,7 @@ XUI_API int xuiLanguageLifetimeWatch(xui_language language,xui_lifetime_link_t* 
     if(!__xuiLanguageValid(language) || !link || !invalidate)return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context=language->pContext;
     if(!__xuiContextValid(context))return XUI_ERROR_INVALID_STATE;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     if(context->bDestroying || context->bDestroyPending || context->bCloseRequested)return XUI_ERROR_INVALID_STATE;
     return xuiInternalLifetimeWatch(&language->pLifetimeLinks,link,invalidate,user);
 }
@@ -682,7 +670,7 @@ XUI_API int xuiLanguageGetTextAt(xui_language language, uint64_t index,
     if ( !__xuiLanguageValid(language) || !output ) return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context = language->pContext;
     if ( !__xuiContextValid(context) ) return XUI_ERROR_INVALID_STATE;
-    if ( context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy) ) return XUI_ERROR_BUSY;
+    if ( context->pGroup && !xuiInternalGroupCreator(context->pGroup) ) return XUI_ERROR_BUSY;
     if ( context->bDestroying || context->bDestroyPending || context->bCloseRequested ) return XUI_ERROR_INVALID_STATE;
     if ( index >= language->arrTexts.Count ) return XUI_ERROR_INVALID_ARGUMENT;
 
@@ -755,19 +743,19 @@ static int __xuiPainterValid(xui_painter pPainter)
 
 static bool __xuiPainterSurfaceCompatible(xui_painter painter,xui_surface surface)
 {
-    xui_proxy expected=painter->pContext->pOwnedProxy;
+    xui_resource_group expected=painter->pContext->pGroup;
     if(!expected)return true;
-    xui_proxy actual=xuiSurfaceGetProxy(surface);
-    return actual && actual->_pCapability==expected->_pCapability &&
-        xuiInternalProxyResourceReady(surface,XUI_OWNED_SURFACE);
+    xui_resource_group actual=xuiInternalSurfaceGroup(surface);
+    return actual && actual==expected &&
+        xuiInternalResourceReady(surface,XUI_OWNED_SURFACE);
 }
 static bool __xuiPainterFontCompatible(xui_painter painter,xui_font font)
 {
-    xui_proxy expected=painter->pContext->pOwnedProxy;
+    xui_resource_group expected=painter->pContext->pGroup;
     if(!expected)return true;
-    xui_proxy actual=xuiFontGetProxy(font);
-    return actual && actual->_pCapability==expected->_pCapability &&
-        xuiInternalProxyResourceReady(font,XUI_OWNED_FONT);
+    xui_resource_group actual=xuiInternalFontGroup(font);
+    return actual && actual==expected &&
+        xuiInternalResourceReady(font,XUI_OWNED_FONT);
 }
 
 static int __xuiPathValid(xui_path pPath)
@@ -1083,7 +1071,7 @@ static int __xuiCallScopeBegin(xui_context pContext,xui_call_scope_t* pScope,boo
 	if ( pScope == NULL || !__xuiContextValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !closing && pContext->bGuardedCallback &&
 	     !(managed && pContext->bGuardedCallbackScopePending) ) return XUI_ERROR_BUSY;
-    if(pContext->pOwnedProxy && !xuiInternalProxyCreator(pContext->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(pContext->pGroup && !xuiInternalGroupCreator(pContext->pGroup))return XUI_ERROR_BUSY;
 	if ( pScope->pContext != NULL || pScope->pSelf != NULL || pScope->pPrevious != NULL ||
 		pScope->pNext != NULL || pScope->iResult != XUI_OK || pScope->bEnding || pScope->_pFirstError != NULL ||
         (!closing && (pContext->bDestroying || pContext->bDestroyPending || pContext->bCloseRequested)) ||
@@ -1120,7 +1108,7 @@ XUI_API int xuiCallScopeEnd(xui_call_scope_t* pScope)
 		pScope->pNext == NULL && pScope->iResult == XUI_OK && !pScope->bEnding && pScope->_pFirstError == NULL ) return XUI_OK;
 	if ( pScope->pSelf != pScope || pScope->pContext == NULL || (pScope->bEnding&XUI_CALL_SCOPE_ENDING) ) return XUI_ERROR_INVALID_STATE;
 	pContext = pScope->pContext;
-    if(pContext->pOwnedProxy && !xuiInternalProxyCreator(pContext->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(pContext->pGroup && !xuiInternalGroupCreator(pContext->pGroup))return XUI_ERROR_BUSY;
 	pScope->bEnding |= XUI_CALL_SCOPE_ENDING;
     xerror* inheritedAmbient=__xuiContextHasAmbient(pContext,xrtGetError()) ? xrtErrorRef(xrtGetError()):NULL;
     if(!inheritedAmbient){
@@ -1208,7 +1196,7 @@ void xuiInternalOperationLeave(xui_context pContext)
 xui_internal_destroy_mode_t xuiInternalDestroyModeInherited(xui_context context)
 {
     if(!__xuiContextValid(context) ||
-       (context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy)))return XUI_DESTROY_NONBLOCKING;
+       (context->pGroup && !xuiInternalGroupCreator(context->pGroup)))return XUI_DESTROY_NONBLOCKING;
     return context->pDestroyScopes ? context->pDestroyScopes->iMode:context->iPendingDestroyMode;
 }
 void xuiInternalDestroyScopeBegin(xui_context context,xui_internal_destroy_mode_t mode,
@@ -1216,7 +1204,7 @@ void xuiInternalDestroyScopeBegin(xui_context context,xui_internal_destroy_mode_
 {
     memset(scope,0,sizeof(*scope));
     if(!__xuiContextStorageValid(context) ||
-       (context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy)))return;
+       (context->pGroup && !xuiInternalGroupCreator(context->pGroup)))return;
     scope->pContext=context;scope->pPrevious=context->pDestroyScopes;scope->iMode=mode;
     context->pDestroyScopes=scope;
 }
@@ -1234,7 +1222,7 @@ bool xuiInternalDestroyWaitAllowed(xui_context context)
     /* A pending void owner alone must not relax an unrelated pure Busy query.
      * Only a real destroy-call frame can authorize a synchronous worker wait. */
     return __xuiContextValid(context) &&
-        (!context->pOwnedProxy || xuiInternalProxyCreator(context->pOwnedProxy)) && context->pDestroyScopes &&
+        (!context->pGroup || xuiInternalGroupCreator(context->pGroup)) && context->pDestroyScopes &&
         context->pDestroyScopes->iMode==XUI_DESTROY_SYNC_WORKER;
 }
 
@@ -1247,22 +1235,12 @@ int xuiInternalContextDestroyPending(xui_context pContext)
         (pContext->bCloseRequested || pContext->bDestroyPending || pContext->bDestroying);
 }
 
-int xuiInternalContextHasProxy(xui_context pContext)
+xui_resource_group xuiInternalContextGroup(xui_context pContext)
 {
-	return __xuiContextValid(pContext) && pContext->bHasProxy;
+    return __xuiContextValid(pContext) ? pContext->pGroup : NULL;
 }
 
-xui_proxy xuiInternalContextGetProxy(xui_context pContext)
-{
-	if ( !__xuiContextValid(pContext) || !pContext->bHasProxy ) {
-		return NULL;
-	}
-	/* Owned resource factories key their capability by Proxy identity. The
-	 * legacy snapshot is suitable only for a borrowed C backend. */
-	return pContext->pOwnedProxy ? pContext->pOwnedProxy : &pContext->tProxy;
-}
-
-int xuiInternalSurfaceDependencySync(xui_proxy pProxy, xui_surface pSurface,
+int xuiInternalSurfaceDependencySync(xui_surface pSurface,
 	xui_surface_dependency_t* pDependencies, int iIndex)
 {
 	xui_surface_dependency_t* pDependency;
@@ -1275,7 +1253,7 @@ int xuiInternalSurfaceDependencySync(xui_proxy pProxy, xui_surface pSurface,
 	pDependency = &pDependencies[iIndex];
 	iGeneration = 0;
 	bGenerationValid = 0;
-	if ( pSurface != NULL && pProxy != NULL && pProxy->surfaceGetGeneration != NULL ) {
+	if (pSurface != NULL) {
 		for ( i = 0; i < iIndex; i++ ) {
 			if ( pDependencies[i].pSurface == pSurface &&
 			     pDependencies[i].bGenerationValid ) {
@@ -1285,7 +1263,7 @@ int xuiInternalSurfaceDependencySync(xui_proxy pProxy, xui_surface pSurface,
 			}
 		}
 		if ( !bGenerationValid &&
-		     xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, &iGeneration) == XUI_OK ) {
+		     xuiInternalXgeSurfaceGetGeneration(pSurface, &iGeneration) == XUI_OK ) {
 			bGenerationValid = 1;
 		}
 	}
@@ -1705,124 +1683,6 @@ static xui_rect_i_t __xuiContextFullRect(xui_context pContext)
 	return tRect;
 }
 
-static int __xuiProxyRequiredCallbacks(const xui_proxy_t* pProxy,bool xgeDefault)
-{
-	return (pProxy->getCaps != NULL) &&
-	       (pProxy->clipboardSetText != NULL) &&
-	       (pProxy->clipboardGetText != NULL) &&
-	       (pProxy->imeGetEnabled != NULL) &&
-	       (pProxy->imeSetEnabled != NULL) &&
-	       (pProxy->imeSetCandidateRect != NULL) &&
-	       (pProxy->surfaceCreate != NULL) &&
-	       (pProxy->surfaceCreateRGBA != NULL) &&
-	       (xgeDefault || pProxy->zstdDecompress != NULL) &&
-	       (pProxy->surfaceLoadFile != NULL) &&
-	       (pProxy->surfaceLoadMemory != NULL) &&
-	       (pProxy->surfaceUpdateRGBA != NULL) &&
-	       (pProxy->surfaceReadRGBA != NULL) &&
-	       (pProxy->surfaceGetDesc != NULL) &&
-	       (pProxy->surfaceDraw != NULL) &&
-	       (pProxy->surfaceClear != NULL) &&
-	       (pProxy->surfaceClearRect != NULL) &&
-	       (pProxy->surfaceDrawTo != NULL) &&
-	       (pProxy->surfaceDrawQuad != NULL) &&
-	       (pProxy->surfaceDrawQuadTo != NULL) &&
-	       (pProxy->surfaceGetSampler != NULL) &&
-	       (pProxy->surfaceSetSampler != NULL) &&
-	       (pProxy->surfaceGetGeneration != NULL) &&
-	       (pProxy->surfaceDestroy != NULL) &&
-	       (pProxy->shapePoint != NULL) &&
-	       (pProxy->shapeLine != NULL) &&
-	       (pProxy->shapeTriangleFill != NULL) &&
-	       (pProxy->shapeTriangleStroke != NULL) &&
-	       (pProxy->shapeRectFill != NULL) &&
-	       (pProxy->shapeRectStroke != NULL) &&
-	       (pProxy->shapeCircleFill != NULL) &&
-	       (pProxy->shapeCircleStroke != NULL) &&
-	       (pProxy->fontLoadFile != NULL) &&
-	       (pProxy->fontLoadMemory != NULL) &&
-	       (pProxy->fontGetMetrics != NULL) &&
-	       (pProxy->fontDestroy != NULL) &&
-	       (pProxy->textMeasure != NULL) &&
-	       (pProxy->textDraw != NULL) &&
-	       (pProxy->drawBegin != NULL) &&
-	       (pProxy->drawEnd != NULL) &&
-	       (pProxy->drawClearRect != NULL) &&
-	       (pProxy->drawSurface != NULL) &&
-	       (pProxy->drawSurfaceQuad != NULL) &&
-	       (pProxy->drawPoint != NULL) &&
-	       (pProxy->drawLine != NULL) &&
-	       (pProxy->drawTriangleFill != NULL) &&
-	       (pProxy->drawTriangleStroke != NULL) &&
-	       (pProxy->drawRectFill != NULL) &&
-	       (pProxy->drawRectStroke != NULL) &&
-	       (pProxy->drawCircleFill != NULL) &&
-	       (pProxy->drawCircleStroke != NULL) &&
-	       (pProxy->drawText != NULL);
-}
-
-static int __xuiContextValidateProxy(const xui_proxy_t* pProxy, xui_proxy_caps_t* pCaps,bool xgeDefault)
-{
-	int iRet;
-
-	if ( (pProxy == NULL) || (pCaps == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	/* New optional callbacks are appended. Accept the previous complete prefix
-	 * and zero-fill fields which are absent from an older provider. */
-	if ( (pProxy->iSize < offsetof(xui_proxy_t,fontLoadSystem)) || (pProxy->iVersion != XUI_PROXY_VERSION) ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	if ( !__xuiProxyRequiredCallbacks(pProxy,xgeDefault) ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	memset(pCaps, 0, sizeof(*pCaps));
-	iRet = pProxy->getCaps((xui_proxy)pProxy, pCaps);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	if ( pCaps->iSize < sizeof(*pCaps) ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	/* The measurement fallback cannot consume any explicit shaping input,
-	 * even when the underlying drawing callbacks have richer capabilities. */
-	if ( pProxy->textShape == NULL ) {
-		pCaps->iCaps &= ~(XUI_PROXY_CAP_TEXT_CONTEXT | XUI_PROXY_CAP_TEXT_SCRIPT |
-			XUI_PROXY_CAP_TEXT_LANGUAGE | XUI_PROXY_CAP_TEXT_RTL);
-	}
-	/* A basic 2D build has no path renderer. Reject inconsistent declarations. */
-	if ( (pCaps->iCaps & (XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE |
-	                     XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA)) &&
-	     (!pProxy->drawPath || !pProxy->drawSvgPath) ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	if ( (pCaps->iCaps & XUI_CONTEXT_REQUIRED_CAPS) != XUI_CONTEXT_REQUIRED_CAPS ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	if ( (pCaps->iSurfaceFormat != XUI_SURFACE_FORMAT_RGBA8) ||
-	     (pCaps->iInternalAlpha != XUI_SURFACE_ALPHA_PREMULTIPLIED) ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	if ( ((pCaps->tDefaultSampler.iMinFilter != XUI_SURFACE_FILTER_NEAREST) &&
-	      (pCaps->tDefaultSampler.iMinFilter != XUI_SURFACE_FILTER_LINEAR)) ||
-	     ((pCaps->tDefaultSampler.iMagFilter != XUI_SURFACE_FILTER_NEAREST) &&
-	      (pCaps->tDefaultSampler.iMagFilter != XUI_SURFACE_FILTER_LINEAR)) ||
-	     ((pCaps->tDefaultSampler.iWrapS != XUI_SURFACE_WRAP_CLAMP) &&
-	      (pCaps->tDefaultSampler.iWrapS != XUI_SURFACE_WRAP_REPEAT)) ||
-	     ((pCaps->tDefaultSampler.iWrapT != XUI_SURFACE_WRAP_CLAMP) &&
-	      (pCaps->tDefaultSampler.iWrapT != XUI_SURFACE_WRAP_REPEAT)) ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	return XUI_OK;
-}
-
-static void __xuiContextCopyProxy(xui_proxy_t* output,const xui_proxy_t* input)
-{
-	size_t size=input->iSize<sizeof(*output) ? input->iSize:sizeof(*output);
-	memset(output,0,sizeof(*output));
-	memcpy(output,input,size);
-}
-
 XUI_API void xuiInteractionPolicyDefault(xui_interaction_policy_t* pPolicy)
 {
 	if ( pPolicy == NULL ) return;
@@ -2016,28 +1876,28 @@ static int __xuiCreateContext(const xui_context_desc_t* pDesc,xui_context* ppCon
 }
 
 XUI_API int xuiCreate(xui_context* ppContext)
-{return __xuiCreateContext(NULL,ppContext);}
+{return xuiCreateXgeEx(NULL,ppContext);}
 
 XUI_API int xuiCreateEx(const xui_context_desc_t* pDesc,xui_context* ppContext)
-{return __xuiCreateContext(pDesc,ppContext);}
+{return xuiCreateXgeEx(pDesc,ppContext);}
 
-XUI_API int xuiCreateOwned(xui_proxy pProxy,xui_context* ppContext)
-{return xuiCreateOwnedEx(pProxy,NULL,ppContext);}
-
-static int __xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xui_context* ppContext,bool xgeDefault)
+int xuiInternalCreateXgeContext(xui_resource_group pGroup,const xui_context_desc_t* pDesc,xui_context* ppContext)
 {
-    if(!ppContext)return XUI_ERROR_INVALID_ARGUMENT;
+    if(!ppContext || !pGroup)return XUI_ERROR_INVALID_ARGUMENT;
     *ppContext=NULL;
-    if(!xuiProxyIsOwned(pProxy))return XUI_ERROR_INVALID_ARGUMENT;
-    /* SetProxyOwned retains the candidate backend before invoking getCaps.
-     * Each real graph publication uses its own mutation gate; do not keep a
-     * global mutation interval open across an arbitrary backend callback. */
     xui_context context=NULL;
-    int status=xuiInternalProxyReady(pProxy) ? __xuiCreateContext(pDesc,&context):XUI_ERROR_BUSY;
+    int status=xuiInternalGroupReady(pGroup) ? __xuiCreateContext(pDesc,&context):XUI_ERROR_BUSY;
     if(status==XUI_OK){
-        context->bXgeDefault=xgeDefault;
-        status=xuiSetProxyOwned(context,pProxy);
+        xrtownershipscope mutation={0};
+        if(!xrtOwnershipMutationBegin(&mutation))status=XUI_ERROR_INVALID_STATE;
+        else{
+            status=xuiInternalGroupAddRef(pGroup);
+            if(status==XUI_OK)context->pGroup=pGroup;
+            if(!xrtOwnershipScopeEnd(&mutation))abort();
+        }
     }
+    if(status==XUI_OK && context->tCreateDesc.iSystemFontPolicy==XUI_SYSTEM_FONT_EAGER)
+        status=xuiEnsureDefaultFont(context);
     if(status==XUI_OK)*ppContext=context;
     else if(context){
         /* This unpublished Context has no external owners or active calls.
@@ -2050,20 +1910,14 @@ static int __xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,x
     return status;
 }
 
-XUI_API int xuiCreateOwnedEx(xui_proxy pProxy,const xui_context_desc_t* pDesc,xui_context* ppContext)
-{return __xuiCreateOwnedEx(pProxy,pDesc,ppContext,false);}
-
-int xuiInternalCreateXgeContext(xui_proxy proxy,const xui_context_desc_t* desc,xui_context* output)
-{return __xuiCreateOwnedEx(proxy,desc,output,true);}
-
-XUI_API xui_proxy xuiGetProxyOwned(xui_context pContext)
-{return __xuiContextValid(pContext) && !pContext->bCloseRequested && !pContext->bDestroyPending && !pContext->bDestroying ? pContext->pOwnedProxy:NULL;}
+xui_resource_group xuiInternalLiveGroup(xui_context pContext)
+{return __xuiContextValid(pContext) && !pContext->bCloseRequested && !pContext->bDestroyPending && !pContext->bDestroying ? pContext->pGroup:NULL;}
 
 XUI_API int xuiRequestClose(xui_context context)
 {
     if(!__xuiContextStorageValid(context))return XUI_ERROR_INVALID_ARGUMENT;
     if(context->bDestroying==XUI_CONTEXT_DESTROY_ACTIVE || context->bDestroyPending)return XUI_ERROR_INVALID_STATE;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     if(context->iMagic==XUI_CONTEXT_RETIRING_MAGIC)return XUI_OK;
     xrtownershipscope mutation={0};if(!xrtOwnershipMutationBegin(&mutation))return XUI_ERROR_INVALID_STATE;
     context->bCloseRequested=1;
@@ -2081,7 +1935,7 @@ static void __xuiContextDestroyFonts(xui_context pContext)
     if(!dynamic){memcpy(inlineFonts,fonts,sizeof(inlineFonts));fonts=inlineFonts;}
     xui_font defaultFont=pContext->pDefaultFont;
     xui_font systemFont=pContext->pSystemFont;
-    bool owned=pContext->pOwnedProxy!=NULL;
+    bool owned=pContext->pGroup!=NULL;
     pContext->pFonts=pContext->arrInlineFonts;pContext->iFontCount=0;
     pContext->iFontCapacity=XUI_CONTEXT_FONT_INLINE;pContext->pDefaultFont=NULL;
     pContext->pSystemFont=NULL;pContext->tTheme.pFont=NULL;
@@ -2090,26 +1944,21 @@ static void __xuiContextDestroyFonts(xui_context pContext)
     for(int i=0;i<count;++i){
         xrtFree(fonts[i].sName);
         if(owned && fonts[i].pFont){
-            int status=xuiInternalProxyResourceRetireSlot(fonts[i].pFont,XUI_OWNED_FONT);xerror* error=xrtTakeError();
+            int status=xuiInternalResourceRetireSlot(fonts[i].pFont,XUI_OWNED_FONT);xerror* error=xrtTakeError();
             if(result==XUI_OK && (status!=XUI_OK || error)){result=status!=XUI_OK ? status:XUI_ERROR_CALLBACK_FAILED;first=error;}
             else xrtErrorFree(error);
         }
     }
     if(dynamic)xrtFree(fonts);
     if(owned && defaultFont){
-        int status=xuiInternalProxyResourceRetireSlot(defaultFont,XUI_OWNED_FONT);xerror* error=xrtTakeError();
+        int status=xuiInternalResourceRetireSlot(defaultFont,XUI_OWNED_FONT);xerror* error=xrtTakeError();
         if(result==XUI_OK && (status!=XUI_OK || error)){result=status!=XUI_OK ? status:XUI_ERROR_CALLBACK_FAILED;first=error;}
         else xrtErrorFree(error);
     }
     if(systemFont){
         if(owned){
-            int status=xuiInternalProxyResourceRetireSlot(systemFont,XUI_OWNED_FONT);xerror* error=xrtTakeError();
+            int status=xuiInternalResourceRetireSlot(systemFont,XUI_OWNED_FONT);xerror* error=xrtTakeError();
             if(result==XUI_OK && (status!=XUI_OK || error)){result=status!=XUI_OK ? status:XUI_ERROR_CALLBACK_FAILED;first=error;}
-            else xrtErrorFree(error);
-        }else if(pContext->bHasProxy && pContext->tProxy.fontDestroy){
-            xuiInternalXgeFontDestroy(xuiInternalContextGetProxy(pContext),systemFont);
-            xerror* error=xrtTakeError();
-            if(result==XUI_OK && error){result=XUI_ERROR_CALLBACK_FAILED;first=error;}
             else xrtErrorFree(error);
         }
     }
@@ -2208,19 +2057,19 @@ static int __xuiContextDestroyNow(xui_context pContext,bool unpublished)
     }
     __xuiContextRecordRetirementStep(pContext,XUI_OK);
     bool complete=true;
-    if(pContext->pOwnedProxy && !unpublished){
-        int status=xuiInternalProxyDrainCallbackRollbacks(pContext->pOwnedProxy,&complete);
+    if(pContext->pGroup && !unpublished){
+        int status=xuiInternalGroupDrainDraws(pContext->pGroup,&complete);
         __xuiContextRecordRetirementStep(pContext,status);
     }
-    if(complete && pContext->pOwnedProxy){
-        int status=xuiProxyReleaseOwnerChecked(pContext->pOwnedProxy,&complete);
-        if(complete)pContext->pOwnedProxy=NULL;
+    if(complete && pContext->pGroup){
+        int status=xuiInternalGroupReleaseOwnerChecked(pContext->pGroup,&complete);
+        if(complete)pContext->pGroup=NULL;
         if(status!=XUI_ERROR_BUSY || complete || xrtGetError())
             __xuiContextRecordRetirementStep(pContext,status);
     }
     if(!complete){
         /* A failed constructor never publishes this Context. Its caller
-         * independently owns the supplied Proxy, so its edge cannot refuse. */
+         * independently owns the supplied Group, so its edge cannot refuse. */
         if(unpublished)abort();
         pContext->pCallScopes=receipt.pNext;
         if(receipt.pNext)receipt.pNext->pPrevious=NULL;
@@ -2249,7 +2098,7 @@ static int __xuiContextDestroyOwner(xui_context context,bool* consumed)
     *consumed=false;
     if(!__xuiContextStorageValid(context))return XUI_ERROR_INVALID_ARGUMENT;
     if(context->bDestroying==XUI_CONTEXT_DESTROY_ACTIVE || context->bDestroyPending || context->iDestroyOwnership==2)return XUI_ERROR_INVALID_STATE;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     int result=xuiRequestClose(context);if(result!=XUI_OK)return result;
     /* Deep graph readiness and idle destruction are different questions.
      * Independent cache owners can become ready only after another widget is
@@ -2323,113 +2172,6 @@ XUI_API int xuiInternalContextSetImeDetach(xui_context pContext, void (*onDetach
 {
 	if ( !__xuiContextValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext->onImeDetach = onDetach;
-	return XUI_OK;
-}
-
-XUI_API int xuiSetProxy(xui_context pContext, const xui_proxy_t* pProxy)
-{
-	xui_proxy_caps_t tCaps;
-	int iRet;
-
-	if ( !__xuiContextValid(pContext) || (pProxy == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pContext->bHasProxy ) {
-		return XUI_ERROR_ALREADY_INITIALIZED;
-	}
-	iRet = __xuiContextValidateProxy(pProxy,&tCaps,false);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	__xuiContextCopyProxy(&pContext->tProxy,pProxy);
-	pContext->tProxyCaps = tCaps;
-	pContext->bHasProxy = 1;
-	__xuiContextBumpGeneration(pContext);
-	if(pContext->tCreateDesc.iSystemFontPolicy==XUI_SYSTEM_FONT_EAGER){
-		iRet=xuiEnsureDefaultFont(pContext);
-		if(iRet!=XUI_OK){
-			memset(&pContext->tProxy,0,sizeof(pContext->tProxy));
-			memset(&pContext->tProxyCaps,0,sizeof(pContext->tProxyCaps));
-			pContext->bHasProxy=0;
-			pContext->iSystemFontStatus=0;
-			__xuiContextBumpGeneration(pContext);
-			return iRet;
-		}
-	}
-	return XUI_OK;
-}
-
-XUI_API int xuiSetProxyOwned(xui_context pContext,xui_proxy pProxy)
-{
-    if(!__xuiContextValid(pContext) || !xuiProxyIsOwned(pProxy))return XUI_ERROR_INVALID_ARGUMENT;
-    pProxy=xuiInternalProxyCanonical(pProxy);
-    if(!xuiInternalProxyReady(pProxy))return XUI_ERROR_BUSY;
-    if(pContext->bCloseRequested || pContext->bDestroyPending || pContext->bDestroying)return XUI_ERROR_INVALID_STATE;
-    if(pContext->pOwnedProxy)return pContext->pOwnedProxy==pProxy ? XUI_OK:XUI_ERROR_ALREADY_INITIALIZED;
-    if(pContext->bHasProxy)return XUI_ERROR_ALREADY_INITIALIZED;
-    /* Legacy backend-less contexts may bind only before they acquire slots
-     * whose old contract was borrowed. Safe language factories bind first. */
-    if(pContext->pAllWidgets || pContext->pResources || pContext->pDefaultFont || pContext->pSystemFont || pContext->iFontCount)
-        return XUI_ERROR_INVALID_STATE;
-    xui_call_scope_t scope={0};int result=xuiCallScopeBegin(pContext,&scope);if(result!=XUI_OK)return result;
-    result=xuiProxyAddRef(pProxy);bool retained=result==XUI_OK;
-    xui_proxy_caps_t caps={0};
-    if(result==XUI_OK)result=__xuiContextValidateProxy(pProxy,&caps,pContext->bXgeDefault);
-    if(result==XUI_OK && (pContext->bCloseRequested || pContext->bDestroyPending || pContext->bDestroying || pContext->bHasProxy))result=XUI_ERROR_INVALID_STATE;
-    if(result==XUI_OK){
-        xrtownershipscope mutation={0};
-        if(!xrtOwnershipMutationBegin(&mutation))result=XUI_ERROR_INVALID_STATE;
-        else{
-            __xuiContextCopyProxy(&pContext->tProxy,pProxy);pContext->tProxyCaps=caps;pContext->pOwnedProxy=pProxy;
-            pContext->bHasProxy=1;retained=false;__xuiContextBumpGeneration(pContext);
-            if(!xrtOwnershipScopeEnd(&mutation))abort();
-        }
-    }
-    if(result==XUI_OK && pContext->tCreateDesc.iSystemFontPolicy==XUI_SYSTEM_FONT_EAGER)
-        result=xuiEnsureDefaultFont(pContext);
-    if(result!=XUI_OK && pContext->pOwnedProxy==pProxy && !pContext->pSystemFont && !pContext->pDefaultFont){
-        xrtownershipscope mutation={0};
-        if(xrtOwnershipMutationBegin(&mutation)){
-            memset(&pContext->tProxy,0,sizeof(pContext->tProxy));
-            memset(&pContext->tProxyCaps,0,sizeof(pContext->tProxyCaps));
-            pContext->pOwnedProxy=NULL;pContext->bHasProxy=0;pContext->iSystemFontStatus=0;
-            retained=true;__xuiContextBumpGeneration(pContext);
-            if(!xrtOwnershipScopeEnd(&mutation))abort();
-        }
-    }
-    xerror* first=result!=XUI_OK ? xrtTakeError():NULL;
-    xuiInternalCallScopeRecordOutcome(&scope,result,first);
-    if(retained){
-        int next=xuiProxyReleaseChecked(pProxy);xerror* error=xrtTakeError();
-        if(next!=XUI_OK || error)xuiInternalContextRecordOutcome(pContext,next!=XUI_OK ? next:XUI_ERROR_CALLBACK_FAILED,result!=XUI_OK ? first:error);
-        if(result==XUI_OK && (next!=XUI_OK || error)){result=next!=XUI_OK ? next:XUI_ERROR_CALLBACK_FAILED;first=error;}
-        else xrtErrorFree(error);
-    }
-    result=xuiInternalCallScopeEndOutcome(&scope,result,&first);
-    xrtSetErrorTake(first);return result;
-}
-
-XUI_API int xuiGetProxy(xui_context pContext, xui_proxy_t* pProxy)
-{
-	if ( !__xuiContextValid(pContext) || (pProxy == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( !pContext->bHasProxy ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	*pProxy = pContext->tProxy;
-	return XUI_OK;
-}
-
-XUI_API int xuiGetProxyCaps(xui_context pContext, xui_proxy_caps_t* pCaps)
-{
-	if ( !__xuiContextValid(pContext) || (pCaps == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( !pContext->bHasProxy ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	*pCaps = pContext->tProxyCaps;
 	return XUI_OK;
 }
 
@@ -2671,11 +2413,11 @@ XUI_API xui_font xuiGetDefaultFont(xui_context pContext)
 static void __xuiSystemFontDiscard(xui_context pContext,xui_font pFont)
 {
 	if(!pFont)return;
-	if(pContext->pOwnedProxy){
+	if(pContext->pGroup){
 		bool consumed=false;
 		int status=xuiFontReleaseOwnerChecked(pFont,&consumed);
 		if(status!=XUI_OK)xuiInternalContextRecordFailure(pContext,status);
-	}else if(pContext->tProxy.fontDestroy)xuiInternalXgeFontDestroy(xuiInternalContextGetProxy(pContext),pFont);
+	}
 }
 
 XUI_API int xuiEnsureDefaultFont(xui_context pContext)
@@ -2687,17 +2429,13 @@ XUI_API int xuiEnsureDefaultFont(xui_context pContext)
 	if(pContext->pDefaultFont)return XUI_OK;
 	if(pContext->tCreateDesc.iSystemFontPolicy==XUI_SYSTEM_FONT_DISABLED)return XUI_ERROR_UNSUPPORTED;
 	if(pContext->pSystemFont)return xuiSetDefaultFont(pContext,pContext->pSystemFont);
-	if(!pContext->bHasProxy)return XUI_ERROR_NOT_INITIALIZED;
+	if(!pContext->pGroup)return XUI_ERROR_NOT_INITIALIZED;
 	if(pContext->iSystemFontStatus<0)return pContext->iSystemFontStatus;
 	if(pContext->bSystemFontLoading)return XUI_ERROR_BUSY;
-	if(!pContext->tProxy.fontLoadSystem){
-		pContext->iSystemFontStatus=XUI_ERROR_UNSUPPORTED;
-		return pContext->iSystemFontStatus;
-	}
 	pContext->bSystemFontLoading=1;
 	desc.iSize=sizeof(desc);
 	desc.fSize=pContext->tCreateDesc.fSystemFontSize;
-	result=xuiInternalXgeFontLoadSystem(xuiInternalContextGetProxy(pContext),&font,&desc);
+	result=xuiInternalXgeFontLoadSystem(xuiInternalContextGroup(pContext),&font,&desc);
 	if(result==XUI_OK && !font)result=XUI_ERROR_BACKEND_FAILED;
 	if(result!=XUI_OK){
 		__xuiSystemFontDiscard(pContext,font);
@@ -2705,7 +2443,7 @@ XUI_API int xuiEnsureDefaultFont(xui_context pContext)
 		pContext->iSystemFontStatus=result;
 		return result;
 	}
-	if(pContext->pOwnedProxy){
+	if(pContext->pGroup){
 		xui_font_slot_update_t systemUpdate={0};
 		result=xuiInternalFontSlotBegin(pContext,&pContext->pSystemFont,font,true,&systemUpdate);
 		if(result==XUI_OK)result=xuiInternalFontSlotEnd(&systemUpdate,true,xuiSetDefaultFont(pContext,font));
@@ -2813,7 +2551,7 @@ XUI_API void xuiClearFonts(xui_context pContext)
 		return;
 	}
     xui_call_scope_t scope={0};
-    if(pContext->pOwnedProxy && xuiCallScopeBegin(pContext,&scope)!=XUI_OK)return;
+    if(pContext->pGroup && xuiCallScopeBegin(pContext,&scope)!=XUI_OK)return;
 	__xuiContextDestroyFonts(pContext);
 	xuiInternalContextBumpGeneration(pContext);
     (void)xuiCallScopeEnd(&scope);
@@ -2876,9 +2614,9 @@ XUI_API int xuiResourceSet(xui_context context,xui_resource* output,const xui_re
     if(!__xuiContextValid(context) || !desc || desc->iSize<sizeof(*desc) || !desc->sName || !*desc->sName || desc->iKind<=0)
         return XUI_ERROR_INVALID_ARGUMENT;
     if(context->bCloseRequested || context->bDestroyPending || context->bDestroying)return XUI_ERROR_INVALID_STATE;
-    if(context->pOwnedProxy && !xuiInternalProxyReady(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupReady(context->pGroup))return XUI_ERROR_BUSY;
     uint32_t owned=0;
-    if(context->pOwnedProxy && (desc->iKind==XUI_RESOURCE_SURFACE || desc->iKind==XUI_RESOURCE_FONT)){
+    if(context->pGroup && (desc->iKind==XUI_RESOURCE_SURFACE || desc->iKind==XUI_RESOURCE_FONT)){
         if(desc->onDestroy)return XUI_ERROR_INVALID_ARGUMENT;
         owned=desc->iKind==XUI_RESOURCE_SURFACE ? XUI_RESOURCE_OWNS_SURFACE:XUI_RESOURCE_OWNS_FONT;
     }
@@ -2931,7 +2669,7 @@ finish:
     xuiInternalCallScopeRecordOutcome(&scope,status,first);
     if(!published){
         if(held)xuiInternalContextCleanupOutcome(context,
-            xuiInternalProxyResourceRetireSlot(desc->pHandle,owned==XUI_RESOURCE_OWNS_SURFACE ? XUI_OWNED_SURFACE:XUI_OWNED_FONT),&status,&first);
+            xuiInternalResourceRetireSlot(desc->pHandle,owned==XUI_RESOURCE_OWNS_SURFACE ? XUI_OWNED_SURFACE:XUI_OWNED_FONT),&status,&first);
         xrtFree(candidate);xrtFree(name);
     }
     status=xuiInternalCallScopeEndOutcome(&scope,status,&first);
@@ -2940,14 +2678,14 @@ finish:
 
 XUI_API int xuiResourceSetSurface(xui_context context,const char* name,xui_surface surface)
 {
-    if(!__xuiContextValid(context) || !context->pOwnedProxy || !surface)return XUI_ERROR_INVALID_ARGUMENT;
+    if(!__xuiContextValid(context) || !context->pGroup || !surface)return XUI_ERROR_INVALID_ARGUMENT;
     const xui_resource_desc_t desc={.iSize=sizeof(desc),.sName=name,.iKind=XUI_RESOURCE_SURFACE,.pHandle=surface};
     return xuiResourceSet(context,NULL,&desc);
 }
 
 XUI_API int xuiResourceSetFont(xui_context context,const char* name,xui_font font)
 {
-    if(!__xuiContextValid(context) || !context->pOwnedProxy || !font)return XUI_ERROR_INVALID_ARGUMENT;
+    if(!__xuiContextValid(context) || !context->pGroup || !font)return XUI_ERROR_INVALID_ARGUMENT;
     const xui_resource_desc_t desc={.iSize=sizeof(desc),.sName=name,.iKind=XUI_RESOURCE_FONT,.pHandle=font};
     return xuiResourceSet(context,NULL,&desc);
 }
@@ -2974,7 +2712,7 @@ XUI_API int xuiResourceLifetimeWatch(xui_resource resource,xui_lifetime_link_t* 
     xui_context context=resource->pContext;
     if(!__xuiContextValid(context) || context->bDestroying || context->bDestroyPending ||
        context->bCloseRequested)return XUI_ERROR_INVALID_STATE;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     return xuiInternalLifetimeWatch(&resource->pLifetimeLinks,link,invalidate,user);
 }
 
@@ -2986,7 +2724,7 @@ XUI_API int xuiResourceRemove(xui_resource resource)
     xui_context context=resource->pContext;
     if(!__xuiContextValid(context))return XUI_ERROR_INVALID_ARGUMENT;
     if(context->bCloseRequested || context->bDestroyPending || context->bDestroying)return XUI_ERROR_INVALID_STATE;
-    if(context->pOwnedProxy && !xuiInternalProxyReady(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupReady(context->pGroup))return XUI_ERROR_BUSY;
     xui_resource previous=NULL;
     for(xui_resource scan=context->pResources;scan;scan=scan->pNext){
         if(scan==resource){
@@ -3256,15 +2994,15 @@ XUI_API xui_resource xuiResourceGetDependency(xui_resource pResource, int iIndex
 XUI_API int xuiPainterBegin(xui_context pContext, xui_surface pTarget, xui_painter* ppPainter)
 {
 	xui_painter pPainter;
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int iRet;
 
 	if ( !__xuiContextValid(pContext) || (pTarget == NULL) || (ppPainter == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppPainter = NULL;
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL ) {
+	pGroup = xuiInternalContextGroup(pContext);
+	if ( pGroup == NULL ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	pPainter = (xui_painter)xrtCalloc(1, sizeof(*pPainter));
@@ -3274,7 +3012,7 @@ XUI_API int xuiPainterBegin(xui_context pContext, xui_surface pTarget, xui_paint
 	pPainter->iMagic = XUI_PAINTER_MAGIC;
 	pPainter->pContext = pContext;
 	pPainter->pTarget = pTarget;
-	iRet = xuiInternalXgeDrawBegin(pProxy, &pPainter->pDraw, pTarget);
+	iRet = xuiInternalXgeDrawBegin(pGroup, &pPainter->pDraw, pTarget);
 	if ( iRet != XUI_OK ) {
 		pPainter->iMagic = 0;
 		xrtFree(pPainter);
@@ -3286,17 +3024,17 @@ XUI_API int xuiPainterBegin(xui_context pContext, xui_surface pTarget, xui_paint
 
 XUI_API int xuiPainterEnd(xui_painter pPainter)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	int iRet;
 
 	if ( !__xuiPainterValid(pPainter) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
-	if ( pProxy == NULL ) {
+	pGroup = xuiInternalContextGroup(pPainter->pContext);
+	if ( pGroup == NULL ) {
 		iRet = XUI_ERROR_NOT_INITIALIZED;
 	} else {
-		iRet = xuiInternalXgeDrawEnd(pProxy, pPainter->pDraw);
+		iRet = xuiInternalXgeDrawEnd(pGroup, pPainter->pDraw);
 	}
 	pPainter->iMagic = 0;
 	xrtFree(pPainter);
@@ -3314,7 +3052,7 @@ XUI_API int xuiPainterVisit(xui_context context, xui_draw_context draw, xui_pain
     status = xuiDrawCallScopeBegin(draw, &drawScope);
     if ( status != XUI_OK ) return xuiInternalCallScopeEndRestored(&contextScope, status, xrtTakeError());
 
-    if ( !context->pOwnedProxy || xuiDrawGetProxy(draw) != context->pOwnedProxy ) {
+    if ( !context->pGroup || xuiInternalDrawGroup(draw) != context->pGroup ) {
         status = XUI_ERROR_INVALID_ARGUMENT;
     } else {
         xui_painter_t painter = { .iMagic = XUI_PAINTER_MAGIC, .pContext = context,
@@ -3335,19 +3073,16 @@ XUI_API xui_draw_context xuiPainterGetDrawContext(xui_painter pPainter)
 
 XUI_API int xuiPainterClearRect(xui_painter pPainter, xui_rect_t tRect, uint32_t iColor)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRectOut(tRect);
-	return (pProxy != NULL) ? xuiInternalDrawClearRect(pProxy, pPainter->pDraw, tRect, iColor) : XUI_ERROR_NOT_INITIALIZED;
+	return xuiInternalDrawClearRect(pPainter->pDraw, tRect, iColor);
 }
 
 XUI_API int xuiPainterDrawSurface(xui_painter pPainter, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) || (pSurface == NULL) || !__xuiPainterSurfaceCompatible(pPainter,pSurface) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -3355,14 +3090,12 @@ XUI_API int xuiPainterDrawSurface(xui_painter pPainter, xui_surface pSurface, xu
 	if ( ((iColor & 0xffu) == 0u) || (tDst.fW <= 0.0f) || (tDst.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tDst = xuiInternalSnapRect(tDst);
-	return (pProxy != NULL) ? xuiInternalDrawSurface(pProxy, pPainter->pDraw, pSurface, tSrc, tDst, iColor, iFlags) : XUI_ERROR_NOT_INITIALIZED;
+	return xuiInternalDrawSurface(pPainter->pDraw, pSurface, tSrc, tDst, iColor, iFlags);
 }
 
 XUI_API int xuiPainterDrawSurfaceQuad(xui_painter pPainter, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) || (pSurface == NULL) || (pVertices == NULL) || !__xuiPainterSurfaceCompatible(pPainter,pSurface) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -3370,13 +3103,11 @@ XUI_API int xuiPainterDrawSurfaceQuad(xui_painter pPainter, xui_surface pSurface
 	if ( ((pVertices[0].iColor | pVertices[1].iColor | pVertices[2].iColor | pVertices[3].iColor) & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
-	return (pProxy != NULL) ? xuiInternalDrawSurfaceQuad(pProxy, pPainter->pDraw, pSurface, pVertices, iFlags) : XUI_ERROR_NOT_INITIALIZED;
+	return xuiInternalDrawSurfaceQuad(pPainter->pDraw, pSurface, pVertices, iFlags);
 }
 
 XUI_API int xuiPainterDrawMeshTriangles(xui_painter pPainter, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) || (pVertices == NULL) || (iVertexCount <= 0) ||
 	     (pIndices == NULL) || (iIndexCount <= 0) || ((iIndexCount % 3) != 0) ) {
@@ -3394,14 +3125,7 @@ XUI_API int xuiPainterDrawMeshTriangles(xui_painter pPainter, const xui_mesh_ver
 			return XUI_OK;
 		}
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	if ( pProxy->drawMeshTriangles == NULL ) {
-		return XUI_ERROR_UNSUPPORTED;
-	}
-	return xuiInternalDrawMeshTriangles(pProxy, pPainter->pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags);
+	return xuiInternalDrawMeshTriangles(pPainter->pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags);
 }
 
 XUI_API int xuiPainterFillPath(xui_painter pPainter, xui_path pPath, uint32_t iColor, float fTolerance)
@@ -3423,18 +3147,16 @@ XUI_API int xuiPainterFillPath(xui_painter pPainter, xui_path pPath, uint32_t iC
 
 XUI_API int xuiPainterDrawPath(xui_painter pPainter, xui_path pPath, const xui_path_style_t* pStyle, float fTolerance)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
-	return (pProxy != NULL) ? xuiInternalDrawPath(pProxy, pPainter->pDraw, pPath, pStyle, fTolerance) : XUI_ERROR_NOT_INITIALIZED;
+	return xuiInternalDrawPath(pPainter->pDraw, pPath, pStyle, fTolerance);
 }
 
-int xuiInternalDrawPath(xui_proxy pProxy, xui_draw_context pDraw, xui_path pPath, const xui_path_style_t* pStyle, float fTolerance)
+int xuiInternalDrawPath(xui_draw_context pDraw, xui_path pPath, const xui_path_style_t* pStyle, float fTolerance)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) || !__xuiPathValid(pPath) || (pStyle == NULL) ||
+	if ( (pDraw == NULL) || !__xuiPathValid(pPath) || (pStyle == NULL) ||
 	     (pStyle->iSize < sizeof(*pStyle)) || (fTolerance <= 0.0f) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -3443,11 +3165,10 @@ int xuiInternalDrawPath(xui_proxy pProxy, xui_draw_context pDraw, xui_path pPath
 	      (((pStyle->iStrokeColor & 0xffu) == 0u) || (pStyle->fStrokeWidth <= 0.0f))) ) {
 		return XUI_OK;
 	}
-	if ( !pProxy->drawPath ) return XUI_ERROR_UNSUPPORTED;
-	return xuiInternalXgeDrawPath(pProxy, pDraw, pPath->pCommands, pPath->iCommandCount, pStyle, fTolerance);
+	return xuiInternalXgeDrawPath(pDraw, pPath->pCommands, pPath->iCommandCount, pStyle, fTolerance);
 }
 
-int xuiInternalDrawDisclosureChevron(xui_proxy pProxy, xui_draw_context pDraw,
+int xuiInternalDrawDisclosureChevron(xui_draw_context pDraw,
 	xui_rect_t tRect, int bExpanded, uint32_t iColor)
 {
 	float fCX;
@@ -3460,11 +3181,10 @@ int xuiInternalDrawDisclosureChevron(xui_proxy pProxy, xui_draw_context pDraw,
 	float fY2;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ( (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( (pProxy->drawLine == NULL) || ((iColor & 0xffu) == 0u) ||
-		(tRect.fW < 8.0f) || (tRect.fH < 8.0f) ) {
+	if (((iColor & 0xffu) == 0u) || (tRect.fW < 8.0f) || (tRect.fH < 8.0f)) {
 		return XUI_OK;
 	}
 	fCX = tRect.fX + tRect.fW * 0.5f;
@@ -3484,14 +3204,13 @@ int xuiInternalDrawDisclosureChevron(xui_proxy pProxy, xui_draw_context pDraw,
 		fX2 = fX0;
 		fY2 = fCY + 3.5f;
 	}
-	iRet = xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, 1.35f, iColor);
+	iRet = xuiInternalDrawLine(pDraw, fX0, fY0, fX1, fY1, 1.35f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawLine(pProxy, pDraw, fX1, fY1, fX2, fY2, 1.35f, iColor);
+	return xuiInternalDrawLine(pDraw, fX1, fY1, fX2, fY2, 1.35f, iColor);
 }
 
 XUI_API int xuiPainterDrawSvgPath(xui_painter pPainter, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) || (sPath == NULL) || (sPath[0] == '\0') ||
 	     (tViewBox.fW <= 0.0f) || (tViewBox.fH <= 0.0f) ||
@@ -3503,15 +3222,11 @@ XUI_API int xuiPainterDrawSvgPath(xui_painter pPainter, const char* sPath, xui_r
 	     (((pStyle->iStrokeColor & 0xffu) == 0u) || (pStyle->fStrokeWidth <= 0.0f)) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
-	if ( !pProxy ) return XUI_ERROR_NOT_INITIALIZED;
-	if ( !pProxy->drawSvgPath ) return XUI_ERROR_UNSUPPORTED;
-	return xuiInternalXgeDrawSvgPath(pProxy, pPainter->pDraw, sPath, tViewBox, tTarget, pStyle, fTolerance);
+	return xuiInternalXgeDrawSvgPath(pPainter->pDraw, sPath, tViewBox, tTarget, pStyle, fTolerance);
 }
 
 XUI_API int xuiPainterFillRect(xui_painter pPainter, xui_rect_t tRect, uint32_t iColor)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -3519,14 +3234,12 @@ XUI_API int xuiPainterFillRect(xui_painter pPainter, xui_rect_t tRect, uint32_t 
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || ((iColor & 0xffu) == 0u) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRect(tRect);
-	return pProxy ? xuiInternalDrawBox(pProxy, pPainter->pDraw, tRect, 0, iColor, 0, 0) : XUI_ERROR_NOT_INITIALIZED;
+	return xuiInternalDrawBox(pPainter->pDraw, tRect, 0, iColor, 0, 0);
 }
 
 XUI_API int xuiPainterStrokeRect(xui_painter pPainter, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -3534,10 +3247,9 @@ XUI_API int xuiPainterStrokeRect(xui_painter pPainter, xui_rect_t tRect, float f
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || ((iColor & 0xffu) == 0u) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRect(tRect);
 	fWidth = xuiInternalSnapSize(fWidth);
-	return pProxy ? xuiInternalDrawBox(pProxy, pPainter->pDraw, tRect, 0, 0, fWidth, iColor) : XUI_ERROR_NOT_INITIALIZED;
+	return xuiInternalDrawBox(pPainter->pDraw, tRect, 0, 0, fWidth, iColor);
 }
 
 XUI_API int xuiVectorIconGetCount(void)
@@ -3583,7 +3295,7 @@ XUI_API int xuiPainterDrawVectorIcon(xui_painter pPainter, const char* sName, xu
 	if ( (iColor & 0xffu) == 0u ) {
 		return XUI_OK;
 	}
-	int iRet = xuiInternalXgeDrawBuiltinIcon(xuiInternalContextGetProxy(pPainter->pContext),
+	int iRet = xuiInternalXgeDrawBuiltinIcon(
 		pPainter->pDraw, sName, tRect, iColor);
 	if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet;
 	/* Existing external Draw handles still consume the catalog's path data. */
@@ -3599,7 +3311,6 @@ XUI_API int xuiPainterDrawVectorIcon(xui_painter pPainter, const char* sName, xu
 
 XUI_API int xuiPainterDrawText(xui_painter pPainter, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-	xui_proxy pProxy;
 
 	if ( !__xuiPainterValid(pPainter) || (pFont == NULL) || (sText == NULL) || !__xuiPainterFontCompatible(pPainter,pFont) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -3607,9 +3318,8 @@ XUI_API int xuiPainterDrawText(xui_painter pPainter, xui_font pFont, const char*
 	if ( (sText[0] == '\0') || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || ((iColor & 0xffu) == 0u) ) {
 		return XUI_OK;
 	}
-	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRect(tRect);
-	return (pProxy != NULL) ? xuiInternalDrawText(pProxy, pPainter->pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags) : XUI_ERROR_NOT_INITIALIZED;
+	return xuiInternalDrawText(pPainter->pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags);
 }
 
 XUI_API int xuiPainterDrawNinePatch(xui_painter pPainter, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, xui_thickness_t tSlice, uint32_t iColor, uint32_t iFlags)
@@ -3975,7 +3685,7 @@ static void __xuiCoreClearRenderDirtyRecursive(xui_widget pWidget)
 
 static int __xuiCoreComposeRenderTree(xui_context pContext, xui_surface pTarget, const xui_surface_desc_t* pTargetDesc, const xui_rect_i_t* pRects, int iRectCount)
 {
-	xui_composition_t tComposition = {.pProxy = xuiInternalContextGetProxy(pContext), .pTarget = pTarget};
+	xui_composition_t tComposition = {.pGroup = xuiInternalContextGroup(pContext), .pTarget = pTarget};
 	xui_rect_i_t tDamage;
 	const xui_render_node_t* pNode;
 	xui_widget pRenderWidget;
@@ -4097,15 +3807,10 @@ static int __xuiRenderOperation(xui_context pContext, xui_surface pTarget, const
 			"render.arguments", "The render target or damage rectangle arguments are invalid.");
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( pContext->bXgeDefault && xuiSurfaceGetProxy(pTarget) != pContext->pOwnedProxy ) {
+	if ( xuiInternalSurfaceGroup(pTarget) != pContext->pGroup ) {
 		xuiInternalReportError(pContext, NULL, XUI_ERROR_INVALID_ARGUMENT, XUI_ERROR_STAGE_RENDER, 0,
 			"render.target", "The target belongs to a different XUI resource group.");
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( !pContext->bHasProxy ) {
-		xuiInternalReportError(pContext, NULL, XUI_ERROR_NOT_INITIALIZED, XUI_ERROR_STAGE_RENDER, 0,
-			"render.proxy", "No render proxy is attached to the XUI context.");
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	for ( i = 0; i < iRectCount; i++ ) {
 		if ( !__xuiRectValid(pRects[i]) ) {
@@ -4115,7 +3820,7 @@ static int __xuiRenderOperation(xui_context pContext, xui_surface pTarget, const
 		}
 	}
 	memset(&tDesc, 0, sizeof(tDesc));
-	iRet = xuiInternalXgeSurfaceGetDesc(xuiInternalContextGetProxy(pContext), pTarget, &tDesc);
+	iRet = xuiInternalXgeSurfaceGetDesc(pTarget, &tDesc);
 	if ( iRet != XUI_OK ) {
 		xuiInternalReportError(pContext, NULL, iRet, XUI_ERROR_STAGE_RENDER, 0,
 			"render.target", "The target surface description could not be read.");

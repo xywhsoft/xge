@@ -1,14 +1,14 @@
 /* RANGE is an input contract for every ordinary text callback. It selects
  * glyphs after the full uniform item has been shaped; context alone cannot
  * reproduce substitutions whose input glyphs lie outside the selected row. */
-static int __xuiProxyXgeRangeAcquire(xui_proxy proxy,const xui_text_item_t* input,
+static int __xuiXgeRangeAcquire(const xui_text_item_t* input,
     xui_text_item_t* item,xui_text_shape_t* owned,const xui_text_shape_t** shape,xui_vec2_t* size)
 {
     xui_text_item_t full;int result;
     const xui_xge_shape_paint* paint;int first,last;
     memset(owned,0,sizeof(*owned));*shape=NULL;memset(size,0,sizeof(*size));
     result=__xuiTextItemNormalize(input,item);if(result!=XUI_OK)return result;
-    if(!proxy || !__xuiProxyXgeFontValid(item->pFont) || !(item->iFlags & XUI_TEXT_SHAPE_RANGE))
+    if(!__xuiXgeFontValid(item->pFont) || !(item->iFlags & XUI_TEXT_SHAPE_RANGE))
         return XUI_ERROR_INVALID_ARGUMENT;
     if(!XGE_ENABLE_HARFBUZZ && (item->sContext || item->iScript || item->sLanguage ||
         (item->iFlags & XUI_TEXT_SHAPE_RTL)))return XUI_ERROR_UNSUPPORTED;
@@ -17,33 +17,33 @@ static int __xuiProxyXgeRangeAcquire(xui_proxy proxy,const xui_text_item_t* inpu
         if(((*shape)->iFlags & ~(XUI_TEXT_SHAPE_RETAIN_PAINT)) !=
             (item->iFlags & ~(XUI_TEXT_SHAPE_RANGE|XUI_TEXT_SHAPE_RETAIN_PAINT)))
             return XUI_ERROR_INVALID_ARGUMENT;
-        if(!(*shape)->pPaint || (*shape)->paintFree!=__xuiProxyXgeShapePaintFree)return XUI_ERROR_UNSUPPORTED;
+        if(!(*shape)->pPaint || (*shape)->paintFree!=__xuiXgeShapePaintFree)return XUI_ERROR_UNSUPPORTED;
         paint=(*shape)->pPaint;if(paint->font!=item->pFont)return XUI_ERROR_INVALID_ARGUMENT;
     }else{
         full=*item;full.iFlags=(full.iFlags & ~XUI_TEXT_SHAPE_RANGE)|XUI_TEXT_SHAPE_RETAIN_PAINT;
         full.iRangeStart=full.iRangeEnd=0;full.pShape=NULL;
         full.pPaintSpans=NULL;full.iPaintSpanCount=0;
-        result=xuiInternalXgeTextShape(proxy,&full,owned);if(result!=XUI_OK){xuiTextShapeFree(owned);return result;}
+        result=xuiInternalXgeTextShape(&full,owned);if(result!=XUI_OK){xuiTextShapeFree(owned);return result;}
         *shape=owned;
     }
     if(item->iRangeStart==item->iRangeEnd){size->fY=(*shape)->fHeight;return XUI_OK;}
-    result=__xuiProxyXgeShapeRange(*shape,item->iRangeStart,item->iRangeEnd,&paint,&first,&last);
-    if(result==XUI_OK)result=xuiInternalXgeTextShapeRangeMeasure(proxy,*shape,item->iRangeStart,item->iRangeEnd,size);
+    result=__xuiXgeShapeRange(*shape,item->iRangeStart,item->iRangeEnd,&paint,&first,&last);
+    if(result==XUI_OK)result=xuiInternalXgeTextShapeRangeMeasure(*shape,item->iRangeStart,item->iRangeEnd,size);
     if(result!=XUI_OK)xuiTextShapeFree(owned);
     return result;
 }
-static int __xuiProxyXgeTextRangeMeasure(xui_proxy proxy,const xui_text_item_t* input,xui_vec2_t* size)
+static int __xuiXgeTextRangeMeasure(const xui_text_item_t* input,xui_vec2_t* size)
 {
     xui_text_item_t item;xui_text_shape_t owned;const xui_text_shape_t* shape;xui_vec2_t exact;int result;
-    result=__xuiProxyXgeRangeAcquire(proxy,input,&item,&owned,&shape,&exact);
+    result=__xuiXgeRangeAcquire(input,&item,&owned,&shape,&exact);
     if(result==XUI_OK){size->fX=(float)xuiInternalPixelCeil(exact.fX);size->fY=(float)xuiInternalPixelCeil(exact.fY);}
     xuiTextShapeFree(&owned);return result;
 }
-static int __xuiProxyXgeTextRangeShape(xui_proxy proxy,const xui_text_item_t* input,xui_text_shape_t* output)
+static int __xuiXgeTextRangeShape(const xui_text_item_t* input,xui_text_shape_t* output)
 {
     xui_text_item_t item;xui_text_shape_t owned;const xui_text_shape_t* shape;xui_vec2_t size;
     int result,i,clusters=0,carets=0,first_cluster=0,end_cluster=0,first_caret=0,end_caret=0,lo,hi;
-    result=__xuiProxyXgeRangeAcquire(proxy,input,&item,&owned,&shape,&size);if(result!=XUI_OK)return result;
+    result=__xuiXgeRangeAcquire(input,&item,&owned,&shape,&size);if(result!=XUI_OK)return result;
     output->iSize=sizeof(*output);output->iFlags=item.iFlags;output->iTextSize=item.iRangeEnd-item.iRangeStart;
     output->fWidth=size.fX;output->fHeight=size.fY;output->fAscent=shape->fAscent;
     output->fDescent=shape->fDescent;output->fLineHeight=shape->fLineHeight;
@@ -73,28 +73,28 @@ static int __xuiProxyXgeTextRangeShape(xui_proxy proxy,const xui_text_item_t* in
 oom:
     xuiTextShapeFree(output);xuiTextShapeFree(&owned);return XUI_ERROR_OUT_OF_MEMORY;
 }
-static int __xuiProxyXgeRangePaintFlags(uint32_t flags)
+static int __xuiXgeRangePaintFlags(uint32_t flags)
 {
     if(flags & ~(XUI_TEXT_ALIGN_CENTER|XUI_TEXT_ALIGN_RIGHT|XUI_TEXT_ALIGN_MIDDLE|
         XUI_TEXT_ALIGN_BOTTOM|XUI_TEXT_CLIP|XUI_TEXT_UNDERLINE|XUI_TEXT_RTL))return XUI_ERROR_UNSUPPORTED;
     return XUI_OK;
 }
-static int __xuiProxyXgeRangeDrawAcquired(xui_proxy proxy,xui_draw_context draw,
+static int __xuiXgeRangeDrawAcquired(xui_draw_context draw,
     const xui_text_item_t* item,const xui_text_shape_t* shape,xui_vec2_t size,
     xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
 {
-    xui_text_paint_span_t small[XUI_PROXY_XGE_PAINT_SPAN_STACK_CAPACITY],*mapped=small;xui_rect_t placed=rect;
+    xui_text_paint_span_t small[XUI_XGE_PAINT_SPAN_STACK_CAPACITY],*mapped=small;xui_rect_t placed=rect;
     int i,result,width,height;
     if(count<0 || (count && !spans))return XUI_ERROR_INVALID_ARGUMENT;
     if(item->iPaintSpanCount){
         if(count)return XUI_ERROR_INVALID_ARGUMENT;
         spans=item->pPaintSpans;count=item->iPaintSpanCount;
     }
-    result=__xuiProxyXgeRangePaintFlags(flags);if(result!=XUI_OK)return result;
+    result=__xuiXgeRangePaintFlags(flags);if(result!=XUI_OK)return result;
     for(i=0;i<count;i++)if(spans[i].iSize<sizeof(*spans) || spans[i].iStart<0 ||
         spans[i].iEnd<spans[i].iStart || spans[i].iEnd>item->iRangeEnd-item->iRangeStart ||
         (i && spans[i].iStart<spans[i-1].iEnd))return XUI_ERROR_INVALID_ARGUMENT;
-    if(!__xuiProxyXgeDrawValid(draw))return XUI_ERROR_INVALID_ARGUMENT;
+    if(!__xuiXgeDrawValid(draw))return XUI_ERROR_INVALID_ARGUMENT;
     if(item->iRangeStart==item->iRangeEnd || rect.fW<=0 || rect.fH<=0 || !XGE_COLOR_GET_A(color))return XUI_OK;
     if(count>(int)(sizeof(small)/sizeof(*small))){
         if((size_t)count>SIZE_MAX/sizeof(*mapped))return XUI_ERROR_OUT_OF_MEMORY;
@@ -110,32 +110,32 @@ static int __xuiProxyXgeRangeDrawAcquired(xui_proxy proxy,xui_draw_context draw,
         placed.fY+=xuiInternalPixelFloor((float)(rect.fH-height)*.5f);
     flags &= XUI_TEXT_CLIP|XUI_TEXT_UNDERLINE;
     if(item->iFlags & XUI_TEXT_SHAPE_RTL)flags|=XUI_TEXT_RTL;
-    result=__xuiProxyXgeDrawTextShapeRangeSpansClip(proxy,draw,shape,item->iRangeStart,item->iRangeEnd,
+    result=__xuiXgeDrawTextShapeRangeSpansClip(draw,shape,item->iRangeStart,item->iRangeEnd,
         placed,color,flags,item->fDrawOffsetX,mapped,count,rect);
     if(mapped!=small)xrtFree(mapped);
     return result;
 }
-static int __xuiProxyXgeTextRangeDraw(xui_proxy proxy,xui_draw_context draw,const xui_text_item_t* input,
+static int __xuiXgeTextRangeDraw(xui_draw_context draw,const xui_text_item_t* input,
     xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
 {
     xui_text_item_t item;xui_text_shape_t owned;const xui_text_shape_t* shape;xui_vec2_t size;int result;
-    result=__xuiProxyXgeRangeAcquire(proxy,input,&item,&owned,&shape,&size);
-    if(result==XUI_OK)result=__xuiProxyXgeRangeDrawAcquired(proxy,draw,&item,shape,size,rect,color,flags,spans,count);
+    result=__xuiXgeRangeAcquire(input,&item,&owned,&shape,&size);
+    if(result==XUI_OK)result=__xuiXgeRangeDrawAcquired(draw,&item,shape,size,rect,color,flags,spans,count);
     xuiTextShapeFree(&owned);return result;
 }
-static int __xuiProxyXgeTextRangeSurfaceDraw(xui_proxy proxy,xui_surface target,const xui_text_item_t* input,
+static int __xuiXgeTextRangeSurfaceDraw(xui_resource_group group,xui_surface target,const xui_text_item_t* input,
     xui_rect_t rect,uint32_t color,uint32_t flags)
 {
     xui_text_item_t item;xui_text_shape_t owned;const xui_text_shape_t* shape;xui_vec2_t size;
     xui_draw_context draw;int result;
-    result=__xuiProxyXgeRangeAcquire(proxy,input,&item,&owned,&shape,&size);
+    result=__xuiXgeRangeAcquire(input,&item,&owned,&shape,&size);
     if(result!=XUI_OK)return result;
-    result=__xuiProxyXgeRangePaintFlags(flags);
+    result=__xuiXgeRangePaintFlags(flags);
     if(result==XUI_OK && item.iRangeStart!=item.iRangeEnd && rect.fW>0 && rect.fH>0 && XGE_COLOR_GET_A(color)){
-        result=__xuiProxyXgeDrawBegin(proxy,&draw,target);
+        result=__xuiXgeOwnedDrawBegin(group,&draw,target);
         if(result==XUI_OK){
-            result=__xuiProxyXgeRangeDrawAcquired(proxy,draw,&item,shape,size,rect,color,flags,NULL,0);
-            result=__xuiProxyXgeDrawEndOutcome(proxy,draw,result);
+            result=__xuiXgeRangeDrawAcquired(draw,&item,shape,size,rect,color,flags,NULL,0);
+            result=__xuiXgeDrawEndOutcome(group,draw,result);
         }
     }
     xuiTextShapeFree(&owned);return result;

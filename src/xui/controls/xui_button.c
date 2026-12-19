@@ -544,7 +544,6 @@ static xui_vec2_t __xuiButtonMeasureText(xui_widget pWidget, xui_button_data_t* 
 {
 	xui_context pContext;
 	xui_vec2_t tSize;
-	xui_proxy pProxy;
 	const char* sText;
 	uint32_t iShapeFlags;
 
@@ -564,11 +563,7 @@ static xui_vec2_t __xuiButtonMeasureText(xui_widget pWidget, xui_button_data_t* 
 	if ( (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
 		goto measured;
 	}
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) &&
-	     (xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=iShapeFlags}, &tSize) == XUI_OK) &&
-	     isfinite(tSize.fX) && isfinite(tSize.fY) &&
-	     (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) ) {
+	if ((xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=iShapeFlags}, &tSize) == XUI_OK) && isfinite(tSize.fX) && isfinite(tSize.fY) && (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f)) {
 		goto measured;
 	}
 	tSize.fX = (float)strlen(sText) * 7.0f;
@@ -638,7 +633,7 @@ static int __xuiButtonContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint,
 	return XUI_OK;
 }
 
-static xui_rect_t __xuiButtonSurfaceSrc(xui_proxy pProxy, xui_surface pSurface, xui_rect_t tSrc)
+static xui_rect_t __xuiButtonSurfaceSrc(xui_surface pSurface, xui_rect_t tSrc)
 {
 	xui_surface_desc_t tDesc;
 
@@ -646,9 +641,7 @@ static xui_rect_t __xuiButtonSurfaceSrc(xui_proxy pProxy, xui_surface pSurface, 
 		return tSrc;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));
-	if ( (pProxy != NULL) &&
-	     (pProxy->surfaceGetDesc != NULL) &&
-	     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) ) {
+	if ((xuiInternalXgeSurfaceGetDesc(pSurface, &tDesc) == XUI_OK)) {
 		tSrc.fX = 0.0f;
 		tSrc.fY = 0.0f;
 		tSrc.fW = tDesc.iWidth;
@@ -679,16 +672,16 @@ static void __xuiButtonScaleFixed(float fTotal, float* pA, float* pB, float* pMi
 	*pMid = 0.0f;
 }
 
-static int __xuiButtonDrawSurfacePiece(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
+static int __xuiButtonDrawSurfacePiece(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
 {
 	if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) || (tDst.fW <= 0.0f) || (tDst.fH <= 0.0f) ||
 	     (__xuiButtonColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, 0);
+	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, iColor, 0);
 }
 
-static int __xuiButtonDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
+static int __xuiButtonDrawTilePiece(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor)
 {
 	xui_rect_t tTileSrc;
 	xui_rect_t tTileDst;
@@ -719,7 +712,7 @@ static int __xuiButtonDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, xu
 			tTileDst.fY += iY;
 			tTileDst.fW = iW;
 			tTileDst.fH = iH;
-			iRet = __xuiButtonDrawSurfacePiece(pProxy, pDraw, pSurface, tTileSrc, tTileDst, iColor);
+			iRet = __xuiButtonDrawSurfacePiece(pDraw, pSurface, tTileSrc, tTileDst, iColor);
 			if ( iRet != XUI_OK ) {
 				return iRet;
 			}
@@ -728,7 +721,7 @@ static int __xuiButtonDrawTilePiece(xui_proxy pProxy, xui_draw_context pDraw, xu
 	return XUI_OK;
 }
 
-static int __xuiButtonDrawNinePatch(xui_proxy pProxy, xui_draw_context pDraw, const xui_nine_patch_t* pPatch, xui_rect_t tDst)
+static int __xuiButtonDrawNinePatch(xui_draw_context pDraw, const xui_nine_patch_t* pPatch, xui_rect_t tDst)
 {
 	xui_rect_t tSrc;
 	xui_rect_t arrSrc[9];
@@ -753,11 +746,10 @@ static int __xuiButtonDrawNinePatch(xui_proxy pProxy, xui_draw_context pDraw, co
 	int bTile;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pPatch == NULL) || (pPatch->pSurface == NULL) ||
-	     (tDst.fW <= 0.0f) || (tDst.fH <= 0.0f) ) {
+	if ((pDraw == NULL) || (pPatch == NULL) || (pPatch->pSurface == NULL) || (tDst.fW <= 0.0f) || (tDst.fH <= 0.0f)) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	tSrc = __xuiButtonSurfaceSrc(pProxy, pPatch->pSurface, pPatch->tSrc);
+	tSrc = __xuiButtonSurfaceSrc(pPatch->pSurface, pPatch->tSrc);
 	if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
@@ -811,9 +803,9 @@ static int __xuiButtonDrawNinePatch(xui_proxy pProxy, xui_draw_context pDraw, co
 	for ( iIndex = 0; iIndex < 9; iIndex++ ) {
 		bTile = (pPatch->iMode == XUI_NINE_PATCH_TILE) && (iIndex != 0) && (iIndex != 2) && (iIndex != 6) && (iIndex != 8);
 		if ( bTile ) {
-			iRet = __xuiButtonDrawTilePiece(pProxy, pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
+			iRet = __xuiButtonDrawTilePiece(pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
 		} else {
-			iRet = __xuiButtonDrawSurfacePiece(pProxy, pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
+			iRet = __xuiButtonDrawSurfacePiece(pDraw, pPatch->pSurface, arrSrc[iIndex], arrDst[iIndex], pPatch->iColor);
 		}
 		if ( iRet != XUI_OK ) {
 			return iRet;
@@ -959,7 +951,6 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	xui_button_data_t* pData;
 	xui_button_resolved_t tResolved;
 	xui_button_content_t tContent;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tContentRect;
 	xui_rect_t tSrc;
@@ -983,10 +974,6 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiButtonResolve(pWidget, pData, &tResolved);
 	iRenderState = __xuiButtonVisualStateId(iStateId);
 	iVisual = __xuiButtonStateIndex(iRenderState);
@@ -1003,11 +990,11 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	iPatch = __xuiButtonPatchIndex(pData, iRenderState);
 	float fRadius = 0.0f;
 	if ( iPatch >= 0 ) {
-		iRet = __xuiButtonDrawNinePatch(pProxy, pDraw, &pData->arrPatch[iPatch], tRect);
+		iRet = __xuiButtonDrawNinePatch(pDraw, &pData->arrPatch[iPatch], tRect);
 	} else {
 		const xui_button_visual_t* pVisual = &tResolved.arrVisual[iVisual];
 		fRadius = xuiInternalStyleRadius(pWidget, "button.radius", pData->fRadius);
-		iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, pVisual->iFillColor,
+		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, pVisual->iFillColor,
 			pVisual->fBorderWidth, pVisual->iBorderColor);
 	}
 	if ( iRet != XUI_OK ) {
@@ -1016,7 +1003,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( ((iRenderState & XUI_WIDGET_STATE_FOCUS) != 0) &&
 	     ((iRenderState & XUI_WIDGET_STATE_DISABLED) == 0) ) {
 		const xui_button_visual_t* pFocus = &tResolved.arrVisual[XUI_BUTTON_VISUAL_FOCUS];
-		iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, 0,
+		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, 0,
 			pFocus->fBorderWidth, pFocus->iBorderColor);
 		if ( iRet != XUI_OK ) {
 			return iRet;
@@ -1032,8 +1019,8 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( !bHasIcon ) tTextRect = tContentRect;
 	bHasText = (pData->sText != NULL) && (pData->sText[0] != '\0') && (tResolved.tMetrics.pFont != NULL);
 	if ( bHasIcon && tIconRect.fW > 0.0f && tIconRect.fH > 0.0f && (__xuiButtonColorAlpha(tResolved.iIconColor) != 0) ) {
-		tSrc = __xuiButtonSurfaceSrc(pProxy, pData->pIconSurface, pData->tIconSrc);
-		iRet = __xuiButtonDrawSurfacePiece(pProxy, pDraw, pData->pIconSurface, tSrc, tIconRect, tResolved.iIconColor);
+		tSrc = __xuiButtonSurfaceSrc(pData->pIconSurface, pData->tIconSrc);
+		iRet = __xuiButtonDrawSurfacePiece(pDraw, pData->pIconSurface, tSrc, tIconRect, tResolved.iIconColor);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
@@ -1047,7 +1034,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 					XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_ALIGN_BOTTOM);
 				iTextFlags |= XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
 			}
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){
 				.iSize = sizeof(xui_text_item_t), .pFont = tResolved.tMetrics.pFont,
 				.sText = pData->sText, .iTextSize = -1,
 				.iFlags = XUI_TEXT_SHAPE_DEFAULT |
@@ -1062,21 +1049,21 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	     (tContentRect.fW > 0.0f && tContentRect.fH > 0.0f)) ) {
 		tBadge = __xuiButtonLayoutBadge(pWidget, pData, &tContent);
 		if ( pData->pBadgeSurface != NULL ) {
-			tSrc = __xuiButtonSurfaceSrc(pProxy, pData->pBadgeSurface, pData->tBadgeSrc);
-			iRet = __xuiButtonDrawSurfacePiece(pProxy, pDraw, pData->pBadgeSurface, tSrc, tBadge, XUI_COLOR_WHITE);
+			tSrc = __xuiButtonSurfaceSrc(pData->pBadgeSurface, pData->tBadgeSrc);
+			iRet = __xuiButtonDrawSurfacePiece(pDraw, pData->pBadgeSurface, tSrc, tBadge, XUI_COLOR_WHITE);
 			if ( iRet != XUI_OK ) {
 				return iRet;
 			}
 		} else {
 			iRet = XUI_OK;
 			if ( __xuiButtonColorAlpha(tResolved.iBadgeColor) != 0 ) {
-				iRet = xuiInternalDrawCircleFill(pProxy, pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, tResolved.iBadgeColor);
+				iRet = xuiInternalDrawCircleFill(pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, tResolved.iBadgeColor);
 			}
 			if ( iRet != XUI_OK ) {
 				return iRet;
 			}
 			if ( __xuiButtonColorAlpha(tResolved.iBadgeBorderColor) != 0 ) {
-				iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, 1.0f, tResolved.iBadgeBorderColor);
+				iRet = xuiInternalDrawCircleStroke(pDraw, tBadge.fX + tBadge.fW * 0.5f, tBadge.fY + tBadge.fH * 0.5f, tBadge.fW * 0.5f, 1.0f, tResolved.iBadgeBorderColor);
 			}
 			if ( iRet != XUI_OK ) {
 				return iRet;
@@ -1448,20 +1435,17 @@ static void __xuiButtonRegisterStyleProperties(xui_context pContext, xui_widget_
 static int __xuiButtonPreparePaint(xui_widget pWidget)
 {
 	xui_button_data_t* pData;
-	xui_proxy pProxy;
 	int bChanged;
 	int i;
 
 	pData = __xuiButtonGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	bChanged = xuiInternalSurfaceDependencySync(pProxy, pData->pIconSurface,
+	bChanged = xuiInternalSurfaceDependencySync(pData->pIconSurface,
 		pData->arrSurfaceDependencies, 0);
-	bChanged |= xuiInternalSurfaceDependencySync(pProxy, pData->pBadgeSurface,
+	bChanged |= xuiInternalSurfaceDependencySync(pData->pBadgeSurface,
 		pData->arrSurfaceDependencies, 1);
 	for ( i = 0; i < XUI_BUTTON_VISUAL_COUNT; i++ ) {
-		bChanged |= xuiInternalSurfaceDependencySync(pProxy,
-			pData->arrHasPatch[i] ? pData->arrPatch[i].pSurface : NULL,
+		bChanged |= xuiInternalSurfaceDependencySync(pData->arrHasPatch[i] ? pData->arrPatch[i].pSurface : NULL,
 			pData->arrSurfaceDependencies, i + 2);
 	}
 	return bChanged ? xuiWidgetInvalidate(pWidget,

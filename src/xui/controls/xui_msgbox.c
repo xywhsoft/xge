@@ -1113,7 +1113,6 @@ static int __xuiMsgBoxPreparePaint(xui_widget pWidget)
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	xui_widget_type pParent = xuiWidgetFindType(pContext, "msgbox")->pParent;
 	xui_msgbox pBox;
-	xui_proxy pProxy;
 	int iRet;
 	/* The framework selects one hook; preserve Window's chrome dependencies. */
 	for ( ; pParent != NULL && pParent->onPreparePaint == NULL; pParent = pParent->pParent ) {}
@@ -1124,9 +1123,7 @@ static int __xuiMsgBoxPreparePaint(xui_widget pWidget)
 	}
 	pBox = (xui_msgbox)pWidget->pUpdateUser;
 	if ( __xuiMsgBoxValid(pBox) ) {
-		pProxy = xuiInternalContextGetProxy(pContext);
-		if ( xuiInternalSurfaceDependencySync(pProxy,
-			pBox->bCustomIcon ? pBox->pIconSurface : NULL,
+		if ( xuiInternalSurfaceDependencySync(pBox->bCustomIcon ? pBox->pIconSurface : NULL,
 			&pBox->tIconDependency, 0) && pBox->pContent != NULL ) {
 			iRet = xuiWidgetInvalidate(pBox->pContent,
 				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -1155,16 +1152,14 @@ static int __xuiMsgBoxBackdropPreparePaint(xui_widget pWidget)
 static int __xuiMsgBoxClientRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_msgbox pBox = (xui_msgbox)pUser;
-	xui_proxy pProxy;
 	uint32_t iColor;
 	(void)iStateId;
 	if ( !__xuiMsgBoxValid(pBox) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(pBox->pContext);
 	(void)xuiWindowGetColors(pBox->pWindow, NULL, &iColor, NULL, NULL, NULL, NULL, NULL, NULL);
 	iColor = __xuiMsgBoxColor(pBox, "window.client.color", iColor);
 	iColor = __xuiMsgBoxColor(pBox, "msgbox.client.color", iColor);
-	if ( (iColor & 0xffu) == 0u || pProxy == NULL ) return XUI_OK;
-	return xuiInternalDrawRectFill(pProxy, pDraw, xuiWidgetGetContentRect(pWidget), iColor);
+	if ((iColor & 0xffu) == 0u) return XUI_OK;
+	return xuiInternalDrawRectFill(pDraw, xuiWidgetGetContentRect(pWidget), iColor);
 }
 
 static int __xuiMsgBoxWindowUpdate(xui_widget pWidget, float fDelta, void* pUser)
@@ -1177,13 +1172,11 @@ static int __xuiMsgBoxWindowUpdate(xui_widget pWidget, float fDelta, void* pUser
 
 static int __xuiMsgBoxDrawTextLayout(xui_msgbox pBox, xui_draw_context pDraw)
 {
-	xui_proxy pProxy;
 	xui_font pFont;
 	int iRet;
 
-	pProxy = xuiInternalContextGetProxy(pBox->pContext);
 	pFont = __xuiMsgBoxFont(pBox);
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
+	if ((pDraw == NULL) || (pFont == NULL)) {
 		return XUI_OK;
 	}
 	iRet = __xuiMsgBoxEnsureParagraph(pBox, pFont, pBox->tMessageRect.fW,
@@ -1198,26 +1191,26 @@ static int __xuiMsgBoxDrawTextLayout(xui_msgbox pBox, xui_draw_context pDraw)
 	return iRet;
 }
 
-static int __xuiMsgBoxDrawIconFallback(xui_msgbox pBox, xui_draw_context pDraw, xui_proxy pProxy)
+static int __xuiMsgBoxDrawIconFallback(xui_msgbox pBox, xui_draw_context pDraw)
 {
 	xui_rect_t tIcon;
 	xui_rect_t tText;
 	uint32_t iColor;
 	int iRet;
 
-	if ( (pBox == NULL) || (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pBox == NULL) || (pDraw == NULL)) {
 		return XUI_OK;
 	}
 	tIcon = xuiInternalSnapRect(pBox->tIconRect);
 	iColor = __xuiMsgBoxColor(pBox, "msgbox.icon.color", pBox->tColors.iIconColor);
-	iRet = xuiInternalDrawCircleFill(pProxy, pDraw, tIcon.fX + tIcon.fW * 0.5f, tIcon.fY + tIcon.fH * 0.5f, tIcon.fW * 0.5f, iColor);
+	iRet = xuiInternalDrawCircleFill(pDraw, tIcon.fX + tIcon.fW * 0.5f, tIcon.fY + tIcon.fH * 0.5f, tIcon.fW * 0.5f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
 	tText = tIcon;
-	return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=__xuiMsgBoxFont(pBox), .sText=__xuiMsgBoxIconFallbackText(pBox->iType), .iTextSize=1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, __xuiMsgBoxColor(pBox, "msgbox.icon.text.color", XUI_COLOR_WHITE), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=__xuiMsgBoxFont(pBox), .sText=__xuiMsgBoxIconFallbackText(pBox->iType), .iTextSize=1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, __xuiMsgBoxColor(pBox, "msgbox.icon.text.color", XUI_COLOR_WHITE), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	return XUI_OK;
 }
 
-static int __xuiMsgBoxDrawIcon(xui_msgbox pBox, xui_draw_context pDraw, xui_proxy pProxy)
+static int __xuiMsgBoxDrawIcon(xui_msgbox pBox, xui_draw_context pDraw)
 {
 	xui_surface pSurface;
 	xui_rect_t tSrc;
@@ -1226,9 +1219,6 @@ static int __xuiMsgBoxDrawIcon(xui_msgbox pBox, xui_draw_context pDraw, xui_prox
 
 	if ( !__xuiMsgBoxHasIcon(pBox) ) {
 		return XUI_OK;
-	}
-	if ( (pProxy == NULL) ) {
-		return __xuiMsgBoxDrawIconFallback(pBox, pDraw, pProxy);
 	}
 	pSurface = NULL;
 	tSrc = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
@@ -1248,9 +1238,9 @@ static int __xuiMsgBoxDrawIcon(xui_msgbox pBox, xui_draw_context pDraw, xui_prox
 		}
 	}
 	if ( pSurface == NULL ) {
-		return __xuiMsgBoxDrawIconFallback(pBox, pDraw, pProxy);
+		return __xuiMsgBoxDrawIconFallback(pBox, pDraw);
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, xuiInternalSnapRect(pBox->tIconRect), pBox->bCustomIcon ? XUI_COLOR_WHITE :
+	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, xuiInternalSnapRect(pBox->tIconRect), pBox->bCustomIcon ? XUI_COLOR_WHITE :
 		__xuiMsgBoxColor(pBox, "msgbox.icon.color", pBox->tColors.iIconColor), 0);
 }
 
@@ -1278,7 +1268,6 @@ static int __xuiMsgBoxContentAccessibleNode(xui_widget pWidget, int iIndex, xui_
 static int __xuiMsgBoxContentRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_msgbox pBox;
-	xui_proxy pProxy;
 	int iRet;
 
 	(void)pWidget;
@@ -1287,11 +1276,7 @@ static int __xuiMsgBoxContentRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( !__xuiMsgBoxValid(pBox) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(pBox->pContext);
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	iRet = __xuiMsgBoxDrawIcon(pBox, pDraw, pProxy);
+	iRet = __xuiMsgBoxDrawIcon(pBox, pDraw);
 	if ( iRet != XUI_OK ) return iRet;
 	return __xuiMsgBoxDrawTextLayout(pBox, pDraw);
 }
@@ -1299,7 +1284,6 @@ static int __xuiMsgBoxContentRender(xui_widget pWidget, xui_draw_context pDraw, 
 static int __xuiMsgBoxBackdropRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_msgbox pBox;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 
 	(void)iStateId;
@@ -1307,14 +1291,10 @@ static int __xuiMsgBoxBackdropRender(xui_widget pWidget, xui_draw_context pDraw,
 	if ( !__xuiMsgBoxValid(pBox) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(pBox->pContext);
-	if ( (pProxy == NULL) ) {
-		return XUI_OK;
-	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), __xuiMsgBoxColor(pBox, "msgbox.backdrop.color", pBox->tColors.iBackdropColor));
+	return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), __xuiMsgBoxColor(pBox, "msgbox.backdrop.color", pBox->tColors.iBackdropColor));
 }
 
 static int __xuiMsgBoxBackdropEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -1552,7 +1532,7 @@ XUI_API int xuiMsgBoxCreate(xui_context pContext, xui_msgbox* ppBox, const xui_m
 	if(iRet!=XUI_OK)return __xuiMsgBoxConstructorEnd(&construction,styleEntered,(iRet),&constructionWatch,&constructionAlive,pBox,ppBox);
 	pBox->pFont = pDesc != NULL ? pDesc->pFont : NULL;
 	iRet=xuiInternalFontAdmit(pContext,pBox->pFont);if(iRet!=XUI_OK)return __xuiMsgBoxConstructorEnd(&construction,styleEntered,(iRet),&constructionWatch,&constructionAlive,pBox,ppBox);
-	pBox->bOwnedFont=pContext->pOwnedProxy && pBox->pFont;
+	pBox->bOwnedFont=pContext->pGroup && pBox->pFont;
 	__xuiMsgBoxDefaultMetrics(&pBox->tMetrics);
 	__xuiMsgBoxDefaultColors(&pBox->tColors);
 	if ( pDesc != NULL && pDesc->bHasMetrics ) pBox->tMetrics = pDesc->tMetrics;
@@ -1568,7 +1548,7 @@ XUI_API int xuiMsgBoxCreate(xui_context pContext, xui_msgbox* ppBox, const xui_m
 	if ( pDesc != NULL && pDesc->bHasCustomIcon && pDesc->pIconSurface != NULL ) {
 		pBox->pIconSurface = pDesc->pIconSurface;
 		iRet=xuiInternalSurfaceAdmit(pContext,pBox->pIconSurface);if(iRet!=XUI_OK)return __xuiMsgBoxConstructorEnd(&construction,styleEntered,(iRet),&constructionWatch,&constructionAlive,pBox,ppBox);
-		pBox->bOwnedIcon=pContext->pOwnedProxy && pBox->pIconSurface;
+		pBox->bOwnedIcon=pContext->pGroup && pBox->pIconSurface;
 		pBox->tIconSrc = pDesc->tIconSrc;
 		pBox->bCustomIcon = 1;
 		pBox->bBuiltinIcon = 0;
@@ -1995,7 +1975,7 @@ XUI_API int xuiMsgBoxSetType(xui_msgbox box,int type)
     int oldType=box->iType,oldBuiltin=box->bBuiltinIcon,oldCustom=box->bCustomIcon;
     uint32_t oldColor=box->tColors.iIconColor;bool oldOwned=box->bOwnedIcon;
     xui_surface_slot_update_t update={0};
-    status=xuiInternalSurfaceSlotBegin(box->pContext,&box->pIconSurface,NULL,box->pContext->pOwnedProxy!=NULL,&update);
+    status=xuiInternalSurfaceSlotBegin(box->pContext,&box->pIconSurface,NULL,box->pContext->pGroup!=NULL,&update);
     if(status!=XUI_OK)return xuiInternalManagerScopeEnd(&scope,status);
     box->iType=type;box->bBuiltinIcon=1;box->bCustomIcon=0;box->bOwnedIcon=false;
     if(!box->bHasColors)box->tColors.iIconColor=__xuiMsgBoxIconColor(type);
@@ -2018,9 +1998,9 @@ XUI_API int xuiMsgBoxSetIconSurface(xui_msgbox box,xui_surface surface,xui_rect_
         return xuiInternalManagerScopeEnd(&scope,XUI_OK);
     xui_rect_t oldSource=box->tIconSrc;int oldType=box->iType,oldCustom=box->bCustomIcon,oldBuiltin=box->bBuiltinIcon;
     bool oldOwned=box->bOwnedIcon;xui_surface_slot_update_t update={0};
-    status=xuiInternalSurfaceSlotBegin(box->pContext,&box->pIconSurface,surface,box->pContext->pOwnedProxy!=NULL,&update);
+    status=xuiInternalSurfaceSlotBegin(box->pContext,&box->pIconSurface,surface,box->pContext->pGroup!=NULL,&update);
     if(status!=XUI_OK)return xuiInternalManagerScopeEnd(&scope,status);
-    box->bOwnedIcon=box->pContext->pOwnedProxy && surface;box->tIconSrc=source;
+    box->bOwnedIcon=box->pContext->pGroup && surface;box->tIconSrc=source;
     box->bCustomIcon=surface!=NULL;box->bBuiltinIcon=surface==NULL;
     if(!surface)box->iType=XUI_MSGBOX_ICON_NONE;
     status=__xuiMsgBoxLayout(box);
@@ -2041,7 +2021,7 @@ XUI_API int xuiMsgBoxUseBuiltinIcon(xui_msgbox box)
     if(box->bBuiltinIcon && !box->bCustomIcon && !box->pIconSurface)return xuiInternalManagerScopeEnd(&scope,XUI_OK);
     int oldCustom=box->bCustomIcon,oldBuiltin=box->bBuiltinIcon;bool oldOwned=box->bOwnedIcon;
     xui_surface_slot_update_t update={0};
-    status=xuiInternalSurfaceSlotBegin(box->pContext,&box->pIconSurface,NULL,box->pContext->pOwnedProxy!=NULL,&update);
+    status=xuiInternalSurfaceSlotBegin(box->pContext,&box->pIconSurface,NULL,box->pContext->pGroup!=NULL,&update);
     if(status!=XUI_OK)return xuiInternalManagerScopeEnd(&scope,status);
     box->bOwnedIcon=false;box->bCustomIcon=0;box->bBuiltinIcon=1;
     status=__xuiMsgBoxLayout(box);

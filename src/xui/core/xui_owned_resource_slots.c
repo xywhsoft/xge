@@ -1,7 +1,7 @@
 #include "xui_config.h"
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
-#include "xui_proxy_resource.h"
+#include "xui_resource_group.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -70,7 +70,7 @@ int xuiInternalFontRelease(xui_context context,xui_font font)
     int result=xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
     xerror* first=result!=XUI_OK ? xrtTakeError():NULL;
     xuiInternalContextRecordOutcome(context,result,first);
-    if(font)xuiInternalContextCleanupOutcome(context,xuiInternalProxyResourceRetireSlot(font,XUI_OWNED_FONT),&result,&first);
+    if(font)xuiInternalContextCleanupOutcome(context,xuiInternalResourceRetireSlot(font,XUI_OWNED_FONT),&result,&first);
     xuiInternalContextRecordOutcome(context,result,first);xrtSetErrorTake(first);return result;
 }
 /* Pointer slots retain their actual C types: do not alias a Font** or
@@ -82,17 +82,17 @@ static void slotWrite(xui_resource_slot_update_t* update,void* value)
 static int resourceValidate(xui_context context,unsigned kind,void* value)
 {
     if(!context || (kind!=XUI_OWNED_FONT && kind!=XUI_OWNED_SURFACE))return XUI_ERROR_INVALID_ARGUMENT;
-    if(!context->pOwnedProxy || !value)return XUI_OK;
-    xui_proxy proxy=kind==XUI_OWNED_FONT ? xuiFontGetProxy(value):xuiSurfaceGetProxy(value);
-    return proxy && proxy->_pCapability==context->pOwnedProxy->_pCapability &&
-        xuiInternalProxyResourceReady(value,kind) ? XUI_OK:XUI_ERROR_INVALID_ARGUMENT;
+    if(!context->pGroup || !value)return XUI_OK;
+    xui_resource_group group=kind==XUI_OWNED_FONT ? xuiInternalFontGroup(value):xuiInternalSurfaceGroup(value);
+    return group && group==context->pGroup &&
+        xuiInternalResourceReady(value,kind) ? XUI_OK:XUI_ERROR_INVALID_ARGUMENT;
 }
 static int resourceAddRef(unsigned kind,void* value)
 {return kind==XUI_OWNED_FONT ? xuiFontAddRef(value):xuiSurfaceAddRef(value);}
 static int resourceAdmit(xui_context context,unsigned kind,void* value)
 {
     int status=resourceValidate(context,kind,value);
-    if(status!=XUI_OK || !context->pOwnedProxy || !value)return status;
+    if(status!=XUI_OK || !context->pGroup || !value)return status;
     return resourceAddRef(kind,value);
 }
 int xuiInternalFontAdmit(xui_context context,xui_font font)
@@ -104,14 +104,14 @@ int xuiInternalSurfaceRelease(xui_context context,xui_surface surface)
     int result=xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
     xerror* first=result!=XUI_OK ? xrtTakeError():NULL;
     xuiInternalContextRecordOutcome(context,result,first);
-    if(surface)xuiInternalContextCleanupOutcome(context,xuiInternalProxyResourceRetireSlot(surface,XUI_OWNED_SURFACE),&result,&first);
+    if(surface)xuiInternalContextCleanupOutcome(context,xuiInternalResourceRetireSlot(surface,XUI_OWNED_SURFACE),&result,&first);
     xuiInternalContextRecordOutcome(context,result,first);xrtSetErrorTake(first);return result;
 }
 static int resourceSlotPrepare(xui_context context,void* slot,void* resource,unsigned kind,bool admitted,bool preserveOld,xui_resource_slot_update_t* update)
 {
     if(!context || !slot || !update || update->prepared)return XUI_ERROR_INVALID_ARGUMENT;
     update->kind=(uint8_t)kind;
-    if(!context->pOwnedProxy){
+    if(!context->pGroup){
         update->slot=slot;update->current=resource;update->prepared=true;return XUI_OK;
     }
     /* Reserve this exact real field before any Hold or arbitrary user code.
@@ -184,9 +184,9 @@ int xuiInternalResourceSlotEnd(xui_resource_slot_update_t* update,bool commit,in
     if(update->published && !commit && !update->restored)outcome(xuiInternalResourceSlotRestore(update),&status,&first);
     void* retired=!update->published || update->restored ? update->current:update->previous;
     if(update->ownsSlots && retired && (update->published || update->newHeld))
-        xuiInternalContextCleanupOutcome(context,xuiInternalProxyResourceRetireSlot(retired,update->kind),&status,&first);
+        xuiInternalContextCleanupOutcome(context,xuiInternalResourceRetireSlot(retired,update->kind),&status,&first);
     if(update->guardHeld)
-        xuiInternalContextCleanupOutcome(context,xuiInternalProxyResourceRetireSlot(update->guarded,update->kind),&status,&first);
+        xuiInternalContextCleanupOutcome(context,xuiInternalResourceRetireSlot(update->guarded,update->kind),&status,&first);
     xuiInternalCallScopeRecordOutcome(&update->scope,status,first);
     if(context->pActiveResourceUpdates!=update)abort();
     context->pActiveResourceUpdates=update->next;
@@ -235,8 +235,8 @@ int xuiInternalSurfaceSlotsEnd(xui_surface_slot_update_t* updates,size_t count,b
 }
 bool xuiInternalContextTraceResources(xui_context context,xrtownershipvisitor visit,void* user)
 {
-    if(!context->pOwnedProxy)return xuiInternalContextTraceIcons(context,visit,user);
-    if(!visit(xuiProxyOwnership(context->pOwnedProxy),user))return false;
+    if(!context->pGroup)return xuiInternalContextTraceIcons(context,visit,user);
+    if(!visit(xuiInternalGroupOwnership(context->pGroup),user))return false;
     if(context->pTransferData){xrtownershipref data=xuiDataObjectOwnership(context->pTransferData);
         if(!data.Data || !visit(data,user))return false;}
     if(context->pDefaultFont && !visit(xuiFontOwnership(context->pDefaultFont),user))return false;

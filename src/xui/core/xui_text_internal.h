@@ -90,10 +90,10 @@ float xuiInternalTextChunkCacheWidth(const xui_internal_text_chunk_cache_t* pCac
 bool xuiInternalTextCanWrapChunks(const char* text, int bytes);
 int xuiInternalTextWrapChunkLines(const xui_internal_text_chunk_cache_t* chunks,
     const char* text, float width, xui_text_line_t** lines, int* count);
-int xuiInternalTextChunkCacheDraw(xui_proxy pProxy, xui_draw_context pDraw,
+int xuiInternalTextChunkCacheDraw(xui_draw_context pDraw,
 	const xui_internal_text_chunk_cache_t* pCache, xui_rect_t tViewport,
 	float fOriginX, float fY, float fHeight, uint32_t iColor, uint32_t iFlags);
-int xuiInternalTextChunkCacheDrawSpans(xui_proxy pProxy, xui_draw_context pDraw,
+int xuiInternalTextChunkCacheDrawSpans(xui_draw_context pDraw,
 	const xui_internal_text_chunk_cache_t* pCache, xui_rect_t tViewport,
 	float fOriginX, float fY, float fHeight, uint32_t iColor, uint32_t iFlags,
 	const xui_text_paint_span_t* pSpans, int iSpanCount);

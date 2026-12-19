@@ -650,7 +650,7 @@ static int __xuiFlowGraphWidgetRebuildGridCache(xui_flow_graph_widget_data_t* pD
 	return XUI_OK;
 }
 
-static int __xuiFlowGraphWidgetDrawGrid(xui_proxy pProxy, xui_draw_context pDraw, xui_flow_graph_widget_data_t* pData, xui_rect_t tRect, const xui_flow_viewport_t* pViewport, uint32_t iColor)
+static int __xuiFlowGraphWidgetDrawGrid(xui_draw_context pDraw, xui_flow_graph_widget_data_t* pData, xui_rect_t tRect, const xui_flow_viewport_t* pViewport, uint32_t iColor)
 {
 	xui_flow_graph_grid_line_t* pLine;
 	uint32_t i;
@@ -664,9 +664,9 @@ static int __xuiFlowGraphWidgetDrawGrid(xui_proxy pProxy, xui_draw_context pDraw
 	for ( i = 1u; i <= pData->arrGridLines.Count; ++i ) {
 		pLine = (xui_flow_graph_grid_line_t*)xuiXrtArrayGet(&pData->arrGridLines, i);
 		if ( pLine->bVertical ) {
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, (xui_rect_t){pLine->fPos, tRect.fY, 1.0f, tRect.fH}, iColor);
+			iRet = xuiInternalDrawRectFill(pDraw, (xui_rect_t){pLine->fPos, tRect.fY, 1.0f, tRect.fH}, iColor);
 		} else {
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, (xui_rect_t){tRect.fX, pLine->fPos, tRect.fW, 1.0f}, iColor);
+			iRet = xuiInternalDrawRectFill(pDraw, (xui_rect_t){tRect.fX, pLine->fPos, tRect.fW, 1.0f}, iColor);
 		}
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -1359,7 +1359,7 @@ static int __xuiFlowGraphWidgetConnectionTargetValid(xui_flow_graph_widget_data_
 	return ((tPort.iKind == pData->iDragPortKind) && (tPort.iDirection != pData->iDragPortDirection)) ? 1 : 0;
 }
 
-static int __xuiFlowGraphWidgetDrawEdges(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tContent, xui_flow_graph_widget_data_t* pData)
+static int __xuiFlowGraphWidgetDrawEdges(xui_draw_context pDraw, xui_rect_t tContent, xui_flow_graph_widget_data_t* pData)
 {
 	xui_flow_graph_edge_layer_state_t* pState;
 	int i;
@@ -1378,14 +1378,14 @@ static int __xuiFlowGraphWidgetDrawEdges(xui_proxy pProxy, xui_draw_context pDra
 		pVisible = xuiXrtArrayGet(&pData->arrVisibleEdges, pState->iVisibleEdge);
 		pRoute = &pVisible->tRoute;
 		for ( iPoint = 1; iPoint < pRoute->iCount; ++iPoint ) {
-			iRet = xuiInternalDrawLine(pProxy, pDraw, pRoute->arrX[iPoint - 1], pRoute->arrY[iPoint - 1], pRoute->arrX[iPoint], pRoute->arrY[iPoint], 2.0f, pState->iColor);
+			iRet = xuiInternalDrawLine(pDraw, pRoute->arrX[iPoint - 1], pRoute->arrY[iPoint - 1], pRoute->arrX[iPoint], pRoute->arrY[iPoint], 2.0f, pState->iColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
 	return XUI_OK;
 }
 
-static int __xuiFlowGraphWidgetDrawConnectionPreview(xui_proxy pProxy, xui_draw_context pDraw, xui_flow_graph pGraph, xui_rect_t tContent, const xui_flow_graph_widget_data_t* pData)
+static int __xuiFlowGraphWidgetDrawConnectionPreview(xui_draw_context pDraw, xui_flow_graph pGraph, xui_rect_t tContent, const xui_flow_graph_widget_data_t* pData)
 {
 	xui_flow_graph_route_t tRoute;
 	float fX0;
@@ -1406,13 +1406,13 @@ static int __xuiFlowGraphWidgetDrawConnectionPreview(xui_proxy pProxy, xui_draw_
 	iColor = pData->arrExtraColors[pData->bDragConnectionValid ? XUI_FLOW_COLOR_CONNECTION_VALID : XUI_FLOW_COLOR_CONNECTION_INVALID];
 	__xuiFlowGraphWidgetBuildRoute(&tRoute, fX0, fY0, pData->fDragCurrentX, pData->fDragCurrentY, XUI_FLOW_ROUTE_AUTO, 0.5f, 0.0f, 0.0f);
 	for ( i = 1; i < tRoute.iCount; ++i ) {
-		iRet = xuiInternalDrawLine(pProxy, pDraw, tRoute.arrX[i - 1], tRoute.arrY[i - 1], tRoute.arrX[i], tRoute.arrY[i], 2.0f, iColor);
+		iRet = xuiInternalDrawLine(pDraw, tRoute.arrX[i - 1], tRoute.arrY[i - 1], tRoute.arrX[i], tRoute.arrY[i], 2.0f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
 }
 
-static int __xuiFlowGraphWidgetDrawMarquee(xui_proxy pProxy, xui_draw_context pDraw, const xui_flow_graph_widget_data_t* pData)
+static int __xuiFlowGraphWidgetDrawMarquee(xui_draw_context pDraw, const xui_flow_graph_widget_data_t* pData)
 {
 	xui_rect_t tRect;
 	int iRet;
@@ -1424,13 +1424,13 @@ static int __xuiFlowGraphWidgetDrawMarquee(xui_proxy pProxy, xui_draw_context pD
 	if ( (tRect.fW < 1.0f) || (tRect.fH < 1.0f) ) {
 		return XUI_OK;
 	}
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, pData->arrExtraColors[XUI_FLOW_COLOR_MARQUEE]);
+	iRet = xuiInternalDrawRectFill(pDraw, tRect, pData->arrExtraColors[XUI_FLOW_COLOR_MARQUEE]);
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, 1.0f, pData->arrExtraColors[XUI_FLOW_COLOR_MARQUEE_BORDER]);
+	return xuiInternalDrawRectStroke(pDraw, tRect, 1.0f, pData->arrExtraColors[XUI_FLOW_COLOR_MARQUEE_BORDER]);
 	return XUI_OK;
 }
 
-static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, xui_draw_context pDraw, xui_flow_graph pGraph, xui_rect_t tContent, xui_flow_graph_widget_data_t* pData)
+static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_draw_context pDraw, xui_flow_graph pGraph, xui_rect_t tContent, xui_flow_graph_widget_data_t* pData)
 {
 	xui_flow_node_info_t tNode;
 	xui_flow_graph_node_card_state_t* pState;
@@ -1471,9 +1471,9 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 		     (tNodeRect.fX > tContent.fX + tContent.fW) || (tNodeRect.fY > tContent.fY + tContent.fH) ) {
 			continue;
 		}
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tNodeRect, pState->iFill);
+		iRet = xuiInternalDrawRectFill(pDraw, tNodeRect, pState->iFill);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tNodeRect, 1.0f, pState->iBorder);
+		iRet = xuiInternalDrawRectStroke(pDraw, tNodeRect, 1.0f, pState->iBorder);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pState->iDiagCount > 0 ) {
 			tBadgeRect.fX = tNodeRect.fX + tNodeRect.fW - 30.0f;
@@ -1481,10 +1481,10 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 			tBadgeRect.fW = 20.0f;
 			tBadgeRect.fH = 16.0f;
 			snprintf(sBadge, sizeof(sBadge), "%d", pState->iDiagCount);
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tBadgeRect, pData->arrExtraColors[XUI_FLOW_COLOR_DIAGNOSTIC_BADGE]);
+			iRet = xuiInternalDrawRectFill(pDraw, tBadgeRect, pData->arrExtraColors[XUI_FLOW_COLOR_DIAGNOSTIC_BADGE]);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( pFont != NULL ) {
-				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sBadge, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tBadgeRect, pData->arrExtraColors[XUI_FLOW_COLOR_DIAGNOSTIC_TEXT], XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sBadge, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tBadgeRect, pData->arrExtraColors[XUI_FLOW_COLOR_DIAGNOSTIC_TEXT], XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -1493,10 +1493,10 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 			tBadgeRect.fY = tNodeRect.fY + 8.0f;
 			tBadgeRect.fW = 20.0f;
 			tBadgeRect.fH = 16.0f;
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tBadgeRect, pState->iRunBadgeColor);
+			iRet = xuiInternalDrawRectFill(pDraw, tBadgeRect, pState->iRunBadgeColor);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( pFont != NULL ) {
-				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pState->sRunBadge, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tBadgeRect, pState->iRunBadgeTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pState->sRunBadge, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tBadgeRect, pState->iRunBadgeTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
@@ -1505,7 +1505,7 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 			tTitleRect.fY = tNodeRect.fY + 8.0f;
 			tTitleRect.fW = tNodeRect.fW - 24.0f;
 			tTitleRect.fH = 22.0f;
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=tNode.sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTitleRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=tNode.sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTitleRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( (pFont != NULL) && (tNode.sSummary != NULL) && (tNode.sSummary[0] != 0) ) {
@@ -1513,7 +1513,7 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 			tSummaryRect.fY = tNodeRect.fY + 32.0f;
 			tSummaryRect.fW = tNodeRect.fW - 24.0f;
 			tSummaryRect.fH = 18.0f;
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=tNode.sSummary, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tSummaryRect, pData->arrExtraColors[XUI_FLOW_COLOR_SUMMARY], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=tNode.sSummary, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tSummaryRect, pData->arrExtraColors[XUI_FLOW_COLOR_SUMMARY], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( (pFont != NULL) && (tNode.sRunPreview != NULL) && (tNode.sRunPreview[0] != 0) ) {
@@ -1521,7 +1521,7 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 			tSummaryRect.fY = tNodeRect.fY + tNodeRect.fH - 24.0f;
 			tSummaryRect.fW = tNodeRect.fW - 24.0f;
 			tSummaryRect.fH = 16.0f;
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=tNode.sRunPreview, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tSummaryRect, __xuiFlowGraphWidgetNodeRunColor(pData, tNode.iRunState, pData->arrExtraColors[XUI_FLOW_COLOR_SUMMARY]), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=tNode.sRunPreview, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tSummaryRect, __xuiFlowGraphWidgetNodeRunColor(pData, tNode.iRunState, pData->arrExtraColors[XUI_FLOW_COLOR_SUMMARY]), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		iPortCount = xuiFlowGraphGetNodePortCount(pGraph, iNode);
@@ -1532,7 +1532,7 @@ static int __xuiFlowGraphWidgetDrawNodes(xui_widget pWidget, xui_proxy pProxy, x
 			} else {
 				iPort = bEnabled ? pData->iPortColor : pData->arrExtraColors[XUI_FLOW_COLOR_PORT_DISABLED];
 			}
-			iRet = xuiInternalDrawCircleFill(pProxy, pDraw, fPortX, fPortY, 4.0f, iPort);
+			iRet = xuiInternalDrawCircleFill(pDraw, fPortX, fPortY, 4.0f, iPort);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -1561,7 +1561,6 @@ static void __xuiFlowGraphWidgetResolveExtraColors(xui_widget pWidget, xui_flow_
 static int __xuiFlowGraphWidgetCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_flow_graph_widget_data_t* pData;
-	xui_proxy pProxy;
 	xui_rect_t tContent;
 	xui_flow_viewport_t tViewport;
 	uint32_t arrSavedColors[8];
@@ -1576,15 +1575,11 @@ static int __xuiFlowGraphWidgetCacheRender(xui_widget pWidget, xui_draw_context 
 	if ( (pData == NULL) || (pData->pGraph == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiFlowGraphWidgetSaveColors(pData, arrSavedColors);
 	__xuiFlowGraphWidgetApplyStyleColors(pWidget, pData);
 	__xuiFlowGraphWidgetResolveExtraColors(pWidget, pData);
 	tContent = xuiWidgetGetContentRect(pWidget);
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tContent, pData->iBackgroundColor);
+	iRet = xuiInternalDrawRectFill(pDraw, tContent, pData->iBackgroundColor);
 	if ( iRet != XUI_OK ) goto cleanup;
 	memset(&tViewport, 0, sizeof(tViewport));
 	tViewport.iSize = sizeof(tViewport);
@@ -1593,19 +1588,19 @@ static int __xuiFlowGraphWidgetCacheRender(xui_widget pWidget, xui_draw_context 
 	if ( iRet != XUI_OK ) goto cleanup;
 	iRet = __xuiFlowGraphWidgetRebuildEdgeBuckets(pData, tContent);
 	if ( iRet != XUI_OK ) goto cleanup;
-	iRet = __xuiFlowGraphWidgetDrawGrid(pProxy, pDraw, pData, tContent, &tViewport, pData->iGridColor);
+	iRet = __xuiFlowGraphWidgetDrawGrid(pDraw, pData, tContent, &tViewport, pData->iGridColor);
 	if ( iRet != XUI_OK ) goto cleanup;
-	iRet = __xuiFlowGraphWidgetDrawEdges(pProxy, pDraw, tContent, pData);
+	iRet = __xuiFlowGraphWidgetDrawEdges(pDraw, tContent, pData);
 	if ( iRet != XUI_OK ) goto cleanup;
-	iRet = __xuiFlowGraphWidgetDrawNodes(pWidget, pProxy, pDraw, pData->pGraph, tContent, pData);
+	iRet = __xuiFlowGraphWidgetDrawNodes(pWidget, pDraw, pData->pGraph, tContent, pData);
 	if ( iRet != XUI_OK ) goto cleanup;
 	if ( pData->bDraggingConnection || pData->bDraggingMarquee ) {
 		bool bReplaced;
 		iRet = __xuiFlowGraphWidgetDragReplaced(pData, &bReplaced);
 		if ( iRet != XUI_OK || bReplaced ) goto cleanup;
 		iRet = pData->bDraggingConnection ?
-			__xuiFlowGraphWidgetDrawConnectionPreview(pProxy, pDraw, pData->pGraph, tContent, pData) :
-			__xuiFlowGraphWidgetDrawMarquee(pProxy, pDraw, pData);
+			__xuiFlowGraphWidgetDrawConnectionPreview(pDraw, pData->pGraph, tContent, pData) :
+			__xuiFlowGraphWidgetDrawMarquee(pDraw, pData);
 	}
 cleanup:
 	__xuiFlowGraphWidgetRestoreColors(pData, arrSavedColors);
@@ -2362,7 +2357,7 @@ XUI_API int xuiFlowGraphWidgetCreateShared(xui_context context,xui_widget* outpu
     *output=NULL;
     if(!xuiInternalContextIsValid(context) || !__xuiFlowGraphWidgetDescValid(desc) || (desc && desc->bOwnGraph))
         return XUI_ERROR_INVALID_ARGUMENT;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     xui_widget_type type=xuiFlowGraphGetType(context);
     if(!type)return XUI_ERROR_NOT_INITIALIZED;
     if(type->onInit!=__xuiFlowGraphWidgetInit)return XUI_ERROR_INVALID_STATE;

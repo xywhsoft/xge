@@ -962,20 +962,20 @@ static int __xuiRangeSliderEvent(xui_widget pWidget, const xui_event_t* pEvent, 
 	return XUI_OK;
 }
 
-static int __xuiRangeSliderDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiRangeSliderDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiRangeSliderColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiRangeSliderDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiRangeSliderDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiRangeSliderColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
 static uint32_t __xuiRangeSliderFillForState(const xui_range_slider_data_t* pData, uint32_t iStateId)
@@ -992,13 +992,13 @@ static uint32_t __xuiRangeSliderFillForState(const xui_range_slider_data_t* pDat
 	return pData->iFillColor;
 }
 
-static int __xuiRangeSliderDrawKnob(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iKnobColor, uint32_t iBorderColor)
+static int __xuiRangeSliderDrawKnob(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iKnobColor, uint32_t iBorderColor)
 {
 	int iRet;
 
-	iRet = __xuiRangeSliderDrawRectFill(pProxy, pDraw, tRect, iKnobColor);
+	iRet = __xuiRangeSliderDrawRectFill(pDraw, tRect, iKnobColor);
 	if ( iRet == XUI_OK ) {
-		iRet = __xuiRangeSliderDrawRectStroke(pProxy, pDraw, tRect, 1.0f, iBorderColor);
+		iRet = __xuiRangeSliderDrawRectStroke(pDraw, tRect, 1.0f, iBorderColor);
 	}
 	return iRet;
 }
@@ -1008,7 +1008,6 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	xui_range_slider_data_t* pData;
 	xui_range_slider_data_t tResolved;
 	xui_range_slider_geometry_t tGeometry;
-	xui_proxy pProxy;
 	xui_rect_t tContent;
 	xui_rect_t tFocus;
 	xui_rect_t tTrack;
@@ -1026,10 +1025,6 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiRangeSliderResolve(pWidget, pData, &tResolved);
 	__xuiRangeSliderComputeGeometry(pWidget, &tResolved, &tGeometry);
 	tTrack = xuiSliderCommonOutputRect(tGeometry.tTrack);
@@ -1042,23 +1037,23 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	iKnobColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledKnobColor : tResolved.iKnobColor;
 	iBorderColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiRangeSliderColorWithAlpha(tResolved.iKnobBorderColor, 105) : tResolved.iKnobBorderColor;
 	float fRadius = xuiInternalStyleRadius(pWidget, "rangeslider.track.radius", pData->fTrackRadius);
-	iRet = xuiInternalDrawBox(pProxy, pDraw, tTrack, fRadius, iTrackColor, 0, 0);
+	iRet = xuiInternalDrawBox(pDraw, tTrack, fRadius, iTrackColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalFillBoxPart(pProxy, pDraw, tTrack, tFill, fRadius, iFillColor);
+	iRet = xuiInternalFillBoxPart(pDraw, tTrack, tFill, fRadius, iFillColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START ) {
-		iRet = __xuiRangeSliderDrawKnob(pProxy, pDraw, tEndKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, iKnobColor, iBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiRangeSliderDrawKnob(pProxy, pDraw, tStartKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, iKnobColor, iBorderColor);
 	} else {
-		iRet = __xuiRangeSliderDrawKnob(pProxy, pDraw, tStartKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, iKnobColor, iBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiRangeSliderDrawKnob(pProxy, pDraw, tEndKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, iKnobColor, iBorderColor);
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
 		tFocus = xuiInternalInsetRect(tContent, 1.0f);
-		iRet = __xuiRangeSliderDrawRectStroke(pProxy, pDraw, tFocus, 1.5f, tResolved.iFocusColor);
+		iRet = __xuiRangeSliderDrawRectStroke(pDraw, tFocus, 1.5f, tResolved.iFocusColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;

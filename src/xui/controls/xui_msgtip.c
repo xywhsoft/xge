@@ -566,16 +566,14 @@ static int __xuiMsgTipDrawTextLayout(xui_msgtip pTip, xui_draw_context pDraw)
 {
 	xui_text_layout_desc_t tDesc;
 	xui_text_layout pLayout;
-	xui_proxy pProxy;
 	xui_font pFont;
 	int iRet;
 
 	if ( !__xuiMsgTipValid(pTip) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(pTip->pContext);
 	pFont = __xuiMsgTipFont(pTip);
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
+	if ((pDraw == NULL) || (pFont == NULL)) {
 		return XUI_OK;
 	}
 	if ( pTip->tTextRect.fW <= 0 || pTip->tTextRect.fH <= 0 ||
@@ -604,36 +602,36 @@ static int __xuiMsgTipDrawTextLayout(xui_msgtip pTip, xui_draw_context pDraw)
 	return iRet;
 }
 
-static int __xuiMsgTipDrawFallbackIcon(xui_msgtip pTip, xui_draw_context pDraw, xui_proxy pProxy)
+static int __xuiMsgTipDrawFallbackIcon(xui_msgtip pTip, xui_draw_context pDraw)
 {
 	xui_rect_t tIcon;
 	xui_rect_t tText;
 	float fRadius;
 	int iRet;
 
-	if ( (pProxy == NULL) || (pDraw == NULL) || (pTip == NULL) ) {
+	if ((pDraw == NULL) || (pTip == NULL)) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tIcon = pTip->tIconRect;
 	fRadius = __xuiMsgTipMin(tIcon.fW, tIcon.fH) * 0.5f;
-	iRet = xuiInternalDrawCircleFill(pProxy, pDraw, tIcon.fX + tIcon.fW * 0.5f, tIcon.fY + tIcon.fH * 0.5f, fRadius, __xuiMsgTipStyleColor(pTip, "msgtip.icon.color", pTip->tColors.iIconColor));
+	iRet = xuiInternalDrawCircleFill(pDraw, tIcon.fX + tIcon.fW * 0.5f, tIcon.fY + tIcon.fH * 0.5f, fRadius, __xuiMsgTipStyleColor(pTip, "msgtip.icon.color", pTip->tColors.iIconColor));
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (__xuiMsgTipFont(pTip) != NULL) ) {
 		tText = tIcon;
 		tText.fY -= 1.0f;
-		return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=__xuiMsgTipFont(pTip), .sText=__xuiMsgTipIconFallbackText(pTip->iType), .iTextSize=1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, __xuiMsgTipStyleColor(pTip, "msgtip.icon.text.color", XUI_COLOR_WHITE), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=__xuiMsgTipFont(pTip), .sText=__xuiMsgTipIconFallbackText(pTip->iType), .iTextSize=1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, __xuiMsgTipStyleColor(pTip, "msgtip.icon.text.color", XUI_COLOR_WHITE), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
 
-static int __xuiMsgTipDrawBuiltinIcon(xui_msgtip pTip, xui_draw_context pDraw, xui_proxy pProxy)
+static int __xuiMsgTipDrawBuiltinIcon(xui_msgtip pTip, xui_draw_context pDraw)
 {
 	xui_surface pAtlas;
 	xui_rect_t tSrc;
 	const char* sName;
 	int iRet;
 
-	if ( (pTip == NULL) || (pDraw == NULL) || (pProxy == NULL) ) {
+	if ((pTip == NULL) || (pDraw == NULL)) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	sName = __xuiMsgTipIconName(pTip->iType);
@@ -646,16 +644,15 @@ static int __xuiMsgTipDrawBuiltinIcon(xui_msgtip pTip, xui_draw_context pDraw, x
 		iRet = xuiBuiltinAssetGetRect(sName, &tSrc);
 	}
 	if ( (iRet == XUI_OK) && (pAtlas != NULL) ) {
-		return xuiInternalDrawSurface(pProxy, pDraw, pAtlas, tSrc, pTip->tIconRect, __xuiMsgTipStyleColor(pTip, "msgtip.icon.color", pTip->tColors.iIconColor), 0);
+		return xuiInternalDrawSurface(pDraw, pAtlas, tSrc, pTip->tIconRect, __xuiMsgTipStyleColor(pTip, "msgtip.icon.color", pTip->tColors.iIconColor), 0);
 	}
-	return __xuiMsgTipDrawFallbackIcon(pTip, pDraw, pProxy);
+	return __xuiMsgTipDrawFallbackIcon(pTip, pDraw);
 }
 
 static int __xuiMsgTipRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_msgtip* ppTip;
 	xui_msgtip pTip;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	uint32_t iBorder;
 	int iRet;
@@ -670,33 +667,32 @@ static int __xuiMsgTipRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 	if ( !__xuiMsgTipValid(pTip) || !pTip->bOpen ) {
 		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
 	}
-	pProxy = xuiInternalContextGetProxy(pTip->pContext);
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		XUI_MSGTIP_NATIVE_RETURN(XUI_OK);
 	}
 	tRect = xuiInternalSnapRect((xui_rect_t){0.0f, 0.0f, pTip->tTipRect.fW, pTip->tTipRect.fH});
 	uint32_t iShadow = __xuiMsgTipStyleColor(pTip, "msgtip.shadow.color", pTip->tColors.iShadowColor);
 	if ( (iShadow & 0xffu) != 0u ) {
-		iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, iShadow);
+		iRet = xuiInternalDrawRectFill(pDraw, tRect, iShadow);
 		if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
 		tRect.fW = __xuiMsgTipMax(1.0f, tRect.fW - 2.0f);
 		tRect.fH = __xuiMsgTipMax(1.0f, tRect.fH - 2.0f);
 	}
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, __xuiMsgTipStyleColor(pTip, "msgtip.background.color", pTip->tColors.iBackgroundColor));
+	iRet = xuiInternalDrawRectFill(pDraw, tRect, __xuiMsgTipStyleColor(pTip, "msgtip.background.color", pTip->tColors.iBackgroundColor));
 	if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
 	iBorder = __xuiMsgTipStyleColor(pTip, "msgtip.border.color",
 		pTip->tColors.iBorderColor);
 	if ( ((iBorder & 0xffu) != 0u) ) {
-		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect, 1.0f, iBorder);
+		iRet = xuiInternalDrawRectStroke(pDraw, tRect, 1.0f, iBorder);
 		if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
 	}
 	if ( __xuiMsgTipHasIcon(pTip) &&
 	     pTip->tIconRect.fW > 0 && pTip->tIconRect.fH > 0 ) {
 		if ( pTip->bCustomIcon && (pTip->pIconSurface != NULL) ) {
-			iRet = xuiInternalDrawSurface(pProxy, pDraw, pTip->pIconSurface,
+			iRet = xuiInternalDrawSurface(pDraw, pTip->pIconSurface,
 				pTip->tIconSrc, pTip->tIconRect, XUI_COLOR_WHITE, 0);
 		} else {
-			iRet = __xuiMsgTipDrawBuiltinIcon(pTip, pDraw, pProxy);
+			iRet = __xuiMsgTipDrawBuiltinIcon(pTip, pDraw);
 		}
 		if ( iRet != XUI_OK ) XUI_MSGTIP_NATIVE_RETURN(iRet);
 	}
@@ -839,7 +835,6 @@ static int __xuiMsgTipPreparePaint(xui_widget pWidget)
 {
 	xui_msgtip* ppTip;
 	xui_msgtip pTip;
-	xui_proxy pProxy;
 
 	ppTip = (xui_msgtip*)xuiWidgetGetTypeData(pWidget);
 	pTip = (ppTip != NULL) ? *ppTip : NULL;
@@ -847,9 +842,7 @@ static int __xuiMsgTipPreparePaint(xui_widget pWidget)
     int admission=__xuiMsgTipScopeBegin(pTip,&managerCall,managerBusiness);
     if(admission!=XUI_OK)return admission;
 	if ( !__xuiMsgTipValid(pTip) ) XUI_MSGTIP_NATIVE_RETURN(XUI_ERROR_INVALID_ARGUMENT);
-	pProxy = xuiInternalContextGetProxy(pTip->pContext);
-	if ( xuiInternalSurfaceDependencySync(pProxy,
-		pTip->bCustomIcon ? pTip->pIconSurface : NULL,
+	if ( xuiInternalSurfaceDependencySync(pTip->bCustomIcon ? pTip->pIconSurface : NULL,
 		&pTip->tIconDependency, 0) ) {
 		XUI_MSGTIP_NATIVE_RETURN(xuiWidgetInvalidate(pWidget,
 			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER));
@@ -984,7 +977,7 @@ XUI_API int xuiMsgTipCreate(xui_context pContext, xui_msgtip* ppTip, const xui_m
 	pTip->pFont = pDesc != NULL ? pDesc->pFont : NULL;
     iRet=xuiInternalFontAdmit(pContext,pTip->pFont);
     if(iRet!=XUI_OK)return __xuiMsgTipConstructorEnd(&construction,iRet,&constructionWatch,&constructionAlive,pTip,ppTip);
-    pTip->bOwnedFont=pContext->pOwnedProxy && pTip->pFont;
+    pTip->bOwnedFont=pContext->pGroup && pTip->pFont;
 	pTip->iType = (pDesc != NULL) ? __xuiMsgTipNormalizeType(pDesc->iType) : XUI_MSGTIP_ICON_INFO;
 	pTip->fDuration = (pDesc != NULL) ? pDesc->fDuration : 1.8f;
 	__xuiMsgTipDefaultMetrics(&pTip->tMetrics);
@@ -1001,7 +994,7 @@ XUI_API int xuiMsgTipCreate(xui_context pContext, xui_msgtip* ppTip, const xui_m
 		pTip->pIconSurface = pDesc->pIconSurface;
         iRet=xuiInternalSurfaceAdmit(pContext,pTip->pIconSurface);
         if(iRet!=XUI_OK)return __xuiMsgTipConstructorEnd(&construction,iRet,&constructionWatch,&constructionAlive,pTip,ppTip);
-        pTip->bOwnedIcon=pContext->pOwnedProxy && pTip->pIconSurface;
+        pTip->bOwnedIcon=pContext->pGroup && pTip->pIconSurface;
 		pTip->tIconSrc = pDesc->tIconSrc;
 		pTip->bCustomIcon = 1;
 	}
@@ -1272,9 +1265,9 @@ static int __xuiMsgTipChangeIcon(xui_msgtip pTip,xui_surface surface,xui_rect_t 
     int admission=__xuiMsgTipScopeBegin(pTip,&managerCall,managerBusiness);if(admission!=XUI_OK)return admission;
     if(!__xuiMsgTipRectValid(source) || (surface && (source.fW<=0 || source.fH<=0)))XUI_MSGTIP_STATUS_RETURN(XUI_ERROR_INVALID_ARGUMENT);
     xui_rect_t oldSource=pTip->tIconSrc;int oldCustom=pTip->bCustomIcon;bool oldOwned=pTip->bOwnedIcon;uint32_t oldColor=pTip->tColors.iIconColor;
-    xui_surface_slot_update_t update={0};int status=xuiInternalSurfaceSlotBegin(pTip->pContext,&pTip->pIconSurface,surface,pTip->pContext->pOwnedProxy!=NULL,&update);
+    xui_surface_slot_update_t update={0};int status=xuiInternalSurfaceSlotBegin(pTip->pContext,&pTip->pIconSurface,surface,pTip->pContext->pGroup!=NULL,&update);
     if(status!=XUI_OK)XUI_MSGTIP_STATUS_RETURN(status);
-    pTip->tIconSrc=source;pTip->bCustomIcon=!builtin && surface;pTip->bOwnedIcon=pTip->pContext->pOwnedProxy && surface;
+    pTip->tIconSrc=source;pTip->bCustomIcon=!builtin && surface;pTip->bOwnedIcon=pTip->pContext->pGroup && surface;
     if(builtin && !pTip->bHasColors)pTip->tColors.iIconColor=__xuiMsgTipIconColor(pTip->iType);
     status=__xuiMsgTipLayout(pTip);
     if(status!=XUI_OK){xerror* first=xrtTakeError();(void)xuiInternalSurfaceSlotRestore(&update);xrtClearError();pTip->tIconSrc=oldSource;pTip->bCustomIcon=oldCustom;pTip->bOwnedIcon=oldOwned;pTip->tColors.iIconColor=oldColor;xrtSetErrorTake(first);}

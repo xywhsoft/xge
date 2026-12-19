@@ -372,29 +372,29 @@ static void __xuiTabsResolveColors(xui_widget pWidget, const xui_tabs_data_t* pD
 	(void)__xuiTabsStyleColor(pWidget, "tabs.close.active_background_color", &pOut->iCloseActiveBackgroundColor);
 }
 
-static int __xuiTabsDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiTabsDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), iColor);
 }
 
-static int __xuiTabsDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiTabsDrawStroke(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), 1.0f, iColor);
+	return xuiInternalDrawRectStroke(pDraw, xuiInternalSnapRect(tRect), 1.0f, iColor);
 }
 
-static int __xuiTabsDrawEdgeRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor, int bLeft, int bTop, int bRight, int bBottom)
+static int __xuiTabsDrawEdgeRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor, int bLeft, int bTop, int bRight, int bBottom)
 {
 	float fRight;
 	float fBottom;
@@ -407,46 +407,46 @@ static int __xuiTabsDrawEdgeRect(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	fBottom = tRect.fY + tRect.fH;
 	iRet = XUI_OK;
 	if ( bTop ) {
-		iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){tRect.fX, tRect.fY, tRect.fW, 1.0f}, iColor);
+		iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){tRect.fX, tRect.fY, tRect.fW, 1.0f}, iColor);
 	}
 	if ( iRet == XUI_OK && bBottom ) {
-		iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){tRect.fX, fBottom - 1.0f, tRect.fW, 1.0f}, iColor);
+		iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){tRect.fX, fBottom - 1.0f, tRect.fW, 1.0f}, iColor);
 	}
 	if ( iRet == XUI_OK && bLeft ) {
-		iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){tRect.fX, tRect.fY, 1.0f, tRect.fH}, iColor);
+		iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){tRect.fX, tRect.fY, 1.0f, tRect.fH}, iColor);
 	}
 	if ( iRet == XUI_OK && bRight ) {
-		iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fRight - 1.0f, tRect.fY, 1.0f, tRect.fH}, iColor);
+		iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fRight - 1.0f, tRect.fY, 1.0f, tRect.fH}, iColor);
 	}
 	return iRet;
 }
 
-static int __xuiTabsDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
+static int __xuiTabsDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( __xuiTabsAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawLine(pProxy, pDraw,
+	return xuiInternalDrawLine(pDraw,
 		xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
 		xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
 		1.0f, iColor);
 }
 
-static int __xuiTabsDrawCircle(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiTabsDrawCircle(xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
 {
 	if ( (fRadius <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor);
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawCircleFill(pDraw, fX, fY, fRadius, iColor);
 	}
-	return __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fX - fRadius, fY - fRadius, fRadius * 2.0f, fRadius * 2.0f}, iColor);
+	return __xuiTabsDrawFill(pDraw, (xui_rect_t){fX - fRadius, fY - fRadius, fRadius * 2.0f, fRadius * 2.0f}, iColor);
 }
 
-static int __xuiTabsDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiTabsDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -454,13 +454,13 @@ static int __xuiTabsDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui
 	if ( (sText == NULL) || (*sText == 0) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawText(pProxy, pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
 }
 
 static int __xuiTabsButtonIndex(const xui_tabs_data_t* pData, xui_widget pButton)
@@ -1604,7 +1604,7 @@ rollback:
 	return iRet;
 }
 
-static int __xuiTabsDrawBorderGap(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int iPlacement, xui_rect_t tGap, uint32_t iColor)
+static int __xuiTabsDrawBorderGap(xui_draw_context pDraw, xui_rect_t tRect, int iPlacement, xui_rect_t tGap, uint32_t iColor)
 {
 	float fLeft;
 	float fTop;
@@ -1623,34 +1623,34 @@ static int __xuiTabsDrawBorderGap(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	fBottom = tRect.fY + tRect.fH;
 	iRet = XUI_OK;
 	if ( iPlacement == XUI_TABS_PLACEMENT_TOP ) {
-		iRet = __xuiTabsDrawEdgeRect(pProxy, pDraw, tRect, iColor, 1, 0, 1, 1);
+		iRet = __xuiTabsDrawEdgeRect(pDraw, tRect, iColor, 1, 0, 1, 1);
 		fGapStart = __xuiTabsClampFloat(tGap.fX, fLeft, fRight);
 		fGapEnd = __xuiTabsClampFloat(tGap.fX + tGap.fW, fLeft, fRight);
-		if ( iRet == XUI_OK && fGapStart > fLeft ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fLeft, fTop, fGapStart - fLeft, 1.0f}, iColor);
-		if ( iRet == XUI_OK && fGapEnd < fRight ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fGapEnd, fTop, fRight - fGapEnd, 1.0f}, iColor);
+		if ( iRet == XUI_OK && fGapStart > fLeft ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fLeft, fTop, fGapStart - fLeft, 1.0f}, iColor);
+		if ( iRet == XUI_OK && fGapEnd < fRight ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fGapEnd, fTop, fRight - fGapEnd, 1.0f}, iColor);
 	} else if ( iPlacement == XUI_TABS_PLACEMENT_BOTTOM ) {
-		iRet = __xuiTabsDrawEdgeRect(pProxy, pDraw, tRect, iColor, 1, 1, 1, 0);
+		iRet = __xuiTabsDrawEdgeRect(pDraw, tRect, iColor, 1, 1, 1, 0);
 		fGapStart = __xuiTabsClampFloat(tGap.fX, fLeft, fRight);
 		fGapEnd = __xuiTabsClampFloat(tGap.fX + tGap.fW, fLeft, fRight);
-		if ( iRet == XUI_OK && fGapStart > fLeft ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fLeft, fBottom - 1.0f, fGapStart - fLeft, 1.0f}, iColor);
-		if ( iRet == XUI_OK && fGapEnd < fRight ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fGapEnd, fBottom - 1.0f, fRight - fGapEnd, 1.0f}, iColor);
+		if ( iRet == XUI_OK && fGapStart > fLeft ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fLeft, fBottom - 1.0f, fGapStart - fLeft, 1.0f}, iColor);
+		if ( iRet == XUI_OK && fGapEnd < fRight ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fGapEnd, fBottom - 1.0f, fRight - fGapEnd, 1.0f}, iColor);
 	} else if ( iPlacement == XUI_TABS_PLACEMENT_LEFT ) {
-		iRet = __xuiTabsDrawEdgeRect(pProxy, pDraw, tRect, iColor, 0, 1, 1, 1);
+		iRet = __xuiTabsDrawEdgeRect(pDraw, tRect, iColor, 0, 1, 1, 1);
 		fGapStart = __xuiTabsClampFloat(tGap.fY, fTop, fBottom);
 		fGapEnd = __xuiTabsClampFloat(tGap.fY + tGap.fH, fTop, fBottom);
-		if ( iRet == XUI_OK && fGapStart > fTop ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fLeft, fTop, 1.0f, fGapStart - fTop}, iColor);
-		if ( iRet == XUI_OK && fGapEnd < fBottom ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fLeft, fGapEnd, 1.0f, fBottom - fGapEnd}, iColor);
+		if ( iRet == XUI_OK && fGapStart > fTop ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fLeft, fTop, 1.0f, fGapStart - fTop}, iColor);
+		if ( iRet == XUI_OK && fGapEnd < fBottom ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fLeft, fGapEnd, 1.0f, fBottom - fGapEnd}, iColor);
 	} else {
-		iRet = __xuiTabsDrawEdgeRect(pProxy, pDraw, tRect, iColor, 1, 1, 0, 1);
+		iRet = __xuiTabsDrawEdgeRect(pDraw, tRect, iColor, 1, 1, 0, 1);
 		fGapStart = __xuiTabsClampFloat(tGap.fY, fTop, fBottom);
 		fGapEnd = __xuiTabsClampFloat(tGap.fY + tGap.fH, fTop, fBottom);
-		if ( iRet == XUI_OK && fGapStart > fTop ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fRight - 1.0f, fTop, 1.0f, fGapStart - fTop}, iColor);
-		if ( iRet == XUI_OK && fGapEnd < fBottom ) iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){fRight - 1.0f, fGapEnd, 1.0f, fBottom - fGapEnd}, iColor);
+		if ( iRet == XUI_OK && fGapStart > fTop ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fRight - 1.0f, fTop, 1.0f, fGapStart - fTop}, iColor);
+		if ( iRet == XUI_OK && fGapEnd < fBottom ) iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){fRight - 1.0f, fGapEnd, 1.0f, fBottom - fGapEnd}, iColor);
 	}
 	return iRet;
 }
 
-static int __xuiTabsDrawOverflowButton(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiTabsDrawOverflowButton(xui_draw_context pDraw,
 	const xui_tabs_data_t* pData, const xui_tabs_data_t* pColors, int bEnabled)
 {
 	xui_rect_t tRect;
@@ -1670,21 +1670,21 @@ static int __xuiTabsDrawOverflowButton(xui_proxy pProxy, xui_draw_context pDraw,
 		(pData->bOverflowActive ? pColors->iHoverColor : (pData->bOverflowHover ? pColors->iHoverColor : 0u)) :
 		pColors->iDisabledColor;
 	iLine = bEnabled ? pColors->iTextColor : pColors->iDisabledTextColor;
-	iRet = __xuiTabsDrawFill(pProxy, pDraw, tRect, iFill);
+	iRet = __xuiTabsDrawFill(pDraw, tRect, iFill);
 	if ( iRet == XUI_OK && bEnabled && (pData->bOverflowHover || pData->bOverflowActive) ) {
-		iRet = __xuiTabsDrawEdgeRect(pProxy, pDraw, tRect, pColors->iFocusColor, 1, 1, 1, 1);
+		iRet = __xuiTabsDrawEdgeRect(pDraw, tRect, pColors->iFocusColor, 1, 1, 1, 1);
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	fCX = tRect.fX + tRect.fW * 0.5f;
 	fCY = tRect.fY + tRect.fH * 0.5f;
 	fSize = __xuiTabsMinFloat(tRect.fW, tRect.fH) * 0.16f;
 	if ( fSize < 3.0f ) fSize = 3.0f;
-	iRet = __xuiTabsDrawLine(pProxy, pDraw, fCX - fSize, fCY - fSize * 0.35f, fCX, fCY + fSize * 0.55f, iLine);
-	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pProxy, pDraw, fCX, fCY + fSize * 0.55f, fCX + fSize, fCY - fSize * 0.35f, iLine);
+	iRet = __xuiTabsDrawLine(pDraw, fCX - fSize, fCY - fSize * 0.35f, fCX, fCY + fSize * 0.55f, iLine);
+	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pDraw, fCX, fCY + fSize * 0.55f, fCX + fSize, fCY - fSize * 0.35f, iLine);
 	return iRet;
 }
 
-static int __xuiTabsDrawScrollButton(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiTabsDrawScrollButton(xui_draw_context pDraw,
 	xui_rect_t tRect, const xui_tabs_data_t* pData, const xui_tabs_data_t* pColors,
 	int iDirection, int bEnabled)
 {
@@ -1698,7 +1698,7 @@ static int __xuiTabsDrawScrollButton(xui_proxy pProxy, xui_draw_context pDraw,
 	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return XUI_OK;
 	bHot = pData->iScrollHover == iDirection;
 	bActive = pData->iScrollActive == iDirection;
-	iRet = __xuiTabsDrawFill(pProxy, pDraw, tRect,
+	iRet = __xuiTabsDrawFill(pDraw, tRect,
 		bEnabled ? ((bHot || bActive) ? pColors->iHoverColor : 0u) :
 		pColors->iDisabledColor);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1708,21 +1708,21 @@ static int __xuiTabsDrawScrollButton(xui_proxy pProxy, xui_draw_context pDraw,
 	if ( fSize < 3.0f ) fSize = 3.0f;
 	if ( __xuiTabsVertical(pData->iPlacement) ) {
 		float fSign = iDirection == XUI_TABS_SCROLL_BACKWARD ? -1.0f : 1.0f;
-		iRet = __xuiTabsDrawLine(pProxy, pDraw,
+		iRet = __xuiTabsDrawLine(pDraw,
 			fCX - fSize, fCY - fSign * fSize * 0.45f,
 			fCX, fCY + fSign * fSize * 0.55f,
 			bEnabled ? pColors->iTextColor : pColors->iDisabledTextColor);
-		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pProxy, pDraw,
+		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pDraw,
 			fCX, fCY + fSign * fSize * 0.55f,
 			fCX + fSize, fCY - fSign * fSize * 0.45f,
 			bEnabled ? pColors->iTextColor : pColors->iDisabledTextColor);
 	} else {
 		float fSign = iDirection == XUI_TABS_SCROLL_BACKWARD ? -1.0f : 1.0f;
-		iRet = __xuiTabsDrawLine(pProxy, pDraw,
+		iRet = __xuiTabsDrawLine(pDraw,
 			fCX - fSign * fSize * 0.45f, fCY - fSize,
 			fCX + fSign * fSize * 0.55f, fCY,
 			bEnabled ? pColors->iTextColor : pColors->iDisabledTextColor);
-		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pProxy, pDraw,
+		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pDraw,
 			fCX + fSign * fSize * 0.55f, fCY,
 			fCX - fSign * fSize * 0.45f, fCY + fSize,
 			bEnabled ? pColors->iTextColor : pColors->iDisabledTextColor);
@@ -1734,7 +1734,6 @@ static int __xuiTabsCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 {
 	xui_tabs_data_t* pData;
 	xui_tabs_data_t tColors;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tGap;
 	int iRet;
@@ -1745,33 +1744,29 @@ static int __xuiTabsCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiTabsResolveColors(pWidget, pData, &tColors);
 	tRect = xuiWidgetGetContentRect(pWidget);
-	iRet = __xuiTabsDrawFill(pProxy, pDraw, tRect, tColors.iBackgroundColor);
-	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawFill(pProxy, pDraw, pData->tTabBarRect, tColors.iBackgroundColor);
-	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawFill(pProxy, pDraw, pData->tClientRect, tColors.iClientColor);
+	iRet = __xuiTabsDrawFill(pDraw, tRect, tColors.iBackgroundColor);
+	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawFill(pDraw, pData->tTabBarRect, tColors.iBackgroundColor);
+	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawFill(pDraw, pData->tClientRect, tColors.iClientColor);
 	tGap = (pData->iSelected >= 0 && pData->iSelected < pData->iPageCount) ? pData->arrPages[pData->iSelected].tTabRect : (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawBorderGap(pProxy, pDraw, pData->tClientRect, pData->iPlacement, tGap, tColors.iBorderColor);
-	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawScrollButton(pProxy, pDraw,
+	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawBorderGap(pDraw, pData->tClientRect, pData->iPlacement, tGap, tColors.iBorderColor);
+	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawScrollButton(pDraw,
 		pData->tScrollBackwardRect, pData, &tColors, XUI_TABS_SCROLL_BACKWARD,
 		xuiWidgetGetEffectiveEnabled(pWidget));
-	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawScrollButton(pProxy, pDraw,
+	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawScrollButton(pDraw,
 		pData->tScrollForwardRect, pData, &tColors, XUI_TABS_SCROLL_FORWARD,
 		xuiWidgetGetEffectiveEnabled(pWidget));
-	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawOverflowButton(pProxy, pDraw, pData,
+	if ( iRet == XUI_OK ) iRet = __xuiTabsDrawOverflowButton(pDraw, pData,
 		&tColors, xuiWidgetGetEffectiveEnabled(pWidget));
 	if ( iRet == XUI_OK && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget &&
 	     (tGap.fW <= 4.0f || tGap.fH <= 4.0f) ) {
-		iRet = __xuiTabsDrawStroke(pProxy, pDraw, pData->tTabBarRect, tColors.iFocusColor);
+		iRet = __xuiTabsDrawStroke(pDraw, pData->tTabBarRect, tColors.iFocusColor);
 	}
 	return iRet;
 }
 
-static int __xuiTabsDrawVerticalText(xui_proxy pProxy, xui_draw_context pDraw, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor)
+static int __xuiTabsDrawVerticalText(xui_draw_context pDraw, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor)
 {
 	xui_font_metrics_t tMetrics;
 	xui_text_item_t tItem;
@@ -1788,9 +1783,7 @@ static int __xuiTabsDrawVerticalText(xui_proxy pProxy, xui_draw_context pDraw, x
 	}
 	fLine = 14.0f;
 	memset(&tMetrics, 0, sizeof(tMetrics));
-	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL &&
-	     xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK &&
-	     tMetrics.fLineHeight > 0.0f ) fLine = tMetrics.fLineHeight;
+	if (xuiInternalXgeFontGetMetrics(pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f) fLine = tMetrics.fLineHeight;
 	iTextSize = (int)strlen(sText);
 	fY = tRect.fY;
 	for ( iAt = 0; iAt < iTextSize && fY < tRect.fY + tRect.fH; iAt = iNext ) {
@@ -1803,7 +1796,7 @@ static int __xuiTabsDrawVerticalText(xui_proxy pProxy, xui_draw_context pDraw, x
 		tItem.sText = sText + iAt;
 		tItem.iTextSize = iNext - iAt;
 		tItem.iFlags = XUI_TEXT_SHAPE_DEFAULT;
-		iRet = __xuiTabsDrawText(pProxy, pDraw, &tItem, tChar, iColor,
+		iRet = __xuiTabsDrawText(pDraw, &tItem, tChar, iColor,
 			XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 		fY += fLine;
@@ -1811,14 +1804,12 @@ static int __xuiTabsDrawVerticalText(xui_proxy pProxy, xui_draw_context pDraw, x
 	return XUI_OK;
 }
 
-static int __xuiTabsDrawTabBorder(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int iPlacement, uint32_t iColor)
+static int __xuiTabsDrawTabBorder(xui_draw_context pDraw, xui_rect_t tRect, int iPlacement, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	return __xuiTabsDrawEdgeRect(
-		pProxy,
-		pDraw,
+	return __xuiTabsDrawEdgeRect(pDraw,
 		tRect,
 		iColor,
 		iPlacement != XUI_TABS_PLACEMENT_RIGHT,
@@ -1833,7 +1824,6 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 	xui_tabs_data_t* pData;
 	xui_tabs_data_t tColors;
 	xui_tabs_page_t* pPage;
-	xui_proxy pProxy;
 	xui_font pFont;
 	xui_rect_t tRect;
 	xui_rect_t tLocal;
@@ -1858,10 +1848,6 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pPage = &pData->arrPages[iIndex];
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pTabs));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiTabsResolveColors(pTabs, pData, &tColors);
 	bSelected = (iIndex == pData->iSelected);
 	bEnabled = xuiWidgetGetEffectiveEnabled(pTabs) && pPage->bEnabled;
@@ -1879,19 +1865,19 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		iFill = tColors.iHoverColor;
 	}
 	tRect = (xui_rect_t){0.0f, 0.0f, pPage->tTabRect.fW, pPage->tTabRect.fH};
-	iRet = __xuiTabsDrawFill(pProxy, pDraw, tRect, iFill);
+	iRet = __xuiTabsDrawFill(pDraw, tRect, iFill);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTabsDrawTabBorder(pProxy, pDraw, tRect, pData->iPlacement, tColors.iBorderColor);
+	iRet = __xuiTabsDrawTabBorder(pDraw, tRect, pData->iPlacement, tColors.iBorderColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bSelected ) {
 		if ( pData->iPlacement == XUI_TABS_PLACEMENT_BOTTOM ) {
-			iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){1.0f, tRect.fH - 3.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, tColors.iActiveColor);
+			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){1.0f, tRect.fH - 3.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, tColors.iActiveColor);
 		} else if ( pData->iPlacement == XUI_TABS_PLACEMENT_LEFT ) {
-			iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){1.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, tColors.iActiveColor);
+			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){1.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, tColors.iActiveColor);
 		} else if ( pData->iPlacement == XUI_TABS_PLACEMENT_RIGHT ) {
-			iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){tRect.fW - 3.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, tColors.iActiveColor);
+			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){tRect.fW - 3.0f, 1.0f, 2.0f, __xuiTabsMaxFloat(0.0f, tRect.fH - 2.0f)}, tColors.iActiveColor);
 		} else {
-			iRet = __xuiTabsDrawFill(pProxy, pDraw, (xui_rect_t){1.0f, 1.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, tColors.iActiveColor);
+			iRet = __xuiTabsDrawFill(pDraw, (xui_rect_t){1.0f, 1.0f, __xuiTabsMaxFloat(0.0f, tRect.fW - 2.0f), 2.0f}, tColors.iActiveColor);
 		}
 	}
 	if ( iRet != XUI_OK ) return iRet;
@@ -1902,7 +1888,7 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		tIcon.fY -= pPage->tTabRect.fY;
 		if ( (tIcon.fW > 0.0f) && (tIcon.fH > 0.0f) &&
 		     (pPage->tIconSrc.fW > 0.0f) && (pPage->tIconSrc.fH > 0.0f) ) {
-			iRet = xuiInternalDrawSurface(pProxy, pDraw, pPage->pIcon, pPage->tIconSrc,
+			iRet = xuiInternalDrawSurface(pDraw, pPage->pIcon, pPage->tIconSrc,
 				tIcon, XUI_COLOR_RGBA(255, 255, 255, 255), 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -1911,16 +1897,16 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 	tLocal.fX -= pPage->tTabRect.fX;
 	tLocal.fY -= pPage->tTabRect.fY;
 	if ( __xuiTabsVertical(pData->iPlacement) ) {
-		iRet = __xuiTabsDrawVerticalText(pProxy, pDraw, pFont, pPage->sTitle, tLocal, iText);
+		iRet = __xuiTabsDrawVerticalText(pDraw, pFont, pPage->sTitle, tLocal, iText);
 	} else {
-		iRet = __xuiTabsDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pPage->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLocal, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = __xuiTabsDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pPage->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLocal, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pPage->bDirty ) {
 		tDirty = pPage->tDirtyRect;
 		tDirty.fX -= pPage->tTabRect.fX;
 		tDirty.fY -= pPage->tTabRect.fY;
-		iRet = __xuiTabsDrawCircle(pProxy, pDraw, tDirty.fX + tDirty.fW * 0.5f, tDirty.fY + tDirty.fH * 0.5f, __xuiTabsMinFloat(tDirty.fW, tDirty.fH) * 0.5f, tColors.iActiveColor);
+		iRet = __xuiTabsDrawCircle(pDraw, tDirty.fX + tDirty.fW * 0.5f, tDirty.fY + tDirty.fH * 0.5f, __xuiTabsMinFloat(tDirty.fW, tDirty.fH) * 0.5f, tColors.iActiveColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pData->bCloseButtons && pData->onClose != NULL &&
@@ -1931,20 +1917,20 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		tClose.fY -= pPage->tTabRect.fY;
 		iCloseColor = bEnabled ? tColors.iCloseColor : tColors.iCloseDisabledColor;
 		if ( bEnabled && pData->iCloseActiveIndex == iIndex ) {
-			iRet = __xuiTabsDrawFill(pProxy, pDraw, tClose, tColors.iCloseActiveBackgroundColor);
+			iRet = __xuiTabsDrawFill(pDraw, tClose, tColors.iCloseActiveBackgroundColor);
 			if ( iRet != XUI_OK ) return iRet;
 			iCloseColor = tColors.iCloseActiveColor;
 		} else if ( pData->iCloseHoverIndex == iIndex ) {
-			iRet = __xuiTabsDrawFill(pProxy, pDraw, tClose, tColors.iCloseHoverBackgroundColor);
+			iRet = __xuiTabsDrawFill(pDraw, tClose, tColors.iCloseHoverBackgroundColor);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( bEnabled ) iCloseColor = tColors.iCloseHoverColor;
 		}
-		iRet = __xuiTabsDrawLine(pProxy, pDraw, tClose.fX + 5.0f, tClose.fY + 5.0f, tClose.fX + tClose.fW - 5.0f, tClose.fY + tClose.fH - 5.0f, iCloseColor);
-		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pProxy, pDraw, tClose.fX + tClose.fW - 5.0f, tClose.fY + 5.0f, tClose.fX + 5.0f, tClose.fY + tClose.fH - 5.0f, iCloseColor);
+		iRet = __xuiTabsDrawLine(pDraw, tClose.fX + 5.0f, tClose.fY + 5.0f, tClose.fX + tClose.fW - 5.0f, tClose.fY + tClose.fH - 5.0f, iCloseColor);
+		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pDraw, tClose.fX + tClose.fW - 5.0f, tClose.fY + 5.0f, tClose.fX + 5.0f, tClose.fY + tClose.fH - 5.0f, iCloseColor);
 	}
 	if ( iRet == XUI_OK && bSelected && bEnabled && tRect.fW > 4.0f && tRect.fH > 4.0f &&
 	     xuiGetFocusWidget(xuiWidgetGetContext(pTabs)) == pTabs ) {
-		iRet = __xuiTabsDrawStroke(pProxy, pDraw,
+		iRet = __xuiTabsDrawStroke(pDraw,
 			(xui_rect_t){2.0f, 2.0f, tRect.fW - 4.0f, tRect.fH - 4.0f}, tColors.iFocusColor);
 	}
 	return iRet;
@@ -2628,13 +2614,11 @@ static int __xuiTabsPreparePaint(xui_widget pWidget)
 {
 	xui_tabs_data_t* pData = __xuiTabsGetData(pWidget);
 	xui_font pFont;
-	xui_proxy pProxy;
 	int iRet;
 	int i;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	for ( i = 0; i < pData->iPageCount; i++ ) {
-		if ( xuiInternalSurfaceDependencySync(pProxy, pData->arrPages[i].pIcon,
+		if ( xuiInternalSurfaceDependencySync(pData->arrPages[i].pIcon,
 		     &pData->arrPages[i].tIconDependency, 0) ) {
 			iRet = xuiWidgetInvalidate(pData->arrPages[i].pButton,
 				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

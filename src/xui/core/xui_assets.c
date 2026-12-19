@@ -33,15 +33,15 @@ static xui_rect_t __xuiBuiltinAssetRect(const xui_builtin_asset_t* pAsset)
 
 static void __xuiBuiltinAssetAtlasDestroy(xui_context pContext, void* pHandle, void* pUser)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 
 	(void)pUser;
 	if ( (pHandle == NULL) || !xuiInternalContextIsValid(pContext) ) {
 		return;
 	}
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( (pProxy != NULL) && (pProxy->surfaceDestroy != NULL) ) {
-		xuiInternalXgeSurfaceDestroy(pProxy, (xui_surface)pHandle);
+	pGroup = xuiInternalContextGroup(pContext);
+	if ((pGroup != NULL)) {
+		xuiInternalXgeSurfaceDestroy(pGroup, (xui_surface)pHandle);
 	}
 }
 
@@ -99,7 +99,7 @@ XUI_API int xuiBuiltinAssetGetRect(const char* sName, xui_rect_t* pRect)
 
 static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface* ppSurface)
 {
-	xui_proxy pProxy;
+	xui_resource_group pGroup;
 	xui_resource pResource;
 	xui_surface pSurface;
 	xui_resource_desc_t tDesc;
@@ -119,25 +119,25 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
 		*ppSurface = (xui_surface)xuiResourceGetHandle(pResource);
 		return (*ppSurface != NULL) ? XUI_OK : XUI_ERROR_RESOURCE_FAILED;
 	}
-	if ( !xuiInternalContextHasProxy(pContext) ) {
+	if ( !xuiInternalContextGroup(pContext) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
-	pProxy = xuiInternalContextGetProxy(pContext);
-    if(!pProxy || !pProxy->surfaceCreateRGBA)return XUI_ERROR_UNSUPPORTED;
+	pGroup = xuiInternalContextGroup(pContext);
+    if(!(pGroup))return XUI_ERROR_UNSUPPORTED;
 	iPixelSize = g_iXuiBuiltinAtlasRgbaSize;
 	pPixels = (unsigned char*)xrtMalloc((size_t)iPixelSize);
 	if ( pPixels == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	iDecodedSize = 0;
-    iRet=xuiInternalXgeZstdDecompress(pProxy,pPixels,iPixelSize,
+    iRet=xuiInternalXgeZstdDecompress(pPixels,iPixelSize,
         g_arrXuiBuiltinAtlasRgbaZstd,g_iXuiBuiltinAtlasRgbaZstdSize,&iDecodedSize);
 	if ( (iRet != XUI_OK) || (iDecodedSize != iPixelSize) ) {
 		xrtFree(pPixels);
 		return (iRet != XUI_OK) ? iRet : XUI_ERROR_RESOURCE_FAILED;
 	}
 	pSurface = NULL;
-	iRet = xuiInternalXgeSurfaceCreateRGBA(pProxy, &pSurface,
+	iRet = xuiInternalXgeSurfaceCreateRGBA(pGroup, &pSurface,
 		g_iXuiBuiltinAtlasWidth, g_iXuiBuiltinAtlasHeight, pPixels,
 		g_iXuiBuiltinAtlasStride, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	xrtFree(pPixels);
@@ -145,8 +145,8 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
         if(iRet==XUI_OK)iRet=XUI_ERROR_BACKEND_FAILED;
         xerror* first=xrtTakeError();
         if(pSurface){
-            if(pContext->pOwnedProxy)xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
-            else if(pProxy->surfaceDestroy)xuiInternalXgeSurfaceDestroy(pProxy,pSurface);
+            if(pContext->pGroup)xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
+            else xuiInternalXgeSurfaceDestroy(pGroup,pSurface);
         }
         xrtSetErrorTake(first);return iRet;
     }
@@ -155,14 +155,14 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
 	tDesc.sName = XUI_BUILTIN_ATLAS_RESOURCE_NAME;
 	tDesc.iKind = XUI_RESOURCE_SURFACE;
 	tDesc.pHandle = pSurface;
-    tDesc.onDestroy=pContext->pOwnedProxy ? NULL:__xuiBuiltinAssetAtlasDestroy;
+    tDesc.onDestroy=pContext->pGroup ? NULL:__xuiBuiltinAssetAtlasDestroy;
     iRet=xuiResourceSet(pContext,&pResource,&tDesc);
     xerror* first=iRet!=XUI_OK ? xrtTakeError():NULL;
-    if(pContext->pOwnedProxy){
+    if(pContext->pGroup){
         /* The registry retained its own real Surface reference. Consume this
          * synchronous, creator-affine producer owner on success or failure. */
         xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
-    }else if(iRet!=XUI_OK && pSurface)xuiInternalXgeSurfaceDestroy(pProxy,pSurface);
+    }else if(iRet!=XUI_OK && pSurface)xuiInternalXgeSurfaceDestroy(pGroup,pSurface);
     if(iRet==XUI_OK)*ppSurface=pSurface;
     xrtSetErrorTake(first);return iRet;
 }
@@ -174,7 +174,7 @@ XUI_API int xuiBuiltinAssetGetAtlas(xui_context context,xui_surface* output)
 {
     if(output)*output=NULL;
     if(!xuiInternalContextIsValid(context) || !output)return XUI_ERROR_INVALID_ARGUMENT;
-    if(context->pOwnedProxy && !xuiInternalProxyCreator(context->pOwnedProxy))return XUI_ERROR_BUSY;
+    if(context->pGroup && !xuiInternalGroupCreator(context->pGroup))return XUI_ERROR_BUSY;
     xui_call_scope_t scope={0};int status=xuiCallScopeBegin(context,&scope);if(status!=XUI_OK)return status;
     xui_lifetime_link_t link={0};xui_asset_output_watch_t watch={false,output};
     status=xuiContextLifetimeWatch(context,&link,__xuiBuiltinAssetContextInvalidated,&watch);

@@ -440,42 +440,36 @@ static void __xuiWindowFrameMetrics(const xui_window_data_t* pData,
 	pMetrics->bResizable = pData->bResizable && !pData->bMaximized;
 }
 
-static int __xuiWindowDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiWindowDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiWindowAlpha(iColor) == 0u ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
-	}
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiWindowDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiWindowDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiWindowAlpha(iColor) == 0u) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
-	}
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiWindowDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiWindowDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	if ( __xuiWindowAlpha(iColor) == 0u ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) ) {
-		return xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
-	}
-	if ( (pProxy != NULL) ) {
+	return xuiInternalDrawLine(pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+	{
 		float fX = __xuiWindowMin(fX0, fX1);
 		float fY = __xuiWindowMin(fY0, fY1);
 		float fW = __xuiWindowMax(1.0f, __xuiWindowMax(fX0, fX1) - fX + fWidth);
 		float fH = __xuiWindowMax(1.0f, __xuiWindowMax(fY0, fY1) - fY + fWidth);
-		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalRectFromFloatNearest(fX, fY, fW, fH), iColor);
+		return xuiInternalDrawRectFill(pDraw, xuiInternalRectFromFloatNearest(fX, fY, fW, fH), iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
@@ -1063,7 +1057,6 @@ static int __xuiWindowButtonRender(xui_widget pButton, xui_draw_context pDraw, u
 	xui_widget pWindow;
 	xui_window_data_t* pData;
 	xui_window_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tIcon;
 	uint32_t iFill;
@@ -1078,10 +1071,6 @@ static int __xuiWindowButtonRender(xui_widget pButton, xui_draw_context pDraw, u
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiWindowResolve(pWindow, pData, &tResolved);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pButton));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	iPart = __xuiWindowButtonPart(pButton, pData);
 	tRect = __xuiWindowButtonRect(pButton);
 	iFill = tResolved.iButtonColor;
@@ -1092,32 +1081,32 @@ static int __xuiWindowButtonRender(xui_widget pButton, xui_draw_context pDraw, u
 	}
 	iIcon = (iPart == XUI_WINDOW_PART_CLOSE) ? tResolved.iCloseIconColor :
 		(pData->bActive ? tResolved.iTitleTextColor : tResolved.iInactiveTitleTextColor);
-	iRet = __xuiWindowDrawRectFill(pProxy, pDraw, tRect, iFill);
+	iRet = __xuiWindowDrawRectFill(pDraw, tRect, iFill);
 	if ( iRet != XUI_OK ) return iRet;
 	tIcon = xuiInternalRectFromFloatNearest(tRect.fX + (tRect.fW - 10.0f) * 0.5f,
 		tRect.fY + (tRect.fH - 10.0f) * 0.5f, 10.0f, 10.0f);
 	if ( iPart == XUI_WINDOW_PART_COLLAPSE ) {
 		if ( pData->bCollapsed ) {
-			iRet = __xuiWindowDrawLine(pProxy, pDraw, tIcon.fX + 1.0f, tIcon.fY + 6.0f, tIcon.fX + 5.0f, tIcon.fY + 2.0f, 1.2f, iIcon);
+			iRet = __xuiWindowDrawLine(pDraw, tIcon.fX + 1.0f, tIcon.fY + 6.0f, tIcon.fX + 5.0f, tIcon.fY + 2.0f, 1.2f, iIcon);
 			if ( iRet != XUI_OK ) return iRet;
-			return __xuiWindowDrawLine(pProxy, pDraw, tIcon.fX + 5.0f, tIcon.fY + 2.0f, tIcon.fX + 9.0f, tIcon.fY + 6.0f, 1.2f, iIcon);
+			return __xuiWindowDrawLine(pDraw, tIcon.fX + 5.0f, tIcon.fY + 2.0f, tIcon.fX + 9.0f, tIcon.fY + 6.0f, 1.2f, iIcon);
 		}
-		iRet = __xuiWindowDrawLine(pProxy, pDraw, tIcon.fX + 1.0f, tIcon.fY + 4.0f, tIcon.fX + 5.0f, tIcon.fY + 8.0f, 1.2f, iIcon);
+		iRet = __xuiWindowDrawLine(pDraw, tIcon.fX + 1.0f, tIcon.fY + 4.0f, tIcon.fX + 5.0f, tIcon.fY + 8.0f, 1.2f, iIcon);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiWindowDrawLine(pProxy, pDraw, tIcon.fX + 5.0f, tIcon.fY + 8.0f, tIcon.fX + 9.0f, tIcon.fY + 4.0f, 1.2f, iIcon);
+		return __xuiWindowDrawLine(pDraw, tIcon.fX + 5.0f, tIcon.fY + 8.0f, tIcon.fX + 9.0f, tIcon.fY + 4.0f, 1.2f, iIcon);
 	}
 	if ( iPart == XUI_WINDOW_PART_MAXIMIZE ) {
 		if ( pData->bMaximized ) {
-			iRet = __xuiWindowDrawRectStroke(pProxy, pDraw, (xui_rect_t){tIcon.fX + 1.0f, tIcon.fY + 4.0f, 6.0f, 5.0f}, 1.0f, iIcon);
+			iRet = __xuiWindowDrawRectStroke(pDraw, (xui_rect_t){tIcon.fX + 1.0f, tIcon.fY + 4.0f, 6.0f, 5.0f}, 1.0f, iIcon);
 			if ( iRet != XUI_OK ) return iRet;
-			return __xuiWindowDrawRectStroke(pProxy, pDraw, (xui_rect_t){tIcon.fX + 3.0f, tIcon.fY + 1.0f, 6.0f, 5.0f}, 1.0f, iIcon);
+			return __xuiWindowDrawRectStroke(pDraw, (xui_rect_t){tIcon.fX + 3.0f, tIcon.fY + 1.0f, 6.0f, 5.0f}, 1.0f, iIcon);
 		}
-		return __xuiWindowDrawRectStroke(pProxy, pDraw, (xui_rect_t){tIcon.fX + 1.0f, tIcon.fY + 1.0f, 8.0f, 8.0f}, 1.0f, iIcon);
+		return __xuiWindowDrawRectStroke(pDraw, (xui_rect_t){tIcon.fX + 1.0f, tIcon.fY + 1.0f, 8.0f, 8.0f}, 1.0f, iIcon);
 	}
 	if ( iPart == XUI_WINDOW_PART_CLOSE ) {
-		iRet = __xuiWindowDrawLine(pProxy, pDraw, tIcon.fX + 1.0f, tIcon.fY + 1.0f, tIcon.fX + 9.0f, tIcon.fY + 9.0f, 1.3f, iIcon);
+		iRet = __xuiWindowDrawLine(pDraw, tIcon.fX + 1.0f, tIcon.fY + 1.0f, tIcon.fX + 9.0f, tIcon.fY + 9.0f, 1.3f, iIcon);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiWindowDrawLine(pProxy, pDraw, tIcon.fX + 9.0f, tIcon.fY + 1.0f, tIcon.fX + 1.0f, tIcon.fY + 9.0f, 1.3f, iIcon);
+		return __xuiWindowDrawLine(pDraw, tIcon.fX + 9.0f, tIcon.fY + 1.0f, tIcon.fX + 1.0f, tIcon.fY + 9.0f, 1.3f, iIcon);
 	}
 	return XUI_OK;
 }
@@ -1222,7 +1211,6 @@ static int __xuiWindowClientRender(xui_widget pClient, xui_draw_context pDraw, u
 	xui_widget pWindow;
 	xui_window_data_t* pData;
 	xui_window_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 
 	(void)iStateId;
@@ -1232,21 +1220,16 @@ static int __xuiWindowClientRender(xui_widget pClient, xui_draw_context pDraw, u
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiWindowResolve(pWindow, pData, &tResolved);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pClient));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiWidgetGetRect(pClient);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	return __xuiWindowDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), tResolved.iClientColor);
+	return __xuiWindowDrawRectFill(pDraw, xuiInternalSnapRect(tRect), tResolved.iClientColor);
 }
 
 static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_window_data_t* pData;
 	xui_window_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tTitle;
 	xui_rect_t tText;
@@ -1265,10 +1248,6 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiWindowResolve(pWidget, pData, &tResolved);
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
@@ -1276,19 +1255,19 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	iBorder = pData->bActive ? tResolved.iActiveBorderColor : tResolved.iBorderColor;
 	iTitle = pData->bActive ? tResolved.iTitleBarColor : tResolved.iInactiveTitleBarColor;
 	iTitleText = pData->bActive ? tResolved.iTitleTextColor : tResolved.iInactiveTitleTextColor;
-	iRet = __xuiWindowDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = __xuiWindowDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->bShowTitleBar && pData->tTitleBarRect.fW > 0 && pData->tTitleBarRect.fH > 0 ) {
 		tTitle = pData->tTitleBarRect;
 		tTitle = xuiInternalSnapRect(tTitle);
-		iRet = __xuiWindowDrawRectFill(pProxy, pDraw, tTitle, iTitle);
+		iRet = __xuiWindowDrawRectFill(pDraw, tTitle, iTitle);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( tTitle.fH > 1.0f ) {
-			iRet = __xuiWindowDrawRectFill(pProxy, pDraw, (xui_rect_t){tTitle.fX, tTitle.fY + tTitle.fH - 1.0f, tTitle.fW, 1.0f}, iBorder);
+			iRet = __xuiWindowDrawRectFill(pDraw, (xui_rect_t){tTitle.fX, tTitle.fY + tTitle.fH - 1.0f, tTitle.fW, 1.0f}, iBorder);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( pData->bTopMost ) {
-			iRet = __xuiWindowDrawRectFill(pProxy, pDraw, (xui_rect_t){tTitle.fX, tTitle.fY, tTitle.fW, tTitle.fH < 2 ? tTitle.fH : 2}, tResolved.iTopMostColor);
+			iRet = __xuiWindowDrawRectFill(pDraw, (xui_rect_t){tTitle.fX, tTitle.fY, tTitle.fW, tTitle.fH < 2 ? tTitle.fH : 2}, tResolved.iTopMostColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		tText = tTitle;
@@ -1301,7 +1280,7 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		if ( fIconSize > 0.0f && pData->bHasIcon && pData->pIconSurface != NULL ) {
 			tIcon = xuiInternalRectFromFloatNearest(tTitle.fX + 8.0f,
 				tTitle.fY + (tTitle.fH - fIconSize) * 0.5f, fIconSize, fIconSize);
-			iRet = xuiInternalDrawSurface(pProxy, pDraw, pData->pIconSurface, pData->tIconSrc, xuiInternalSnapRect(tIcon), XUI_COLOR_RGBA(255, 255, 255, 255), 0);
+			iRet = xuiInternalDrawSurface(pDraw, pData->pIconSurface, pData->tIconSrc, xuiInternalSnapRect(tIcon), XUI_COLOR_RGBA(255, 255, 255, 255), 0);
 			if ( iRet != XUI_OK ) return iRet;
 			tText.fX = tIcon.fX + tIcon.fW + 8.0f;
 		}
@@ -1309,7 +1288,7 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		if ( tText.fW > 0 && pData->sTitle[0] != '\0' ) {
 			xui_font pFont = __xuiWindowTitleFont(pWidget, pData);
 			if ( pFont != NULL ) {
-				iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){
 					.iSize = sizeof(xui_text_item_t), .pFont = pFont, .sText = pData->sTitle,
 					.iTextSize = -1, .iFlags = XUI_TEXT_SHAPE_DEFAULT},
 					tText, iTitleText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
@@ -1317,7 +1296,7 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			}
 		}
 	}
-	return __xuiWindowDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	return __xuiWindowDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, iBorder);
 }
 
 static int __xuiWindowContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -1921,12 +1900,10 @@ static int __xuiWindowPreparePaint(xui_widget pWidget)
 {
 	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
 	xui_context pContext = xuiWidgetGetContext(pWidget);
-	xui_proxy pProxy;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(pContext);
 	iRet = XUI_OK;
-	if ( xuiInternalSurfaceDependencySync(pProxy, pData->pIconSurface,
+	if ( xuiInternalSurfaceDependencySync(pData->pIconSurface,
 	     &pData->tIconDependency, 0) ) {
 		iRet = xuiWidgetInvalidate(pWidget,
 			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);

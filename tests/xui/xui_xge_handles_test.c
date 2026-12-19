@@ -58,6 +58,11 @@ int main(int argc, char** argv)
 {
 	xge_desc_t app = {.iWidth = 64, .iHeight = 64, .iRunMode = XGE_RUN_MANUAL, .iFlags = XGE_INIT_OFFSCREEN};
 	xge_graphics_context graphics = NULL;
+	/* Layout and ownership do not require a current graphics target. */
+	xui_context cold = NULL;
+	OK(xuiCreate(&cold));
+	OK(xuiSetViewportSize(cold, 320, 200));
+	OK(xuiDestroyChecked(cold));
 	OK(xgeInit(&app));
 	OK(xgeGraphicsContextCreateOffscreenOwned(&graphics, 64, 64, NULL));
 	xui_context ui = NULL, sibling = NULL, other = NULL;
@@ -66,7 +71,7 @@ int main(int argc, char** argv)
 	desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
 	OK(xuiCreateXgeEx(&desc, &ui));
 	OK(xuiCreateShared(ui, &desc, &sibling));
-	OK(xuiCreateXgeEx(&desc, &other));
+	OK(xuiCreateEx(&desc, &other));
 	xui_surface_desc_t sd = {.iWidth = 32, .iHeight = 32,
 		.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xui_surface target, foreign, source;

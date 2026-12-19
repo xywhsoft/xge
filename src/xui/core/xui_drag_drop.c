@@ -179,7 +179,7 @@ static int __xuiDragBeginOperation(xui_context pContext, xui_widget pSource,
 {
 	if ( !__xuiDragContextReady(pContext) ||
 		!__xuiDragWidgetAvailable(pContext, pSource) ||
-		!__xuiDataObjectValid(pData) || (pContext->pOwnedProxy && !xuiDataObjectIsOwned(pData)) ||
+		!__xuiDataObjectValid(pData) || (pContext->pGroup && !xuiDataObjectIsOwned(pData)) ||
 		(iAllowedEffects & XUI_DRAG_EFFECT_MASK) == 0u ||
 		(iAllowedEffects & ~XUI_DRAG_EFFECT_MASK) != 0u ||
 		(iSuggestedEffect != 0u &&
@@ -359,7 +359,7 @@ static int __xuiDragExternalEventOperation(xui_context pContext, int iType,
 	if ( iType == XUI_DRAG_EXTERNAL_ENTER ) {
 		uint64_t iSessionId = pContext->iDragSessionId;
 		/* Pin incoming data before cancellation, including a borrowed current payload. */
-		if ( !__xuiDataObjectValid(pData) || (pContext->pOwnedProxy && !xuiDataObjectIsOwned(pData)) ||
+		if ( !__xuiDataObjectValid(pData) || (pContext->pGroup && !xuiDataObjectIsOwned(pData)) ||
 			(iAllowedEffects & XUI_DRAG_EFFECT_MASK) == 0u ||
 			(iAllowedEffects & ~XUI_DRAG_EFFECT_MASK) != 0u ||
 			(iSuggestedEffect != 0u &&

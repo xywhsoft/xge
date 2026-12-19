@@ -40,8 +40,8 @@ static const xui_owned_manager_ops_t doc_image_job_ops;
 static void doc_image_start_queued(xui_context);
 static bool doc_image_context_alive(xui_context context)
 {return xuiInternalContextIsValid(context) && !context->bCloseRequested && !context->bDestroyPending && !context->bDestroying;}
-static xui_proxy doc_image_job_proxy(xui_context context)
-{return context->pOwnedProxy ? context->pOwnedProxy:xuiInternalContextGetProxy(context);}
+static xui_resource_group doc_image_job_group(xui_context context)
+{return context->pGroup ? context->pGroup:xuiInternalContextGroup(context);}
 static bool doc_image_is_pumping(xui_context context)
 {
     bool active=false;doc_image_index_enter();
@@ -166,19 +166,19 @@ static int doc_image_request_launch(xui_doc_image_request job)
 static int doc_image_job_surface_release(xui_doc_image_request job)
 {
     if(!job->surface)return XUI_OK;
-    if(job->context->pOwnedProxy){
+    if(job->context->pGroup){
         bool consumed=false;int status=xuiSurfaceReleaseOwnerChecked(job->surface,&consumed);
         if(consumed)job->surface=NULL;
         return status;
     }
-    xui_proxy proxy=doc_image_job_proxy(job->context);xuiInternalXgeSurfaceDestroy(proxy,job->surface);job->surface=NULL;
+    xui_resource_group group=doc_image_job_group(job->context);xuiInternalXgeSurfaceDestroy(group,job->surface);job->surface=NULL;
     return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
 }
 static bool doc_image_job_trace(const void* raw,xrtownershipvisitor visit,void* user)
 {
     const struct xui_doc_image_request_t* job=raw;
     if(job->busy)return false;
-    return !job->surface || !job->context->pOwnedProxy || visit(xuiSurfaceOwnership(job->surface),user);
+    return !job->surface || !job->context->pGroup || visit(xuiSurfaceOwnership(job->surface),user);
 }
 static int doc_image_job_ready(const void* raw)
 {
@@ -240,8 +240,8 @@ static int doc_image_create_request(xui_context context,const char* name,const c
     uint64_t max_encoded,max_pixels;int status=doc_image_limits(limits,&max_encoded,&max_pixels);if(status!=XUI_OK)return status;
     if(bytes>max_encoded)return XUI_DOC_ERROR_LIMIT;
     xui_call_scope_t scope={0};status=xuiCallScopeBegin(context,&scope);if(status!=XUI_OK)return status;
-    xui_proxy proxy=doc_image_job_proxy(context);
-    if(!proxy || !proxy->surfaceCreateRGBA || !proxy->surfaceDestroy)status=XUI_ERROR_NOT_INITIALIZED;
+    xui_resource_group group=doc_image_job_group(context);
+    if(!(group))status=XUI_ERROR_NOT_INITIALIZED;
     if(status==XUI_OK && doc_image_is_pumping(context))status=XUI_DOC_ERROR_BUSY;
     if(status==XUI_OK)status=doc_image_admission(context,name,bytes);
     if(status!=XUI_OK){xerror* first=xrtTakeError();status=xuiInternalCallScopeEndOutcome(&scope,status,&first);xrtSetErrorTake(first);return status;}
@@ -277,12 +277,12 @@ static bool doc_image_finish(xui_doc_image_request job)
         if((current ? xuiResourceGetGeneration(current):0)!=job->base_generation)result=XUI_DOC_ERROR_STALE;
     }
     if(result==XUI_OK){
-        xui_proxy proxy=doc_image_job_proxy(job->context);
-        if(!proxy || !proxy->surfaceCreateRGBA)result=XUI_ERROR_NOT_INITIALIZED;
-        else result=xuiInternalXgeSurfaceCreateRGBA(proxy,&job->surface,job->image.iWidth,job->image.iHeight,
+        xui_resource_group group=doc_image_job_group(job->context);
+        if(!(group))result=XUI_ERROR_NOT_INITIALIZED;
+        else result=xuiInternalXgeSurfaceCreateRGBA(group,&job->surface,job->image.iWidth,job->image.iHeight,
             job->image.pPixels,job->image.iStride,XUI_SURFACE_ALPHA_PREMULTIPLIED);
         if(result==XUI_OK && (!xuiInternalManagerAlive(&job->owned) || !doc_image_context_alive(job->context)))result=XUI_ERROR_INVALID_STATE;
-        if(result==XUI_OK && (!job->surface || (job->context->pOwnedProxy && xuiSurfaceGetProxy(job->surface)!=proxy)))result=XUI_ERROR_INVALID_ARGUMENT;
+        if(result==XUI_OK && (!job->surface || (job->context->pGroup && xuiInternalSurfaceGroup(job->surface)!=group)))result=XUI_ERROR_INVALID_ARGUMENT;
         if(result==XUI_OK){
             result=doc_image_resource_register_surface(job->context,job->name,job->surface,NULL);job->surface=NULL;
             if(result==XUI_OK && xuiInternalManagerAlive(&job->owned) && doc_image_context_alive(job->context)){
@@ -388,8 +388,8 @@ XUI_API int xuiDocumentImageResourceLifetimeWatch(xui_doc_image_request job,xui_
 XUI_API int xuiDocumentImageResourceGetAsyncStats(xui_context context,xui_doc_image_async_stats_t* stats)
 {
     if(!stats || stats->iSize<sizeof(*stats) || !doc_image_context_alive(context))return XUI_ERROR_INVALID_ARGUMENT;
-    xui_proxy proxy=doc_image_job_proxy(context);
-    if(!proxy || (context->pOwnedProxy && !xuiInternalProxyCreator(proxy)))return XUI_ERROR_BUSY;
+    xui_resource_group group=doc_image_job_group(context);
+    if(!group || (context->pGroup && !xuiInternalGroupCreator(group)))return XUI_ERROR_BUSY;
     xui_doc_image_async_stats_t value={.iSize=sizeof(value)};
     doc_image_index_enter();
     for(xui_doc_image_request job=doc_image_requests;job;job=job->next){

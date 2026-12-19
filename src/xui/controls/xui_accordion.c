@@ -243,44 +243,44 @@ static void __xuiAccordionResolve(xui_widget pWidget, const xui_accordion_data_t
 	if ( pOut->fContentPadding < 0.0f ) pOut->fContentPadding = 0.0f;
 }
 
-static int __xuiAccordionDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiAccordionDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiAccordionAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), iColor);
 }
 
-static int __xuiAccordionDrawRectLines(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
+static int __xuiAccordionDrawRectLines(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
 
-static int __xuiAccordionDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiAccordionDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	return __xuiAccordionDrawFill(pProxy, pDraw, tRect, iColor);
+	return __xuiAccordionDrawFill(pDraw, tRect, iColor);
 }
 
-static int __xuiAccordionDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiAccordionDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	return __xuiAccordionDrawRectLines(pProxy, pDraw, tRect, iColor);
+	return __xuiAccordionDrawRectLines(pDraw, tRect, iColor);
 }
 
-static int __xuiAccordionDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
+static int __xuiAccordionDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, uint32_t iColor)
 {
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( __xuiAccordionAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawLine(pProxy, pDraw,
+	return xuiInternalDrawLine(pDraw,
 		xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
 		xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
 		1.0f, iColor);
 }
 
-static int __xuiAccordionDrawRectSideLines(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor, int bTop, int bRight, int bBottom, int bLeft)
+static int __xuiAccordionDrawRectSideLines(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor, int bTop, int bRight, int bBottom, int bLeft)
 {
 	float fLeft;
 	float fTop;
@@ -307,68 +307,68 @@ static int __xuiAccordionDrawRectSideLines(xui_proxy pProxy, xui_draw_context pD
 	fHeight = fBottom - fTop + 1.0f;
 
 	iRet = XUI_OK;
-	if ( bTop ) iRet = __xuiAccordionDrawFill(pProxy, pDraw, (xui_rect_t){fLeft, fTop, fWidth, 1.0f}, iColor);
-	if ( (iRet == XUI_OK) && bRight ) iRet = __xuiAccordionDrawFill(pProxy, pDraw, (xui_rect_t){fRight, fTop, 1.0f, fHeight}, iColor);
-	if ( (iRet == XUI_OK) && bBottom ) iRet = __xuiAccordionDrawFill(pProxy, pDraw, (xui_rect_t){fLeft, fBottom, fWidth, 1.0f}, iColor);
-	if ( (iRet == XUI_OK) && bLeft ) iRet = __xuiAccordionDrawFill(pProxy, pDraw, (xui_rect_t){fLeft, fTop, 1.0f, fHeight}, iColor);
+	if ( bTop ) iRet = __xuiAccordionDrawFill(pDraw, (xui_rect_t){fLeft, fTop, fWidth, 1.0f}, iColor);
+	if ( (iRet == XUI_OK) && bRight ) iRet = __xuiAccordionDrawFill(pDraw, (xui_rect_t){fRight, fTop, 1.0f, fHeight}, iColor);
+	if ( (iRet == XUI_OK) && bBottom ) iRet = __xuiAccordionDrawFill(pDraw, (xui_rect_t){fLeft, fBottom, fWidth, 1.0f}, iColor);
+	if ( (iRet == XUI_OK) && bLeft ) iRet = __xuiAccordionDrawFill(pDraw, (xui_rect_t){fLeft, fTop, 1.0f, fHeight}, iColor);
 	return iRet;
 }
 
-static int __xuiAccordionDrawRectLines(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiAccordionDrawRectLines(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	return __xuiAccordionDrawRectSideLines(pProxy, pDraw, tRect, iColor, 1, 1, 1, 1);
+	return __xuiAccordionDrawRectSideLines(pDraw, tRect, iColor, 1, 1, 1, 1);
 }
 
-static int __xuiAccordionDrawExpandedHeader(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iFill, uint32_t iBorder)
+static int __xuiAccordionDrawExpandedHeader(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iFill, uint32_t iBorder)
 {
 	int iRet;
 
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	iRet = __xuiAccordionDrawFill(pProxy, pDraw, tRect, iFill);
+	iRet = __xuiAccordionDrawFill(pDraw, tRect, iFill);
 	if ( (iRet != XUI_OK) || (__xuiAccordionAlpha(iBorder) == 0) ) {
 		return iRet;
 	}
-	return __xuiAccordionDrawRectSideLines(pProxy, pDraw, tRect, iBorder, 1, 1, 0, 1);
+	return __xuiAccordionDrawRectSideLines(pDraw, tRect, iBorder, 1, 1, 0, 1);
 }
 
-static int __xuiAccordionDrawExpandedIndicator(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iIndicator)
+static int __xuiAccordionDrawExpandedIndicator(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iIndicator)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	return __xuiAccordionDrawFill(pProxy, pDraw, (xui_rect_t){0.0f, 0.0f, 3.0f, tRect.fH}, iIndicator);
+	return __xuiAccordionDrawFill(pDraw, (xui_rect_t){0.0f, 0.0f, 3.0f, tRect.fH}, iIndicator);
 }
 
-static int __xuiAccordionDrawTriangle(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+static int __xuiAccordionDrawTriangle(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
 	int iRet;
 
 	if ( __xuiAccordionAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawTriangleFill(pDraw, tA, tB, tC, iColor);
 	}
-	iRet = __xuiAccordionDrawLine(pProxy, pDraw, tA.fX, tA.fY, tB.fX, tB.fY, iColor);
-	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawLine(pProxy, pDraw, tB.fX, tB.fY, tC.fX, tC.fY, iColor);
-	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawLine(pProxy, pDraw, tC.fX, tC.fY, tA.fX, tA.fY, iColor);
+	iRet = __xuiAccordionDrawLine(pDraw, tA.fX, tA.fY, tB.fX, tB.fY, iColor);
+	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawLine(pDraw, tB.fX, tB.fY, tC.fX, tC.fY, iColor);
+	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawLine(pDraw, tC.fX, tC.fY, tA.fX, tA.fY, iColor);
 	return iRet;
 }
 
-static int __xuiAccordionDrawText(xui_proxy pProxy, xui_draw_context pDraw, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor)
+static int __xuiAccordionDrawText(xui_draw_context pDraw, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (sText == NULL) || (*sText == 0) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy == NULL) || (pDraw == NULL) ) {
+	if ((pDraw == NULL)) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiAccordionAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tRect), iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	return xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, xuiInternalSnapRect(tRect), iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 static void __xuiAccordionDefaultCachePolicy(xui_cache_policy_t* pPolicy)
@@ -1114,7 +1114,6 @@ static int __xuiAccordionHeaderRender(xui_widget pHeader, xui_draw_context pDraw
 	xui_accordion_data_t* pData;
 	xui_accordion_resolved_t tResolved;
 	xui_accordion_section_t* pSection;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tArrow;
 	xui_rect_t tText;
@@ -1136,10 +1135,6 @@ static int __xuiAccordionHeaderRender(xui_widget pHeader, xui_draw_context pDraw
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pSection = &pData->arrSections[iIndex];
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pAccordion));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiAccordionResolve(pAccordion, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pHeader);
 	tRect.fX = 0.0f;
@@ -1158,19 +1153,19 @@ static int __xuiAccordionHeaderRender(xui_widget pHeader, xui_draw_context pDraw
 		iFill = tResolved.iHoverColor;
 	}
 	if ( pSection->bExpanded ) {
-		iRet = __xuiAccordionDrawExpandedHeader(pProxy, pDraw, tRect, iFill, tResolved.iBorderColor);
+		iRet = __xuiAccordionDrawExpandedHeader(pDraw, tRect, iFill, tResolved.iBorderColor);
 	} else {
-		iRet = __xuiAccordionDrawRectFill(pProxy, pDraw, tRect, iFill);
-		if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawRectStroke(pProxy, pDraw, tRect, tResolved.iBorderColor);
+		iRet = __xuiAccordionDrawRectFill(pDraw, tRect, iFill);
+		if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawRectStroke(pDraw, tRect, tResolved.iBorderColor);
 	}
 	if ( (iRet == XUI_OK) && bEnabled && pSection->bExpanded ) {
 		iIndicator = tResolved.iIndicatorColor;
-		iRet = __xuiAccordionDrawExpandedIndicator(pProxy, pDraw, tRect, iIndicator);
+		iRet = __xuiAccordionDrawExpandedIndicator(pDraw, tRect, iIndicator);
 	}
 	if ( iRet == XUI_OK && bEnabled && pData->iSelected == iIndex &&
 	     xuiGetFocusWidget(xuiWidgetGetContext(pAccordion)) == pAccordion &&
 	     tRect.fW > 4.0f && tRect.fH > 4.0f ) {
-		iRet = __xuiAccordionDrawRectStroke(pProxy, pDraw,
+		iRet = __xuiAccordionDrawRectStroke(pDraw,
 			(xui_rect_t){tRect.fX + 2.0f, tRect.fY + 2.0f,
 				tRect.fW - 4.0f, tRect.fH - 4.0f},
 			tResolved.iIndicatorColor);
@@ -1181,20 +1176,20 @@ static int __xuiAccordionHeaderRender(xui_widget pHeader, xui_draw_context pDraw
 	pSection->tArrowRect = (xui_rect_t){pSection->tHeaderRect.fX + tArrow.fX, pSection->tHeaderRect.fY + tArrow.fY, tArrow.fW, tArrow.fH};
 	pSection->tTextRect = (xui_rect_t){pSection->tHeaderRect.fX + tText.fX, pSection->tHeaderRect.fY + tText.fY, tText.fW, tText.fH};
 	if ( pSection->bExpanded ) {
-		iRet = __xuiAccordionDrawTriangle(pProxy, pDraw,
+		iRet = __xuiAccordionDrawTriangle(pDraw,
 			(xui_vec2_t){tArrow.fX + 1.0f, tArrow.fY + 4.0f},
 			(xui_vec2_t){tArrow.fX + 11.0f, tArrow.fY + 4.0f},
 			(xui_vec2_t){tArrow.fX + 6.0f, tArrow.fY + 9.0f},
 			iText);
 	} else {
-		iRet = __xuiAccordionDrawTriangle(pProxy, pDraw,
+		iRet = __xuiAccordionDrawTriangle(pDraw,
 			(xui_vec2_t){tArrow.fX + 4.0f, tArrow.fY + 1.0f},
 			(xui_vec2_t){tArrow.fX + 9.0f, tArrow.fY + 6.0f},
 			(xui_vec2_t){tArrow.fX + 4.0f, tArrow.fY + 11.0f},
 			iText);
 	}
 	if ( iRet == XUI_OK ) {
-		iRet = __xuiAccordionDrawText(pProxy, pDraw, tResolved.pFont, pSection->sTitle, tText, iText);
+		iRet = __xuiAccordionDrawText(pDraw, tResolved.pFont, pSection->sTitle, tText, iText);
 	}
 	return iRet;
 }
@@ -1204,7 +1199,6 @@ static int __xuiAccordionClientRender(xui_widget pClient, xui_draw_context pDraw
 	xui_widget pAccordion;
 	xui_accordion_data_t* pData;
 	xui_accordion_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	int iIndex;
 	int iRet;
@@ -1219,16 +1213,12 @@ static int __xuiAccordionClientRender(xui_widget pClient, xui_draw_context pDraw
 	if ( iIndex < 0 ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pAccordion));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiAccordionResolve(pAccordion, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pClient);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = __xuiAccordionDrawFill(pProxy, pDraw, tRect, tResolved.iContentColor);
-	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawRectLines(pProxy, pDraw, tRect, tResolved.iBorderColor);
+	iRet = __xuiAccordionDrawFill(pDraw, tRect, tResolved.iContentColor);
+	if ( iRet == XUI_OK ) iRet = __xuiAccordionDrawRectLines(pDraw, tRect, tResolved.iBorderColor);
 	return iRet;
 }
 
@@ -1236,7 +1226,6 @@ static int __xuiAccordionCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 {
 	xui_accordion_data_t* pData;
 	xui_accordion_resolved_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 
 	(void)iStateId;
@@ -1245,15 +1234,11 @@ static int __xuiAccordionCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiAccordionResolve(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	return __xuiAccordionDrawFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	return __xuiAccordionDrawFill(pDraw, tRect, tResolved.iBackgroundColor);
 }
 
 static int __xuiAccordionUpdateClientPadding(xui_accordion_data_t* pData, float fContentPadding)

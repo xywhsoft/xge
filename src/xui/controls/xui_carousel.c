@@ -366,48 +366,48 @@ static void __xuiCarouselComputeRects(xui_carousel_data_t* pData,
 	}
 }
 
-static int __xuiCarouselDrawFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiCarouselDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor);
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiCarouselDrawStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiCarouselDrawStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawRectStroke(pProxy, pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawRectStroke(pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
 	}
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiCarouselDrawCircle(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiCarouselDrawCircle(xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
 {
 	if ( (fRadius <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawCircleFill(pProxy, pDraw, xuiInternalSnapPixel(fX), xuiInternalSnapPixel(fY), fRadius, iColor);
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawCircleFill(pDraw, xuiInternalSnapPixel(fX), xuiInternalSnapPixel(fY), fRadius, iColor);
 	}
-	return __xuiCarouselDrawFill(pProxy, pDraw,
+	return __xuiCarouselDrawFill(pDraw,
 		(xui_rect_t){fX - fRadius, fY - fRadius, fRadius * 2.0f, fRadius * 2.0f},
 		iColor);
 }
 
-static int __xuiCarouselDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiCarouselDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	if ( __xuiCarouselAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	if ( (pProxy != NULL) && (pDraw != NULL) ) {
-		return xuiInternalDrawLine(pProxy, pDraw,
+	if ((pDraw != NULL)) {
+		return xuiInternalDrawLine(pDraw,
 			xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
 			xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
 			fWidth, iColor);
@@ -415,7 +415,7 @@ static int __xuiCarouselDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float
 	return XUI_ERROR_NOT_INITIALIZED;
 }
 
-static int __xuiCarouselDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int iArrow, uint32_t iFill, uint32_t iLine)
+static int __xuiCarouselDrawArrow(xui_draw_context pDraw, xui_rect_t tRect, int iArrow, uint32_t iFill, uint32_t iLine)
 {
 	float fCX;
 	float fCY;
@@ -426,14 +426,14 @@ static int __xuiCarouselDrawArrow(xui_proxy pProxy, xui_draw_context pDraw, xui_
 	fCX = tRect.fX + tRect.fW * 0.5f;
 	fCY = tRect.fY + tRect.fH * 0.5f;
 	fS = tRect.fW * 0.22f;
-	iRet = __xuiCarouselDrawCircle(pProxy, pDraw, fCX, fCY, tRect.fW * 0.5f, iFill);
+	iRet = __xuiCarouselDrawCircle(pDraw, fCX, fCY, tRect.fW * 0.5f, iFill);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( iArrow == XUI_CAROUSEL_ARROW_PREV ) {
-		iRet = __xuiCarouselDrawLine(pProxy, pDraw, fCX + fS * 0.45f, fCY - fS, fCX - fS * 0.45f, fCY, 2.0f, iLine);
-		if ( iRet == XUI_OK ) iRet = __xuiCarouselDrawLine(pProxy, pDraw, fCX - fS * 0.45f, fCY, fCX + fS * 0.45f, fCY + fS, 2.0f, iLine);
+		iRet = __xuiCarouselDrawLine(pDraw, fCX + fS * 0.45f, fCY - fS, fCX - fS * 0.45f, fCY, 2.0f, iLine);
+		if ( iRet == XUI_OK ) iRet = __xuiCarouselDrawLine(pDraw, fCX - fS * 0.45f, fCY, fCX + fS * 0.45f, fCY + fS, 2.0f, iLine);
 	} else {
-		iRet = __xuiCarouselDrawLine(pProxy, pDraw, fCX - fS * 0.45f, fCY - fS, fCX + fS * 0.45f, fCY, 2.0f, iLine);
-		if ( iRet == XUI_OK ) iRet = __xuiCarouselDrawLine(pProxy, pDraw, fCX + fS * 0.45f, fCY, fCX - fS * 0.45f, fCY + fS, 2.0f, iLine);
+		iRet = __xuiCarouselDrawLine(pDraw, fCX - fS * 0.45f, fCY - fS, fCX + fS * 0.45f, fCY, 2.0f, iLine);
+		if ( iRet == XUI_OK ) iRet = __xuiCarouselDrawLine(pDraw, fCX + fS * 0.45f, fCY, fCX - fS * 0.45f, fCY + fS, 2.0f, iLine);
 	}
 	return iRet;
 }
@@ -442,16 +442,13 @@ static int __xuiCarouselBaseRender(xui_widget pWidget, xui_draw_context pDraw, u
 {
 	xui_carousel_data_t* pData;
 	xui_carousel_style_t tResolved;
-	xui_proxy pProxy;
 
 	(void)iStateId;
 	(void)pUser;
 	pData = __xuiCarouselGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	__xuiCarouselResolve(pWidget, pData, &tResolved);
-	return __xuiCarouselDrawFill(pProxy, pDraw, xuiWidgetGetContentRect(pWidget), tResolved.iBackgroundColor);
+	return __xuiCarouselDrawFill(pDraw, xuiWidgetGetContentRect(pWidget), tResolved.iBackgroundColor);
 }
 
 static xui_rect_t __xuiCarouselOverlayRect(xui_rect_t tRect, xui_rect_t tOverlay)
@@ -466,7 +463,6 @@ static int __xuiCarouselOverlayRender(xui_widget pOverlay, xui_draw_context pDra
 	xui_widget pCarousel;
 	xui_carousel_data_t* pData;
 	xui_carousel_style_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tOverlay;
 	uint32_t iFill;
 	float fCX;
@@ -481,8 +477,6 @@ static int __xuiCarouselOverlayRender(xui_widget pOverlay, xui_draw_context pDra
 	pCarousel = (xui_widget)pUser;
 	pData = __xuiCarouselGetData(pCarousel);
 	if ( (pOverlay == NULL) || (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pCarousel));
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	__xuiCarouselResolve(pCarousel, pData, &tResolved);
 	__xuiCarouselComputeRects(pData, &tResolved, xuiWidgetGetContentRect(pCarousel));
 	/* The overlay cache has its own origin inside the Carousel's padding. */
@@ -494,20 +488,20 @@ static int __xuiCarouselOverlayRender(xui_widget pOverlay, xui_draw_context pDra
 		if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_PREV) ) {
 			iFill = pData->iHoverArrow == XUI_CAROUSEL_ARROW_PREV ?
 				tResolved.iArrowHoverColor : tResolved.iArrowColor;
-			iRet = __xuiCarouselDrawArrow(pProxy, pDraw, __xuiCarouselOverlayRect(pData->tPrevArrowRect, tOverlay),
+			iRet = __xuiCarouselDrawArrow(pDraw, __xuiCarouselOverlayRect(pData->tPrevArrowRect, tOverlay),
 				XUI_CAROUSEL_ARROW_PREV, iFill, tResolved.iArrowTextColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_NEXT) ) {
 			iFill = pData->iHoverArrow == XUI_CAROUSEL_ARROW_NEXT ?
 				tResolved.iArrowHoverColor : tResolved.iArrowColor;
-			iRet = __xuiCarouselDrawArrow(pProxy, pDraw, __xuiCarouselOverlayRect(pData->tNextArrowRect, tOverlay),
+			iRet = __xuiCarouselDrawArrow(pDraw, __xuiCarouselOverlayRect(pData->tNextArrowRect, tOverlay),
 				XUI_CAROUSEL_ARROW_NEXT, iFill, tResolved.iArrowTextColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
 	if ( tResolved.bShowIndicators && (pData->iPageCount > 1) ) {
-		iRet = __xuiCarouselDrawFill(pProxy, pDraw, __xuiCarouselOverlayRect(pData->tIndicatorGroupRect, tOverlay),
+		iRet = __xuiCarouselDrawFill(pDraw, __xuiCarouselOverlayRect(pData->tIndicatorGroupRect, tOverlay),
 			tResolved.iIndicatorBackgroundColor);
 		if ( iRet != XUI_OK ) return iRet;
 		for ( i = 0; i < pData->iPageCount; i++ ) {
@@ -522,7 +516,7 @@ static int __xuiCarouselOverlayRender(xui_widget pOverlay, xui_draw_context pDra
 			} else {
 				iFill = tResolved.iIndicatorColor;
 			}
-			iRet = __xuiCarouselDrawCircle(pProxy, pDraw, fCX, fCY, fRadius, iFill);
+			iRet = __xuiCarouselDrawCircle(pDraw, fCX, fCY, fRadius, iFill);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -532,7 +526,7 @@ static int __xuiCarouselOverlayRender(xui_widget pOverlay, xui_draw_context pDra
 		tFocusRect.fY += 0.5f;
 		tFocusRect.fW -= 1.0f;
 		tFocusRect.fH -= 1.0f;
-		iRet = __xuiCarouselDrawStroke(pProxy, pDraw, tFocusRect, 1.0f, tResolved.iFocusColor);
+		iRet = __xuiCarouselDrawStroke(pDraw, tFocusRect, 1.0f, tResolved.iFocusColor);
 	}
 	return iRet;
 }

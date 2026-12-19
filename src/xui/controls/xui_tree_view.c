@@ -2105,20 +2105,20 @@ static int __xuiTreeViewLayoutComplete(xui_widget pWidget, xui_rect_t tContentRe
 	return iRet;
 }
 
-static int __xuiTreeViewDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiTreeViewDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiTreeViewAlpha(iColor) == 0 ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
 }
 
-static int __xuiTreeViewDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiTreeViewDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( (fWidth <= 0.0f) || (__xuiTreeViewAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
-	return xuiInternalDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
 static int __xuiTreeViewPreparePaint(xui_widget pWidget)
@@ -2142,7 +2142,6 @@ static int __xuiTreeViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 {
 	xui_tree_view_data_t* pData;
 	xui_tree_view_data_t tResolved;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	int bFocused;
 	int iRet;
@@ -2156,22 +2155,18 @@ static int __xuiTreeViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiTreeViewResolve(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = __xuiTreeViewDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTreeViewDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
+	iRet = __xuiTreeViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
 	if ( iRet != XUI_OK ) return iRet;
 	bFocused = ((xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) && xuiWidgetGetEnabled(pWidget)) ? 1 : 0;
 	if ( bFocused ) {
-		iRet = __xuiTreeViewDrawRectStroke(pProxy, pDraw, tRect, tResolved.fBorderWidth, tResolved.iFocusColor);
+		iRet = __xuiTreeViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iFocusColor);
 	}
 	return iRet;
 }
@@ -2207,7 +2202,7 @@ static uint32_t __xuiTreeViewExpanderGlyphColor(const xui_tree_view_data_t* pRes
 	return pResolved->iExpanderColor;
 }
 
-static int __xuiTreeViewDrawCheck(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int bChecked, int bDisabled, uint32_t iColor, uint32_t iDisabledColor, const xui_tree_view_data_t* pResolved)
+static int __xuiTreeViewDrawCheck(xui_draw_context pDraw, xui_rect_t tRect, int bChecked, int bDisabled, uint32_t iColor, uint32_t iDisabledColor, const xui_tree_view_data_t* pResolved)
 {
 	uint32_t iBorder;
 	uint32_t iFill;
@@ -2215,19 +2210,19 @@ static int __xuiTreeViewDrawCheck(xui_proxy pProxy, xui_draw_context pDraw, xui_
 
 	iBorder = bDisabled ? iDisabledColor : iColor;
 	iFill = bChecked ? iColor : pResolved->iCheckBackgroundColor;
-	iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tRect, iFill);
+	iRet = __xuiTreeViewDrawRectFill(pDraw, tRect, iFill);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTreeViewDrawRectStroke(pProxy, pDraw, tRect, 1.0f, iBorder);
+	iRet = __xuiTreeViewDrawRectStroke(pDraw, tRect, 1.0f, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bChecked ) {
-		iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX + 3.0f, tRect.fY + 6.0f, tRect.fX + 5.2f, tRect.fY + 8.2f, 1.7f, pResolved->iCheckMarkColor);
+		iRet = xuiInternalDrawLine(pDraw, tRect.fX + 3.0f, tRect.fY + 6.0f, tRect.fX + 5.2f, tRect.fY + 8.2f, 1.7f, pResolved->iCheckMarkColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiInternalDrawLine(pProxy, pDraw, tRect.fX + 5.0f, tRect.fY + 8.1f, tRect.fX + 9.3f, tRect.fY + 3.8f, 1.7f, pResolved->iCheckMarkColor);
+		iRet = xuiInternalDrawLine(pDraw, tRect.fX + 5.0f, tRect.fY + 8.1f, tRect.fX + 9.3f, tRect.fY + 3.8f, 1.7f, pResolved->iCheckMarkColor);
 	}
 	return iRet;
 }
 
-static int __xuiTreeViewDrawIcon(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, int bFolder, uint32_t iColor, const xui_tree_view_data_t* pResolved)
+static int __xuiTreeViewDrawIcon(xui_draw_context pDraw, xui_rect_t tRect, int bFolder, uint32_t iColor, const xui_tree_view_data_t* pResolved)
 {
 	xui_rect_t tBody;
 	xui_rect_t tTab;
@@ -2239,18 +2234,18 @@ static int __xuiTreeViewDrawIcon(xui_proxy pProxy, xui_draw_context pDraw, xui_r
 	if ( bFolder ) {
 		tTab = xuiInternalSnapRect((xui_rect_t){tRect.fX + 1.0f, tRect.fY + 3.0f, tRect.fW * 0.42f, 3.0f});
 		tBody = xuiInternalSnapRect((xui_rect_t){tRect.fX + 1.0f, tRect.fY + 5.0f, tRect.fW - 2.0f, tRect.fH - 6.0f});
-		iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tTab, pResolved->iFolderTabColor);
+		iRet = __xuiTreeViewDrawRectFill(pDraw, tTab, pResolved->iFolderTabColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tBody, pResolved->iFolderBodyColor);
+		iRet = __xuiTreeViewDrawRectFill(pDraw, tBody, pResolved->iFolderBodyColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiTreeViewDrawRectStroke(pProxy, pDraw, tBody, 1.0f, iColor);
+		return __xuiTreeViewDrawRectStroke(pDraw, tBody, 1.0f, iColor);
 	}
 	tBody = xuiInternalSnapRect((xui_rect_t){tRect.fX + 3.0f, tRect.fY + 2.0f, tRect.fW - 6.0f, tRect.fH - 4.0f});
-	iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tBody, pResolved->iFileBackgroundColor);
+	iRet = __xuiTreeViewDrawRectFill(pDraw, tBody, pResolved->iFileBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTreeViewDrawRectStroke(pProxy, pDraw, tBody, 1.0f, iColor);
+	iRet = __xuiTreeViewDrawRectStroke(pDraw, tBody, 1.0f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalDrawLine(pProxy, pDraw, tBody.fX + 3.0f, tBody.fY + 5.0f, tBody.fX + tBody.fW - 3.0f, tBody.fY + 5.0f, 1.0f, pResolved->iFileLineColor);
+	iRet = xuiInternalDrawLine(pDraw, tBody.fX + 3.0f, tBody.fY + 5.0f, tBody.fX + tBody.fW - 3.0f, tBody.fY + 5.0f, 1.0f, pResolved->iFileLineColor);
 	return iRet;
 }
 
@@ -2262,7 +2257,6 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	xui_tree_view_node_t tNodeSnapshot;
 	xui_tree_view_item_proc onRenderItem;
 	void* pRenderItemUser;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tRow;
 	xui_rect_t tFill;
@@ -2294,10 +2288,6 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	if ( (pViewport == NULL) || (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
 	__xuiTreeViewResolve(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pViewport);
 	fViewportW = __xuiTreeViewMaxFloat(0.0f, tRect.fW);
@@ -2305,7 +2295,7 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = xuiInternalDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (pData->iVisibleCount <= 0) || (tResolved.fItemHeight <= 0.0f) ) {
 		return XUI_OK;
@@ -2360,30 +2350,30 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		}
 		if ( (iState & XUI_TREE_ITEM_SELECTED) != 0 ) {
 			tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiTreeViewMaxFloat(1.0f, tRow.fW - 6.0f), __xuiTreeViewMaxFloat(1.0f, tRow.fH - 4.0f)});
-			iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tFill, tResolved.iSelectedColor);
+			iRet = __xuiTreeViewDrawRectFill(pDraw, tFill, tResolved.iSelectedColor);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( (iState & XUI_TREE_ITEM_HOVER) != 0 ) {
 			tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiTreeViewMaxFloat(1.0f, tRow.fW - 6.0f), __xuiTreeViewMaxFloat(1.0f, tRow.fH - 4.0f)});
-			iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tFill, tResolved.iHoverColor);
+			iRet = __xuiTreeViewDrawRectFill(pDraw, tFill, tResolved.iHoverColor);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( __xuiTreeViewAlpha(tResolved.iRowColor) != 0 ) {
-			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRow, tResolved.iRowColor);
+			iRet = xuiInternalDrawRectFill(pDraw, tRow, tResolved.iRowColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		tExpander = __xuiTreeViewExpanderRect(&tResolved, pNode, tRow);
 		if ( pNode->bHasChildren ) {
 			bActiveExpander = (pData->iActiveVisible == i) && (pData->iActivePart == XUI_TREE_VIEW_ACTIVE_EXPANDER);
 			tFill = xuiInternalSnapRect((xui_rect_t){tExpander.fX - 1.0f, tExpander.fY - 1.0f, tExpander.fW + 2.0f, tExpander.fH + 2.0f});
-			iRet = __xuiTreeViewDrawRectFill(pProxy, pDraw, tFill, __xuiTreeViewExpanderHotspotColor(&tResolved, iState, bActiveExpander));
+			iRet = __xuiTreeViewDrawRectFill(pDraw, tFill, __xuiTreeViewExpanderHotspotColor(&tResolved, iState, bActiveExpander));
 			if ( iRet != XUI_OK ) return iRet;
 			iExpanderColor = __xuiTreeViewExpanderGlyphColor(&tResolved, iState);
-			iRet = xuiInternalDrawDisclosureChevron(pProxy, pDraw, tExpander, pNode->bExpanded, iExpanderColor);
+			iRet = xuiInternalDrawDisclosureChevron(pDraw, tExpander, pNode->bExpanded, iExpanderColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		fTextX = tExpander.fX + tExpander.fW + 5.0f;
 		if ( pNode->bCheckReserved ) {
 			tCheck = __xuiTreeViewCheckRect(&tResolved, pNode, tRow);
-			iRet = __xuiTreeViewDrawCheck(pProxy, pDraw, tCheck, pNode->bChecked, (iState & XUI_TREE_ITEM_DISABLED) != 0, tResolved.iCheckColor, tResolved.iDisabledTextColor, &tResolved);
+			iRet = __xuiTreeViewDrawCheck(pDraw, tCheck, pNode->bChecked, (iState & XUI_TREE_ITEM_DISABLED) != 0, tResolved.iCheckColor, tResolved.iDisabledTextColor, &tResolved);
 			if ( iRet != XUI_OK ) return iRet;
 			fTextX = tCheck.fX + tCheck.fW + 6.0f;
 		}
@@ -2407,7 +2397,7 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
                 if ( pData->iChangeCount != generation || pData->onRenderIcon != callback || pData->pRenderIconUser != user ) return XUI_OK;
             }
             if ( !handled ) {
-                iRet = __xuiTreeViewDrawIcon(pProxy, pDraw, tIcon, pNode->bHasChildren, ((iState & XUI_TREE_ITEM_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iIconColor, &tResolved);
+                iRet = __xuiTreeViewDrawIcon(pDraw, tIcon, pNode->bHasChildren, ((iState & XUI_TREE_ITEM_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iIconColor, &tResolved);
                 if ( iRet != XUI_OK ) return iRet;
             }
 			fTextX = tIcon.fX + tIcon.fW + 6.0f;
@@ -2419,7 +2409,7 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		if ( bRanPainter ) tResolved.pFont = __xuiTreeViewResolveFont(pWidget, pData);
 		if ( (tResolved.pFont != NULL) && (__xuiTreeViewAlpha(iTextColor) != 0) ) {
 			tText = xuiInternalSnapRect((xui_rect_t){fTextX, tRow.fY, __xuiTreeViewMaxFloat(1.0f, tRow.fW - fTextX - tResolved.fPadding), tRow.fH});
-			iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiTreeViewText(pNode->sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiTreeViewText(pNode->sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		/* Keep the row outline above expander/check decoration backgrounds. */
@@ -2427,7 +2417,7 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		     (xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) &&
 		     ((iState & XUI_TREE_ITEM_DISABLED) == 0) ) {
 			tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiTreeViewMaxFloat(1.0f, tRow.fW - 6.0f), __xuiTreeViewMaxFloat(1.0f, tRow.fH - 4.0f)});
-			iRet = __xuiTreeViewDrawRectStroke(pProxy, pDraw, tFill, 1.0f, tResolved.iFocusColor);
+			iRet = __xuiTreeViewDrawRectStroke(pDraw, tFill, 1.0f, tResolved.iFocusColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -3699,8 +3689,8 @@ XUI_API int xuiTreeViewGetNodeValue(xui_widget pWidget, int iNodeId, xvalue** pp
 	if ( ppValue == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	*ppValue = NULL;
 	if ( !xuiInternalWidgetIsValid(pWidget) ) return XUI_ERROR_INVALID_ARGUMENT;
-	xui_proxy proxy = pWidget->pContext->pOwnedProxy;
-	if ( proxy != NULL && !xuiInternalProxyCreator(proxy) ) return XUI_ERROR_BUSY;
+	xui_resource_group group = pWidget->pContext->pGroup;
+	if ( group != NULL && !xuiInternalGroupCreator(group) ) return XUI_ERROR_BUSY;
 	const xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	int index = __xuiTreeViewFindNodeData(pData, iNodeId);

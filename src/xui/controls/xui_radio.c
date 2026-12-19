@@ -392,17 +392,13 @@ static int __xuiRadioStateVisual(uint32_t iStateId)
 static xui_vec2_t __xuiRadioMeasureText(xui_widget pWidget, xui_font pFont,
 	const char* sText, uint32_t iTextFlags)
 {
-	xui_proxy pProxy;
 	xui_vec2_t tSize;
 
 	memset(&tSize, 0, sizeof(tSize));
 	if ( (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
 		return tSize;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) ) {
-		(void)xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, &tSize);
-	}
+	(void)xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, &tSize);
 	return tSize;
 }
 
@@ -518,12 +514,10 @@ static xui_radio_visual_t __xuiRadioVisual(xui_radio_data_t* pResolved, int iVis
 
 static int __xuiRadioDrawSurfaceIndicator(xui_widget pWidget, xui_draw_context pDraw, xui_radio_data_t* pData, xui_radio_data_t* pResolved, int bChecked, xui_rect_t tDst)
 {
-	xui_proxy pProxy;
 	xui_surface pSurface;
 	xui_rect_t tSrc;
 	int iRet;
 
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	pSurface = bChecked ? pResolved->pCheckedSurface : pResolved->pUncheckedSurface;
 	tSrc = bChecked ? pResolved->tCheckedSrc : pResolved->tUncheckedSrc;
 	if ( pSurface == NULL && pResolved->bUseBuiltinAtlas ) {
@@ -538,10 +532,10 @@ static int __xuiRadioDrawSurfaceIndicator(xui_widget pWidget, xui_draw_context p
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	return xuiInternalDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 }
 
-static int __xuiRadioDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, xui_radio_data_t* pResolved, int iVisual, int bChecked)
+static int __xuiRadioDrawDefaultIndicator(xui_draw_context pDraw, xui_rect_t tRect, xui_radio_data_t* pResolved, int iVisual, int bChecked)
 {
 	xui_radio_visual_t tVisual;
 	float fCX;
@@ -558,16 +552,16 @@ static int __xuiRadioDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context pDr
 	if ( fRadius <= 0.0f ) return XUI_OK;
 	iRet = XUI_OK;
 	if ( __xuiRadioColorAlpha(tVisual.iFillColor) != 0 ) {
-		iRet = xuiInternalDrawCircleFill(pProxy, pDraw, fCX, fCY, fRadius, tVisual.iFillColor);
+		iRet = xuiInternalDrawCircleFill(pDraw, fCX, fCY, fRadius, tVisual.iFillColor);
 	}
 	if ( (iRet == XUI_OK) && (tVisual.fBorderWidth > 0.0f) && (__xuiRadioColorAlpha(tVisual.iBorderColor) != 0) ) {
-		iRet = xuiInternalDrawCircleStroke(pProxy, pDraw, fCX, fCY, fRadius, tVisual.fBorderWidth, tVisual.iBorderColor);
+		iRet = xuiInternalDrawCircleStroke(pDraw, fCX, fCY, fRadius, tVisual.fBorderWidth, tVisual.iBorderColor);
 	}
 	if ( (iRet == XUI_OK) && bChecked && pResolved->fDotScale > 0.0f &&
 	     (__xuiRadioColorAlpha(tVisual.iDotColor) != 0) ) {
 		fDotRadius = fRadius * pResolved->fDotScale;
 		if ( fDotRadius > 0.0f ) {
-			iRet = xuiInternalDrawCircleFill(pProxy, pDraw, fCX, fCY, fDotRadius, tVisual.iDotColor);
+			iRet = xuiInternalDrawCircleFill(pDraw, fCX, fCY, fDotRadius, tVisual.iDotColor);
 		}
 	}
 	return iRet;
@@ -575,17 +569,15 @@ static int __xuiRadioDrawDefaultIndicator(xui_proxy pProxy, xui_draw_context pDr
 
 static int __xuiRadioDrawIndicator(xui_widget pWidget, xui_draw_context pDraw, xui_radio_data_t* pData, xui_radio_data_t* pResolved, int iVisual, int bChecked, xui_rect_t tRect)
 {
-	xui_proxy pProxy;
 	int iRet;
 
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( (pData->pCheckedSurface != NULL) || (pData->pUncheckedSurface != NULL) || pResolved->bUseBuiltinAtlas ) {
 		iRet = __xuiRadioDrawSurfaceIndicator(pWidget, pDraw, pData, pResolved, bChecked, tRect);
 		if ( iRet == XUI_OK ) {
 			return XUI_OK;
 		}
 	}
-	return __xuiRadioDrawDefaultIndicator(pProxy, pDraw, tRect, pResolved, iVisual, bChecked);
+	return __xuiRadioDrawDefaultIndicator(pDraw, tRect, pResolved, iVisual, bChecked);
 }
 
 static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -593,7 +585,6 @@ static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	xui_radio_data_t* pData;
 	xui_radio_data_t tResolved;
 	xui_radio_visual_t tVisual;
-	xui_proxy pProxy;
 	xui_rect_t tIndicator;
 	uint32_t iRenderState;
 	int iVisual;
@@ -607,10 +598,6 @@ static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	pData = __xuiRadioGetData(pWidget);
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( pProxy == NULL ) {
-		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	__xuiRadioResolve(pWidget, pData, &tResolved);
 	iRenderState = __xuiRadioStateId(iStateId);
@@ -635,7 +622,6 @@ static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 		fFocusWidth = tResolved.fFocusWidth;
 		if ( fFocusWidth > fFocusRadius ) fFocusWidth = fFocusRadius;
 		iRet = xuiInternalDrawCircleStroke(
-			pProxy,
 			pDraw,
 			tIndicator.fX + tIndicator.fW * 0.5f,
 			tIndicator.fY + tIndicator.fH * 0.5f,
@@ -648,7 +634,7 @@ static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	}
 	tVisual = __xuiRadioVisual(&tResolved, iVisual);
 	if ( (tResolved.pFont != NULL) && (pData->sText != NULL) && (pData->sText[0] != '\0') && (pData->tTextRect.fW > 0.0f) && (__xuiRadioColorAlpha(tVisual.iTextColor) != 0) ) {
-		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return iRet;
 }
@@ -1134,15 +1120,13 @@ static void __xuiRadioRegisterStyleProperties(xui_context pContext, xui_widget_t
 static int __xuiRadioPreparePaint(xui_widget pWidget)
 {
 	xui_radio_data_t* pData;
-	xui_proxy pProxy;
 	int bChanged;
 
 	pData = __xuiRadioGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	bChanged = xuiInternalSurfaceDependencySync(pProxy, pData->pUncheckedSurface,
+	bChanged = xuiInternalSurfaceDependencySync(pData->pUncheckedSurface,
 		pData->arrSurfaceDependencies, 0);
-	bChanged |= xuiInternalSurfaceDependencySync(pProxy, pData->pCheckedSurface,
+	bChanged |= xuiInternalSurfaceDependencySync(pData->pCheckedSurface,
 		pData->arrSurfaceDependencies, 1);
 	return bChanged ? xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : XUI_OK;
