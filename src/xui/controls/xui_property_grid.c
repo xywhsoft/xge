@@ -1129,7 +1129,11 @@ static int __xuiPropertyGridFinishEditForMutation(xui_widget pWidget,
 	if ( !__xuiPropertyGridWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	if ( pData->pTableGrid == NULL || !xuiTableGridIsEditing(pData->pTableGrid) ) return XUI_OK;
 	if ( xuiTableGridEndEdit(pData->pTableGrid, bCommit) == 0 ) return XUI_ERROR_INVALID_STATE;
-	return __xuiPropertyGridWidgetAlive(pWidget, pData) ? XUI_OK : XUI_ERROR_INVALID_STATE;
+	/* A focus change while ending the edit may synchronously start another
+	 * editor. Do not rebuild the row projection underneath its draft. */
+	if ( !__xuiPropertyGridWidgetAlive(pWidget, pData) ||
+	     xuiTableGridIsEditing(pData->pTableGrid) ) return XUI_ERROR_INVALID_STATE;
+	return XUI_OK;
 }
 
 static int __xuiPropertyGridCountProc(xui_widget pWidget, void* pUser)

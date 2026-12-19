@@ -2,7 +2,7 @@
 #define XUI_CONTROL_PIXEL_TEST_H
 
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,7 +19,7 @@ static int g_failures;
 } while (0)
 
 typedef struct pixel_fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root;
 	xui_font font;
@@ -43,14 +43,14 @@ static void pixel_rect(xui_rect_t actual, float x, float y, float w, float h)
 	}
 }
 
-static int pixel_init_proxy(pixel_fixture_t* f, void (*configure)(xui_proxy))
+static int pixel_init_proxy(pixel_fixture_t* f, void (*configure)(xui_test_hooks))
 {
 	memset(f, 0, sizeof(*f));
-	xuiTestProxyInit(&f->proxy);
-	if (configure) configure(&f->proxy.tProxy);
-	if (xuiCreate(&f->context) != XUI_OK || xuiSetProxy(f->context, &f->proxy.tProxy) != XUI_OK) return 0;
+	xuiTestRecorderInit(&f->proxy);
+	if (configure) configure(&f->proxy.hooks);
+	if (xuiTestCreate(&f->proxy.hooks, NULL, &f->context) != XUI_OK) return 0;
 	if (xuiInputViewport(f->context, 640, 480) != XUI_OK) return 0;
-	if (f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->font, "pixel", 5, 16.0f, XUI_FONT_FORMAT_TTF) != XUI_OK) return 0;
+	if (f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &f->font, "pixel", 5, 16.0f, XUI_FONT_FORMAT_TTF) != XUI_OK) return 0;
 	if (xuiSetDefaultFont(f->context, f->font) != XUI_OK) return 0;
 	if (xuiTestSurfaceCreate(&f->proxy, &f->target, 640, 480, 0) != XUI_OK) return 0;
 	if (xuiWidgetCreate(f->context, &f->root) != XUI_OK) return 0;
@@ -71,16 +71,16 @@ static void pixel_paint(pixel_fixture_t* f, xui_widget widget, uint32_t state)
 	void* user = NULL;
 	PIXEL_CHECK(xuiWidgetGetCacheRenderCallback(widget, &render, &user) == XUI_OK);
 	PIXEL_CHECK(render != NULL);
-	PIXEL_CHECK(f->proxy.tProxy.drawBegin(&f->proxy.tProxy, &draw, f->target) == XUI_OK);
+	PIXEL_CHECK(f->proxy.hooks.drawBegin(&f->proxy.hooks, &draw, f->target) == XUI_OK);
 	if (render && draw) PIXEL_CHECK(render(widget, draw, state, user) == XUI_OK);
-	if (draw) PIXEL_CHECK(f->proxy.tProxy.drawEnd(&f->proxy.tProxy, draw) == XUI_OK);
+	if (draw) PIXEL_CHECK(f->proxy.hooks.drawEnd(&f->proxy.hooks, draw) == XUI_OK);
 }
 
 static void pixel_cleanup(pixel_fixture_t* f)
 {
 	if (f->context) xuiDestroy(f->context);
-	if (f->target) f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, f->target);
-	if (f->font) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->font);
+	if (f->target) f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, f->target);
+	if (f->font) f->proxy.hooks.fontDestroy(&f->proxy.hooks, f->font);
 }
 
 static int pixel_result(const char* name)

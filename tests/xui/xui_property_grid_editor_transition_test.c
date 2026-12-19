@@ -427,19 +427,23 @@ static void test_enum_reopen(pixel_fixture_t* f, int with_item_data)
 typedef struct {
 	xui_widget grid;
 	int property;
-	xui_widget_event_proc original;
-	void* original_user;
+	xui_ime_set_enabled_proc original;
 	int calls;
 	int opened;
 	int wrote;
 	xui_widget editor;
 } focus_edit_trace_t;
 
-static int begin_edit_on_focus(xui_widget view, const xui_event_t* event, void* user)
+/* XUI queues widget focus events. Observe the synchronous focus change
+ * at the host IME boundary, while the projection mutation is in progress. */
+static focus_edit_trace_t* active_focus_trace;
+
+static int begin_edit_on_focus(xui_test_hooks hooks, int enabled)
 {
-	focus_edit_trace_t* trace = user;
-	int status = trace->original ? trace->original(view, event, trace->original_user) : XUI_OK;
-	if (trace->calls++ != 0) return status;
+	focus_edit_trace_t* trace = active_focus_trace;
+	int status = trace->original ? trace->original(hooks, enabled) : XUI_OK;
+	xui_widget view = xuiPropertyGridGetTableView(trace->grid);
+	if ( xuiGetFocusWidget(xuiWidgetGetContext(view)) != view || trace->calls++ != 0 ) return status;
 	trace->opened = xuiPropertyGridBeginEdit(trace->grid, trace->property);
 	if (trace->opened) {
 		trace->editor = xuiGetFocusWidget(xuiWidgetGetContext(view));
@@ -469,11 +473,13 @@ static void test_focus_edit_reentry(pixel_fixture_t* f, int hide)
 	REQUIRE(editor && editor != view && xuiInputSetText(editor, "first draft") == XUI_OK);
 
 	focus_edit_trace_t trace = {.grid = grid, .property = sibling};
-	REQUIRE(xuiWidgetGetEventHandler(view, XUI_EVENT_FOCUS, &trace.original, &trace.original_user) == XUI_OK);
-	REQUIRE(xuiWidgetSetEventHandler(view, XUI_EVENT_FOCUS, begin_edit_on_focus, &trace) == XUI_OK);
+	trace.original = f->proxy.hooks.imeSetEnabled;
+	active_focus_trace = &trace;
+	f->proxy.hooks.imeSetEnabled = begin_edit_on_focus;
 	int result = hide ? xuiPropertyGridSetPropertyFlags(grid, sibling, XUI_PROPERTY_FLAG_HIDDEN) :
 		xuiPropertyGridSetCategoryExpanded(grid, category, 0);
-	REQUIRE(xuiWidgetSetEventHandler(view, XUI_EVENT_FOCUS, trace.original, trace.original_user) == XUI_OK);
+	f->proxy.hooks.imeSetEnabled = trace.original;
+	active_focus_trace = NULL;
 
 	int visible = xuiPropertyGridGetVisibleCount(grid);
 	printf("Mutation=%d, focus callback calls=%d, opened=%d, wrote=%d, rows=%d\n",
