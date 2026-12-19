@@ -7,7 +7,7 @@
 typedef struct demo demo;
 typedef struct action { demo* app; int command; } action;
 struct demo {
-    xui_context context; xui_proxy_t proxy; xui_surface target;
+    xui_context context; xui_surface target;
     xui_font font, bold, italic, mono;
     xui_widget root, list, editor, status, buttons[4];
     xui_document rich, reply, draft; action actions[4];
@@ -75,8 +75,8 @@ static int layout(demo* d, int width, int height)
     surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
     surface.iWidth = width; surface.iHeight = height;
     surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    TRY(d->proxy.surfaceCreate(&d->proxy, &candidate, &surface));
-    if (d->target) d->proxy.surfaceDestroy(&d->proxy, d->target);
+    TRY(xuiSurfaceCreate(d->context, &candidate, &surface));
+    if (d->target) xuiSurfaceReleaseChecked(d->target);
     d->target = candidate; d->width = width; d->height = height;
     TRY(xuiInputViewport(d->context, width, height));
     TRY(xuiWidgetSetRect(d->root, (xui_rect_t){0,0,width,height}));
@@ -129,11 +129,11 @@ static int setup(demo* d)
              xgeFontFallbackSet("C:\\Windows\\Fonts\\simsun.ttc", 16) != XGE_OK)
         fputs("Chinese fallback unavailable; set XUI_DOCUMENT_CJK_FONT.\n", stderr);
 #endif
-    d->proxy = xuiProxyXge(); TRY(xuiCreate(&d->context)); TRY(xuiSetProxy(d->context, &d->proxy));
-    TRY(d->proxy.fontLoadFile(&d->proxy, &d->font, normal, 16, XUI_FONT_FORMAT_TTF));
-    TRY(d->proxy.fontLoadFile(&d->proxy, &d->bold, bold, 16, XUI_FONT_FORMAT_TTF));
-    TRY(d->proxy.fontLoadFile(&d->proxy, &d->italic, italic, 16, XUI_FONT_FORMAT_TTF));
-    TRY(d->proxy.fontLoadFile(&d->proxy, &d->mono, mono, 15, XUI_FONT_FORMAT_TTF));
+    TRY(xuiCreateXge(&d->context));
+    TRY(xuiContextXgeLoadFont(d->context, &d->font, normal, 16, XUI_FONT_FORMAT_TTF));
+    TRY(xuiContextXgeLoadFont(d->context, &d->bold, bold, 16, XUI_FONT_FORMAT_TTF));
+    TRY(xuiContextXgeLoadFont(d->context, &d->italic, italic, 16, XUI_FONT_FORMAT_TTF));
+    TRY(xuiContextXgeLoadFont(d->context, &d->mono, mono, 15, XUI_FONT_FORMAT_TTF));
     TRY(xuiSetDefaultFont(d->context, d->font));
     TRY(xuiWidgetCreate(d->context, &d->root)); TRY(xuiSetRootWidget(d->context, d->root));
     label.iSize = sizeof(label); label.pFont = d->font;
@@ -190,7 +190,7 @@ static int capture(demo* d, const char* path, uint64_t* hash)
     size_t bytes = (size_t)d->width*d->height*4, i;
     unsigned char* pixels = malloc(bytes); uint64_t value = 1469598103934665603ULL; int result;
     if (!pixels) return XUI_ERROR_OUT_OF_MEMORY;
-    result = d->proxy.surfaceReadRGBA(&d->proxy,d->target,pixels,d->width*4);
+    result = xuiSurfaceReadRGBA(d->target, pixels, d->width*4);
     if (result == XUI_OK) {
         for (i=0;i<bytes;i++) value = (value ^ pixels[i])*1099511628211ULL;
         result = xgeImageSavePNG(path,d->width,d->height,pixels,d->width*4);
@@ -288,15 +288,14 @@ static int frame(void* user)
     demo* d=user; xui_rect_i_t damage; int result;
     if (!d->context && (result=setup(d))!=XUI_OK) goto fail;
     result=layout(d,d->verify && d->phase==5 ? 760 : xgeGetWidth(),xgeGetHeight()); if(result!=XUI_OK)goto fail;
-    if((result=xuiProxyXgePumpInputRect(d->context,(xui_rect_t){0,0,d->width,d->height}))!=XUI_OK)goto fail;
+    if((result=xuiPumpInputRect(d->context,(xui_rect_t){0,0,d->width,d->height}))!=XUI_OK)goto fail;
     if((result=xuiDispatchPendingEvents(d->context))!=XUI_OK)goto fail;
     if((result=xuiLayout(d->context))!=XUI_OK || (result=xuiUpdate(d->context,.016f))!=XUI_OK)goto fail;
     if((result=xgeBegin())!=XGE_OK)goto fail;
     damage=(xui_rect_i_t){0,0,d->width,d->height};
-    result=d->proxy.surfaceClear(&d->proxy,d->target,XUI_COLOR_RGBA(241,244,249,255));
+    result=xuiSurfaceClear(d->target, XUI_COLOR_RGBA(241,244,249,255));
     if(result==XUI_OK)result=xuiRender(d->context,d->target,&damage,1);
-    if(result==XUI_OK) {xgeClear(XUI_COLOR_WHITE); result=d->proxy.surfaceDraw(&d->proxy,d->target,
-        (xui_rect_t){0,0,d->width,d->height},(xui_rect_t){0,0,d->width,d->height},XUI_COLOR_WHITE,XUI_SURFACE_DRAW_SCREEN_SPACE);}
+    if(result==XUI_OK) {xgeClear(XUI_COLOR_WHITE); result=xuiContextXgeDrawSurface(d->context, d->target, (xui_rect_t){0,0,d->width,d->height}, (xui_rect_t){0,0,d->width,d->height}, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);}
     xgeEnd(); if(result!=XUI_OK)goto fail;
     if(d->verify && (result=verify(d))!=XUI_OK)goto fail;
     if(d->result)xgeQuit();
@@ -318,10 +317,10 @@ int main(int argc,char** argv)
     if(d.verify)printf("Message demo final: run=%d result=%d phase=%d frames=%d checks=%d\n",result,d.result,d.phase,d.frames,d.checks);
     if(d.context)xuiDestroy(d.context);
     xuiDocumentRelease(d.rich); xuiDocumentRelease(d.reply); xuiDocumentRelease(d.draft);
-    if(d.target)d.proxy.surfaceDestroy(&d.proxy,d.target);
-    if(d.mono)d.proxy.fontDestroy(&d.proxy,d.mono);
-    if(d.italic)d.proxy.fontDestroy(&d.proxy,d.italic);
-    if(d.bold)d.proxy.fontDestroy(&d.proxy,d.bold);
-    if(d.font)d.proxy.fontDestroy(&d.proxy,d.font);
+    if(d.target)xuiSurfaceReleaseChecked(d.target);
+    if(d.mono)xuiFontReleaseChecked(d.mono);
+    if(d.italic)xuiFontReleaseChecked(d.italic);
+    if(d.bold)xuiFontReleaseChecked(d.bold);
+    if(d.font)xuiFontReleaseChecked(d.font);
     xgeUnit(); return result==XGE_OK && !d.result && (!d.verify || d.phase==6)?0:1;
 }

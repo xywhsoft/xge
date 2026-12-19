@@ -12,7 +12,6 @@
 #define LINK_COUNT	4
 
 typedef struct xui_hyperlink_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -101,7 +100,7 @@ static int __xuiHyperlinkRootRender(xui_widget pWidget, xui_draw_context pDraw, 
 	pDemo = (xui_hyperlink_demo_t*)pUser;
 	if ( pDemo == NULL ) return XUI_OK;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(246, 249, 253, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(246, 249, 253, 255), 0, 0);
 }
 
 static int __xuiHyperlinkSetFixedHeight(xui_widget pWidget, float fHeight)
@@ -266,10 +265,7 @@ static int __xuiHyperlinkCreateAssets(xui_hyperlink_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -279,11 +275,11 @@ static int __xuiHyperlinkCreateAssets(xui_hyperlink_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiHyperlinkFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 15.0f, 0);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 15.0f, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiHyperlinkCreateUi(pDemo);
@@ -296,11 +292,11 @@ static void __xuiHyperlinkDestroyAssets(xui_hyperlink_demo_t* pDemo)
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -321,7 +317,7 @@ static int __xuiHyperlinkFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -331,7 +327,7 @@ static int __xuiHyperlinkFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiHyperlinkRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -339,7 +335,7 @@ static int __xuiHyperlinkFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;

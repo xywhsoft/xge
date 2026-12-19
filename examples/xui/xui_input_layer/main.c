@@ -10,7 +10,6 @@
 #define DEMO_LOG_COUNT	8
 
 typedef struct xui_input_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -198,12 +197,12 @@ static void __xuiInputRecordEvents(xui_input_demo_t* pDemo)
 	}
 }
 
-static int __xuiInputDrawText(xui_input_demo_t* pDemo, const char* sText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiInputDrawText(xui_input_demo_t* pDemo, xui_draw_context pDraw, const char* sText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-	return pDemo->tProxy.textDraw(&pDemo->tProxy, pDemo->pTarget, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags | XUI_TEXT_CLIP);
 }
 
-static int __xuiInputDrawButton(xui_input_demo_t* pDemo, xui_widget pWidget, const char* sName, int iClicks)
+static int __xuiInputDrawButton(xui_input_demo_t* pDemo, xui_draw_context pDraw, xui_widget pWidget, const char* sName, int iClicks)
 {
 	xui_rect_t tRect;
 	xui_rect_t tText;
@@ -227,92 +226,87 @@ static int __xuiInputDrawButton(xui_input_demo_t* pDemo, xui_widget pWidget, con
 	if ( (iState & XUI_WIDGET_STATE_FOCUS) != 0 ) {
 		iStroke = XUI_COLOR_RGBA(118, 224, 151, 255);
 	}
-	iRet = pDemo->tProxy.shapeRectFill(&pDemo->tProxy, pDemo->pTarget, tRect, iFill);
-	if ( iRet != XGE_OK ) {
-		return iRet;
-	}
-	iRet = pDemo->tProxy.shapeRectStroke(&pDemo->tProxy, pDemo->pTarget, tRect, 2.0f, iStroke);
+	iRet = xuiDrawBox(pDraw, tRect, 0, iFill, 2.0f, iStroke);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 	snprintf(arrText, sizeof(arrText), "%s  clicks %d", sName, iClicks);
 	__xuiInputRect(tRect.fX + 12.0f, tRect.fY + 14.0f, tRect.fW - 24.0f, 30.0f, &tText);
-	return __xuiInputDrawText(pDemo, arrText, tText, XUI_COLOR_RGBA(238, 243, 247, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
+	return __xuiInputDrawText(pDemo, pDraw, arrText, tText, XUI_COLOR_RGBA(238, 243, 247, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE);
 }
 
-static int __xuiInputDrawAll(xui_input_demo_t* pDemo)
+static int __xuiInputPaint(xui_input_demo_t* pDemo, xui_draw_context pDraw)
 {
 	xui_rect_t tRect;
 	char arrLine[128];
 	int i;
 	int iRet;
 
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(16, 19, 23, 255));
-	if ( iRet != XGE_OK ) {
-		return iRet;
-	}
-
 	__xuiInputRect(24.0f, 24.0f, 318.0f, 372.0f, &tRect);
-	iRet = pDemo->tProxy.shapeRectFill(&pDemo->tProxy, pDemo->pTarget, tRect, XUI_COLOR_RGBA(25, 30, 35, 255));
-	if ( iRet != XGE_OK ) {
-		return iRet;
-	}
-	iRet = pDemo->tProxy.shapeRectStroke(&pDemo->tProxy, pDemo->pTarget, tRect, 1.0f, XUI_COLOR_RGBA(72, 84, 94, 255));
+	iRet = xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(25, 30, 35, 255), 1.0f, XUI_COLOR_RGBA(72, 84, 94, 255));
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 
 	__xuiInputRect(376.0f, 24.0f, 360.0f, 372.0f, &tRect);
-	iRet = pDemo->tProxy.shapeRectFill(&pDemo->tProxy, pDemo->pTarget, tRect, XUI_COLOR_RGBA(25, 30, 35, 255));
-	if ( iRet != XGE_OK ) {
-		return iRet;
-	}
-	iRet = pDemo->tProxy.shapeRectStroke(&pDemo->tProxy, pDemo->pTarget, tRect, 1.0f, XUI_COLOR_RGBA(72, 84, 94, 255));
+	iRet = xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(25, 30, 35, 255), 1.0f, XUI_COLOR_RGBA(72, 84, 94, 255));
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 
 	__xuiInputRect(44.0f, 42.0f, 278.0f, 34.0f, &tRect);
-	iRet = __xuiInputDrawText(pDemo, "XUI Input Layer", tRect, XUI_COLOR_RGBA(245, 248, 250, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+	iRet = __xuiInputDrawText(pDemo, pDraw, "XUI Input Layer", tRect, XUI_COLOR_RGBA(245, 248, 250, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 
-	iRet = __xuiInputDrawButton(pDemo, pDemo->pButtonA, "Button A", pDemo->iClickA);
+	iRet = __xuiInputDrawButton(pDemo, pDraw, pDemo->pButtonA, "Button A", pDemo->iClickA);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
-	iRet = __xuiInputDrawButton(pDemo, pDemo->pButtonB, "Button B", pDemo->iClickB);
+	iRet = __xuiInputDrawButton(pDemo, pDraw, pDemo->pButtonB, "Button B", pDemo->iClickB);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 
 	snprintf(arrLine, sizeof(arrLine), "hover: %s", __xuiInputWidgetName(pDemo, xuiGetHoverWidget(pDemo->pContext)));
 	__xuiInputRect(44.0f, 302.0f, 278.0f, 24.0f, &tRect);
-	iRet = __xuiInputDrawText(pDemo, arrLine, tRect, XUI_COLOR_RGBA(184, 194, 202, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+	iRet = __xuiInputDrawText(pDemo, pDraw, arrLine, tRect, XUI_COLOR_RGBA(184, 194, 202, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 	snprintf(arrLine, sizeof(arrLine), "focus: %s", __xuiInputWidgetName(pDemo, xuiGetFocusWidget(pDemo->pContext)));
 	__xuiInputRect(44.0f, 330.0f, 278.0f, 24.0f, &tRect);
-	iRet = __xuiInputDrawText(pDemo, arrLine, tRect, XUI_COLOR_RGBA(184, 194, 202, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+	iRet = __xuiInputDrawText(pDemo, pDraw, arrLine, tRect, XUI_COLOR_RGBA(184, 194, 202, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 
 	__xuiInputRect(398.0f, 42.0f, 318.0f, 34.0f, &tRect);
-	iRet = __xuiInputDrawText(pDemo, "Event Queue", tRect, XUI_COLOR_RGBA(245, 248, 250, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+	iRet = __xuiInputDrawText(pDemo, pDraw, "Event Queue", tRect, XUI_COLOR_RGBA(245, 248, 250, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
 	for ( i = 0; i < pDemo->iLogCount; i++ ) {
 		__xuiInputRect(398.0f, 88.0f + (float)i * 32.0f, 318.0f, 24.0f, &tRect);
-		iRet = __xuiInputDrawText(pDemo, pDemo->arrLog[i], tRect, XUI_COLOR_RGBA(207, 216, 224, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
+		iRet = __xuiInputDrawText(pDemo, pDraw, pDemo->arrLog[i], tRect, XUI_COLOR_RGBA(207, 216, 224, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 		if ( iRet != XGE_OK ) {
 			return iRet;
 		}
 	}
 	return XGE_OK;
+}
+
+static int __xuiInputDrawAll(xui_input_demo_t* pDemo)
+{
+	xui_draw_context pDraw = NULL;
+	int iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(16, 19, 23, 255));
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiDrawBegin(pDemo->pTarget, &pDraw);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = __xuiInputPaint(pDemo, pDraw);
+	int iEnd = xuiDrawReleaseChecked(pDraw);
+	return iRet == XUI_OK ? iEnd : iRet;
 }
 
 static int __xuiInputCreateAssets(xui_input_demo_t* pDemo)
@@ -321,15 +315,9 @@ static int __xuiInputCreateAssets(xui_input_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) {
-		printf("xui_input_layer: xuiCreate failed: %d\n", iRet);
-		return iRet;
-	}
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) {
-		printf("xui_input_layer: xuiSetProxy failed: %d\n", iRet);
+		printf("xui_input_layer: xuiCreateXge failed: %d\n", iRet);
 		return iRet;
 	}
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
@@ -366,7 +354,7 @@ static int __xuiInputCreateAssets(xui_input_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) {
 		printf("xui_input_layer: surfaceCreate failed: %d\n", iRet);
 		return iRet;
@@ -376,7 +364,7 @@ static int __xuiInputCreateAssets(xui_input_demo_t* pDemo)
 		printf("xui_input_layer: no usable system TTF font found\n");
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 20.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 20.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) {
 		printf("xui_input_layer: fontLoadFile failed: %d\n", iRet);
 		return iRet;
@@ -388,10 +376,10 @@ static int __xuiInputCreateAssets(xui_input_demo_t* pDemo)
 static void __xuiInputDestroyAssets(xui_input_demo_t* pDemo)
 {
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 	}
 	if ( pDemo->pContext != NULL ) {
 		xuiDestroy(pDemo->pContext);
@@ -410,7 +398,7 @@ static int __xuiInputFrame(void* pUser)
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){20.0f, 20.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) {
@@ -424,7 +412,7 @@ static int __xuiInputFrame(void* pUser)
 	xgeClear(XGE_COLOR_RGBA(10, 12, 15, 255));
 	__xuiInputRect(0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H, &tSrc);
 	__xuiInputRect(20.0f, 20.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H, &tDst);
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XGE_OK ) {
 		iRet = xgeEnd();
 	}

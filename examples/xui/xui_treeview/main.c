@@ -15,7 +15,6 @@
 #define LARGE_CHILDREN 12
 
 typedef struct xui_treeview_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -112,13 +111,9 @@ static int __xuiTreeViewRootRender(xui_widget pWidget, xui_draw_context pDraw, u
 	pDemo = (xui_treeview_demo_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pDemo == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	if ( pDemo->tProxy.drawRectFill != NULL ) {
-		(void)pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(234, 242, 250, 255));
-	}
-	if ( pDemo->tProxy.drawRectFill != NULL ) {
-		tPanel = (xui_rect_t){24.0f, 22.0f, tRect.fW - 48.0f, tRect.fH - 44.0f};
-		(void)pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tPanel, XUI_COLOR_RGBA(248, 251, 255, 255));
-	}
+	(void)xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(234, 242, 250, 255), 0, 0);
+	tPanel = (xui_rect_t){24.0f, 22.0f, tRect.fW - 48.0f, tRect.fH - 44.0f};
+	(void)xuiDrawBox(pDraw, tPanel, 0, XUI_COLOR_RGBA(248, 251, 255, 255), 0, 0);
 	return XUI_OK;
 }
 
@@ -146,7 +141,6 @@ static void __xuiTreeViewSelected(xui_widget pWidget, int iNodeId, void* pUser)
 static int __xuiTreeViewCustomRender(xui_widget pWidget, int iNodeId, int iVisible, const xui_tree_view_node_t* pNode, xui_draw_context pDraw, xui_rect_t tRect, int iState, void* pUser)
 {
 	xui_treeview_demo_t* pDemo;
-	xui_proxy pProxy;
 	xui_rect_t tFill;
 	xui_rect_t tText;
 	xui_rect_t tBadge;
@@ -162,50 +156,43 @@ static int __xuiTreeViewCustomRender(xui_widget pWidget, int iNodeId, int iVisib
 	pDemo = (xui_treeview_demo_t*)pUser;
 	if ( (pDemo == NULL) || (pNode == NULL) ) return 0;
 	pDemo->iCustomPaintCount++;
-	pProxy = &pDemo->tProxy;
 	iRow = XUI_COLOR_RGBA(246, 250, 252, 255);
 	if ( (iState & XUI_TREE_ITEM_HOVER) != 0 ) iRow = XUI_COLOR_RGBA(226, 238, 250, 255);
 	if ( (iState & XUI_TREE_ITEM_SELECTED) != 0 ) iRow = XUI_COLOR_RGBA(55, 128, 205, 255);
-	if ( pProxy->drawRectFill != NULL ) {
-		tFill = (xui_rect_t){tRect.fX + 3.0f, tRect.fY + 2.0f, tRect.fW - 6.0f, tRect.fH - 4.0f};
-		(void)pProxy->drawRectFill(pProxy, pDraw, tFill, iRow);
-	}
-	if ( (iState & XUI_TREE_ITEM_HAS_CHILDREN) != 0 && pProxy->drawTriangleFill != NULL ) {
-		xui_vec2_t a;
-		xui_vec2_t b;
-		xui_vec2_t c;
+	tFill = (xui_rect_t){tRect.fX + 3.0f, tRect.fY + 2.0f, tRect.fW - 6.0f, tRect.fH - 4.0f};
+	(void)xuiDrawBox(pDraw, tFill, 0, iRow, 0, 0);
+	if ( (iState & XUI_TREE_ITEM_HAS_CHILDREN) != 0 ) {
+		xge_vec2_t a;
+		xge_vec2_t b;
+		xge_vec2_t c;
 		float cx = tRect.fX + 14.0f + (float)pNode->iDepth * 18.0f;
 		float cy = tRect.fY + tRect.fH * 0.5f;
 		iExpander = ((iState & XUI_TREE_ITEM_SELECTED) != 0) ? XUI_COLOR_RGBA(255, 255, 255, 255) : XUI_COLOR_RGBA(45, 102, 166, 235);
 		iExpanderBg = ((iState & XUI_TREE_ITEM_SELECTED) != 0) ? XUI_COLOR_RGBA(18, 86, 178, 145) : XUI_COLOR_RGBA(205, 225, 246, 165);
-		if ( pProxy->drawRectFill != NULL ) {
-			(void)pProxy->drawRectFill(pProxy, pDraw, (xui_rect_t){cx - 8.0f, cy - 8.0f, 16.0f, 16.0f}, iExpanderBg);
-		}
+		(void)xuiDrawBox(pDraw, (xui_rect_t){cx - 8.0f, cy - 8.0f, 16.0f, 16.0f}, 0, iExpanderBg, 0, 0);
 		if ( (iState & XUI_TREE_ITEM_EXPANDED) != 0 ) {
-			a = (xui_vec2_t){cx - 5.0f, cy - 2.5f};
-			b = (xui_vec2_t){cx + 5.0f, cy - 2.5f};
-			c = (xui_vec2_t){cx, cy + 4.0f};
+			a = (xge_vec2_t){cx - 5.0f, cy - 2.5f};
+			b = (xge_vec2_t){cx + 5.0f, cy - 2.5f};
+			c = (xge_vec2_t){cx, cy + 4.0f};
 		} else {
-			a = (xui_vec2_t){cx - 2.5f, cy - 5.0f};
-			b = (xui_vec2_t){cx - 2.5f, cy + 5.0f};
-			c = (xui_vec2_t){cx + 4.5f, cy};
+			a = (xge_vec2_t){cx - 2.5f, cy - 5.0f};
+			b = (xge_vec2_t){cx - 2.5f, cy + 5.0f};
+			c = (xge_vec2_t){cx + 4.5f, cy};
 		}
-		(void)pProxy->drawTriangleFill(pProxy, pDraw, a, b, c, iExpander);
+		xgeShapeTriangleFillPx(a, b, c, iExpander);
 	}
 	iText = ((iState & XUI_TREE_ITEM_SELECTED) != 0) ? XUI_COLOR_RGBA(255, 255, 255, 255) : XUI_COLOR_RGBA(31, 50, 73, 255);
 	if ( (iState & XUI_TREE_ITEM_DISABLED) != 0 ) iText = XUI_COLOR_RGBA(132, 146, 162, 210);
-	if ( pDemo->pFont != NULL && pProxy->drawText != NULL ) {
+	if ( pDemo->pFont != NULL ) {
 		tText = (xui_rect_t){tRect.fX + 30.0f + (float)pNode->iDepth * 18.0f, tRect.fY, tRect.fW - 106.0f, tRect.fH};
-		(void)pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText=pNode->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText=pNode->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	if ( pNode->bHasChildren || pNode->bChecked ) {
 		tBadge = (xui_rect_t){tRect.fX + tRect.fW - 64.0f, tRect.fY + 5.0f, 50.0f, 16.0f};
 		iBadge = pNode->bHasChildren ? XUI_COLOR_RGBA(65, 139, 202, 230) : XUI_COLOR_RGBA(48, 157, 112, 230);
-		if ( pProxy->drawRectFill != NULL ) {
-			(void)pProxy->drawRectFill(pProxy, pDraw, tBadge, iBadge);
-		}
-		if ( pDemo->pFont != NULL && pProxy->drawText != NULL ) {
-			(void)pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText=pNode->bHasChildren ? "Group" : "Done", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tBadge, XUI_COLOR_RGBA(255, 255, 255, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		(void)xuiDrawBox(pDraw, tBadge, 0, iBadge, 0, 0);
+		if ( pDemo->pFont != NULL ) {
+			(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText=pNode->bHasChildren ? "Group" : "Done", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tBadge, XUI_COLOR_RGBA(255, 255, 255, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		}
 	}
 	return 1;
@@ -452,10 +439,7 @@ static int __xuiTreeViewCreateAssets(xui_treeview_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -465,11 +449,11 @@ static int __xuiTreeViewCreateAssets(xui_treeview_demo_t* pDemo)
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiTreeViewFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 14.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiTreeViewCreateUi(pDemo);
@@ -482,11 +466,11 @@ static void __xuiTreeViewDestroyAssets(xui_treeview_demo_t* pDemo)
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -506,7 +490,7 @@ static int __xuiTreeViewFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -517,7 +501,7 @@ static int __xuiTreeViewFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiTreeViewRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(234, 242, 250, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(234, 242, 250, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -525,7 +509,7 @@ static int __xuiTreeViewFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(18, 23, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;
 	pDemo->iFrame++;

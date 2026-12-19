@@ -32,7 +32,6 @@ typedef struct xui_ime_demo_edit_t {
 } xui_ime_demo_edit_t;
 
 typedef struct xui_ime_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -100,9 +99,7 @@ static int __xuiImeDemoRootRender(xui_widget pWidget, xui_draw_context pDraw,
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return XUI_OK;
-	if ( pDemo->tProxy.drawRectFill == NULL ) return XUI_OK;
-	return pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect,
-		XUI_COLOR_RGBA(239, 244, 250, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(239, 244, 250, 255), 0, 0);
 }
 
 static int __xuiImeDemoAddLabel(xui_ime_demo_t* pDemo, xui_widget* ppWidget,
@@ -292,11 +289,8 @@ static int __xuiImeDemoCreateAssets(xui_ime_demo_t* pDemo)
 	const char* sCjkFont;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) { fprintf(stderr, "xuiCreate failed: %d\n", iRet); return iRet; }
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) { fprintf(stderr, "xuiSetProxy failed: %d\n", iRet); return iRet; }
+	iRet = xuiCreateXge(&pDemo->pContext);
+	if ( iRet != XUI_OK ) { fprintf(stderr, "xuiCreateXge failed: %d\n", iRet); return iRet; }
 	iRet = xuiInputViewport(pDemo->pContext, (float)IME_DEMO_W, (float)IME_DEMO_H);
 	if ( iRet != XUI_OK ) { fprintf(stderr, "xuiInputViewport failed: %d\n", iRet); return iRet; }
 
@@ -306,18 +300,17 @@ static int __xuiImeDemoCreateAssets(xui_ime_demo_t* pDemo)
 	tSurface.iWidth = IME_DEMO_W;
 	tSurface.iHeight = IME_DEMO_H;
 	tSurface.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurface);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurface);
 	if ( iRet != XUI_OK ) { fprintf(stderr, "surfaceCreate failed: %d\n", iRet); return iRet; }
 
 	/* The mixed samples need Hebrew in the primary face as well as CJK. */
 	sCjkFont = __xuiImeDemoFindCjkFont();
 	if ( !sCjkFont || xgeFontFallbackSet(sCjkFont, 16.0f) != XGE_OK )
 		fprintf(stderr, "CJK fallback unavailable; check glyph coverage before testing.\n");
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont,
-		"C:\\Windows\\Fonts\\segoeui.ttf", 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, "C:\\Windows\\Fonts\\segoeui.ttf", 16.0f, XUI_FONT_FORMAT_TTF);
 	xgeFontFallbackClear();
 	if ( iRet != XUI_OK && sCjkFont )
-		iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sCjkFont, 16.0f, XUI_FONT_FORMAT_TTF);
+		iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sCjkFont, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) { fprintf(stderr, "fontLoadFile failed: %d\n", iRet); return iRet; }
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	iRet = __xuiImeDemoCreateUi(pDemo);
@@ -332,11 +325,11 @@ static void __xuiImeDemoDestroy(xui_ime_demo_t* pDemo)
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -393,14 +386,13 @@ static int __xuiImeDemoFrame(void* pUser)
 	}
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){IME_DEMO_OFFSET_X, IME_DEMO_OFFSET_Y, IME_DEMO_W, IME_DEMO_H});
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiImeDemoUpdateStatus(pDemo);
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget,
-		XUI_COLOR_RGBA(239, 244, 250, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(239, 244, 250, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFull = (xui_rect_i_t){0, 0, IME_DEMO_W, IME_DEMO_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFull, 1);
@@ -408,8 +400,7 @@ static int __xuiImeDemoFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(18, 23, 31, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, IME_DEMO_W, IME_DEMO_H};
 	tDst = (xui_rect_t){IME_DEMO_OFFSET_X, IME_DEMO_OFFSET_Y, IME_DEMO_W, IME_DEMO_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst,
-		XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;
 	pDemo->iFrame++;

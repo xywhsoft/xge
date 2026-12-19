@@ -12,7 +12,6 @@
 #define DEMO_ICON_COUNT 8
 
 typedef struct xui_inventory_grid_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_surface arrIcons[DEMO_ICON_COUNT];
@@ -116,13 +115,9 @@ static int __xuiInventoryDemoRootRender(xui_widget pWidget, xui_draw_context pDr
 	pDemo = (xui_inventory_grid_demo_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pDemo == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	if ( pDemo->tProxy.drawRectFill != NULL ) {
-		(void)pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(232, 241, 250, 255));
-	}
-	if ( pDemo->tProxy.drawRectFill != NULL ) {
-		tPanel = (xui_rect_t){28.0f, 22.0f, tRect.fW - 56.0f, tRect.fH - 44.0f};
-		(void)pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tPanel, XUI_COLOR_RGBA(248, 251, 255, 255));
-	}
+	(void)xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(232, 241, 250, 255), 0, 0);
+	tPanel = (xui_rect_t){28.0f, 22.0f, tRect.fW - 56.0f, tRect.fH - 44.0f};
+	(void)xuiDrawBox(pDraw, tPanel, 0, XUI_COLOR_RGBA(248, 251, 255, 255), 0, 0);
 	return XUI_OK;
 }
 
@@ -162,7 +157,7 @@ static int __xuiInventoryDemoCreateIcon(xui_inventory_grid_demo_t* pDemo, int iI
 	for ( i = 0; i < (int)(sizeof(arrPixels) / sizeof(arrPixels[0])); i++ ) {
 		arrPixels[i] = iColor;
 	}
-	return pDemo->tProxy.surfaceCreateRGBA(&pDemo->tProxy, &pDemo->arrIcons[iIndex], 24, 24, arrPixels, 24 * (int)sizeof(uint32_t), 0u);
+	return xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->arrIcons[iIndex], 24, 24, arrPixels, 24 * (int)sizeof(uint32_t), 0u);
 }
 
 static void __xuiInventoryDemoFillSlot(xui_inventory_slot_t* pSlot, int iSlotId, int iItemId, int iCount, int iMaxCount, const char* sText, const char* sHotkey, xui_surface pIcon, uint32_t iQuality, uint32_t iFlags)
@@ -325,10 +320,7 @@ static int __xuiInventoryDemoAnimation(xui_widget pWidget, int iSlot, const xui_
 	if ( pDemo == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pDemo->iAnimationRenders++;
 	pDemo->bAnimationOK = 1;
-	if ( pDemo->tProxy.drawRectFill != NULL ) {
-		return pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, (iTint != 0u) ? iTint : XUI_COLOR_RGBA(92, 166, 255, 190));
-	}
-	return XUI_OK;
+	return xuiDrawBox(pDraw, tRect, 0, (iTint != 0u) ? iTint : XUI_COLOR_RGBA(92, 166, 255, 190), 0, 0);
 }
 
 static int __xuiInventoryDemoSetupCallbacks(xui_inventory_grid_demo_t* pDemo, xui_widget pGrid)
@@ -581,10 +573,7 @@ static int __xuiInventoryDemoCreateAssets(xui_inventory_grid_demo_t* pDemo)
 	int i;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -594,11 +583,11 @@ static int __xuiInventoryDemoCreateAssets(xui_inventory_grid_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiInventoryDemoFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 14.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	for ( i = 0; i < DEMO_ICON_COUNT; i++ ) {
@@ -618,16 +607,16 @@ static void __xuiInventoryDemoDestroyAssets(xui_inventory_grid_demo_t* pDemo)
 	}
 	for ( i = 0; i < DEMO_ICON_COUNT; i++ ) {
 		if ( pDemo->arrIcons[i] != NULL ) {
-			pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->arrIcons[i]);
+			(void)xuiSurfaceReleaseChecked(pDemo->arrIcons[i]);
 			pDemo->arrIcons[i] = NULL;
 		}
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -648,7 +637,7 @@ static int __xuiInventoryDemoFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -662,7 +651,7 @@ static int __xuiInventoryDemoFrame(void* pUser)
 	iRet = xuiLayout(pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	pDemo->bLayoutOK = (xuiWidgetGetCacheSurface(pDemo->pBackpack, 0) != NULL) || (xuiInventoryGridGetSlotCount(pDemo->pBackpack) == 32);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -673,7 +662,7 @@ static int __xuiInventoryDemoFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;

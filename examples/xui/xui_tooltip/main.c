@@ -12,14 +12,12 @@
 #define TARGET_COUNT	8
 
 typedef struct xui_tooltip_box_t {
-	xui_proxy_t* pProxy;
 	uint32_t iFill;
 	uint32_t iStroke;
 	float fStrokeWidth;
 } xui_tooltip_box_t;
 
 typedef struct xui_tooltip_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTargetSurface;
 	xui_font pFont;
@@ -138,24 +136,16 @@ static int __xuiTooltipBoxRender(xui_widget pWidget, xui_draw_context pDraw, uin
 {
 	xui_tooltip_box_t* pBox;
 	xui_rect_t tRect;
-	int iRet;
 
 	(void)iStateId;
 	pBox = (xui_tooltip_box_t*)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) || (pBox->pProxy == NULL) ) {
+	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = pBox->pProxy->drawRectFill(pBox->pProxy, pDraw, tRect, pBox->iFill);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	if ( pBox->fStrokeWidth > 0.0f ) {
-		iRet = pBox->pProxy->drawRectStroke(pBox->pProxy, pDraw, tRect, pBox->fStrokeWidth, pBox->iStroke);
-	}
-	return iRet;
+	return xuiDrawBox(pDraw, tRect, 0, pBox->iFill, pBox->fStrokeWidth, pBox->iStroke);
 }
 
 static xui_vec2_t __xuiTooltipEquipmentMeasure(xui_context pContext, xui_widget pOwner, void* pUser)
@@ -173,7 +163,7 @@ static int __xuiTooltipDrawText(xui_tooltip_demo_t* pDemo, xui_draw_context pDra
 	if ( (pDemo == NULL) || (pDraw == NULL) || (pFont == NULL) ) {
 		return XUI_OK;
 	}
-	return pDemo->tProxy.drawText(&pDemo->tProxy, pDraw, pTextItem, tRect, iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiDrawText(pDraw, pTextItem, tRect, iColor, iFlags | XUI_TEXT_CLIP);
 }
 
 static int __xuiTooltipEquipmentPaint(xui_context pContext, xui_widget pOwner, xui_draw_context pDraw, xui_rect_t tRect, void* pUser)
@@ -183,9 +173,9 @@ static int __xuiTooltipEquipmentPaint(xui_context pContext, xui_widget pOwner, x
 	xui_rect_t tIcon;
 	xui_rect_t tLine;
 	xui_rect_t tText;
-	xui_vec2_t tA;
-	xui_vec2_t tB;
-	xui_vec2_t tC;
+	xge_vec2_t tA;
+	xge_vec2_t tB;
+	xge_vec2_t tC;
 	int iRet;
 
 	(void)pContext;
@@ -194,22 +184,21 @@ static int __xuiTooltipEquipmentPaint(xui_context pContext, xui_widget pOwner, x
 	if ( (pDemo == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	iRet = pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(18, 28, 42, 246));
+	iRet = xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(18, 28, 42, 246), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.drawRectStroke(&pDemo->tProxy, pDraw, tRect, 1.0f, XUI_COLOR_RGBA(94, 128, 168, 255));
+	iRet = xuiDrawBox(pDraw, tRect, 0, 0, 1.0f, XUI_COLOR_RGBA(94, 128, 168, 255));
 	if ( iRet != XUI_OK ) return iRet;
 
 	tInner = (xui_rect_t){tRect.fX + 12.0f, tRect.fY + 12.0f, tRect.fW - 24.0f, tRect.fH - 24.0f};
 	tIcon = (xui_rect_t){tInner.fX, tInner.fY, 42.0f, 42.0f};
-	iRet = pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tIcon, XUI_COLOR_RGBA(52, 108, 190, 255));
+	iRet = xuiDrawBox(pDraw, tIcon, 0, XUI_COLOR_RGBA(52, 108, 190, 255), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.drawRectStroke(&pDemo->tProxy, pDraw, tIcon, 1.0f, XUI_COLOR_RGBA(154, 204, 255, 255));
+	iRet = xuiDrawBox(pDraw, tIcon, 0, 0, 1.0f, XUI_COLOR_RGBA(154, 204, 255, 255));
 	if ( iRet != XUI_OK ) return iRet;
-	tA = (xui_vec2_t){tIcon.fX + 10.0f, tIcon.fY + 30.0f};
-	tB = (xui_vec2_t){tIcon.fX + 31.0f, tIcon.fY + 9.0f};
-	tC = (xui_vec2_t){tIcon.fX + 28.0f, tIcon.fY + 30.0f};
-	iRet = pDemo->tProxy.drawTriangleFill(&pDemo->tProxy, pDraw, tA, tB, tC, XUI_COLOR_RGBA(244, 220, 126, 255));
-	if ( iRet != XUI_OK ) return iRet;
+	tA = (xge_vec2_t){tIcon.fX + 10.0f, tIcon.fY + 30.0f};
+	tB = (xge_vec2_t){tIcon.fX + 31.0f, tIcon.fY + 9.0f};
+	tC = (xge_vec2_t){tIcon.fX + 28.0f, tIcon.fY + 30.0f};
+	xgeShapeTriangleFillPx(tA, tB, tC, XUI_COLOR_RGBA(244, 220, 126, 255));
 
 	tText = (xui_rect_t){tInner.fX + 54.0f, tInner.fY, tInner.fW - 54.0f, 23.0f};
 	iRet = __xuiTooltipDrawText(pDemo, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText="Storm Rune Blade", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, XUI_COLOR_RGBA(255, 218, 96, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
@@ -220,7 +209,7 @@ static int __xuiTooltipEquipmentPaint(xui_context pContext, xui_widget pOwner, x
 	if ( iRet != XUI_OK ) return iRet;
 
 	tLine = (xui_rect_t){tInner.fX, tInner.fY + 56.0f, tInner.fW, 1.0f};
-	iRet = pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tLine, XUI_COLOR_RGBA(70, 92, 118, 255));
+	iRet = xuiDrawBox(pDraw, tLine, 0, XUI_COLOR_RGBA(70, 92, 118, 255), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	tText = (xui_rect_t){tInner.fX, tInner.fY + 66.0f, tInner.fW, 23.0f};
 	iRet = __xuiTooltipDrawText(pDemo, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pDemo->pFont, .sText="Attack +128        Guard +36", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, XUI_COLOR_RGBA(226, 236, 248, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
@@ -230,7 +219,7 @@ static int __xuiTooltipEquipmentPaint(xui_context pContext, xui_widget pOwner, x
 	if ( iRet != XUI_OK ) return iRet;
 
 	tLine.fY = tInner.fY + 118.0f;
-	iRet = pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tLine, XUI_COLOR_RGBA(70, 92, 118, 255));
+	iRet = xuiDrawBox(pDraw, tLine, 0, XUI_COLOR_RGBA(70, 92, 118, 255), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	tText.fY = tInner.fY + 128.0f;
 	tText.fH = 22.0f;
@@ -284,7 +273,6 @@ static int __xuiTooltipAddTarget(xui_tooltip_demo_t* pDemo, int iIndex, xui_rect
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	pDemo->tTargetBox[iIndex].pProxy = &pDemo->tProxy;
 	pDemo->tTargetBox[iIndex].iFill = iFill;
 	pDemo->tTargetBox[iIndex].iStroke = XUI_COLOR_RGBA(90, 142, 206, 255);
 	pDemo->tTargetBox[iIndex].fStrokeWidth = 1.0f;
@@ -337,7 +325,6 @@ static int __xuiTooltipCreateUi(xui_tooltip_demo_t* pDemo)
 
 	iRet = xuiWidgetCreate(pDemo->pContext, &pDemo->pPanel);
 	if ( iRet != XUI_OK ) return iRet;
-	pDemo->tPanelBox.pProxy = &pDemo->tProxy;
 	pDemo->tPanelBox.iFill = XUI_COLOR_RGBA(248, 250, 253, 255);
 	pDemo->tPanelBox.iStroke = XUI_COLOR_RGBA(100, 176, 232, 255);
 	pDemo->tPanelBox.fStrokeWidth = 1.0f;
@@ -352,7 +339,6 @@ static int __xuiTooltipCreateUi(xui_tooltip_demo_t* pDemo)
 	tCustomAnchor = (xui_rect_t){352.0f, 224.0f, 28.0f, 28.0f};
 	iRet = xuiWidgetCreate(pDemo->pContext, &pDemo->pAnchorMarker);
 	if ( iRet != XUI_OK ) return iRet;
-	pDemo->tMarkerBox.pProxy = &pDemo->tProxy;
 	pDemo->tMarkerBox.iFill = XUI_COLOR_RGBA(42, 120, 210, 255);
 	pDemo->tMarkerBox.iStroke = XUI_COLOR_RGBA(255, 255, 255, 255);
 	pDemo->tMarkerBox.fStrokeWidth = 2.0f;
@@ -532,15 +518,9 @@ static int __xuiTooltipCreateAssets(xui_tooltip_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) {
-		printf("xui_tooltip: xuiCreate failed: %d\n", iRet);
-		return iRet;
-	}
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) {
-		printf("xui_tooltip: xuiSetProxy failed: %d\n", iRet);
+		printf("xui_tooltip: xuiCreateXge failed: %d\n", iRet);
 		return iRet;
 	}
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
@@ -554,7 +534,7 @@ static int __xuiTooltipCreateAssets(xui_tooltip_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTargetSurface, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTargetSurface, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) {
 		printf("xui_tooltip: surfaceCreate failed: %d\n", iRet);
 		return iRet;
@@ -564,9 +544,9 @@ static int __xuiTooltipCreateAssets(xui_tooltip_demo_t* pDemo)
 		printf("xui_tooltip: no usable system TTF font found\n");
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pSmallFont, sFontPath, 12.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pSmallFont, sFontPath, 12.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiTooltipCreateUi(pDemo);
@@ -578,13 +558,13 @@ static void __xuiTooltipDestroyAssets(xui_tooltip_demo_t* pDemo)
 		xuiDestroy(pDemo->pContext);
 	}
 	if ( pDemo->pSmallFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pSmallFont);
+		(void)xuiFontReleaseChecked(pDemo->pSmallFont);
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 	}
 	if ( pDemo->pTargetSurface != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTargetSurface);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTargetSurface);
 	}
 }
 
@@ -601,7 +581,7 @@ static int __xuiTooltipFrame(void* pUser)
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) {
@@ -616,7 +596,7 @@ static int __xuiTooltipFrame(void* pUser)
 		return iRet;
 	}
 	__xuiTooltipRunChecks(pDemo, (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0));
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
@@ -629,7 +609,7 @@ static int __xuiTooltipFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTargetSurface, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTargetSurface, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XGE_OK ) {
 		iRet = xgeEnd();
 	}

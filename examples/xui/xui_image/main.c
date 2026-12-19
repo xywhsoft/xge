@@ -15,7 +15,6 @@
 #define SURFACE_COUNT		3
 
 typedef struct xui_image_box_t {
-	xui_proxy pProxy;
 	uint32_t iFill;
 	uint32_t iStroke;
 	float fRadius;
@@ -23,7 +22,6 @@ typedef struct xui_image_box_t {
 } xui_image_box_t;
 
 typedef struct xui_image_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_surface pSurface[SURFACE_COUNT];
@@ -203,7 +201,7 @@ static int __xuiImageCreateSurfaces(xui_image_demo_t* pDemo)
 	pMemory = NULL;
 	iMemorySize = 0;
 	__xuiImageMakePixels(arrPixels, 96, 56, XUI_COLOR_RGBA(65, 172, 234, 255), XUI_COLOR_RGBA(42, 94, 190, 255));
-	iRet = pDemo->tProxy.surfaceCreateRGBA(&pDemo->tProxy, &pDemo->pSurface[0], 96, 56, arrPixels, 96 * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	iRet = xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->pSurface[0], 96, 56, arrPixels, 96 * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	if ( iRet != XUI_OK ) {
 		printf("xui_image: surfaceCreateRGBA failed: %d\n", iRet);
 		return iRet;
@@ -218,7 +216,7 @@ static int __xuiImageCreateSurfaces(xui_image_demo_t* pDemo)
 		printf("xui_image: file png full path failed: %d\n", iRet);
 		return iRet;
 	}
-	iRet = pDemo->tProxy.surfaceLoadFile(&pDemo->tProxy, &pDemo->pSurface[1], arrFilePath, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	iRet = xuiSurfaceLoadFile(pDemo->pContext, &pDemo->pSurface[1], arrFilePath, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	if ( iRet != XUI_OK ) {
 		printf("xui_image: surfaceLoadFile failed: %d\n", iRet);
 		return iRet;
@@ -239,7 +237,7 @@ static int __xuiImageCreateSurfaces(xui_image_demo_t* pDemo)
 		printf("xui_image: load memory png bytes failed: %d\n", iRet);
 		return iRet;
 	}
-	iRet = pDemo->tProxy.surfaceLoadMemory(&pDemo->tProxy, &pDemo->pSurface[2], pMemory, iMemorySize, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	iRet = xuiSurfaceLoadMemory(pDemo->pContext, &pDemo->pSurface[2], pMemory, iMemorySize, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	xrtFree(pMemory);
 	if ( iRet != XUI_OK ) {
 		printf("xui_image: surfaceLoadMemory failed: %d\n", iRet);
@@ -251,24 +249,16 @@ static int __xuiImageBoxRender(xui_widget pWidget, xui_draw_context pDraw, uint3
 {
 	xui_image_box_t* pBox;
 	xui_rect_t tRect;
-	int iRet;
 
 	(void)iStateId;
 	pBox = (xui_image_box_t*)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) || (pBox->pProxy == NULL) ) {
+	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = pBox->pProxy->drawRectFill(pBox->pProxy, pDraw, tRect, pBox->iFill);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	if ( pBox->fStrokeWidth > 0.0f ) {
-		iRet = pBox->pProxy->drawRectStroke(pBox->pProxy, pDraw, tRect, pBox->fStrokeWidth, pBox->iStroke);
-	}
-	return iRet;
+	return xuiDrawBox(pDraw, tRect, pBox->fRadius, pBox->iFill, pBox->fStrokeWidth, pBox->iStroke);
 }
 
 static void __xuiImageThickness(float fLeft, float fTop, float fRight, float fBottom, xui_thickness_t* pOut)
@@ -310,9 +300,8 @@ static int __xuiImageAlignY(int iSlot)
 	return arrAlign[iSlot % IMAGE_PER_AREA];
 }
 
-static void __xuiImageSetupBox(xui_image_box_t* pBox, xui_proxy pProxy, uint32_t iFill, uint32_t iStroke, float fRadius, float fStrokeWidth)
+static void __xuiImageSetupBox(xui_image_box_t* pBox, uint32_t iFill, uint32_t iStroke, float fRadius, float fStrokeWidth)
 {
-	pBox->pProxy = pProxy;
 	pBox->iFill = iFill;
 	pBox->iStroke = iStroke;
 	pBox->fRadius = fRadius;
@@ -328,7 +317,7 @@ static int __xuiImageAddArea(xui_image_demo_t* pDemo, int iArea, uint32_t iFill)
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	__xuiImageSetupBox(&pDemo->tAreaBox[iArea], &pDemo->tProxy, iFill, XUI_COLOR_RGBA(170, 184, 202, 255), 5.0f, 1.0f);
+	__xuiImageSetupBox(&pDemo->tAreaBox[iArea], iFill, XUI_COLOR_RGBA(170, 184, 202, 255), 5.0f, 1.0f);
 	__xuiImageThickness(10.0f, 10.0f, 10.0f, 10.0f, &tPadding);
 	(void)xuiWidgetSetLayoutType(pDemo->pArea[iArea], XUI_LAYOUT_GRID);
 	(void)xuiWidgetSetGap(pDemo->pArea[iArea], 8.0f);
@@ -357,7 +346,7 @@ static int __xuiImageAddImage(xui_image_demo_t* pDemo, int iArea, int iSlot)
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	__xuiImageSetupBox(&pDemo->tCellBox[iIndex], &pDemo->tProxy, iFill, iStroke, 3.0f, (iArea == 0) ? 0.0f : 1.0f);
+	__xuiImageSetupBox(&pDemo->tCellBox[iIndex], iFill, iStroke, 3.0f, (iArea == 0) ? 0.0f : 1.0f);
 	(void)xuiWidgetSetLayoutType(pDemo->pCell[iIndex], XUI_LAYOUT_OVERLAY);
 	(void)__xuiImageSetFillLayout(pDemo->pCell[iIndex]);
 	(void)xuiWidgetSetCacheRenderCallback(pDemo->pCell[iIndex], __xuiImageBoxRender, &pDemo->tCellBox[iIndex]);
@@ -398,7 +387,7 @@ static int __xuiImageCreateUi(xui_image_demo_t* pDemo)
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	__xuiImageSetupBox(&pDemo->tRootBox, &pDemo->tProxy, XUI_COLOR_RGBA(229, 235, 244, 255), XUI_COLOR_RGBA(0, 0, 0, 0), 0.0f, 0.0f);
+	__xuiImageSetupBox(&pDemo->tRootBox, XUI_COLOR_RGBA(229, 235, 244, 255), XUI_COLOR_RGBA(0, 0, 0, 0), 0.0f, 0.0f);
 	__xuiImageThickness(18.0f, 18.0f, 18.0f, 18.0f, &tPadding);
 	(void)xuiWidgetSetRect(pDemo->pRoot, (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	(void)xuiWidgetSetLayoutType(pDemo->pRoot, XUI_LAYOUT_GRID);
@@ -496,15 +485,9 @@ static int __xuiImageCreateAssets(xui_image_demo_t* pDemo)
 	xui_surface_desc_t tSurfaceDesc;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) {
-		printf("xui_image: xuiCreate failed: %d\n", iRet);
-		return iRet;
-	}
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) {
-		printf("xui_image: xuiSetProxy failed: %d\n", iRet);
+		printf("xui_image: xuiCreateXge failed: %d\n", iRet);
 		return iRet;
 	}
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
@@ -515,7 +498,7 @@ static int __xuiImageCreateAssets(xui_image_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiImageCreateSurfaces(pDemo);
 	if ( iRet != XUI_OK ) return iRet;
@@ -535,11 +518,11 @@ static void __xuiImageDestroyAssets(xui_image_demo_t* pDemo)
 	}
 	for ( i = 0; i < SURFACE_COUNT; i++ ) {
 		if ( pDemo->pSurface[i] != NULL ) {
-			pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pSurface[i]);
+			(void)xuiSurfaceReleaseChecked(pDemo->pSurface[i]);
 		}
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 	}
 }
 
@@ -559,13 +542,13 @@ static int __xuiImageFrame(void* pUser)
 	}
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiImageLayout(pDemo);
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -574,7 +557,7 @@ static int __xuiImageFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) {
 		iRet = xgeEnd();
 	}

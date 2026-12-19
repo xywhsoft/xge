@@ -15,7 +15,6 @@
 #define GROUP_COUNT 2
 
 typedef struct xui_separator_box_t {
-	xui_proxy pProxy;
 	uint32_t iFill;
 	uint32_t iStroke;
 	float fRadius;
@@ -23,7 +22,6 @@ typedef struct xui_separator_box_t {
 } xui_separator_box_t;
 
 typedef struct xui_separator_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -125,9 +123,8 @@ static void __xuiSeparatorThickness(float fLeft, float fTop, float fRight, float
 	pOut->fBottom = fBottom;
 }
 
-static void __xuiSeparatorSetupBox(xui_separator_box_t* pBox, xui_proxy pProxy, uint32_t iFill, uint32_t iStroke, float fRadius, float fStrokeWidth)
+static void __xuiSeparatorSetupBox(xui_separator_box_t* pBox, uint32_t iFill, uint32_t iStroke, float fRadius, float fStrokeWidth)
 {
-	pBox->pProxy = pProxy;
 	pBox->iFill = iFill;
 	pBox->iStroke = iStroke;
 	pBox->fRadius = fRadius;
@@ -138,21 +135,16 @@ static int __xuiSeparatorBoxRender(xui_widget pWidget, xui_draw_context pDraw, u
 {
 	xui_separator_box_t* pBox;
 	xui_rect_t tRect;
-	int iRet;
 
 	(void)iStateId;
 	pBox = (xui_separator_box_t*)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) || (pBox->pProxy == NULL) ) {
+	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = pBox->pProxy->drawRectFill(pBox->pProxy, pDraw, tRect, pBox->iFill);
-	if ( (iRet == XUI_OK) && (pBox->fStrokeWidth > 0.0f) ) {
-		iRet = pBox->pProxy->drawRectStroke(pBox->pProxy, pDraw, tRect, pBox->fStrokeWidth, pBox->iStroke);
-	}
-	return iRet;
+	return xuiDrawBox(pDraw, tRect, pBox->fRadius, pBox->iFill, pBox->fStrokeWidth, pBox->iStroke);
 }
 
 static int __xuiSeparatorSetFillLayout(xui_widget pWidget)
@@ -274,7 +266,7 @@ static int __xuiSeparatorAddRightRow(xui_separator_demo_t* pDemo, xui_widget pPa
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	__xuiSeparatorSetupBox(&pDemo->tRowBox[iRow], &pDemo->tProxy, XUI_COLOR_RGBA(248, 250, 253, 255), XUI_COLOR_RGBA(0, 0, 0, 0), 3.0f, 0.0f);
+	__xuiSeparatorSetupBox(&pDemo->tRowBox[iRow], XUI_COLOR_RGBA(248, 250, 253, 255), XUI_COLOR_RGBA(0, 0, 0, 0), 3.0f, 0.0f);
 	__xuiSeparatorThickness(8.0f, 8.0f, 8.0f, 8.0f, &tPadding);
 	(void)xuiWidgetSetLayoutType(pDemo->pRow[iRow], XUI_LAYOUT_ROW);
 	(void)xuiWidgetSetGap(pDemo->pRow[iRow], 8.0f);
@@ -303,7 +295,7 @@ static int __xuiSeparatorCreateUi(xui_separator_demo_t* pDemo)
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiSetRootWidget(pDemo->pContext, pDemo->pRoot);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiSeparatorSetupBox(&pDemo->tRootBox, &pDemo->tProxy, XUI_COLOR_RGBA(229, 235, 244, 255), XUI_COLOR_RGBA(0, 0, 0, 0), 0.0f, 0.0f);
+	__xuiSeparatorSetupBox(&pDemo->tRootBox, XUI_COLOR_RGBA(229, 235, 244, 255), XUI_COLOR_RGBA(0, 0, 0, 0), 0.0f, 0.0f);
 	__xuiSeparatorThickness(18.0f, 18.0f, 18.0f, 18.0f, &tPadding);
 	(void)xuiWidgetSetRect(pDemo->pRoot, (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	(void)xuiWidgetSetLayoutType(pDemo->pRoot, XUI_LAYOUT_GRID);
@@ -314,8 +306,8 @@ static int __xuiSeparatorCreateUi(xui_separator_demo_t* pDemo)
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetCreate(pDemo->pContext, &pDemo->pRight);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiSeparatorSetupBox(&pDemo->tPanelBox[0], &pDemo->tProxy, XUI_COLOR_RGBA(248, 250, 253, 255), XUI_COLOR_RGBA(170, 184, 202, 255), 5.0f, 1.0f);
-	__xuiSeparatorSetupBox(&pDemo->tPanelBox[1], &pDemo->tProxy, XUI_COLOR_RGBA(241, 245, 250, 255), XUI_COLOR_RGBA(170, 184, 202, 255), 5.0f, 1.0f);
+	__xuiSeparatorSetupBox(&pDemo->tPanelBox[0], XUI_COLOR_RGBA(248, 250, 253, 255), XUI_COLOR_RGBA(170, 184, 202, 255), 5.0f, 1.0f);
+	__xuiSeparatorSetupBox(&pDemo->tPanelBox[1], XUI_COLOR_RGBA(241, 245, 250, 255), XUI_COLOR_RGBA(170, 184, 202, 255), 5.0f, 1.0f);
 	__xuiSeparatorThickness(14.0f, 14.0f, 14.0f, 14.0f, &tPadding);
 	(void)xuiWidgetSetLayoutType(pDemo->pLeft, XUI_LAYOUT_COLUMN);
 	(void)xuiWidgetSetGap(pDemo->pLeft, 8.0f);
@@ -345,7 +337,7 @@ static int __xuiSeparatorCreateUi(xui_separator_demo_t* pDemo)
 	for ( i = 0; i < GROUP_COUNT; i++ ) {
 		iRet = xuiWidgetCreate(pDemo->pContext, &pDemo->pGroup[i]);
 		if ( iRet != XUI_OK ) return iRet;
-		__xuiSeparatorSetupBox(&pDemo->tGroupBox[i], &pDemo->tProxy, XUI_COLOR_RGBA(231, 238, 247, 255), XUI_COLOR_RGBA(170, 184, 202, 255), 4.0f, 1.0f);
+		__xuiSeparatorSetupBox(&pDemo->tGroupBox[i], XUI_COLOR_RGBA(231, 238, 247, 255), XUI_COLOR_RGBA(170, 184, 202, 255), 4.0f, 1.0f);
 		__xuiSeparatorThickness(10.0f, 10.0f, 10.0f, 10.0f, &tPadding);
 		(void)xuiWidgetSetLayoutType(pDemo->pGroup[i], XUI_LAYOUT_COLUMN);
 		(void)xuiWidgetSetGap(pDemo->pGroup[i], 10.0f);
@@ -400,10 +392,7 @@ static int __xuiSeparatorCreateAssets(xui_separator_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -413,14 +402,14 @@ static int __xuiSeparatorCreateAssets(xui_separator_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiSeparatorFindTtf();
 	if ( sFontPath == NULL ) {
 		printf("xui_separator: no usable system TTF font found\n");
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiSeparatorCreateUi(pDemo);
@@ -432,10 +421,10 @@ static void __xuiSeparatorDestroyAssets(xui_separator_demo_t* pDemo)
 		xuiDestroy(pDemo->pContext);
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 	}
 }
 
@@ -454,13 +443,13 @@ static int __xuiSeparatorFrame(void* pUser)
 	}
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiSeparatorLayout(pDemo);
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -469,7 +458,7 @@ static int __xuiSeparatorFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) {
 		iRet = xgeEnd();
 	}

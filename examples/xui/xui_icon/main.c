@@ -9,7 +9,6 @@
 #define DEMO_HEIGHT 600
 
 typedef struct xui_icon_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -210,7 +209,7 @@ static int __xuiIconDemoDraw(xui_icon_demo_t* pDemo)
 	int iRet;
 
 	pPainter = NULL;
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(20, 24, 29, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(20, 24, 29, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiPainterBegin(pDemo->pContext, pDemo->pTarget, &pPainter);
 	if ( iRet != XUI_OK ) return iRet;
@@ -262,7 +261,7 @@ static int __xuiIconDemoCapture(xui_icon_demo_t* pDemo)
 	iStride = 900 * 4;
 	pPixels = (unsigned char*)malloc((size_t)iStride * 520u);
 	if ( pPixels == NULL ) return XGE_ERROR_OUT_OF_MEMORY;
-	iRet = pDemo->tProxy.surfaceReadRGBA(&pDemo->tProxy, pDemo->pTarget, pPixels, iStride);
+	iRet = xuiSurfaceReadRGBA(pDemo->pTarget, pPixels, iStride);
 	if ( iRet == XGE_OK ) {
 		iRet = xgeImageSavePNG(pDemo->sCapturePath, 900, 520, pPixels, iStride);
 	}
@@ -288,13 +287,7 @@ static int __xuiIconDemoFrame(void* pUser)
 	xgeClear(XGE_COLOR_RGBA(12, 15, 18, 255));
 	tSource = (xui_rect_t){0.0f, 0.0f, 900.0f, 520.0f};
 	tTarget = (xui_rect_t){30.0f, 30.0f, 900.0f, 520.0f};
-	iRet = pDemo->tProxy.surfaceDraw(
-		&pDemo->tProxy,
-		pDemo->pTarget,
-		tSource,
-		tTarget,
-		XUI_COLOR_WHITE,
-		XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSource, tTarget, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	pDemo->iFrame++;
 	if ( pDemo->bCaptureDone ||
@@ -327,9 +320,7 @@ int main(int argc, char** argv)
 	iRet = xgeInit(&tDesc);
 	if ( iRet != XGE_OK ) return 1;
 
-	tDemo.tProxy = xuiProxyXge();
-	iRet = xuiCreate(&tDemo.pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(tDemo.pContext, &tDemo.tProxy);
+	iRet = xuiCreateXge(&tDemo.pContext);
 	if ( iRet == XUI_OK ) iRet = xuiSetVirtualDpi(tDemo.pContext, 1.0f);
 	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 	tSurfaceDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
@@ -338,15 +329,10 @@ int main(int argc, char** argv)
 	tSurfaceDesc.iHeight = 520;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
 	if ( iRet == XUI_OK ) {
-		iRet = tDemo.tProxy.surfaceCreate(&tDemo.tProxy, &tDemo.pTarget, &tSurfaceDesc);
+		iRet = xuiSurfaceCreate(tDemo.pContext, &tDemo.pTarget, &tSurfaceDesc);
 	}
 	if ( iRet == XUI_OK ) {
-		iRet = tDemo.tProxy.fontLoadFile(
-			&tDemo.tProxy,
-			&tDemo.pFont,
-			"C:\\Windows\\Fonts\\segoeui.ttf",
-			15.0f,
-			XUI_FONT_FORMAT_TTF);
+		iRet = xuiContextXgeLoadFont(tDemo.pContext, &tDemo.pFont, "C:\\Windows\\Fonts\\segoeui.ttf", 15.0f, XUI_FONT_FORMAT_TTF);
 		if ( iRet != XUI_OK ) {
 			tDemo.pFont = NULL;
 			iRet = XUI_OK;
@@ -355,9 +341,9 @@ int main(int argc, char** argv)
 	if ( iRet == XUI_OK ) iRet = __xuiIconDemoCreateIcons(&tDemo);
 	if ( iRet == XUI_OK ) iRet = xgeRun(__xuiIconDemoFrame, &tDemo);
 
-	if ( tDemo.pFont != NULL ) tDemo.tProxy.fontDestroy(&tDemo.tProxy, tDemo.pFont);
+	if ( tDemo.pFont != NULL ) xuiFontReleaseChecked(tDemo.pFont);
 	if ( tDemo.pContext != NULL ) xuiDestroy(tDemo.pContext);
-	if ( tDemo.pTarget != NULL ) tDemo.tProxy.surfaceDestroy(&tDemo.tProxy, tDemo.pTarget);
+	if ( tDemo.pTarget != NULL ) xuiSurfaceReleaseChecked(tDemo.pTarget);
 	xgeUnit();
 	return (iRet == XGE_OK) ? 0 : 1;
 }

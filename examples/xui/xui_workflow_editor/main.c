@@ -29,7 +29,6 @@
 #endif
 
 typedef struct xui_workflow_editor_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -659,11 +658,8 @@ static int __xuiWorkflowEditorCreateAssets(xui_workflow_editor_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) { printf("create stage xuiCreate failed: %d\n", iRet); return iRet; }
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) { printf("create stage xuiSetProxy failed: %d\n", iRet); return iRet; }
+	iRet = xuiCreateXge(&pDemo->pContext);
+	if ( iRet != XUI_OK ) { printf("create stage xuiCreateXge failed: %d\n", iRet); return iRet; }
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_W, (float)DEMO_H);
 	if ( iRet != XUI_OK ) { printf("create stage xuiInputViewport failed: %d\n", iRet); return iRet; }
 	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
@@ -672,11 +668,11 @@ static int __xuiWorkflowEditorCreateAssets(xui_workflow_editor_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_W;
 	tSurfaceDesc.iHeight = DEMO_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) { printf("create stage surfaceCreate failed: %d\n", iRet); return iRet; }
 	sFontPath = __xuiWorkflowEditorFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 15.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 15.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) { printf("create stage fontLoadFile failed: %d\n", iRet); return iRet; }
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	iRet = __xuiWorkflowEditorCreateWorkflow(pDemo);
@@ -690,8 +686,8 @@ static void __xuiWorkflowEditorDestroyAssets(xui_workflow_editor_demo_t* pDemo)
 {
 	if ( pDemo->pContext != NULL ) xuiDestroy(pDemo->pContext);
 	if ( pDemo->pWorkflow != NULL ) xuiWorkflowDestroy(pDemo->pWorkflow);
-	if ( pDemo->pFont != NULL ) pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
-	if ( pDemo->pTarget != NULL ) pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+	if ( pDemo->pFont != NULL ) xuiFontReleaseChecked(pDemo->pFont);
+	if ( pDemo->pTarget != NULL ) xuiSurfaceReleaseChecked(pDemo->pTarget);
 }
 
 static void __xuiWorkflowEditorRunToolbarSmoke(xui_workflow_editor_demo_t* pDemo)
@@ -835,7 +831,7 @@ static int __xuiWorkflowEditorFrame(void* pUser)
 		__xuiWorkflowEditorRunToolbarSmoke(pDemo);
 	}
 	__xuiWorkflowEditorApplyRunState(pDemo);
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_W, (float)DEMO_H});
 	if ( iRet != XUI_OK ) return iRet;
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
@@ -853,7 +849,7 @@ static int __xuiWorkflowEditorFrame(void* pUser)
 		                   pDemo->bSaveLoadOK && pDemo->bToolbarValidateOK && pDemo->bToolbarSaveOK && pDemo->bToolbarLoadOK && pDemo->bToolbarRunOK &&
 		                   pDemo->bContextCanvasOK && pDemo->bContextNodeOK && pDemo->bContextEdgeOK && pDemo->bContextPortOK;
 	}
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(224, 232, 242, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(224, 232, 242, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_W, DEMO_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -861,7 +857,7 @@ static int __xuiWorkflowEditorFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(18, 22, 28, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_W, (float)DEMO_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_W, (float)DEMO_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XGE_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;
 	pDemo->iFrame++;

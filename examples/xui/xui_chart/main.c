@@ -15,7 +15,6 @@
 #define DEMO_OFFSET_Y 20.0f
 
 typedef struct xui_chart_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -263,10 +262,7 @@ static int __xuiChartCreateAssets(xui_chart_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_W, (float)DEMO_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -276,11 +272,11 @@ static int __xuiChartCreateAssets(xui_chart_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_W;
 	tSurfaceDesc.iHeight = DEMO_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiChartFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 15.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 15.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiChartCreateUi(pDemo);
@@ -289,8 +285,8 @@ static int __xuiChartCreateAssets(xui_chart_demo_t* pDemo)
 static void __xuiChartDestroyAssets(xui_chart_demo_t* pDemo)
 {
 	if ( pDemo->pContext != NULL ) xuiDestroy(pDemo->pContext);
-	if ( pDemo->pFont != NULL ) pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
-	if ( pDemo->pTarget != NULL ) pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+	if ( pDemo->pFont != NULL ) xuiFontReleaseChecked(pDemo->pFont);
+	if ( pDemo->pTarget != NULL ) xuiSurfaceReleaseChecked(pDemo->pTarget);
 }
 
 static int __xuiChartFrame(void* pUser)
@@ -310,7 +306,7 @@ static int __xuiChartFrame(void* pUser)
 	if ( iRet != XGE_OK ) {
 		return __xuiChartFrameFail(pDemo, "xgeBegin failed", iRet);
 	}
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_W, (float)DEMO_H});
 	if ( iRet != XUI_OK ) return __xuiChartFrameFail(pDemo, "pumpInput", iRet);
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
@@ -328,7 +324,7 @@ static int __xuiChartFrame(void* pUser)
 	}
 	pDemo->bCreateOK = (pDemo->pChart[0] != NULL) && (pDemo->pChart[1] != NULL) && (pDemo->pChart[2] != NULL) && (pDemo->pChart[3] != NULL);
 	pDemo->bLayoutOK = xuiChartGetPlotRect(pDemo->pChart[0]).fW > 100.0f;
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(226, 234, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(226, 234, 244, 255));
 	if ( iRet != XUI_OK ) {
 		return __xuiChartFrameFail(pDemo, "surfaceClear failed", iRet);
 	}
@@ -340,7 +336,7 @@ static int __xuiChartFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(18, 22, 28, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_W, (float)DEMO_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_W, (float)DEMO_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XGE_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) {
 		return __xuiChartFrameFail(pDemo, "present failed", iRet);

@@ -25,7 +25,6 @@
 #endif
 
 typedef struct xui_codeedit_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -230,21 +229,13 @@ static int __xuiCodeEditRootRender(xui_widget pWidget, xui_draw_context pDraw, u
 	pDemo = (xui_codeedit_demo_t*)pUser;
 	if ( pWidget == NULL || pDraw == NULL || pDemo == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	if ( pDemo->tProxy.drawRectFill != NULL ) {
-		(void)pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(234, 238, 245, 255));
-	}
-	if ( pDemo->tProxy.drawRectFill != NULL ) {
-		tHeader = (xui_rect_t){24.0f, 18.0f, tRect.fW - 48.0f, 44.0f};
-		(void)pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tHeader, XUI_COLOR_RGBA(247, 250, 255, 255));
-	}
-	if ( pDemo->tProxy.drawText != NULL && pDemo->pFont != NULL ) {
-		(void)pDemo->tProxy.drawText(&pDemo->tProxy, pDraw,
-			&(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
+	(void)xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(234, 238, 245, 255), 0, 0);
+	tHeader = (xui_rect_t){24.0f, 18.0f, tRect.fW - 48.0f, 44.0f};
+	(void)xuiDrawBox(pDraw, tHeader, 0, XUI_COLOR_RGBA(247, 250, 255, 255), 0, 0);
+	if ( pDemo->pFont != NULL ) {
+		(void)xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
 				.pFont=pDemo->pFont, .sText="Line number padding",
-				.iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT},
-			(xui_rect_t){38.0f, 18.0f, 142.0f, 44.0f},
-			XUI_COLOR_RGBA(51, 65, 85, 255),
-			XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				.iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, (xui_rect_t){38.0f, 18.0f, 142.0f, 44.0f}, XUI_COLOR_RGBA(51, 65, 85, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -568,10 +559,7 @@ static int __xuiCodeEditCreateAssets(xui_codeedit_demo_t* pDemo)
 	const char* sFallbackPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_W, (float)DEMO_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -581,7 +569,7 @@ static int __xuiCodeEditCreateAssets(xui_codeedit_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_W;
 	tSurfaceDesc.iHeight = DEMO_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiCodeEditFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
@@ -589,7 +577,7 @@ static int __xuiCodeEditCreateAssets(xui_codeedit_demo_t* pDemo)
 	if ( sFallbackPath != NULL ) {
 		(void)xgeFontFallbackSet(sFallbackPath, 14.0f);
 	}
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 14.0f, XUI_FONT_FORMAT_TTF);
 	xgeFontFallbackClear();
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
@@ -603,7 +591,7 @@ static void __xuiCodeEditDestroyAssets(xui_codeedit_demo_t* pDemo)
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 }
@@ -631,7 +619,7 @@ static int __xuiCodeEditFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_W, (float)DEMO_H});
 	if ( iRet != XUI_OK ) return iRet;
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
@@ -641,7 +629,7 @@ static int __xuiCodeEditFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiCodeEditRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_W, DEMO_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -650,7 +638,7 @@ static int __xuiCodeEditFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(20, 24, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_W, (float)DEMO_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_W, (float)DEMO_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;
 	pDemo->iFrame++;

@@ -10,13 +10,11 @@
 #define PANEL_STYLE_COUNT 8
 
 typedef struct repro_panel_style_t {
-	xui_proxy_t* pProxy;
 	uint32_t iFill;
 	uint32_t iBorder;
 } repro_panel_style_t;
 
 typedef struct repro_app_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -98,22 +96,19 @@ static int __reproRootRender(xui_widget pWidget, xui_draw_context pDraw, uint32_
 	(void)iState;
 	if ( pWidget == NULL || pApp == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, XUI_COLOR_RGBA(235, 241, 248, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(235, 241, 248, 255), 0, 0);
 }
 
 static int __reproPanelRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iState, void* pUser)
 {
 	repro_panel_style_t* pStyle = (repro_panel_style_t*)pUser;
 	xui_rect_t tRect;
-	int iRet;
 	(void)iState;
-	if ( pWidget == NULL || pStyle == NULL || pStyle->pProxy == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pWidget == NULL || pStyle == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = pStyle->pProxy->drawRectFill(pStyle->pProxy, pDraw, tRect, pStyle->iFill);
-	if ( iRet != XUI_OK ) return iRet;
-	return pStyle->pProxy->drawRectStroke(pStyle->pProxy, pDraw, tRect, 1.0f, pStyle->iBorder);
+	return xuiDrawBox(pDraw, tRect, 0, pStyle->iFill, 1.0f, pStyle->iBorder);
 }
 
 static int __reproStyleWidget(repro_app_t* pApp, xui_widget pWidget, uint32_t iFill, uint32_t iBorder)
@@ -121,7 +116,6 @@ static int __reproStyleWidget(repro_app_t* pApp, xui_widget pWidget, uint32_t iF
 	repro_panel_style_t* pStyle;
 	if ( pApp->iStyleCount >= PANEL_STYLE_COUNT ) return XUI_ERROR_OUT_OF_MEMORY;
 	pStyle = &pApp->arrStyle[pApp->iStyleCount++];
-	pStyle->pProxy = &pApp->tProxy;
 	pStyle->iFill = iFill;
 	pStyle->iBorder = iBorder;
 	return xuiWidgetSetCacheRenderCallback(pWidget, __reproPanelRender, pStyle);
@@ -449,9 +443,7 @@ static int __reproCreateAssets(repro_app_t* pApp)
 	xui_surface_desc_t tSurface;
 	const char* sFont;
 	int iRet;
-	pApp->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pApp->pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pApp->pContext, &pApp->tProxy);
+	iRet = xuiCreateXge(&pApp->pContext);
 	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pApp->pContext, (float)DEMO_W, (float)DEMO_H);
 	if ( iRet != XUI_OK ) return iRet;
 	memset(&tSurface, 0, sizeof(tSurface));
@@ -460,11 +452,11 @@ static int __reproCreateAssets(repro_app_t* pApp)
 	tSurface.iHeight = DEMO_H;
 	tSurface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	tSurface.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pApp->tProxy.surfaceCreate(&pApp->tProxy, &pApp->pTarget, &tSurface);
+	iRet = xuiSurfaceCreate(pApp->pContext, &pApp->pTarget, &tSurface);
 	if ( iRet != XUI_OK ) return iRet;
 	sFont = __reproFindFont();
 	if ( sFont == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pApp->tProxy.fontLoadFile(&pApp->tProxy, &pApp->pFont, sFont, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pApp->pContext, &pApp->pFont, sFont, 13.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet == XUI_OK ) iRet = xuiSetDefaultFont(pApp->pContext, pApp->pFont);
 	if ( iRet == XUI_OK ) iRet = __reproCreateUi(pApp);
 	return iRet;
@@ -477,11 +469,11 @@ static void __reproDestroy(repro_app_t* pApp)
 		pApp->pContext = NULL;
 	}
 	if ( pApp->pFont != NULL ) {
-		pApp->tProxy.fontDestroy(&pApp->tProxy, pApp->pFont);
+		(void)xuiFontReleaseChecked(pApp->pFont);
 		pApp->pFont = NULL;
 	}
 	if ( pApp->pTarget != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget);
+		(void)xuiSurfaceReleaseChecked(pApp->pTarget);
 		pApp->pTarget = NULL;
 	}
 }
@@ -526,7 +518,7 @@ static int __reproFrame(void* pUser)
 	}
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInput(pApp->pContext);
+	iRet = xuiPumpInput(pApp->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	iRet = xuiDispatchPendingEvents(pApp->pContext);
@@ -535,7 +527,7 @@ static int __reproFrame(void* pUser)
 	iRet = xuiUpdate(pApp->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__reproCheckLayout(pApp);
-	iRet = pApp->tProxy.surfaceClear(&pApp->tProxy, pApp->pTarget, XUI_COLOR_RGBA(235, 241, 248, 255));
+	iRet = xuiSurfaceClear(pApp->pTarget, XUI_COLOR_RGBA(235, 241, 248, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tClip = (xui_rect_i_t){0, 0, DEMO_W, DEMO_H};
 	iRet = xuiRender(pApp->pContext, pApp->pTarget, &tClip, 1);
@@ -544,8 +536,7 @@ static int __reproFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(20, 25, 33, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_W, (float)DEMO_H};
 	tDst = (xui_rect_t){0.0f, 0.0f, (float)xgeGetWidth(), (float)xgeGetHeight()};
-	iRet = pApp->tProxy.surfaceDraw(&pApp->tProxy, pApp->pTarget, tSrc, tDst,
-		XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pApp->pContext, pApp->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;
 	pApp->iFrames++;

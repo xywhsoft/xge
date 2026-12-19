@@ -15,12 +15,10 @@
 #define LABEL_COUNT	14
 
 typedef struct xui_checkcard_icon_t {
-	xui_proxy pProxy;
 	uint32_t iColor;
 } xui_checkcard_icon_t;
 
 typedef struct xui_checkcard_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pTitleFont;
@@ -142,13 +140,12 @@ static int __xuiCheckCardRootRender(xui_widget pWidget, xui_draw_context pDraw, 
 	pDemo = (xui_checkcard_demo_t*)pUser;
 	if ( pDemo == NULL ) return XUI_OK;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(246, 249, 253, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(246, 249, 253, 255), 0, 0);
 }
 
 static int __xuiCheckCardIconRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_checkcard_icon_t* pIcon;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	float fX;
 	float fY;
@@ -157,15 +154,13 @@ static int __xuiCheckCardIconRender(xui_widget pWidget, xui_draw_context pDraw, 
 	(void)iStateId;
 	pIcon = (xui_checkcard_icon_t*)pUser;
 	if ( pIcon == NULL ) return XUI_OK;
-	pProxy = pIcon->pProxy;
-	if ( pProxy == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	tRect = xuiWidgetGetContentRect(pWidget);
 	fX = tRect.fX + 7.0f;
 	fY = tRect.fY + 7.0f;
-	iRet = pProxy->drawRectFill(pProxy, pDraw, (xui_rect_t){fX, fY, 13.0f, 31.0f}, pIcon->iColor);
-	if ( iRet == XUI_OK ) iRet = pProxy->drawRectFill(pProxy, pDraw, (xui_rect_t){fX + 11.0f, fY + 22.0f, 15.0f, 9.0f}, pIcon->iColor);
-	if ( iRet == XUI_OK ) iRet = pProxy->drawRectFill(pProxy, pDraw, (xui_rect_t){fX + 23.0f, fY + 27.0f, 5.0f, 5.0f}, pIcon->iColor);
-	if ( iRet == XUI_OK ) iRet = pProxy->drawRectFill(pProxy, pDraw, (xui_rect_t){fX + 27.0f, fY + 36.0f, 4.0f, 4.0f}, __xuiCheckCardColorWithAlpha(pIcon->iColor, 150));
+	iRet = xuiDrawBox(pDraw, (xui_rect_t){fX, fY, 13.0f, 31.0f}, 0, pIcon->iColor, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDrawBox(pDraw, (xui_rect_t){fX + 11.0f, fY + 22.0f, 15.0f, 9.0f}, 0, pIcon->iColor, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDrawBox(pDraw, (xui_rect_t){fX + 23.0f, fY + 27.0f, 5.0f, 5.0f}, 0, pIcon->iColor, 0, 0);
+	if ( iRet == XUI_OK ) iRet = xuiDrawBox(pDraw, (xui_rect_t){fX + 27.0f, fY + 36.0f, 4.0f, 4.0f}, 0, __xuiCheckCardColorWithAlpha(pIcon->iColor, 150), 0, 0);
 	return iRet;
 }
 
@@ -229,7 +224,6 @@ static int __xuiCheckCardAddIcon(xui_checkcard_demo_t* pDemo, int iIndex, xui_wi
 	iRet = xuiWidgetCreate(pDemo->pContext, &pIcon);
 	if ( iRet != XUI_OK ) return iRet;
 	pDemo->arrIcon[iIndex].iColor = iColor;
-	pDemo->arrIcon[iIndex].pProxy = &pDemo->tProxy;
 	(void)xuiWidgetSetLayoutType(pIcon, XUI_LAYOUT_MANUAL);
 	(void)xuiWidgetSetCacheRenderCallback(pIcon, __xuiCheckCardIconRender, &pDemo->arrIcon[iIndex]);
 	(void)xuiWidgetSetHitTestVisible(pIcon, 0);
@@ -408,10 +402,7 @@ static int __xuiCheckCardCreateAssets(xui_checkcard_demo_t* pDemo)
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
@@ -421,13 +412,13 @@ static int __xuiCheckCardCreateAssets(xui_checkcard_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiCheckCardFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pTitleFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pTitleFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pBodyFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pBodyFont, sFontPath, 13.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pBodyFont);
 	return __xuiCheckCardCreateUi(pDemo);
@@ -440,15 +431,15 @@ static void __xuiCheckCardDestroyAssets(xui_checkcard_demo_t* pDemo)
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pTitleFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pTitleFont);
+		(void)xuiFontReleaseChecked(pDemo->pTitleFont);
 		pDemo->pTitleFont = NULL;
 	}
 	if ( pDemo->pBodyFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pBodyFont);
+		(void)xuiFontReleaseChecked(pDemo->pBodyFont);
 		pDemo->pBodyFont = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -469,7 +460,7 @@ static int __xuiCheckCardFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -479,7 +470,7 @@ static int __xuiCheckCardFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiCheckCardRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -487,7 +478,7 @@ static int __xuiCheckCardFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;
 	pDemo->iFrame++;

@@ -12,14 +12,12 @@
 #define LABEL_COUNT (LABEL_AREA_COUNT * LABEL_PER_AREA)
 
 typedef struct xui_label_box_t {
-	xui_proxy_t* pProxy;
 	uint32_t iFill;
 	uint32_t iStroke;
 	float fStrokeWidth;
 } xui_label_box_t;
 
 typedef struct xui_label_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -180,24 +178,16 @@ static int __xuiLabelBoxRender(xui_widget pWidget, xui_draw_context pDraw, uint3
 {
 	xui_label_box_t* pBox;
 	xui_rect_t tRect;
-	int iRet;
 
 	(void)iStateId;
 	pBox = (xui_label_box_t*)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) || (pBox->pProxy == NULL) ) {
+	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	iRet = pBox->pProxy->drawRectFill(pBox->pProxy, pDraw, tRect, pBox->iFill);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	if ( pBox->fStrokeWidth > 0.0f ) {
-		iRet = pBox->pProxy->drawRectStroke(pBox->pProxy, pDraw, tRect, pBox->fStrokeWidth, pBox->iStroke);
-	}
-	return iRet;
+	return xuiDrawBox(pDraw, tRect, 0, pBox->iFill, pBox->fStrokeWidth, pBox->iStroke);
 }
 
 static void __xuiLabelThickness(float fLeft, float fTop, float fRight, float fBottom, xui_thickness_t* pOut)
@@ -266,7 +256,6 @@ static int __xuiLabelAddArea(xui_label_demo_t* pDemo, int iArea, uint32_t iFill)
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	pDemo->tAreaBox[iArea].pProxy = &pDemo->tProxy;
 	pDemo->tAreaBox[iArea].iFill = iFill;
 	pDemo->tAreaBox[iArea].iStroke = XUI_COLOR_RGBA(170, 184, 202, 255);
 	pDemo->tAreaBox[iArea].fStrokeWidth = 1.0f;
@@ -298,7 +287,6 @@ static int __xuiLabelAddLabel(xui_label_demo_t* pDemo, int iArea, int iSlot, con
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	pDemo->tCellBox[iIndex].pProxy = &pDemo->tProxy;
 	pDemo->tCellBox[iIndex].iFill = (iArea == 2) ? arrBg[iSlot] : XUI_COLOR_RGBA(255, 255, 255, 0);
 	pDemo->tCellBox[iIndex].iStroke = (iArea == 1) ? XUI_COLOR_RGBA(74, 126, 184, 255) : XUI_COLOR_RGBA(210, 219, 230, 0);
 	pDemo->tCellBox[iIndex].fStrokeWidth = (iArea == 1 || iArea == 2) ? 1.0f : 0.0f;
@@ -470,15 +458,9 @@ static int __xuiLabelCreateAssets(xui_label_demo_t* pDemo)
 	xui_surface_desc_t tSurfaceDesc;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) {
-		printf("xui_label: xuiCreate failed: %d\n", iRet);
-		return iRet;
-	}
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) {
-		printf("xui_label: xuiSetProxy failed: %d\n", iRet);
+		printf("xui_label: xuiCreateXge failed: %d\n", iRet);
 		return iRet;
 	}
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
@@ -492,7 +474,7 @@ static int __xuiLabelCreateAssets(xui_label_demo_t* pDemo)
 	tSurfaceDesc.iWidth = DEMO_TARGET_W;
 	tSurfaceDesc.iHeight = DEMO_TARGET_H;
 	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiSurfaceCreate(pDemo->pContext, &pDemo->pTarget, &tSurfaceDesc);
 	if ( iRet != XUI_OK ) {
 		printf("xui_label: surfaceCreate failed: %d\n", iRet);
 		return iRet;
@@ -502,9 +484,9 @@ static int __xuiLabelCreateAssets(xui_label_demo_t* pDemo)
 	iRet=xuiEnsureDefaultFont(pDemo->pContext);
 	if(iRet!=XUI_OK)return iRet;
 	pDemo->pFont=xuiGetDefaultFont(pDemo->pContext); /* borrowed from Context */
-	iRet = pDemo->tProxy.fontCreateSized(&pDemo->tProxy, &pDemo->pSmallFont, pDemo->pFont, 10.0f);
+	iRet = xuiFontCreateSized(pDemo->pFont, &pDemo->pSmallFont, 10.0f);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.fontCreateSized(&pDemo->tProxy, &pDemo->pLargeFont, pDemo->pFont, 24.0f);
+	iRet = xuiFontCreateSized(pDemo->pFont, &pDemo->pLargeFont, 24.0f);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	(void)xuiRegisterFont(pDemo->pContext, "body", pDemo->pFont);
@@ -520,13 +502,13 @@ static void __xuiLabelDestroyAssets(xui_label_demo_t* pDemo)
 		xuiDestroy(pDemo->pContext);
 	}
 	if ( pDemo->pLargeFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pLargeFont);
+		(void)xuiFontReleaseChecked(pDemo->pLargeFont);
 	}
 	if ( pDemo->pSmallFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pSmallFont);
+		(void)xuiFontReleaseChecked(pDemo->pSmallFont);
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 	}
 }
 
@@ -548,14 +530,14 @@ static int __xuiLabelFrame(void* pUser)
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){10.0f, 20.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
 	__xuiLabelUpdateDynamic(pDemo);
 	__xuiLabelLayout(pDemo);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiSurfaceClear(pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
@@ -572,7 +554,7 @@ static int __xuiLabelFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){10.0f, 20.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) {
 		iRet = xgeEnd();
 	}
