@@ -5,15 +5,16 @@ injects an unconsumed cleanup status. No graphics/network operation, SDK rebuild
 or normal runtime installation is implied.
 """
 from pathlib import Path
+from xui_test_link import host_recording, recorder_inputs
 import argparse,hashlib,json,os,shutil,subprocess,time
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ('root','baseline-source','static-sdk','runtime-dir','compiler-report','proxy-fixtures','out'):
+    for name in ('root','baseline-source','static-sdk','runtime-dir','compiler-report','out'):
         p.add_argument('--'+name,type=Path,required=True)
-    a=p.parse_args();root,baseline,sdk,runtime,build,fixtures,out=[v.resolve() for v in
-        (a.root,a.baseline_source,a.static_sdk,a.runtime_dir,a.compiler_report,a.proxy_fixtures,a.out)]
+    a=p.parse_args();root,baseline,sdk,runtime,build,out=[v.resolve() for v in
+        (a.root,a.baseline_source,a.static_sdk,a.runtime_dir,a.compiler_report,a.out)]
     sha=lambda f:hashlib.sha256(Path(f).read_bytes()).hexdigest()
     win=os.name=='nt';cc=Path(shutil.which('gcc')).resolve()
     native_report=sdk/'build-report.json';native=json.loads(native_report.read_text(encoding='utf8'))
@@ -24,11 +25,6 @@ def main():
     assert sha(baseline/'extlibs/xrt/xrt.h')==native['xrt_header_sha256']==sha(Path(metadata['source'])/'lib/xrt/xrt.h')
     products=[runtime/n for n in (('xl.exe','xl.dll','xlc.dll') if win else ('xl','libxl.so','libxlc.so'))]
     for f in products:assert sha(f)==metadata['products'][f.name]['sha256']
-    proxy_pins={'xui_test_proxy.c':'740c86aee90b1373324909c74d3ae6c9f446b0c52c84c3ea84cea141c53bdc48',
-        'xui_test_proxy.h':'b42cd48cd68966d969575f717ade56f357dacbcabce746730c9bfb275dd0a80a'}
-    # These are the previously qualified CPU fixture bytes, not the concurrent
-    # geometry changes in this worktree. Retain an exact source hash per file.
-    for n,h in proxy_pins.items():assert sha(fixtures/'tests/xui'/n)==h
     overlays=['include/xui.h','src/xui/core/xui_internal.h','src/xui/workflow/xui_workflow.c',
         'src/xui/workflow/xui_workflow_owned.inl','src/xui/workflow/xui_workflow_widget.c',
         'src/xui/workflow/xui_flow_graph_widget.c','src/xui/workflow/xui_flow_graph_widget_internal.h',
@@ -37,8 +33,7 @@ def main():
         'tests/xui/xui_flow_graph_widget_test.c']
     inputs={str(f):sha(f) for f in (Path(__file__).resolve(),cc,build,native_report,archive,sdk/'xge_build_config.h',*products)}
     inputs.update((str(root/r),sha(root/r)) for r in overlays)
-    inputs.update((str(fixtures/'tests/xui'/n),h) for n,h in proxy_pins.items())
-    out.mkdir(parents=True,exist_ok=False);source=out/'source'
+    inputs.update((str(f),sha(f)) for f in recorder_inputs(root))
     assert not out.is_relative_to(root) and not out.is_relative_to(baseline)
     def link(src,dst):
         try:os.link(src,dst);return dst
@@ -49,7 +44,7 @@ def main():
         if target.exists():target.unlink()
         shutil.copy2(src,target)
     for r in overlays:copy(root/r,source/r)
-    for n in proxy_pins:copy(fixtures/'tests/xui'/n,source/'tests/xui'/n)
+    for f in recorder_inputs(root):copy(f,source/f.relative_to(root))
     for folder in ('include','extlibs/xrt','src/xui/core','src/xge/core'):
         inputs.update((str(f),sha(f)) for f in (source/folder).rglob('*.h'))
     report=dict(complete=False,passed=False,scope=__doc__,source=str(source),inputs=inputs,rows=[],
@@ -74,7 +69,7 @@ def main():
     if not win:systems+=['-Wl,-rpath,'+str(runtime)]
     library=runtime/('xlc.dll' if win else 'libxlc.so')
     units=[source/'src/xui/workflow/xui_workflow.c',source/'src/xui/workflow/xui_workflow_widget.c',
-        source/'src/xui/workflow/xui_flow_graph_widget.c',source/'tests/xui/xui_test_proxy.c']
+        source/'src/xui/workflow/xui_flow_graph_widget.c',*host_recording(source)]
     try:
         for opt in ('O0','O2'):
             for label,case in [('workflow-shared','xui_workflow_shared_widget_test.c'),

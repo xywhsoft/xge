@@ -4,6 +4,7 @@ Uses the explicit frozen engine, matching hosted binary and one resident XRT.
 No GPU, network or desktop mutation. This does not qualify final IDE delivery.
 """
 from pathlib import Path
+from xui_test_link import host_objects, object_inputs
 import argparse,hashlib,json,os,shlex,shutil,subprocess,time
 
 def main():
@@ -38,7 +39,7 @@ int main(void){
  return result;
 }
 ''')
-    inputs={str(v):sha(v)for v in(cc,Path(__file__),runtime,host/'build-report.json',helper)};rows=[]
+    inputs={str(v):sha(v)for v in(cc,Path(__file__),runtime,host/'build-report.json',*object_inputs(root,host),helper)};rows=[]
     report=dict(complete=False,passed=False,scope=__doc__,inputs=inputs,rows=rows,shippingDelivery=False)
     save=lambda:(out/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     env=dict(os.environ)
@@ -53,17 +54,16 @@ int main(void){
     try:
         includes=['-I'+str(root/v[2:])for v in shlex.split((root/'config/includes.rsp').read_text())if v.startswith('-I')]
         includes=['-I'+str(host),'-I'+str(host/'host-xrt'),'-I'+str(headers),'-I'+str(headers/'__xl_runtime'),*includes,'-I'+str(root/'tests/xui')]
-        flags=['-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-parameter','-DXGE_DLL','-DXUI_DLL',*includes]
+        flags=['-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-parameter','-DXGE_XRT_HOST=1','-include',host/'xge_build_config.h',*includes]
         libs=[host/'xge3_host.lib',runtime,'-lm','-lws2_32','-liphlpapi','-lgdi32','-luser32','-lshell32','-lole32','-loleaut32','-luuid','-lwinmm','-lavrt']if win else[host/'libxge3_host.so',runtime,'-pthread','-ldl','-lm']
         for name in ('xui_document_accessible_text_test','xui_message_document_test','xui_message_list_test'):
-            sources=[root/'tests/xui'/(name+'.c'),root/'tests/xui/xui_test_proxy.c']
-            if name=='xui_document_accessible_text_test':sources.append(root/'src/xui/core/xui_unicode.c')
+            sources=[root/'tests/xui'/(name+'.c')]
             objects=[]
             for source in sources:
                 inputs[str(source)]=sha(source);obj=out/(name+'-'+source.stem+'.o');objects.append(obj)
                 run(name+'-'+source.stem,[cc,*flags,'-Dmain=case_main','-c',source,'-o',obj])
             program=out/(name+('.exe'if win else''))
-            run(name+'-build',[cc,*flags,helper,*objects,*libs,'-o',program]);run(name+'-execute',[program])
+            run(name+'-build',[cc,*flags,helper,*objects,*host_objects(root,host,out),*libs[1:],'-o',program]);run(name+'-execute',[program])
         report.update(complete=True,passed=True,inputsUnchanged=all(sha(v)==h for v,h in inputs.items()));assert report['inputsUnchanged']
     except Exception as e:report.update(complete=True,error=str(e));raise
     finally:save()

@@ -5,6 +5,7 @@ links one compiler-owned matching XRT. This does not rebuild/install the SDK,
 host image or language packages and performs no graphics/network operation.
 """
 from pathlib import Path
+from xui_test_link import host_recording, recorder_inputs
 import argparse,hashlib,json,os,shutil,subprocess,time
 
 
@@ -42,9 +43,14 @@ def main():
         target=source/rel;target.parent.mkdir(parents=True,exist_ok=True)
         if target.exists():target.unlink()
         shutil.copy2(root/rel,target)
-    # The proxy is the frozen qualified fixture, not concurrent worktree edits.
-    for rel in('tests/xui/xui_test_proxy.c','tests/xui/xui_test_proxy.h','tests/xui/xui_flow_graph_widget_test.c'):
-        inputs[str(baseline/rel)]=sha(baseline/rel)
+    for f in recorder_inputs(root):
+        inputs[str(f)]=sha(f)
+        target=source/f.relative_to(root)
+        target.parent.mkdir(parents=True,exist_ok=True)
+        if target.exists():target.unlink()
+        shutil.copy2(f,target)
+    case=baseline/'tests/xui/xui_flow_graph_widget_test.c'
+    inputs[str(case)]=sha(case)
     for folder in('include','extlibs/xrt','src/xui/core','src/xge/core'):
         for p in(source/folder).rglob('*.h'):inputs[str(p)]=sha(p)
     report=dict(complete=False,passed=False,scope=__doc__,inputs=inputs,rows=[],
@@ -70,7 +76,7 @@ def main():
     try:
         for opt in('O0','O2'):
             units=[source/'src/xui/workflow'/name for name in('xui_flow_graph.c','xui_workflow.c','xui_flow_graph_widget.c')]
-            units+=[source/'tests/xui/xui_test_proxy.c']
+            units+=host_recording(source)
             for label,case in(('shared','xui_flow_graph_shared_widget_test.c'),('legacy','xui_flow_graph_widget_test.c')):
                 binary=out/(label+'-'+opt+('.exe'if win else''))
                 run(label+'-'+opt+'-build',[cc,*flags,'-'+opt,*units,source/'tests/xui'/case,archive,library,

@@ -5,6 +5,7 @@ fault/reentry/heap balance plus unchanged numeric/lifetime/constructor/CodeEdit
 regressions. Private snapshot probes link only the static archive.
 """
 from pathlib import Path
+from xui_test_link import host_objects, host_recording, object_inputs
 import argparse,hashlib,json,os,re,shutil,subprocess,time
 
 def main():
@@ -41,14 +42,13 @@ def main():
         *sorted((root/'include').glob('*.h')),*sorted((engine/'host-xrt').glob('*')),engine/'xge_build_config.h',
         static/'xge_build_config.h',static/'xge_static_xrt_contract.h',root/'src/xui/code/xui_code_margin_internal.h',
         *[fixtures/'tests/xui'/n for n in (*cases,'xui_code_margin_host.h')],
-        *[root/'tests/xui'/n for n in ('xui_test_proxy.c','xui_test_proxy.h','xui_code_edit_test.c')]]
+        *[root/'tests/xui'/n for n in ('xui_test_recorder.h','xui_code_edit_test.c')]]
     for n in (*cases,'xui_code_margin_host.h'):shutil.copy2(fixtures/'tests/xui'/n,q/n)
-    for n in ('xui_test_proxy.c','xui_test_proxy.h','xui_code_edit_test.c'):shutil.copy2(root/'tests/xui'/n,q/n)
+    for n in ('xui_test_recorder.h','xui_code_edit_test.c'):shutil.copy2(root/'tests/xui'/n,q/n)
     wrapper=q/'original_edit.c';wrapper.write_text('''#include "xui_code_margin_host.h"
 #define main marginOriginalEditMain
 #include "xui_code_edit_test.c"
 #undef main
-#include "xui_test_proxy.c"
 int main(void){marginBind();return marginOriginalEditMain();}
 ''',encoding='utf-8')
     header=qa/'prototype.c';header.write_text('''#include <xui.h>
@@ -57,7 +57,7 @@ int (*eventSlot)(xui_code_margin_model,int,xui_code_margin_event_proc,void*,cons
 int (*state)(xui_code_margin_model,int,xui_code_margin_state_t*)=&xuiCodeMarginModelGetState;
 ''',encoding='utf-8')
     tools={n:Path(shutil.which(n)).resolve()for n in ('gcc','g++')};files+=list(tools.values())
-    inputs={str(v):sha(v)for v in files}
+    files.extend(object_inputs(root,engine));inputs={str(v):sha(v)for v in files}
     r=dict(complete=False,passed=False,shippingDelivery=False,languageQualified=False,networkTests=False,inputs=inputs,rows=[],hot=[],constructor=[])
     env=os.environ.copy();key='PATH'if win else'LD_LIBRARY_PATH'
     env[key]=os.pathsep.join((str(engine),str(runtime.parent),env.get(key,'')))
@@ -80,13 +80,14 @@ int (*state)(xui_code_margin_model,int,xui_code_margin_state_t*)=&xuiCodeMarginM
                 *['-I'+str(v)for v in (qa,q,root,root/'include',root/'src/xui/core',folder,engine/'host-xrt')]]
             flags+=['-DXGE_TEST_STATIC=1']if kind=='static'else['-DXGE_DLL=1','-DXUI_DLL=1']if win else[]
             systems=['-l'+v for v in st['system_libraries']]if kind=='static'else[]
+            link=[*host_recording(root),archive] if kind=='static' else host_objects(root,engine,out)
             if not win:systems+=['-Wl,-rpath,'+str(engine),'-Wl,-rpath,'+str(runtime.parent),'-ldl','-lm','-pthread']
             for std,tool,language in (('c11','gcc','c'),('c++11','g++','c++'),('c++17','g++','c++')):
                 run(kind+'-header-'+std,[tools[tool],'-std='+std,*flags,'-x',language,'-fsyntax-only',header])
             for opt in ('O0','O2'):
                 for label,case in zip(('owned','lifetime','original','constructor','editor'),[*[q/n for n in cases],wrapper]):
                     name=kind+'-'+opt+'-'+label;exe=out/(name+('.exe'if win else''))
-                    run(name+'-build',[tools['gcc'],'-std=c11',*flags,'-'+opt,case,lib,runtime,*systems,'-o',exe])
+                    run(name+'-build',[tools['gcc'],'-std=c11',*flags,'-'+opt,case,*link,runtime,*systems,'-o',exe])
                     data=run(name,[exe,'10']if label=='constructor'else[exe])
                     if label=='owned':
                         assert b'owned Margin passed'in data
