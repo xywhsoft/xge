@@ -110,8 +110,8 @@ static int __xuiXgeRangeDrawAcquired(xui_draw_context draw,
         placed.fY+=xuiInternalPixelFloor((float)(rect.fH-height)*.5f);
     flags &= XUI_TEXT_CLIP|XUI_TEXT_UNDERLINE;
     if(item->iFlags & XUI_TEXT_SHAPE_RTL)flags|=XUI_TEXT_RTL;
-    result=__xuiXgeDrawTextShapeRangeSpansClip(draw,shape,item->iRangeStart,item->iRangeEnd,
-        placed,color,flags,item->fDrawOffsetX,mapped,count,rect);
+    result=xuiInternalXgeDrawTextShapePart(draw,shape,item->iRangeStart,item->iRangeEnd,
+        placed,color,flags,item->fDrawOffsetX,mapped,count,rect,NULL);
     if(mapped!=small)xrtFree(mapped);
     return result;
 }

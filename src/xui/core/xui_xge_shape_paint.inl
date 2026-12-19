@@ -156,9 +156,13 @@ int xuiInternalXgeTextShapeRangeMeasure(const xui_text_shape_t* shape,
     }
     size->fX=fmaxf(pen,right);size->fY=paint->run.fHeight;return XUI_OK;
 }
-static int __xuiXgeDrawTextShapeRangeSpansClip(xui_draw_context draw,
+void xuiInternalXgeFinishTextBatch(void)
+{
+    xgeFlush();
+}
+int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
-    uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count,xui_rect_t clip_rect)
+    uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count,xui_rect_t clip_rect,bool* pending)
 {
     const xui_xge_shape_paint* paint;xge_glyph_run_t view;
     xge_text_paint_span_t small[XUI_XGE_PAINT_SPAN_STACK_CAPACITY],*native=small;
@@ -209,7 +213,7 @@ static int __xuiXgeDrawTextShapeRangeSpansClip(xui_draw_context draw,
         }
         if(clip.fW<=0 || clip.fH<=0){if(native!=small)xrtFree(native);return XUI_OK;}
         xgeFlush();xgeClipSet(clip);clipped=1;
-    }else xgeFlush();
+    }else if(!pending || !*pending)xgeFlush();
     xgeGlyphRunDrawSpans(&view,(float)rect.fX+offset-origin,rect.fY,color,
         XGE_DRAW_SCREEN_SPACE | (offset!=0 || origin!=0?XGE_DRAW_TEXT_SUBPIXEL_X:0),native,count);
     if(flags & XUI_TEXT_UNDERLINE){
@@ -220,7 +224,8 @@ static int __xuiXgeDrawTextShapeRangeSpansClip(xui_draw_context draw,
             xgeShapeLinePx((float)rect.fX+offset,y,(float)rect.fX+offset+width,y,metrics.fUnderlineThickness,color);
         }
     }
-    xgeFlush();
+    if(pending && !clipped)*pending=true;
+    else xgeFlush();
     if(clipped){if(had_clip)xgeClipSet(saved);else xgeClipClear();}
     if(native!=small)xrtFree(native);
     __xuiXgeDrawMarkDirty(draw);return XUI_OK;
@@ -229,7 +234,7 @@ int xuiInternalXgeDrawTextShapeRangeSpans(xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
     uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count)
 {
-    return __xuiXgeDrawTextShapeRangeSpansClip(draw,shape,start,end,rect,color,flags,offset,spans,count,rect);
+    return xuiInternalXgeDrawTextShapePart(draw,shape,start,end,rect,color,flags,offset,spans,count,rect,NULL);
 }
 int xuiInternalXgeDrawTextShapeRange(xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags)

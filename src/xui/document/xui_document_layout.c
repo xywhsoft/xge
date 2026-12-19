@@ -1979,6 +1979,58 @@ static int doc_layout_row_graphemes(xui_document_renderer r, doc_render_block* b
     }
     return XUI_OK;
 }
+static int doc_layout_space(const doc_render_block* b, const doc_fragment* f)
+{
+    if (f->kind == XUI_DOC_SOFT_BREAK) return 1;
+    if (f->run == UINT32_MAX || f->end != f->start + 1 || (f->flags & DOC_GRAPHEME_MEMBER)) return 0;
+    const doc_render_run* run = &b->runs[f->run];
+    return run->text[f->start - run->base_offset] == ' ';
+}
+/* Use normal Unicode boundaries only. Emergency word breaks and joined
+ * graphemes must not turn into letter spacing. */
+enum { DOC_GAP_NONE, DOC_GAP_WORD, DOC_GAP_IDEOGRAPH };
+static int doc_layout_gap(const doc_render_block* b, const doc_fragment* f)
+{
+    if (!(f->flags & DOC_NORMAL_BREAK) || (f->flags & DOC_GRAPHEME_JOIN)) return DOC_GAP_NONE;
+    if (doc_layout_space(b, f)) return DOC_GAP_WORD;
+    if (f->run == UINT32_MAX || f->end - f->start < 3 || (f->flags & XUI_TEXT_CLUSTER_EMOJI)) return DOC_GAP_NONE;
+    const doc_render_run* run = &b->runs[f->run];
+    return xuiInternalTextIsIdeographic(run->text + (f->start - run->base_offset),
+        (int)(f->end - f->start)) ? DOC_GAP_IDEOGRAPH : DOC_GAP_NONE;
+}
+static void doc_layout_justify(doc_render_block* b, size_t first, size_t end,
+    double spare, size_t paint)
+{
+    size_t i, last = end, gaps[3] = {0};
+    while (first < last && doc_layout_space(b, &b->fragments[first])) first++;
+    while (last > first && doc_layout_space(b, &b->fragments[last - 1]))
+        spare += b->fragments[--last].width;
+    if (spare <= 0) return;
+    for (i = first; i + 1 < last; i++) gaps[doc_layout_gap(b, &b->fragments[i])]++;
+    int kind = gaps[DOC_GAP_WORD] ? DOC_GAP_WORD : DOC_GAP_IDEOGRAPH;
+    if (!gaps[kind]) return;
+    /* Keep the natural shape and line cuts. The published advances drive
+     * caret, hit, selection and decoration geometry together. */
+    double extra = spare / gaps[kind];
+    for (i = first; i < end; i++) {
+        doc_fragment* f = &b->fragments[i];
+        if (i < last && (i + 1 == last || doc_layout_gap(b, f) != kind)) continue;
+        double change = i < last ? extra : -f->width;
+        f->width += change;
+        while (paint < b->paint_group_count && b->paint_groups[paint].end_fragment <= i) paint++;
+        if (paint < b->paint_group_count && b->paint_groups[paint].first_fragment <= i) {
+            doc_render_paint_group* group = &b->paint_groups[paint];
+            group->paint_width = fmax(0, group->paint_width + change);
+            group->justified = 1;
+            /* The added advance lies on the visual right of the space. */
+            if (group->bidi_level & 1) {
+                if (i > group->first_fragment) b->fragments[i - 1].flags |= DOC_JUSTIFY_CUT;
+                continue;
+            }
+        }
+        f->flags |= DOC_JUSTIFY_CUT;
+    }
+}
 static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, size_t start, double x, double y, double width, uint32_t alignment, int wrap)
 {
     size_t end = b->fragment_count, first = start, scan;
@@ -2020,6 +2072,8 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
             if (f->baseline > ascent) ascent = f->baseline;
             if (f->height - f->baseline > descent) descent = f->height - f->baseline;
         }
+        if (alignment == 3 && wrap && stop < end && !(b->fragments[stop - 1].flags & DOC_FORCED_BREAK))
+            doc_layout_justify(b, first, stop, width - total, paint_at);
         advance = x + (alignment == 1 ? fmax(0, width - total) / 2 : alignment == 2 ? fmax(0, width - total) : 0);
         if (b->layout_bidi) {
             size_t old_capacity = b->visual_capacity, units = 0, k, slot;

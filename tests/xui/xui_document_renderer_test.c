@@ -791,9 +791,9 @@ static void native_format_pixels(xui_context context, xui_font font,
 static void native_joint_scale_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
-    static const size_t lengths[] = {9000, 105, 90000}; unsigned sample, variant, pass;
+    static const size_t lengths[] = {9000, 105, 90000, 105}; unsigned sample, variant, pass;
     const uint32_t blue = XUI_COLOR_RGBA(20, 40, 180, 255), red = XUI_COLOR_RGBA(180, 20, 40, 255);
-    for (sample = 0; sample < 3; sample++) {
+    for (sample = 0; sample < 4; sample++) {
         char* text = malloc(lengths[sample] + 1); size_t i;
         xui_document documents[2]; xui_document_renderer renderers[2]; xui_surface surfaces[2];
         uint64_t first[2], tail[2]; xui_doc_renderer_desc_t desc = {0};
@@ -805,7 +805,11 @@ static void native_joint_scale_pixels(xui_context context, xui_font font,
             CHECK(xuiDocumentCreate(NULL, &documents[variant]) == XUI_OK &&
                 xuiDocumentBeginTransaction(documents[variant], NULL, &transaction) == XUI_OK);
             paragraph = decoration_insert(transaction, 1, NULL, 0, 0);
-            if (sample == 1) {
+            if (sample == 3) {
+                xui_doc_attributes_t attrs = {.iAlignment = 3};
+                CHECK(xuiDocumentTxnSetAttributes(transaction, paragraph, &attrs) == XUI_OK);
+            }
+            if (sample == 1 || sample == 3) {
                 for (i = 0; i < lengths[sample]; i += variant ? 1 : 3) {
                     char word[4]; size_t bytes = variant ? 1 : 3; uint64_t id;
                     memcpy(word, text + i, bytes); word[bytes] = 0;
@@ -829,7 +833,7 @@ static void native_joint_scale_pixels(xui_context context, xui_font font,
             xui_doc_rect_t caret[2], deep[2]; double width = pass == 1 ? 50 : sample == 1 ? 2000 : 150;
             for (variant = 0; variant < 2; variant++) {
                 xui_doc_position_t at; xui_draw_context draw;
-                uint64_t node = sample == 1 ? first[variant] : tail[variant];
+                uint64_t node = (sample == 1 || sample == 3) ? first[variant] : tail[variant];
                 CHECK(xuiDocumentRendererLayout(renderers[variant], width, 0, 160) == XUI_OK);
                 at = decoration_position(documents[variant], node, variant ? 1 : 2);
                 CHECK(xuiDocumentRendererGetCaretRect(renderers[variant], &at, &caret[variant]) == XUI_OK);
@@ -846,14 +850,16 @@ static void native_joint_scale_pixels(xui_context context, xui_font font,
             if (sample == 2) CHECK(fabs(deep[0].x - deep[1].x) < .01 && fabs(deep[0].y - deep[1].y) < .01 &&
                 fabs(deep[0].height - deep[1].height) < .01);
             {
-                size_t pixel; unsigned blue_pixels = 0, red_pixels = 0;
+                size_t pixel; unsigned blue_pixels = 0, red_pixels = 0, edge = 0;
                 for (pixel = 0; pixel < 520 * 160; pixel++) {
                     const unsigned char* p = first_pixels + pixel * 4;
                     if (p[3] < 64) continue;
+                    if (pixel / 520 < 20 && pixel % 520 >= 146 && pixel % 520 < 150) edge++;
                     if (p[2] > p[0] + 40 && p[2] > p[1] + 40) blue_pixels++;
                     if (p[0] > p[2] + 40 && p[0] > p[1] + 40) red_pixels++;
                 }
-                CHECK(blue_pixels > 20 && (sample != 1 || red_pixels > 20));
+                CHECK(blue_pixels > 20 && ((sample != 1 && sample != 3) || red_pixels > 20));
+                if (sample == 3 && pass != 1) CHECK(edge > 0);
             }
         }
         for (variant = 0; variant < 2; variant++) {
@@ -1089,6 +1095,69 @@ static void native_cross_node_emoji(void)
     puts("Native XGE emoji pack: one merged ZWJ cluster retains cross-node geometry and reflow");
 }
 #endif
+static void justified_rows(int retained)
+{
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
+    xui_surface target; xui_draw_context draw;
+    xuiTestRecorderInit(&proxy);
+    if (retained) xuiTestRecorderEnableRetainedText(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
+    CHECK(xuiSetDefaultFont(context, font) == XUI_OK &&
+        xuiTestSurfaceCreate(&proxy, &target, 160, 120, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+    for (int cjk = 0; cjk < 2; cjk++) {
+        xui_document d; xui_document_transaction t; xui_document_snapshot s;
+        xui_document_renderer r; xui_doc_attributes_t attrs = {0};
+        xui_doc_rect_t rect, rects[4]; xui_doc_range_t range; xui_doc_position_t hit;
+        uint64_t paragraph, text, count, tail;
+        const char* sample = cjk ? "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95" :
+            "aaa bbb ccc ddd eee";
+        CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+        paragraph = add(t, 1, XUI_DOC_PARAGRAPH, NULL);
+        attrs.iAlignment = 3;
+        CHECK(xuiDocumentTxnSetAttributes(t, paragraph, &attrs) == XUI_OK);
+        text = add(t, paragraph, XUI_DOC_TEXT, sample);
+        add(t, paragraph, XUI_DOC_HARD_BREAK, NULL);
+        tail = add(t, paragraph, XUI_DOC_TEXT, "a b");
+        CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
+        CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK &&
+            xuiDocumentRendererCreate(context, NULL, &r) == XUI_OK &&
+            xuiDocumentRendererSetSnapshot(r, s, NULL) == XUI_OK);
+        xuiDocumentSnapshotRelease(s);
+        for (int pass = 0; pass < 3; pass++) {
+            double width = pass == 1 ? 160 : cjk ? 32 : 104;
+            CHECK(xuiDocumentRendererLayout(r, width, 0, 120) == XUI_OK);
+            range.tAnchor = position(d, text, cjk ? 6 : 3);
+            range.tCaret = position(d, text, cjk ? 9 : 4);
+            CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK);
+            CHECK(fabs(rect.x - (pass == 1 ? (cjk ? 21 : 28) : (cjk ? 25 : 41.5))) < .001);
+            CHECK(xuiDocumentRendererGetRangeRects(r, &range, rects, 4, &count) == XUI_OK && count == 1);
+            CHECK(fabs(rects[0].x + rects[0].width - rect.x) < .001);
+            CHECK(xuiDocumentRendererHitTest(r, rect.x - .25, 7, &hit) == XUI_OK &&
+                hit.iNodeId == text && hit.iOffset == range.tCaret.iOffset);
+            CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
+            CHECK(xuiDocumentRendererDraw(r, draw, 0, 0, (xui_rect_t){0, 0, 160, 10},
+                &range, 0x4488ffff) == XUI_OK);
+            CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
+            xui_rect_t selected = xuiTestSurfaceGetLastRectFillColorRect(target, 0x4488ffff);
+            CHECK(selected.fX + selected.fW == floor(rect.x + .5));
+            xui_rect_t ink = xuiTestSurfaceGetLastTextRect(target);
+            CHECK(ink.fX == (pass == 1 ? 0 : cjk ? 25 : 83));
+            if (pass != 1) CHECK(ink.fX + ink.fW == width);
+            range.tCaret = position(d, tail, 3);
+            CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK && fabs(rect.x - 21) < .001);
+            range.tCaret = position(d, text, strlen(sample));
+            CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK);
+            CHECK(fabs(rect.x - (pass == 1 ? (cjk ? 42 : 133) : (cjk ? 14 : 49))) < .001);
+        }
+        xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
+    }
+    xuiDestroy(context); proxy.hooks.surfaceDestroy(&proxy.hooks, target);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
+    if (retained) CHECK(proxy.iTextShapeRangeDrawCount > 0 &&
+        proxy.iRetainedPaintCreated == proxy.iRetainedPaintFreed);
+    puts("Justified English and Chinese rows match text, hit, caret and selection through reflow");
+}
 static void block_style_layout(xui_context context)
 {
     xui_document d; xui_document_transaction t; xui_document_snapshot s;
@@ -3661,6 +3730,7 @@ int main(int argc, char** argv)
     range_rect_geometry(context);
     paragraph_projection_run_boundary(context);
     paragraph_projection_crlf(context);
+    justified_rows(0); justified_rows(1);
     block_style_layout(context);
     extended_inline_layout(context, target, &proxy);
     admonition_title_layout(context, target, &proxy);

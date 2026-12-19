@@ -44,6 +44,13 @@ int xuiInternalXgeFontLoadSystem(xui_resource_group pGroup,xui_font* ppFont,cons
 int xuiInternalXgeTextShape(const xui_text_item_t* pTextItem, xui_text_shape_t* pShape);
 int xuiInternalXgeTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize);
 int xuiInternalXgeTextDraw(xui_resource_group pGroup, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags);
+/* Consecutive parts share one painter-order boundary. A caller passing
+ * pending must finish the batch before changing clip or drawing decorations. */
+int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
+    const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
+    uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count,
+    xui_rect_t clip_rect,bool* pending);
+void xuiInternalXgeFinishTextBatch(void);
 int xuiInternalXgeDrawTextShapeRangeSpans(xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
     uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count);

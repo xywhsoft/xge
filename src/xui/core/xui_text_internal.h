@@ -12,6 +12,7 @@ enum {
 /* Caller supplies bytes+1 zeroed boundary bytes. HARD marks a control's start;
  * HARD_END marks the end of a mandatory sequence (CRLF only at LF's end).
  * Shared by plain and rich text so styles do not change break decisions. */
+int xuiInternalTextIsIdeographic(const char* text, int bytes);
 int xuiInternalTextBreakMap(const char* text, int bytes, unsigned char* boundaries);
 
 /* Display deletion and source-coordinate shaping shared with Document.

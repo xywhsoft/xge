@@ -102,6 +102,12 @@ int xuiInternalTextBreakMap(const char* text, int bytes, unsigned char* boundari
     return __xuiTextBreakMap(text, bytes, boundaries);
 }
 
+int xuiInternalTextIsIdeographic(const char* text, int bytes)
+{
+    size_t at = 0;
+    return __xuiTextBreakClass(__xuiTextBreakDecode(text, (size_t)bytes, &at)) == LBP_ID;
+}
+
 int xuiInternalTextNextHardLine(const char* sText, int iSize, int iStart, int* pEnd, int* pNext)
 {
 	size_t iAt;

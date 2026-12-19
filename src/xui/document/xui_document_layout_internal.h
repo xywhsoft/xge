@@ -19,6 +19,7 @@
 #define DOC_HYPHEN_USED UINT32_C(0x00200000)
 #define DOC_CONTEXT_LAYOUT UINT32_C(0x00100000)
 #define DOC_CONTEXT_LINE_END UINT32_C(0x00080000)
+#define DOC_JUSTIFY_CUT UINT32_C(0x00040000)
 
 typedef struct doc_render_run {
     uint64_t node;
@@ -87,7 +88,7 @@ typedef struct doc_render_paint_group {
     double paint_width;
     double line_height, ascent;
     uint32_t decorations, vertical_marks;
-    uint8_t bidi_level;
+    uint8_t bidi_level, justified;
     size_t shared_seed; /* Seed index + 1; zero uses synchronous text painting. */
     doc_render_paint_variant* variant; /* Borrowed complete insertion context. */
     size_t variant_span; /* Variant seed + 1, or zero for an owned row result. */

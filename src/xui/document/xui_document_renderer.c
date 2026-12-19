@@ -3908,40 +3908,52 @@ static int doc_render_group_color_unit(const doc_render_block* block,
     }
     return bytes != 0;
 }
-static int doc_render_group_text(xui_document_renderer r,
-    const doc_render_block* block,const doc_render_paint_group* group,xui_draw_context draw,
-    xui_rect_t rect,uint32_t color,uint32_t flags,float offset,
-    xui_text_paint_span_t* spans,int count,int use_spans)
+static int doc_render_group_text(const doc_render_block* block, const doc_render_paint_group* group,
+    xui_draw_context draw, xui_rect_t rect, uint32_t color, float offset,
+    xui_text_paint_span_t* spans, int count, int start, int end, bool* pending)
 {
-    xui_text_item_t item;doc_hyphen_lease lease;
-    int result;
-    if((group->shared_seed || group->variant_span) && !group->range_input){
-        const doc_render_paint_seed* seed;
-        int i;
-        if(group->shared_seed>block->paint_seed_count || (group->variant_span && (!(group->variant) || group->variant_span>group->variant->span_count)))
-            return XUI_ERROR_INVALID_STATE;
-        seed=group->variant_span?&group->variant->spans[group->variant_span-1]:&block->paint_seeds[group->shared_seed-1];
-        for(i=0;i<count;i++){
-            spans[i].iStart+=(int)group->shape_start;
-            spans[i].iEnd+=(int)group->shape_start;
+    xui_text_item_t item; doc_hyphen_lease lease;
+    uint32_t flags = (group->bidi_level & 1) ? XUI_TEXT_RTL : 0;
+    const xui_text_shape_t* shape = &group->shape;
+    int base = 0, result;
+    if ((group->shared_seed || group->variant_span) && !group->range_input) {
+        if (group->shared_seed > block->paint_seed_count || (group->variant_span &&
+            (!group->variant || group->variant_span > group->variant->span_count))) return XUI_ERROR_INVALID_STATE;
+        shape = doc_render_seed_shape(block, group->variant_span ?
+            &group->variant->spans[group->variant_span - 1] : &block->paint_seeds[group->shared_seed - 1]);
+        base = (int)group->shape_start;
+    }
+    if (shape->pPaint) {
+        if (base) for (int i = 0; i < count; i++) {
+            spans[i].iStart += base; spans[i].iEnd += base;
         }
-        return xuiInternalXgeDrawTextShapeRangeSpans(draw,doc_render_seed_shape(block,seed),
-            (int)group->shape_start,(int)group->shape_end,rect,color,flags,offset,spans,count);
+        if (group->justified) {
+            result = xuiInternalXgeDrawTextShapePart(draw, shape, base + start, base + end,
+                rect, color, flags, offset, spans, count, rect, pending);
+            if (result != XUI_ERROR_UNSUPPORTED) return result;
+        }
+        result = xuiInternalXgeDrawTextShapeRangeSpans(draw, shape, base + start, base + end,
+            rect, color, flags, offset, spans, count);
+        if (result != XUI_ERROR_UNSUPPORTED || (shape != &group->shape && !group->justified)) return result;
+    } else base = 0;
+    const char* language = block->runs[doc_fragment_paint_run(&block->fragments[group->origin_fragment])].attrs.sLanguage;
+    result = group->range_input && group->shared_seed ?
+        doc_render_seed_range_item(block, group, language, &item, &lease) :
+        doc_render_group_item(group, language, &item, &lease);
+    if (result != XUI_OK) return result;
+    if (base || start) for (int i = 0; i < count; i++) {
+        spans[i].iStart -= base + start; spans[i].iEnd -= base + start;
     }
-    if(group->shape.pPaint){
-        result=xuiInternalXgeDrawTextShapeRangeSpans(draw,&group->shape,0,(int)group->bytes,
-            rect,color,flags,offset,spans,count);
-        if(result!=XUI_ERROR_UNSUPPORTED)return result;
+    if (item.iFlags & XUI_TEXT_SHAPE_RANGE) {
+        item.iRangeEnd = item.iRangeStart + end; item.iRangeStart += start;
+    } else {
+        item.sText += start; item.iTextSize = end - start;
+        if (item.sContext) item.iContextOffset += start;
     }
-    if(group->range_input && group->shared_seed)result=doc_render_seed_range_item(block,group,
-        block->runs[doc_fragment_paint_run(&block->fragments[group->origin_fragment])].attrs.sLanguage,&item,&lease);
-    else result=doc_render_group_item(group,
-        block->runs[doc_fragment_paint_run(&block->fragments[group->origin_fragment])].attrs.sLanguage,&item,&lease);
-    if(result!=XUI_OK)return result;
-    item.fDrawOffsetX=offset;
-    if(use_spans)result=xuiInternalDrawTextSpans(draw,&item,rect,color,flags,spans,count);
-    else result=xuiInternalDrawText(draw,&item,rect,color,flags);
-    doc_context_hyphen_release(&lease);return result;
+    item.fDrawOffsetX = offset;
+    result = xuiInternalDrawTextSpans(draw, &item, rect, color, flags, spans, count);
+    doc_context_hyphen_release(&lease);
+    return result;
 }
 static int doc_render_draw_paint_group(xui_document_renderer r,
     const doc_render_block* block, const doc_render_paint_group* group,
@@ -3950,10 +3962,10 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
     xui_text_paint_span_t small[16], *spans = small;
     const doc_fragment* first = &block->fragments[group->first_fragment];
     const doc_fragment* origin = &block->fragments[group->origin_fragment];
-    xui_rect_t rect = doc_render_rect(ox + doc_render_group_x(block, group), top + origin->y,
-        group->paint_width, group->line_height);
+    double x = ox + doc_render_group_x(block, group), left = DBL_MAX, right = -DBL_MAX;
+    xui_rect_t rect = doc_render_rect(x, top + origin->y, group->paint_width, group->line_height);
     size_t i, at = 0, count = 0;
-    int result;
+    int result = XUI_OK;
     if (!group->bytes) return XUI_OK;
     if (!doc_render_visible(rect, clip)) return XUI_OK;
     r->stats.iDrawFragmentsExamined += 3;
@@ -3964,9 +3976,21 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
         spans = malloc(count * sizeof(*spans));
         if (!spans) return XUI_ERROR_OUT_OF_MEMORY;
     }
+    bool pending = false;
+    size_t from = 0;
     count = 0;
     for (i = group->first_fragment; i < group->end_fragment; ) {
         size_t end = doc_render_paint_run_end(block, group, i);
+        if (group->justified) {
+            size_t stop = i;
+            do {
+                const doc_fragment* f = &block->fragments[stop++];
+                left = fmin(left, f->x); right = fmax(right, f->x + f->width);
+                if (f->flags & DOC_JUSTIFY_CUT) break;
+            } while (stop < end);
+            r->stats.iDrawFragmentsExamined += stop - i;
+            end = stop;
+        }
         const doc_fragment *fragment = &block->fragments[i], *last = &block->fragments[end - 1];
         const doc_render_run* run = &block->runs[doc_fragment_paint_run(fragment)];
         size_t length = fragment->kind == XUI_DOC_SOFT_BREAK ? 1 : (size_t)(last->end - fragment->start);
@@ -3975,10 +3999,21 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
         if (length) spans[count++] = (xui_text_paint_span_t){sizeof(*spans),
             (int)at, (int)(at + length), doc_render_text_foreground(r, &run->attrs)};
         at += length; i = end;
+        if (end == group->end_fragment || (last->flags & DOC_JUSTIFY_CUT)) {
+            if (group->justified) {
+                x = ox + left;
+                rect = doc_render_rect(x, top + origin->y, right - left, group->line_height);
+                left = DBL_MAX; right = -DBL_MAX;
+            }
+            if (count && (!group->justified || rect.fW > 0)) {
+                result = doc_render_group_text(block, group, draw, rect, r->desc.iTextColor,
+                    (float)(x - rect.fX), spans, (int)count, (int)from, (int)at, &pending);
+                if (result != XUI_OK) break;
+            }
+            from = at; count = 0;
+        }
     }
-    result=doc_render_group_text(r,block,group,draw,rect,r->desc.iTextColor,
-        (0) | ((group->bidi_level & 1) ? XUI_TEXT_RTL : 0),
-        (float)(ox+doc_render_group_x(block,group)-rect.fX),spans,(int)count,1);
+    if (pending) xuiInternalXgeFinishTextBatch();
     if (spans != small) free(spans);
     if (result == XUI_OK) result = doc_render_group_decorations(r, block, group, draw, ox, top);
     return result;
@@ -4149,7 +4184,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 uint32_t color = doc_render_text_foreground(r, &run->attrs);
                 while (end < end_fragment) {
                     doc_fragment* next = &b->fragments[end];
-                    if (next->run != f->run || (!doc_render_fragment_text(b, next) && !(next->flags & DOC_INVISIBLE)) ||
+                    if ((b->fragments[end - 1].flags & DOC_JUSTIFY_CUT) || next->run != f->run || (!doc_render_fragment_text(b, next) && !(next->flags & DOC_INVISIBLE)) ||
                         next->start != text_end || fabs(next->y - f->y) > .001 ||
                         fabs(next->x - f->x - width) > .001) break;
                     r->stats.iDrawFragmentsExamined++;
