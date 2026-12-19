@@ -955,7 +955,7 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 		}
 	}
 	if ( tViewport.fW <= 0.0f || tViewport.fH <= 0.0f ) return XUI_OK;
-	iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bOldClip);
+	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bOldClip);
 	if ( iRet != XUI_OK ) goto cleanup;
 	tClip = tViewport;
 	if ( bOldClip ) {
@@ -969,7 +969,7 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 		iRet = XUI_OK;
 		goto cleanup;
 	}
-	iRet = pProxy->drawClipSet(pProxy, pDraw, tClip);
+	iRet = xuiInternalDrawClipSet(pProxy, pDraw, tClip);
 	if ( iRet != XUI_OK ) goto cleanup;
 	iRet = XUI_OK;
 	iFirst = 0;
@@ -1054,8 +1054,8 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 		}
 		if ( iRet != XUI_OK ) break;
 	}
-	iRestore = bOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) :
-		pProxy->drawClipClear(pProxy, pDraw);
+	iRestore = bOldClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) :
+		xuiInternalDrawClipClear(pProxy, pDraw);
 	if ( iRet == XUI_OK ) iRet = iRestore;
 
 cleanup:
@@ -2521,7 +2521,7 @@ static int __xuiTextLayoutDrawBody(xui_text_layout pLayout, xui_surface pTarget,
 		tItem.iFlags = XUI_TEXT_SHAPE_DEFAULT |
 			((iLineFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0);
 		if ( pDraw != NULL ) {
-			iRet = pProxy->drawText(pProxy, pDraw, &tItem, tLineRect,
+			iRet = xuiInternalDrawText(pProxy, pDraw, &tItem, tLineRect,
 				iColor, iLineFlags);
 		} else {
 			iRet = pProxy->textDraw(pProxy, pTarget, &tItem, tLineRect,

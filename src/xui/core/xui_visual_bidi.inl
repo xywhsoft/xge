@@ -312,11 +312,11 @@ static inline int xuiVisualBidiDrawSpans(xui_proxy proxy, xui_draw_context draw,
 {
 	xui_rect_t previous;
 	int had_clip;
-	int result = proxy->drawClipGet(proxy, draw, &previous, &had_clip);
+	int result = xuiInternalDrawClipGet(proxy, draw, &previous, &had_clip);
 	if ( result != XUI_OK ) return result;
 	xui_rect_t clip = had_clip ? xuiInternalRectIntersect(previous, content) : content;
 	if ( clip.fW <= 0 || clip.fH <= 0 ) return XUI_OK;
-	result = proxy->drawClipSet(proxy, draw, clip);
+	result = xuiInternalDrawClipSet(proxy, draw, clip);
 	if ( result != XUI_OK ) return result;
 	int first = xuiVisualBidiRunAtX(layout, clip.fX - origin - 1);
 	for ( int i = first; i < layout->count; ++i ) {
@@ -347,12 +347,12 @@ static inline int xuiVisualBidiDrawSpans(xui_proxy proxy, xui_draw_context draw,
 				.iTextSize=run->last - run->first,
 				.iFlags=XUI_TEXT_SHAPE_DEFAULT | (run->rtl ? XUI_TEXT_SHAPE_RTL : 0)};
 			result = localCount && proxy->drawTextSpans ?
-				proxy->drawTextSpans(proxy, draw, &item, rect, color, flags, local, localCount) :
-				proxy->drawText(proxy, draw, &item, rect, color, flags);
+				xuiInternalDrawTextSpans(proxy, draw, &item, rect, color, flags, local, localCount) :
+				xuiInternalDrawText(proxy, draw, &item, rect, color, flags);
 		}
 		if ( result != XUI_OK ) break;
 	}
-	int restore = had_clip ? proxy->drawClipSet(proxy, draw, previous) : proxy->drawClipClear(proxy, draw);
+	int restore = had_clip ? xuiInternalDrawClipSet(proxy, draw, previous) : xuiInternalDrawClipClear(proxy, draw);
 	return result == XUI_OK ? restore : result;
 }
 

@@ -36,13 +36,13 @@ int doc_view_paint_background(doc_view_data* v, xui_draw_context draw, xui_rect_
 {
     uint32_t color = doc_view_style_color(v->widget, "document.background.color", v->desc.iBackgroundColor);
     return color && v->renderer->proxy->drawRectFill ?
-        v->renderer->proxy->drawRectFill(v->renderer->proxy, draw, content, color) : XUI_OK;
+        xuiInternalDrawRectFill(v->renderer->proxy, draw, content, color) : XUI_OK;
 }
 int doc_view_paint_border(doc_view_data* v, xui_draw_context draw, xui_rect_t content)
 {
     uint32_t color = v->renderer->desc.iBorderColor;
     return color && v->renderer->proxy->drawRectStroke ?
-        v->renderer->proxy->drawRectStroke(v->renderer->proxy, draw,
+        xuiInternalDrawRectStroke(v->renderer->proxy, draw,
             content, 1, color) : XUI_OK;
 }
 static void doc_view_register_styles(xui_context context, xui_widget_type type)
@@ -1636,7 +1636,7 @@ static int doc_view_paint_link(doc_view_data* v, xui_draw_context draw, xui_rect
         rect = xuiInternalRectIntersect(rect, content);
         if (rect.fW > 1 && rect.fH > 1) {
             rect.fX += .5f; rect.fY += .5f; rect.fW -= 1; rect.fH -= 1;
-            result = r->proxy->drawRectStroke(r->proxy, draw, rect, 1, color);
+            result = xuiInternalDrawRectStroke(r->proxy, draw, rect, 1, color);
         }
     }
     if (rects != local) free(rects);

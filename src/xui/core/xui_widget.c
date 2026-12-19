@@ -4737,10 +4737,10 @@ static int __xuiDragAdornerRender(xui_widget pWidget, xui_draw_context pDraw, ui
 		tRect.fY -= pContext->tDragAdornerBounds.fY;
 		if ( pPrimitive->iType == XUI_DRAG_ADORNER_RECT_FILL ) {
 			if ( pProxy->drawRectFill == NULL ) continue;
-			iRet = pProxy->drawRectFill(pProxy, pDraw, tRect, pPrimitive->iColor);
+			iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, pPrimitive->iColor);
 		} else if ( pPrimitive->iType == XUI_DRAG_ADORNER_RECT_STROKE ) {
 			if ( pProxy->drawRectStroke == NULL ) continue;
-			iRet = pProxy->drawRectStroke(pProxy, pDraw, tRect,
+			iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect,
 				(pPrimitive->fWidth > 0.0f) ? pPrimitive->fWidth : 1.0f, pPrimitive->iColor);
 		} else {
 			continue;
@@ -8008,12 +8008,12 @@ static int __xuiTooltipCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	tRect.fW = pContext->tTooltipRect.fW;
 	tRect.fH = pContext->tTooltipRect.fH;
 	uint64_t iPaintRevision = pContext->iTooltipRevision;
-	iRet = pProxy->drawRectFill(pProxy, pDraw, tRect, tChrome.iTooltipColor);
+	iRet = xuiInternalDrawRectFill(pProxy, pDraw, tRect, tChrome.iTooltipColor);
 	if ( iRet != XUI_OK || iPaintRevision != pContext->iTooltipRevision ) {
 		return iRet;
 	}
 	if ( (tChrome.fBorderWidth > 0.0f) && ((tChrome.iPopupBorderColor & 0xffu) != 0u) ) {
-		iRet = pProxy->drawRectStroke(pProxy, pDraw, tRect, tChrome.fBorderWidth, tChrome.iPopupBorderColor);
+		iRet = xuiInternalDrawRectStroke(pProxy, pDraw, tRect, tChrome.fBorderWidth, tChrome.iPopupBorderColor);
 		if ( iRet != XUI_OK || iPaintRevision != pContext->iTooltipRevision ) {
 			return iRet;
 		}
@@ -8039,7 +8039,7 @@ static int __xuiTooltipCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 		tText.fY = tRect.fY + 3.0f;
 		tText.fW = tRect.fW - 12.0f;
 		tText.fH = tRect.fH - 6.0f;
-		return pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pContext->tActiveTooltip.sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tChrome.iTooltipTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		return xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pContext->tActiveTooltip.sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, tChrome.iTooltipTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -9290,7 +9290,7 @@ static int __xuiWidgetUpdateBeginOperation(xui_widget pWidget, uint32_t iStateId
 		tClearRect.fW = (float)pSlot->iWidth;
 		tClearRect.fH = (float)pSlot->iHeight;
         pWidget->bCacheMutationActive=1;
-		iRet = pProxy->drawClearRect(pProxy, *ppDraw, tClearRect, iClearColor);
+		iRet = xuiInternalDrawClearRect(pProxy, *ppDraw, tClearRect, iClearColor);
         pWidget->bCacheMutationActive=0;
         if(iRet==XUI_OK && (!__xuiWidgetValid(pWidget) || pWidget->pContext->bCloseRequested))iRet=XUI_ERROR_INVALID_STATE;
 		if ( iRet != XUI_OK ) {
@@ -9420,7 +9420,7 @@ static int __xuiWidgetRenderCacheToDraw(xui_widget pWidget, xui_draw_context pDr
 		(tDst.fY - tWorld.fY) * fScaleY, tDst.fW * fScaleX, tDst.fH * fScaleY);
 	tDst.fX -= tTargetWorld.fX;
 	tDst.fY -= tTargetWorld.fY;
-	iRet = pProxy->drawSurface(pProxy, pDraw, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	iRet = xuiInternalDrawSurface(pProxy, pDraw, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 	if ( iRet == XUI_OK ) {
 		pWidget->pContext->tRenderStats.iDrawnCaches++;
 	}

@@ -462,7 +462,7 @@ int doc_render_image_draw(xui_document_renderer r, doc_node* n, xui_draw_context
     xui_surface surface; xui_surface_desc_t desc = {0};
     int result = doc_render_image_surface(r, n, &surface, &desc);
     if (result != XUI_OK || !r->proxy->drawSurface) return XUI_ERROR_UNSUPPORTED;
-    return r->proxy->drawSurface(r->proxy, draw, surface,
+    return xuiInternalDrawSurface(r->proxy, draw, surface,
         (xui_rect_t){0, 0, (float)desc.iWidth, (float)desc.iHeight}, bounds, XUI_COLOR_WHITE, 0);
 }
 static int doc_render_image_placeholder(xui_document_renderer r, doc_node* n,
@@ -472,12 +472,12 @@ static int doc_render_image_placeholder(xui_document_renderer r, doc_node* n,
     uint64_t bytes = n ? doc_seq_size(n->text) : 0;
     int result;
     if (r->desc.iImagePlaceholderColor && r->proxy->drawRectFill) {
-        result = r->proxy->drawRectFill(r->proxy, draw, bounds,
+        result = xuiInternalDrawRectFill(r->proxy, draw, bounds,
             r->desc.iImagePlaceholderColor);
         if (result != XUI_OK) return result;
     }
     if (r->desc.iImageBorderColor && r->proxy->drawRectStroke) {
-        result = r->proxy->drawRectStroke(r->proxy, draw, bounds, 1,
+        result = xuiInternalDrawRectStroke(r->proxy, draw, bounds, 1,
             r->desc.iImageBorderColor);
         if (result != XUI_OK) return result;
     }
@@ -488,7 +488,7 @@ static int doc_render_image_placeholder(xui_document_renderer r, doc_node* n,
     while (bytes && !doc_utf8(alt, bytes)) bytes--;
     if (!bytes) return XUI_OK;
     alt[bytes] = 0;
-    return r->proxy->drawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=alt, .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,n).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, bounds, r->desc.iImageTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+    return xuiInternalDrawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=alt, .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,n).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, bounds, r->desc.iImageTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 /* SOURCE rows keep layout ownership in an implicit treap. A source edit only
@@ -3757,7 +3757,7 @@ static int doc_render_quote_rails(xui_document_renderer r, doc_render_block* blo
             xui_rect_t rect = doc_render_rect(ox + fmax(0, indent - step) + 3,
                 top, 2, block->height);
             if (doc_render_visible(rect, clip)) {
-                int result = r->proxy->drawRectFill(r->proxy, draw, rect,
+                int result = xuiInternalDrawRectFill(r->proxy, draw, rect,
                     r->desc.iQuoteBorderColor);
                 if (result != XUI_OK) return result;
             }
@@ -3787,7 +3787,7 @@ static int doc_render_decoration_line(xui_document_renderer r,
         thickness = 1;
         offset = strike ? -height * .28 : fmax(1, height * .08);
     }
-    return r->proxy->drawLine(r->proxy, draw, (float)left, (float)(baseline + offset),
+    return xuiInternalDrawLine(r->proxy, draw, (float)left, (float)(baseline + offset),
         (float)right, (float)(baseline + offset), (float)thickness, color);
 }
 static int doc_render_run_decorations(xui_document_renderer r,
@@ -3957,11 +3957,11 @@ static int doc_render_group_text(xui_document_renderer r,
             item.pShape=group->shape.pPaint?&group->shape:NULL;
         }
         item.pPaintSpans=spans;item.iPaintSpanCount=count;
-        result=r->proxy->drawText(r->proxy,draw,&item,rect,color,flags);
+        result=xuiInternalDrawText(r->proxy,draw,&item,rect,color,flags);
     }
     else if(use_spans && !r->proxy->drawTextSpans)result=XUI_ERROR_UNSUPPORTED;
-    else if(use_spans)result=r->proxy->drawTextSpans(r->proxy,draw,&item,rect,color,flags,spans,count);
-    else result=r->proxy->drawText(r->proxy,draw,&item,rect,color,flags);
+    else if(use_spans)result=xuiInternalDrawTextSpans(r->proxy,draw,&item,rect,color,flags,spans,count);
+    else result=xuiInternalDrawText(r->proxy,draw,&item,rect,color,flags);
     doc_context_hyphen_release(&lease);return result;
 }
 static int doc_render_group_clipped_text(xui_document_renderer r,
@@ -3974,10 +3974,10 @@ static int doc_render_group_clipped_text(xui_document_renderer r,
     double z = fmin(outer.fX + outer.fW, floor(right + .5));
     if (z <= a || outer.fH <= 0) return XUI_OK;
     colored.fX = (float)a; colored.fW = (float)(z - a);
-    result = r->proxy->drawClipSet(r->proxy, draw, colored);
+    result = xuiInternalDrawClipSet(r->proxy, draw, colored);
     if (result == XUI_OK) result = doc_render_group_text(r,block,group,draw,rect,color,
         (r->proxy->drawClipSet ? 0 : XUI_TEXT_CLIP) | ((group->bidi_level & 1) ? XUI_TEXT_RTL : 0),offset,NULL,0,0);
-    restored = r->proxy->drawClipSet(r->proxy, draw, outer);
+    restored = xuiInternalDrawClipSet(r->proxy, draw, outer);
     return result == XUI_OK ? restored : result;
 }
 static int doc_render_group_plain_text(xui_document_renderer r,
@@ -4114,7 +4114,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (r->proxy->drawClipGet) {
-        result = r->proxy->drawClipGet(r->proxy, draw, &saved, &had_clip);
+        result = xuiInternalDrawClipGet(r->proxy, draw, &saved, &had_clip);
         if (result != XUI_OK) return result;
     }
     if (had_clip) {
@@ -4124,7 +4124,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
     result = doc_render_resolve_partial_before_y(r, fmax(0, clip.fY - oy));
     if (result != XUI_OK) return result;
     if (r->proxy->drawClipSet) {
-        result = r->proxy->drawClipSet(r->proxy, draw, clip);
+        result = xuiInternalDrawClipSet(r->proxy, draw, clip);
         if (result != XUI_OK) goto draw_done;
     }
     index = doc_render_block_at(r, fmax(0, clip.fY - oy));
@@ -4163,10 +4163,10 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 }
             }
             if (!doc_render_visible(rect, clip)) continue;
-            if (color && r->proxy->drawRectFill) r->proxy->drawRectFill(r->proxy, draw, rect, color);
+            if (color && r->proxy->drawRectFill) xuiInternalDrawRectFill(r->proxy, draw, rect, color);
             if (box->kind == XUI_DOC_CELL && r->proxy->drawRectStroke &&
                 !(r->table_selection.iTableId && doc_render_cell_selected(r, box)))
-                r->proxy->drawRectStroke(r->proxy, draw, rect, 1, r->desc.iTableBorderColor);
+                xuiInternalDrawRectStroke(r->proxy, draw, rect, 1, r->desc.iTableBorderColor);
         }
         result = doc_render_quote_rails(r, b, draw, ox, top, clip);
         if (result != XUI_OK) break;
@@ -4175,7 +4175,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             xui_rect_t rect = doc_render_rect(ox + b->indent, top,
                 fmax(1, r->width - b->indent), b->height);
             if (quote && quote->info && doc_render_visible(rect, clip)) {
-                result = r->proxy->drawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=b->admonition_font, .sText=doc_string(quote->info), .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,quote).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, rect, r->desc.iQuoteBorderColor ? r->desc.iQuoteBorderColor : r->desc.iTextColor, XUI_TEXT_CLIP | XUI_TEXT_ALIGN_MIDDLE);
+                result = xuiInternalDrawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=b->admonition_font, .sText=doc_string(quote->info), .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,quote).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, rect, r->desc.iQuoteBorderColor ? r->desc.iQuoteBorderColor : r->desc.iTextColor, XUI_TEXT_CLIP | XUI_TEXT_ALIGN_MIDDLE);
                 if (result != XUI_OK) break;
             }
         }
@@ -4185,12 +4185,12 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 if (!doc_render_cell_selected(r, box)) continue;
                 rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);
                 if (!doc_render_visible(rect, clip)) continue;
-                r->proxy->drawRectFill(r->proxy, draw, rect, r->table_selection_color);
+                xuiInternalDrawRectFill(r->proxy, draw, rect, r->table_selection_color);
                 if (r->proxy->drawRectStroke)
-                    r->proxy->drawRectStroke(r->proxy, draw, rect, 1, r->desc.iTableBorderColor);
+                    xuiInternalDrawRectStroke(r->proxy, draw, rect, 1, r->desc.iTableBorderColor);
             }
         }
-        if (b->marker_text[0] && r->proxy->drawText) r->proxy->drawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=b->marker_text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, doc_render_rect(ox + fmax(0, b->indent - r->desc.fIndent * r->desc.fZoom), top, r->desc.fIndent * r->desc.fZoom, 24 * r->desc.fZoom), r->desc.iTextColor, XUI_TEXT_CLIP);
+        if (b->marker_text[0] && r->proxy->drawText) xuiInternalDrawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=b->marker_text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, doc_render_rect(ox + fmax(0, b->indent - r->desc.fIndent * r->desc.fZoom), top, r->desc.fIndent * r->desc.fZoom, 24 * r->desc.fZoom), r->desc.iTextColor, XUI_TEXT_CLIP);
         for (i = first_fragment; i < end_fragment; ) {
             size_t first, end, j;
             xui_doc_rect_t bounds;
@@ -4221,13 +4221,13 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                     if (hit == r->find_active) active = 1;
                 }
             }
-            if (background && r->proxy->drawRectFill) r->proxy->drawRectFill(r->proxy, draw, rect, background);
+            if (background && r->proxy->drawRectFill) xuiInternalDrawRectFill(r->proxy, draw, rect, background);
             if (found && r->proxy->drawRectFill)
-                r->proxy->drawRectFill(r->proxy, draw, rect, r->find_result_color);
+                xuiInternalDrawRectFill(r->proxy, draw, rect, r->find_result_color);
             if (doc_render_grapheme_selected(r, b, first, end, selection) && r->proxy->drawRectFill)
-                r->proxy->drawRectFill(r->proxy, draw, rect, selection_color);
+                xuiInternalDrawRectFill(r->proxy, draw, rect, selection_color);
             if (active && r->proxy->drawRectFill)
-                r->proxy->drawRectFill(r->proxy, draw, rect, r->find_active_color);
+                xuiInternalDrawRectFill(r->proxy, draw, rect, r->find_active_color);
         }
         {
         size_t group_at = 0;
@@ -4263,11 +4263,11 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                     if (object_result == XUI_ERROR_UNSUPPORTED && f->kind == XUI_DOC_IMAGE)
                         object_result = doc_render_image_placeholder(r,
                             doc_index_get(r->snapshot->state->index, f->node), draw, rect);
-                    if (object_result == XUI_ERROR_UNSUPPORTED && r->proxy->drawRectStroke) r->proxy->drawRectStroke(r->proxy, draw, rect, 1, r->desc.iBorderColor);
+                    if (object_result == XUI_ERROR_UNSUPPORTED && r->proxy->drawRectStroke) xuiInternalDrawRectStroke(r->proxy, draw, rect, 1, r->desc.iBorderColor);
                     else if (object_result != XUI_OK && object_result != XUI_ERROR_UNSUPPORTED) { result = object_result; break; }
                     if (doc_render_selected(r, f, selection)) {
-                        if (r->proxy->drawRectFill) r->proxy->drawRectFill(r->proxy, draw, rect, selection_color);
-                        if (r->proxy->drawRectStroke) r->proxy->drawRectStroke(r->proxy, draw, rect, 1, selection_color);
+                        if (r->proxy->drawRectFill) xuiInternalDrawRectFill(r->proxy, draw, rect, selection_color);
+                        if (r->proxy->drawRectStroke) xuiInternalDrawRectStroke(r->proxy, draw, rect, 1, selection_color);
                     }
                 }
             } else {
@@ -4314,7 +4314,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                         if (b->fragments[end - 1].flags & DOC_HYPHEN_USED) display[bytes++] = '-';
                         display[bytes] = 0; text = display;
                     } else run->text[text_end - run->base_offset] = 0;
-                    if (r->proxy->drawText) result = r->proxy->drawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=run->font, .sText=text, .iTextSize=-1, .sLanguage=run->attrs.sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP | (!r->proxy->drawLine &&
+                    if (r->proxy->drawText) result = xuiInternalDrawText(r->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=run->font, .sText=text, .iTextSize=-1, .sLanguage=run->attrs.sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP | (!r->proxy->drawLine &&
                             (run->attrs.iMarks & (XUI_DOC_UNDERLINE | XUI_DOC_LINK)) ? XUI_TEXT_UNDERLINE : 0)) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, paint_rect, color, XUI_TEXT_CLIP | (!r->proxy->drawLine &&
                             (run->attrs.iMarks & (XUI_DOC_UNDERLINE | XUI_DOC_LINK)) ? XUI_TEXT_UNDERLINE : 0));
                     run->text[text_end - run->base_offset] = terminator;
@@ -4331,8 +4331,8 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
 draw_done:
     {
         int restored = XUI_OK;
-        if (had_clip && r->proxy->drawClipSet) restored = r->proxy->drawClipSet(r->proxy, draw, saved);
-        else if (r->proxy->drawClipClear) restored = r->proxy->drawClipClear(r->proxy, draw);
+        if (had_clip && r->proxy->drawClipSet) restored = xuiInternalDrawClipSet(r->proxy, draw, saved);
+        else if (r->proxy->drawClipClear) restored = xuiInternalDrawClipClear(r->proxy, draw);
         if (result == XUI_OK) result = restored;
     }
     return result;

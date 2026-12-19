@@ -3354,7 +3354,7 @@ XUI_API int xuiPainterClearRect(xui_painter pPainter, xui_rect_t tRect, uint32_t
 	}
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRectOut(tRect);
-	return (pProxy != NULL) ? pProxy->drawClearRect(pProxy, pPainter->pDraw, tRect, iColor) : XUI_ERROR_NOT_INITIALIZED;
+	return (pProxy != NULL) ? xuiInternalDrawClearRect(pProxy, pPainter->pDraw, tRect, iColor) : XUI_ERROR_NOT_INITIALIZED;
 }
 
 XUI_API int xuiPainterDrawSurface(xui_painter pPainter, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
@@ -3369,7 +3369,7 @@ XUI_API int xuiPainterDrawSurface(xui_painter pPainter, xui_surface pSurface, xu
 	}
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tDst = xuiInternalSnapRect(tDst);
-	return (pProxy != NULL) ? pProxy->drawSurface(pProxy, pPainter->pDraw, pSurface, tSrc, tDst, iColor, iFlags) : XUI_ERROR_NOT_INITIALIZED;
+	return (pProxy != NULL) ? xuiInternalDrawSurface(pProxy, pPainter->pDraw, pSurface, tSrc, tDst, iColor, iFlags) : XUI_ERROR_NOT_INITIALIZED;
 }
 
 XUI_API int xuiPainterDrawSurfaceQuad(xui_painter pPainter, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
@@ -3383,7 +3383,7 @@ XUI_API int xuiPainterDrawSurfaceQuad(xui_painter pPainter, xui_surface pSurface
 		return XUI_OK;
 	}
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
-	return (pProxy != NULL) ? pProxy->drawSurfaceQuad(pProxy, pPainter->pDraw, pSurface, pVertices, iFlags) : XUI_ERROR_NOT_INITIALIZED;
+	return (pProxy != NULL) ? xuiInternalDrawSurfaceQuad(pProxy, pPainter->pDraw, pSurface, pVertices, iFlags) : XUI_ERROR_NOT_INITIALIZED;
 }
 
 XUI_API int xuiPainterDrawMeshTriangles(xui_painter pPainter, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags)
@@ -3413,7 +3413,7 @@ XUI_API int xuiPainterDrawMeshTriangles(xui_painter pPainter, const xui_mesh_ver
 	if ( pProxy->drawMeshTriangles == NULL ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
-	return pProxy->drawMeshTriangles(pProxy, pPainter->pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags);
+	return xuiInternalDrawMeshTriangles(pProxy, pPainter->pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags);
 }
 
 XUI_API int xuiPainterFillPath(xui_painter pPainter, xui_path pPath, uint32_t iColor, float fTolerance)
@@ -3496,9 +3496,9 @@ int xuiInternalDrawDisclosureChevron(xui_proxy pProxy, xui_draw_context pDraw,
 		fX2 = fX0;
 		fY2 = fCY + 3.5f;
 	}
-	iRet = pProxy->drawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, 1.35f, iColor);
+	iRet = xuiInternalDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, 1.35f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pProxy->drawLine(pProxy, pDraw, fX1, fY1, fX2, fY2, 1.35f, iColor);
+	return xuiInternalDrawLine(pProxy, pDraw, fX1, fY1, fX2, fY2, 1.35f, iColor);
 }
 
 XUI_API int xuiPainterDrawSvgPath(xui_painter pPainter, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
@@ -3621,7 +3621,7 @@ XUI_API int xuiPainterDrawText(xui_painter pPainter, xui_font pFont, const char*
 	}
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	tRect = xuiInternalSnapRect(tRect);
-	return (pProxy != NULL) ? pProxy->drawText(pProxy, pPainter->pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags) : XUI_ERROR_NOT_INITIALIZED;
+	return (pProxy != NULL) ? xuiInternalDrawText(pProxy, pPainter->pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags) : XUI_ERROR_NOT_INITIALIZED;
 }
 
 XUI_API int xuiPainterDrawNinePatch(xui_painter pPainter, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, xui_thickness_t tSlice, uint32_t iColor, uint32_t iFlags)

@@ -4303,15 +4303,15 @@ static int __xuiCodeEditAssistCacheRender(xui_widget pWidget, xui_draw_context p
 			pData->sAssistLabel, 0, iStart, (float)iStart * 8.0f);
 		fActive = __xuiCodeEditMeasureTextRange(pProxy, pFont,
 			pData->sAssistLabel, iStart, iEnd, (float)(iEnd - iStart) * 8.0f);
-		(void)pProxy->drawRectFill(pProxy, pDraw,
+		(void)xuiInternalDrawRectFill(pProxy, pDraw,
 			xuiInternalRectFromFloatNearest(tLabel.fX + fPrefix - 2.0f,
 				tLabel.fY + 3.0f, fActive + 4.0f, tLabel.fH - 6.0f),
 			pData->arrAssistColors[0]);
 	}
-	iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sAssistLabel, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, pData->arrAssistColors[1], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sAssistLabel, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLabel, pData->arrAssistColors[1], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->sAssistDocumentation != NULL && pData->sAssistDocumentation[0] != '\0' ) {
-		iRet = pProxy->drawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sAssistDocumentation, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tRect.fX + 8.0f, tRect.fY + 30.0f, tRect.fW - 16.0f, tRect.fH - 34.0f}, pData->arrAssistColors[2], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalDrawText(pProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pData->sAssistDocumentation, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tRect.fX + 8.0f, tRect.fY + 30.0f, tRect.fW - 16.0f, tRect.fH - 34.0f}, pData->arrAssistColors[2], XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return iRet;
 }
@@ -7795,7 +7795,7 @@ static void __xuiCodeEditDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 static int __xuiCodeEditDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( __xuiCodeEditAlpha(iColor) == 0 ) return XUI_OK;
-	return (pProxy != NULL && pProxy->drawRectFill != NULL) ? pProxy->drawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor) : XUI_OK;
+	return (pProxy != NULL && pProxy->drawRectFill != NULL) ? xuiInternalDrawRectFill(pProxy, pDraw, xuiInternalSnapRect(tRect), iColor) : XUI_OK;
 }
 
 static int __xuiCodeEditInvalidateView(xui_widget pWidget)
@@ -7846,14 +7846,14 @@ static int __xuiCodeEditBodyClipBegin(xui_proxy pProxy, xui_draw_context pDraw, 
 	}
 	memset(&tOldClip, 0, sizeof(tOldClip));
 	bHadOldClip = 0;
-	iRet = pProxy->drawClipGet(pProxy, pDraw, &tOldClip, &bHadOldClip);
+	iRet = xuiInternalDrawClipGet(pProxy, pDraw, &tOldClip, &bHadOldClip);
 	if ( iRet != XUI_OK ) return iRet;
 	*pOldClip = tOldClip;
 	*pHadOldClip = bHadOldClip ? 1 : 0;
 	if ( bHadOldClip ) {
 		tClip = __xuiCodeEditIntersectRect(tClip, tOldClip);
 	}
-	iRet = pProxy->drawClipSet(pProxy, pDraw, tClip);
+	iRet = xuiInternalDrawClipSet(pProxy, pDraw, tClip);
 	if ( iRet != XUI_OK ) return iRet;
 	*pActive = 1;
 	return XUI_OK;
@@ -7865,7 +7865,7 @@ static int __xuiCodeEditBodyClipEnd(xui_proxy pProxy, xui_draw_context pDraw, xu
 	if ( (pProxy == NULL) || (pDraw == NULL) || (pProxy->drawClipSet == NULL) || (pProxy->drawClipClear == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return bHadOldClip ? pProxy->drawClipSet(pProxy, pDraw, tOldClip) : pProxy->drawClipClear(pProxy, pDraw);
+	return bHadOldClip ? xuiInternalDrawClipSet(pProxy, pDraw, tOldClip) : xuiInternalDrawClipClear(pProxy, pDraw);
 }
 
 static int __xuiCodeEditRenderLineTextFlags(xui_proxy pProxy, xui_draw_context pDraw,
@@ -7889,7 +7889,7 @@ static int __xuiCodeEditRenderLineTextFlags(xui_proxy pProxy, xui_draw_context p
 		sLine[i] = (ch < 32u) ? ' ' : (char)ch;
 	}
 	sLine[iLength] = '\0';
-	iRet = pProxy->drawText(pProxy, pDraw,
+	iRet = xuiInternalDrawText(pProxy, pDraw,
 		&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont,
 		.sText=sLine, .iTextSize=-1,
 		.iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)},
@@ -8264,7 +8264,7 @@ static int __xuiCodeEditDrawLtrSpans(xui_proxy proxy, xui_draw_context draw, xui
 {
 	const xui_text_item_t item = {.iSize = sizeof(item), .pFont = font, .sText = text, .iTextSize = bytes,
 		.iFlags = XUI_TEXT_SHAPE_DEFAULT};
-	return proxy->drawTextSpans(proxy, draw, &item, rect, color,
+	return xuiInternalDrawTextSpans(proxy, draw, &item, rect, color,
 		XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP, spans, count);
 }
 
@@ -8520,7 +8520,7 @@ static int __xuiCodeEditRenderInlays(xui_widget widget, xui_proxy proxy, xui_dra
 		const xui_code_edit_inlay_t* hint = &data->pInlays[layout->iFirstInlay + i];
 		xui_text_item_t item = {.iSize = sizeof(item), .pFont = font, .sText = hint->sLabel,
 			.iTextSize = hint->iBytes, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
-		status = proxy->drawText(proxy, draw, &item,
+		status = xuiInternalDrawText(proxy, draw, &item,
 			xuiInternalRectFromFloatNearest(x + 4.0f, y, width - 8.0f, lineHeight), color,
 			XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		if ( status != XUI_OK ) return status;
@@ -8651,7 +8651,7 @@ static int __xuiCodeEditRenderBracketOffset(xui_proxy pProxy,
 	}
 	if ( bBorder && __xuiCodeEditAlpha(iBorderColor) != 0 &&
 	     pProxy != NULL && pProxy->drawRectStroke != NULL ) {
-		return pProxy->drawRectStroke(pProxy, pDraw,
+		return xuiInternalDrawRectStroke(pProxy, pDraw,
 			xuiInternalSnapRect(tRect), xuiInternalSnapSize(1.0f),
 			iBorderColor);
 	}
@@ -8910,7 +8910,7 @@ static int __xuiCodeEditDrawDiagnosticWave(xui_proxy pProxy, xui_draw_context pD
 		fNextX = fX + 2.0f;
 		if ( fNextX > fEndX ) fNextX = fEndX;
 		fNextY = tRect.fY + (iUp ? 0.5f : 2.0f);
-		iRet = pProxy->drawLine(pProxy, pDraw, fX, fY, fNextX, fNextY, 1.0f, iColor);
+		iRet = xuiInternalDrawLine(pProxy, pDraw, fX, fY, fNextX, fNextY, 1.0f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
 		fX = fNextX;
 		fY = fNextY;
@@ -9046,7 +9046,7 @@ static int __xuiCodeEditDrawChangeMargin(xui_widget pWidget, xui_proxy pProxy,
 			tA = (xui_vec2_t){tLineRect.fX, tLineRect.fY + tLineRect.fH * 0.5f - 4.0f};
 			tB = (xui_vec2_t){tLineRect.fX + tLineRect.fW, tLineRect.fY + tLineRect.fH * 0.5f};
 			tC = (xui_vec2_t){tLineRect.fX, tLineRect.fY + tLineRect.fH * 0.5f + 4.0f};
-			return pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+			return xuiInternalDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
 		}
 	} else {
 		iColor = __xuiCodeEditColor(pWidget, "codeedit.change.modified.color",
@@ -9099,7 +9099,7 @@ static int __xuiCodeEditDrawDiagnosticIcon(xui_widget pWidget,
 				tLineRect.fX + (tLineRect.fW - fSize) * 0.5f,
 				tLineRect.fY + (tLineRect.fH - fSize) * 0.5f,
 				fSize, fSize);
-			return pProxy->drawSurface(pProxy, pDraw, pAtlas,
+			return xuiInternalDrawSurface(pProxy, pDraw, pAtlas,
 				tSource, tTarget, XUI_COLOR_WHITE, 0);
 		}
 	}

@@ -1135,10 +1135,10 @@ static int xuiDocumentWebObjectDraw_impl(xui_document_snapshot snapshot,
                         !proxy->drawText) return XUI_ERROR_UNSUPPORTED;
                 result=xuiInternalFontAdmit(provider->context,font);
                 if(result!=XUI_OK)return result;
-                result = proxy->drawRectFill(proxy, draw, bounds, fill);
-                if (result == XUI_OK) result = proxy->drawRectStroke(proxy,
+                result = xuiInternalDrawRectFill(proxy, draw, bounds, fill);
+                if (result == XUI_OK) result = xuiInternalDrawRectStroke(proxy,
                     draw, bounds, 1.0f, border);
-                if (result == XUI_OK) result = proxy->drawText(proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=heading, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, label, ink, XUI_TEXT_CLIP);
+                if (result == XUI_OK) result = xuiInternalDrawText(proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=heading, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, label, ink, XUI_TEXT_CLIP);
                 for (line = 0; result == XUI_OK &&
                         line < entry->error_line_count; line++) {
                     char text[sizeof(entry->error_text)];
@@ -1147,7 +1147,7 @@ static int xuiDocumentWebObjectDraw_impl(xui_document_snapshot snapshot,
                     memcpy(text, entry->error_text + start, bytes);
                     text[bytes] = 0;
                     detail.fY = bounds.fY + 24 + (float)(20 * line);
-                    result = proxy->drawText(proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, detail, ink, XUI_TEXT_CLIP);
+                    result = xuiInternalDrawText(proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, detail, ink, XUI_TEXT_CLIP);
                 }
                 if (result == XUI_OK) provider->draw_calls++;
                 xerror* first=xrtTakeError();
@@ -1157,7 +1157,7 @@ static int xuiDocumentWebObjectDraw_impl(xui_document_snapshot snapshot,
                 xuiInternalCleanupPrefixEnd(&prefix);
                 xrtSetErrorTake(first);return result;
             }
-            int result = proxy->drawSurface(proxy, draw, entry->surface,
+            int result = xuiInternalDrawSurface(proxy, draw, entry->surface,
                 (xui_rect_t){0, 0, (float)entry->width, (float)entry->height},
                 bounds, XUI_COLOR_WHITE, 0);
             if (result == XUI_OK) { provider->draw_calls++; entry->drawn = 1; }
