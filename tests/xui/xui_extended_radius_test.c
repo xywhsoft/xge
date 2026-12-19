@@ -363,6 +363,80 @@ static void exercise(int id, int reset)
 #undef PART
 }
 
+/* Check that each tab touches the client and that rounding the free edge
+ * leaves the eight pixel rows (or columns) across the join unchanged. */
+static void compareTabSeam(xui_widget tabs, int placement)
+{
+	int vertical = placement == XUI_TABS_PLACEMENT_LEFT || placement == XUI_TABS_PLACEMENT_RIGHT;
+	int reverse = placement == XUI_TABS_PLACEMENT_BOTTOM || placement == XUI_TABS_PLACEMENT_RIGHT;
+	xui_rect_t c = xuiWidgetGetWorldRect(xuiTabsGetClientWidget(tabs));
+	float client = vertical ? c.fX : c.fY;
+	if (reverse) client += vertical ? c.fW : c.fH;
+	int seam = (int)lroundf(client * dpi / 100);
+	REQUIRE(seam >= 4 && seam + 4 <= (vertical ? width : height));
+	/* Leave out the shared side strokes and their antialiasing. */
+	int inset = (3 * dpi + 99) / 100;
+	for (int j = 0; j < 3; ++j) {
+		xui_rect_t t = xuiWidgetGetWorldRect(xuiTabsGetButtonWidget(tabs, j));
+		float edge = vertical ? t.fX : t.fY;
+		if (!reverse) edge += vertical ? t.fW : t.fH;
+		REQUIRE(edge == client);
+		int startPx = (vertical ? t.fY : t.fX) * dpi / 100;
+		int endPx = (vertical ? t.fY + t.fH : t.fX + t.fW) * dpi / 100;
+		REQUIRE(startPx >= 0 && endPx <= (vertical ? height : width) && endPx - startPx > 2 * inset);
+		for (int a = startPx + inset; a < endPx - inset; ++a) {
+			for (int b = seam - 4; b < seam + 4; ++b) {
+				int x = vertical ? b : a, y = vertical ? a : b;
+				REQUIRE(square[y][x] == rounded[y][x]);
+			}
+		}
+	}
+}
+
+static void checkTabSeams(const char* prefix)
+{
+	static const int placement[] = {XUI_TABS_PLACEMENT_TOP, XUI_TABS_PLACEMENT_BOTTOM,
+		XUI_TABS_PLACEMENT_LEFT, XUI_TABS_PLACEMENT_RIGHT};
+	static const xui_rect_t bounds[] = {
+		{16, 16, 416, 100}, {16, 132, 416, 100}, {16, 248, 200, 264}, {232, 248, 200, 264}
+	};
+	static const float radii[] = {0.5f, XUI_RADIUS_CAPSULE, 10};
+	xui_widget tabs[4], page;
+	name = "Tabs seams";
+	start();
+	for (int i = 0; i < 4; ++i) {
+		OK(xuiTabsCreate(ui, &tabs[i], NULL));
+		OK(xuiTabsSetPlacement(tabs[i], placement[i]));
+		OK(xuiTabsSetTabSize(tabs[i], i < 2 ? 116 : 80, 34));
+		OK(xuiTabsSetTabListButtonVisible(tabs[i], 0));
+		OK(xuiTabsAddPage(tabs[i], "概览", &page));
+		OK(xuiTabsAddPage(tabs[i], "历史", &page));
+		OK(xuiTabsAddPage(tabs[i], "选项", &page));
+		OK(xuiWidgetAddChild(root, tabs[i]));
+		OK(xuiWidgetSetRect(tabs[i], bounds[i]));
+	}
+	for (int selected = 0; selected < 3; ++selected) {
+		for (int i = 0; i < 4; ++i) {
+			OK(xuiTabsSetTabRadius(tabs[i], 0));
+			OK(xuiTabsSetSelected(tabs[i], selected));
+		}
+		draw(square);
+		for (size_t r = 0; r < sizeof(radii) / sizeof(radii[0]); ++r) {
+			for (int i = 0; i < 4; ++i) OK(xuiTabsSetTabRadius(tabs[i], radii[r]));
+			draw(rounded);
+			if (selected == 1 && radii[r] == 10) {
+				char path[1024];
+				int len = snprintf(path, sizeof(path), "%s-tabs.png", prefix);
+				REQUIRE(len > 0 && len < (int)sizeof(path));
+				OK(xgeImageSavePNG(path, width, height, rounded, STRIDE));
+			}
+			for (int i = 0; i < 4; ++i) compareTabSeam(tabs[i], placement[i]);
+		}
+	}
+	end();
+	printf("Tabs seams passed for all four placements at %d%%\n", dpi);
+}
+
 int main(int argc, char** argv)
 {
 	static const char* titles[] = {
@@ -382,6 +456,7 @@ int main(int argc, char** argv)
 	xge_graphics_context graphics;
 	OK(xgeInit(&app));
 	OK(xgeGraphicsContextCreateOffscreenOwned(&graphics, 64, 64, NULL));
+	checkTabSeams(argv[1]);
 	for (int id = 0, page = 1; id < 20; ++id) {
 		name = titles[id];
 		printf("Checking %s\n", name);

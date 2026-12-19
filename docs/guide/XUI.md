@@ -90,11 +90,12 @@ xuiTagInputSetTagRadius(tags, XUI_RADIUS_CAPSULE);
 xuiScrollBarSetThumbRadius(scroll, XUI_RADIUS_CAPSULE);
 ```
 
+- `Tabs` 只在远离内容区的两个角应用半径。选中页签与内容区连通，其余页签共用内容区的边框。改变半径不影响页签的位置和命中范围。
 - `MsgBox` 使用自身窗口的 `window.radius`。设置 `Toast` 的半径会更新同一管理器当前显示的通知和后续通知。
 - `CheckCard` 在圆角模式下用圆形勾选标记，直角模式保留三角角标。`Carousel` 的指示器底色跟随容器半径。
 - 圆角作用于内置绘制。自定义页面、贴图或子控件铺满容器时仍有矩形裁剪区。需要保留背景弧线时，为内容留出内边距。日期格、表格和属性表单元格不参与圆角绘制。
 
-在 Windows PowerShell 中运行以下命令可生成 4 张直角与圆角对照图。默认使用微软雅黑。参数 `-Dpi` 支持 100、125、150、200。测试逐项检查 20 种控件的 27 个半径设置，比较缓存重绘、样式覆盖与移除、恢复直角后的像素。输出位于所选 SDK 目录下的 `xui-extended-<缩放百分比>-<序号>.png`。
+在 Windows PowerShell 中运行以下命令可生成 4 张直角与圆角对照图，以及一张四种页签方向的预览图。默认使用微软雅黑。参数 `-Dpi` 支持 100、125、150、200。测试逐项检查 20 种控件的 27 个半径设置，比较缓存重绘、样式覆盖与移除、恢复直角后的像素。输出位于所选 SDK 目录下的 `xui-extended-<缩放百分比>-<序号>.png`。四向预览图以 `-tabs.png` 结尾，测试会轮换选中页签并比对圆角和直角下的接缝像素。
 
 ```powershell
 python tools/build/build.py default build/xui-lite --define XGE_ENABLE_SHAPE_EX=0 --define XGE_ENABLE_SVG=0 --define XGE_ENABLE_EMOJI=0
