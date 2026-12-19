@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XGE_ENABLE_XUI
 #include "xui_text_bidi.h"
+#include "xui_unicode_core.h"
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
@@ -53,27 +54,18 @@ static int bidi_boundary(xui_text_bidi b,size_t at)
 static int bidi_utf8(const char* text,size_t bytes)
 {
     size_t at=0;
-    while(at<bytes) {
-        unsigned char first=(unsigned char)text[at++]; uint32_t cp; unsigned need,i;
-        if(first<0x80)continue;
-        if(first>=0xc2 && first<=0xdf) { cp=first&31; need=1; }
-        else if(first>=0xe0 && first<=0xef) { cp=first&15; need=2; }
-        else if(first>=0xf0 && first<=0xf4) { cp=first&7; need=3; }
-        else return 0;
-        if(need>bytes-at)return 0;
-        for(i=0;i<need;i++) { unsigned char c=(unsigned char)text[at++]; if((c&0xc0)!=0x80)return 0; cp=(cp<<6)|(c&63); }
-        if((need==2 && cp<0x800) || (need==3 && cp<0x10000) || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff))return 0;
-    }
+    while(at<bytes)if(xuiInternalUtf8NextScalar(text,bytes,&at)==UINT32_MAX)return 0;
     return 1;
 }
 int xuiInternalTextBidiNeedsAnalysis(const char* text,size_t bytes)
 {
-    SBCodepointSequence sequence; SBUInteger at=0;
-    if(!text || bytes>INT_MAX || !bidi_utf8(text,bytes))return 1;
-    sequence=(SBCodepointSequence){SBStringEncodingUTF8,text,bytes};
+    size_t at=0;
+    if(!text || bytes>INT_MAX)return 1;
     while(at<bytes) {
-        SBBidiType type=SBCodepointGetBidiType(SBCodepointSequenceGetCodepointAt(&sequence,&at));
-        switch(type) {
+        uint32_t cp=xuiInternalUtf8NextScalar(text,bytes,&at);
+        if(cp<0x80)continue;
+        if(cp==UINT32_MAX)return 1;
+        switch(SBCodepointGetBidiType(cp)) {
         case SBBidiTypeR: case SBBidiTypeAL: case SBBidiTypeAN:
         case SBBidiTypeLRE: case SBBidiTypeRLE: case SBBidiTypeLRO: case SBBidiTypeRLO:
         case SBBidiTypePDF: case SBBidiTypeLRI: case SBBidiTypeRLI: case SBBidiTypeFSI: case SBBidiTypePDI:

@@ -1,6 +1,33 @@
 #ifndef XUI_UNICODE_CORE_H
 #define XUI_UNICODE_CORE_H
 #include <stdint.h>
+#include <stddef.h>
+
+/* Decode one scalar. End of input or malformed UTF-8 leaves the cursor unchanged. */
+static inline uint32_t xuiInternalUtf8NextScalar(const void* source, size_t bytes, size_t* at)
+{
+	const unsigned char* text = (const unsigned char*)source;
+	size_t start = *at;
+	uint32_t cp;
+	unsigned n, i;
+	if ( start >= bytes ) return UINT32_MAX;
+	cp = text[start];
+	if ( cp < 0x80 ) { (*at)++; return cp; }
+	if ( cp >= 0xc2 && cp <= 0xdf ) { n = 2; cp &= 31; }
+	else if ( cp >= 0xe0 && cp <= 0xef ) { n = 3; cp &= 15; }
+	else if ( cp >= 0xf0 && cp <= 0xf4 ) { n = 4; cp &= 7; }
+	else return UINT32_MAX;
+	if ( n > bytes - start ) return UINT32_MAX;
+	for ( i = 1; i < n; i++ ) {
+		if ( (text[start + i] & 0xc0) != 0x80 ) return UINT32_MAX;
+		cp = (cp << 6) | (text[start + i] & 63);
+	}
+	if ( (n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000) ||
+	     cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ) return UINT32_MAX;
+	*at += n;
+	return cp;
+}
+
 
 /* Window-independent UTF-8 navigation shared by Document and XUI widgets. */
 typedef int (*xui_internal_text_read_proc)(void* user, int offset, unsigned char* byte);

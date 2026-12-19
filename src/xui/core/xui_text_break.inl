@@ -80,21 +80,14 @@ enum {
 
 static utf32_t __xuiTextBreakDecode(const void* pText, size_t iSize, size_t* pAt)
 {
-	xstrview tView;
-	size_t iRead = 0;
-	uint32 iScalar = 0;
+	uint32_t iScalar;
 	XUI_TEXT_BREAK_TEST_COUNT(iDecode, 1);
+	iScalar = xuiInternalUtf8NextScalar(pText, iSize, pAt);
+	if ( iScalar != UINT32_MAX ) return iScalar;
 	if ( *pAt >= iSize ) return EOS;
-	tView.Data = (const char*)pText + *pAt;
-	if ( (unsigned char)*tView.Data < 0x80 ) { (*pAt)++; return (unsigned char)*tView.Data; }
-	tView.Size = iSize - *pAt;
-	if ( xrtUtf8Decode(tView, &iScalar, &iRead) != XUTF_OK ) {
-		/* Match the existing text fallback: each malformed byte makes progress. */
-		iScalar = 0xfffdu;
-		iRead = 1;
-	}
-	*pAt += iRead;
-	return (utf32_t)iScalar;
+	/* Text layout substitutes one replacement character per malformed byte. */
+	(*pAt)++;
+	return 0xfffdu;
 }
 
 static int __xuiTextBreakLetter(enum LineBreakClass iClass)

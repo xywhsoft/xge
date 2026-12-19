@@ -1,20 +1,7 @@
 /* Retained display context is independent of temporary break/Bidi streams. */
 #include "xge_unicode_script.h"
 #include "xui_text_display.h"
-static uint32_t doc_context_decode(const void* source,size_t bytes,size_t* at)
-{
-    const unsigned char* text=source;size_t start=*at;unsigned cp,n,i;
-    if(start>=bytes)return UINT32_MAX;
-    if(text[start]<0x80){(*at)++;return text[start];}
-    if(text[start]>=0xc2 && text[start]<=0xdf){n=2;cp=text[start]&31;}
-    else if(text[start]>=0xe0 && text[start]<=0xef){n=3;cp=text[start]&15;}
-    else if(text[start]>=0xf0 && text[start]<=0xf4){n=4;cp=text[start]&7;}
-    else return UINT32_MAX;
-    if(n>bytes-start)return UINT32_MAX;
-    for(i=1;i<n;i++){if((text[start+i]&0xc0)!=0x80)return UINT32_MAX;cp=(cp<<6)|(text[start+i]&63);}
-    if((n==3 && cp<0x800) || (n==4 && cp<0x10000) || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff))return UINT32_MAX;
-    *at+=n;return cp;
-}
+#include "xui_unicode_core.h"
 static void doc_context_free(doc_shape_context* context)
 {
     if(!context)return;
@@ -96,7 +83,7 @@ static int doc_context_acquire(doc_render_block* block,uint64_t node,const char*
         }else if(span<count && spans[span].start==at && spans[span].kind==XUI_DOC_HARD_BREAK){
             end=(size_t)spans[span].end;memcpy(context->text+display,"\xe2\x80\xa8",3);length=3;
         }else{
-            cp=doc_context_decode(source,bytes,&end);
+            cp=xuiInternalUtf8NextScalar(source,bytes,&end);
             if(cp==UINT32_MAX){result=XUI_ERROR_INVALID_ARGUMENT;goto fail;}
             if(cp==0xad)has_shy=1;
             length=__xuiTextCopyDisplay(source+at,(int)(end-at),NULL);
@@ -121,7 +108,7 @@ static int doc_context_acquire(doc_render_block* block,uint64_t node,const char*
      * so preserve its allocation-free script fast path. */
     if(display && (i<display || count>1)){
         context->scripts=malloc(display);if(!context->scripts){result=XUI_ERROR_OUT_OF_MEMORY;goto fail;}
-        if(!__xgeScriptMap((const unsigned char*)context->text,display,context->scripts,doc_context_decode)){
+        if(!__xgeScriptMap((const unsigned char*)context->text,display,context->scripts,xuiInternalUtf8NextScalar)){
             result=XUI_ERROR_INVALID_ARGUMENT;goto fail;
         }
     }

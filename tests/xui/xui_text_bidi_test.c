@@ -52,7 +52,15 @@ static void contracts(void)
     CHECK(xuiInternalTextBidiNeedsAnalysis("\xd7\x90",2));
     CHECK(xuiInternalTextBidiNeedsAnalysis("\xd8\xa7",2));
     CHECK(xuiInternalTextBidiNeedsAnalysis("\xe2\x81\xa7x\xe2\x81\xa9",7));
-    for(i=0;i<sizeof(invalid)/sizeof(*invalid);i++)CHECK(xuiInternalTextBidiCreate(invalid[i],strlen(invalid[i]),0,&b)==XUI_ERROR_INVALID_ARGUMENT && !b);
+    CHECK(xuiInternalTextBidiNeedsAnalysis("a\0\xf0\x9e\xa4\x80",6));
+    for(i=0;i<128;i++){
+        char c=(char)i;
+        CHECK(!xuiInternalTextBidiNeedsAnalysis(&c,1));
+    }
+    for(i=0;i<sizeof(invalid)/sizeof(*invalid);i++){
+        CHECK(xuiInternalTextBidiNeedsAnalysis(invalid[i],strlen(invalid[i])));
+        CHECK(xuiInternalTextBidiCreate(invalid[i],strlen(invalid[i]),0,&b)==XUI_ERROR_INVALID_ARGUMENT && !b);
+    }
     CHECK(xuiInternalTextBidiCreate(NULL,0,0,&b)==XUI_ERROR_INVALID_ARGUMENT && !b);
     CHECK(xuiInternalTextBidiCreate("x",1,2,&b)==XUI_ERROR_INVALID_ARGUMENT && !b);
     CHECK(xuiInternalTextBidiCreate("",(size_t)INT_MAX+1,0,&b)==XUI_DOC_ERROR_LIMIT && !b);
