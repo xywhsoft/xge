@@ -7906,6 +7906,34 @@ XUI_API int xuiCircularProgressSetClockwise(xui_widget widget, int value);
 XUI_API int xuiCircularProgressGetClockwise(xui_widget widget);
 #endif
 
+#if XUI_ENABLE_LOADING
+/* 无进度值的忙碌指示器。默认 24×24、每圈 0.95 秒，隐藏或暂停时保留相位。
+ * 默认不获取焦点或命中指针。可将轨道色设置为透明。 */
+#define XUI_LOADING_ARC 0
+#define XUI_LOADING_DOTS 1
+
+typedef struct xui_loading_desc_t {
+	uint32_t iSize;
+	int iMode, bPaused;
+	float fPeriod, fThickness;
+	uint32_t iTrackColor, iFillColor;
+} xui_loading_desc_t;
+
+XUI_API xui_widget_type xuiLoadingGetType(xui_context ctx);
+XUI_API int xuiLoadingCreate(xui_context ctx, xui_widget* out, const xui_loading_desc_t* desc);
+XUI_API int xuiLoadingSetColors(xui_widget w, uint32_t track, uint32_t fill);
+XUI_API uint32_t xuiLoadingGetTrackColor(xui_widget w);
+XUI_API uint32_t xuiLoadingGetFillColor(xui_widget w);
+XUI_API int xuiLoadingSetRunning(xui_widget widget, int value);
+XUI_API int xuiLoadingGetRunning(xui_widget widget);
+XUI_API int xuiLoadingSetMode(xui_widget widget, int value);
+XUI_API int xuiLoadingGetMode(xui_widget widget);
+XUI_API int xuiLoadingSetPeriod(xui_widget widget, float value);
+XUI_API float xuiLoadingGetPeriod(xui_widget widget);
+XUI_API int xuiLoadingSetThickness(xui_widget widget, float value);
+XUI_API float xuiLoadingGetThickness(xui_widget widget);
+#endif
+
 /* 取进度条控件类型。 */
 #if XUI_ENABLE_PROGRESS
 XUI_API xui_widget_type xuiProgressGetType(xui_context pContext);

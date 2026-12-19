@@ -57,6 +57,7 @@
     "src/xui/controls/xui_toggle.c": "XUI_ENABLE_TOGGLE",
     "src/xui/controls/xui_progress_value.c": "XUI_ENABLE_PROGRESS || XUI_ENABLE_CIRCULAR_PROGRESS",
     "src/xui/controls/xui_circular_progress.c": "XUI_ENABLE_CIRCULAR_PROGRESS",
+    "src/xui/controls/xui_loading.c": "XUI_ENABLE_LOADING",
     "src/xui/controls/xui_progress.c": "XUI_ENABLE_PROGRESS",
     "src/xui/controls/xui_step_bar.c": "XUI_ENABLE_STEP_BAR",
     "src/xui/controls/xui_slider.c": "XUI_ENABLE_SLIDER",
