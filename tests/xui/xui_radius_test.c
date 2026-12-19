@@ -126,6 +126,58 @@ static void compose(void)
 	xgeRenderTargetFree(&host);
 }
 
+#if XUI_ENABLE_CHART
+static void checkChart(void)
+{
+	xui_widget chart = NULL;
+	int series;
+	OK(xuiChartCreate(ui, &chart, NULL));
+	attach(chart, (xui_rect_t){0, 0, W, H});
+	OK(xuiChartSetLegendVisible(chart, 0));
+	OK(xuiChartSetXAxis(chart, XUI_CHART_AXIS_VALUE));
+	OK(xuiChartSetAnimation(chart, 0, 0));
+	OK(xuiChartSetColors(chart, 0x101010ff, 0x101010ff, 0x101010ff, 0x101010ff,
+		0x101010ff, 0x101010ff, 0x101010ff));
+	OK(xuiChartAddSeries(chart, XUI_CHART_SERIES_LINE, "Line", &series));
+	OK(xuiChartSetSeriesColor(chart, series, 0xff0000ff));
+	OK(xuiChartSetSeriesSymbol(chart, series, XUI_CHART_SYMBOL_NONE));
+	xui_chart_point_t data[] = {{.x = 0, .y = 1}, {.x = 0.2, .y = 1}, {.x = 1, .y = 1}};
+	OK(xuiChartSetSeriesData(chart, series, data, 3));
+	OK(xuiChartSetViewRange(chart, 0, 1, -2, 2));
+	const float pattern[] = {10, 5};
+	OK(xuiChartSetSeriesDash(chart, series, pattern, 2));
+	REQUIRE(render() > 0);
+	xui_vec2_t first, last;
+	OK(xuiChartDataToPixel(chart, 0, 1, &first));
+	OK(xuiChartDataToPixel(chart, 1, 1, &last));
+	int y = (int)first.fY;
+	REQUIRE(last.fX > first.fX + 60 && y > 0 && y + 1 < H);
+	/* The middle sample must not restart the pattern. */
+	for ( int x = (int)first.fX + 5; x + 8 < last.fX; x += 15 ) {
+		REQUIRE(pixels[y][x][0] > 200 && pixels[y][x + 7][0] < 60);
+	}
+	data[0].y = -1;
+	data[1].x = 0.5;
+	data[1].y = 0.1;
+	OK(xuiChartSetSeriesData(chart, series, data, 3));
+	OK(xuiChartSetSeriesSmooth(chart, series, 1));
+	OK(xuiChartSetSeriesAreaFill(chart, series, 1, 0x00ff0080));
+	REQUIRE(render() > 0);
+	for ( int sign = -1; sign <= 1; sign += 2 ) {
+		xui_vec2_t inside, outside;
+		OK(xuiChartDataToPixel(chart, 0.5 + sign * 0.38, sign * 0.3, &inside));
+		OK(xuiChartDataToPixel(chart, 0.5 + sign * 0.38, -sign * 0.3, &outside));
+		int green = pixels[(int)inside.fY][(int)inside.fX][1];
+		REQUIRE(green > 125 && green < 145 && pixels[(int)outside.fY][(int)outside.fX][1] < 60);
+	}
+	/* Far-off samples and a tiny, odd-length dash pattern must stay bounded. */
+	const float tiny[] = {1e-20f, 0.1f, 1e-18f};
+	OK(xuiChartSetSeriesDash(chart, series, tiny, 3));
+	OK(xuiChartSetViewRange(chart, 0.499999, 0.500001, -2, 2));
+	REQUIRE(render() > 0);
+}
+#endif
+
 int main(void)
 {
 	xge_desc_t app = {.iWidth = 64, .iHeight = 64, .iRunMode = XGE_RUN_MANUAL, .iFlags = XGE_INIT_OFFSCREEN};
@@ -246,6 +298,9 @@ int main(void)
 	OK(xuiGetCacheStats(ui, &final));
 	REQUIRE(initial.iSurfaceCount == final.iSurfaceCount && initial.iUsedBytes == final.iUsedBytes);
 	compose();
+#if XUI_ENABLE_CHART
+	checkChart();
+#endif
 	OK(xgeEnd());
 	OK(xuiSurfaceReleaseChecked(target));
 	OK(xuiDestroyChecked(ui));

@@ -20,9 +20,10 @@ static int (*g_pChartCircleFill)(xui_proxy, xui_draw_context, float, float, floa
 static uint32_t g_iChartLodColor = 0;
 static float g_fChartLodMinY = FLT_MAX;
 static int g_iChartLodCircles = 0;
-static xui_draw_path_proc g_pChartDrawPath = NULL;
-static int g_iChartDashedLineCommands = 0;
-static int g_iChartDashedCubicCommands = 0;
+static xui_draw_line_proc g_pChartDrawLine;
+static uint32_t g_iStroke;
+static int g_iSegments;
+static float g_fLongest;
 
 static int __xuiChartRecordCircle(xui_proxy pProxy, xui_draw_context pDraw,
 	float fX, float fY, float fRadius, uint32_t iColor)
@@ -35,20 +36,14 @@ static int __xuiChartRecordCircle(xui_proxy pProxy, xui_draw_context pDraw,
 		g_pChartCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor) : XUI_OK;
 }
 
-static int __xuiChartRecordPath(xui_proxy pProxy, xui_draw_context pDraw,
-	const xui_path_command_t* pCommands, int iCommandCount,
-	const xui_path_style_t* pStyle, float fTolerance)
+static int __xuiChartRecordLine(xui_proxy pProxy, xui_draw_context pDraw, float x, float y,
+	float tx, float ty, float width, uint32_t color)
 {
-	int i;
-
-	if ( pStyle != NULL && pStyle->iDashCount > 0 ) {
-		for ( i = 0; i < iCommandCount; i++ ) {
-			if ( pCommands[i].iCommand == XUI_PATH_CMD_LINE ) g_iChartDashedLineCommands++;
-			if ( pCommands[i].iCommand == XUI_PATH_CMD_CUBIC ) g_iChartDashedCubicCommands++;
-		}
+	if ( (color >> 8) == (g_iStroke >> 8) && width == 2.0f ) {
+		g_iSegments++;
+		g_fLongest = fmaxf(g_fLongest, hypotf(tx - x, ty - y));
 	}
-	return g_pChartDrawPath != NULL ?
-		g_pChartDrawPath(pProxy, pDraw, pCommands, iCommandCount, pStyle, fTolerance) : XUI_OK;
+	return g_pChartDrawLine(pProxy, pDraw, x, y, tx, ty, width, color);
 }
 
 static int __xuiChartMeasureRenderAllocations(xui_context pContext, size_t* pPeakBytes)
@@ -430,8 +425,8 @@ int main(void)
 	xuiTestProxyInit(&tNoVectorState);
 	g_pChartCircleFill = tState.tProxy.drawCircleFill;
 	tState.tProxy.drawCircleFill = __xuiChartRecordCircle;
-	g_pChartDrawPath = tState.tProxy.drawPath;
-	tState.tProxy.drawPath = __xuiChartRecordPath;
+	g_pChartDrawLine = tState.tProxy.drawLine;
+	tState.tProxy.drawLine = __xuiChartRecordLine;
 	tNoVectorState.tProxy.drawPath = NULL;
 
 	iRet = xuiCreate(&pContext);
@@ -610,16 +605,21 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "prepare plain line redraw allocation baseline");
 	XUI_TEST_CHECK(__xuiChartMeasureRenderAllocations(pContext, &iBaselineRenderPeak),
 		"measure plain line redraw allocation baseline");
-	g_iChartDashedLineCommands = 0;
-	g_iChartDashedCubicCommands = 0;
+	g_iStroke = xuiChartGetSeriesColor(pChart, iLine);
+	iMeshBase = xuiTestProxyGetMeshDrawCount(&tState);
+	g_iSegments = 0;
+	g_fLongest = 0;
 	iRet = xuiChartSetSeriesAreaFill(pChart, iLine, 1, iAreaColor);
 	if ( iRet == XUI_OK ) iRet = xuiChartSetSeriesDash(pChart, iLine, arrChartDash, 2);
 	XUI_TEST_CHECK(iRet == XUI_OK, "prepare cached area and straight dashed line redraw");
 	XUI_TEST_CHECK(__xuiChartMeasureRenderAllocations(pContext, &iPathRenderPeak) &&
 		iPathRenderPeak == iBaselineRenderPeak,
-		"warmed chart paths add no heap allocation to cache redraw");
-	XUI_TEST_CHECK(g_iChartDashedLineCommands == 3 && g_iChartDashedCubicCommands == 0,
-		"non-smooth dashed series retains straight line segments");
+		"chart segments add no heap allocation to cache redraw");
+	XUI_TEST_CHECK(g_iSegments > 3 && fabsf(g_fLongest - 10.0f) < 0.001f,
+		"straight series emits dashes of the requested length");
+	int straightMeshes = xuiTestProxyGetMeshDrawCount(&tState) - iMeshBase;
+	XUI_TEST_CHECK(straightMeshes >= 3, "line area uses a mesh for each span");
+	iMeshBase = xuiTestProxyGetMeshDrawCount(&tState);
 	iRet = xuiChartSetSeriesSmooth(pChart, iLine, 1);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiChartGetDirtyFlags(pChart) == 0u,
@@ -633,7 +633,8 @@ int main(void)
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillColorCount(pCache, XUI_COLOR_RGBA(12, 34, 56, 255)) > 0, "style background draw");
 	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillColorCount(pCache, XUI_COLOR_RGBA(250, 251, 252, 255)) > 0, "style plot draw");
 	XUI_TEST_CHECK(xuiTestSurfaceGetDrawCount(pCache) >= 1, "plot draw");
-	XUI_TEST_CHECK(xuiTestProxyGetPathDrawCount(&tState) >= 2, "area and smooth ShapeEx path draw");
+	XUI_TEST_CHECK(xuiTestProxyGetMeshDrawCount(&tState) - iMeshBase > straightMeshes && xuiTestProxyGetPathDrawCount(&tState) == 0,
+		"matching smooth area and stroke use basic shapes only");
 	iMeshBase = xuiTestProxyGetMeshDrawCount(&tState);
 	arrMeshVertices[0] = (xui_mesh_vertex_t){0.0f, 0.0f, XUI_COLOR_RGBA(255, 0, 0, 255)};
 	arrMeshVertices[1] = (xui_mesh_vertex_t){16.0f, 0.0f, XUI_COLOR_RGBA(0, 255, 0, 255)};
@@ -969,12 +970,12 @@ int main(void)
 	               g_iChartLodCircles > 0 && fabsf(g_fChartLodMinY - tPixel.fY) < 1.0f,
 	               "lod render preserves interior extrema");
 	g_iChartLodCircles = 0;
-	g_iChartDashedLineCommands = 0;
-	g_iChartDashedCubicCommands = 0;
+	g_iStroke = g_iChartLodColor;
+	g_iSegments = 0;
 	XUI_TEST_CHECK(xuiChartSetSeriesSymbol(pChart, iLine, XUI_CHART_SYMBOL_NONE) == XUI_OK &&
 	               xuiChartGetSeriesSymbol(pChart, iLine) == XUI_CHART_SYMBOL_NONE &&
 	               xuiRenderPrepare(pContext) == XUI_OK && g_iChartLodCircles == 0 &&
-	               g_iChartDashedLineCommands + g_iChartDashedCubicCommands > 0,
+	               g_iSegments > 0,
 	               "hidden symbols preserve the dashed line");
 	XUI_TEST_CHECK(xuiChartSetSeriesSymbol(pChart, iLine, XUI_CHART_SYMBOL_CIRCLE) == XUI_OK &&
 	               xuiRenderPrepare(pContext) == XUI_OK && g_iChartLodCircles > 0,

@@ -160,9 +160,6 @@ typedef struct xui_chart_data_t {
 	int bBrushing;
 	float fBrushStartX;
 	float fBrushStartY;
-	xui_path pScratchPath;
-	xui_vec2_t* pScratchPoints;
-	int iScratchPointCapacity;
 	xui_pointer_owner_t tPointerOwner;
 } xui_chart_data_t;
 
@@ -1160,40 +1157,6 @@ static int __xuiChartSeriesSampleIndex(const xui_chart_series_t* pSeries, int iS
 	return pSeries->pLodIndices != NULL ? pSeries->pLodIndices[iSample] : iSample;
 }
 
-static int __xuiChartEnsureRenderScratch(xui_chart_data_t* pData)
-{
-	xui_vec2_t* pPoints;
-	int iPointCapacity;
-	int bNeedPath;
-	int i;
-
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	iPointCapacity = 0;
-	bNeedPath = 0;
-	for ( i = 0; i < pData->iSeriesCount; i++ ) {
-		xui_chart_series_t* pSeries = &pData->arrSeries[i];
-		int iSampleCount;
-
-		if ( !pSeries->bVisible || pSeries->iType != XUI_CHART_SERIES_LINE ) continue;
-		iSampleCount = __xuiChartSeriesSampleCount(pSeries);
-		if ( iSampleCount < 2 ) continue;
-		if ( pSeries->bAreaFill || pSeries->bSmooth || pSeries->iDashCount > 0 ) bNeedPath = 1;
-		if ( pSeries->bSmooth && iSampleCount > iPointCapacity ) iPointCapacity = iSampleCount;
-	}
-	if ( bNeedPath && pData->pScratchPath == NULL ) {
-		int iRet = xuiPathCreate(&pData->pScratchPath);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( iPointCapacity <= pData->iScratchPointCapacity ) return XUI_OK;
-	if ( (size_t)iPointCapacity > (size_t)-1 / sizeof(*pPoints) ) return XUI_ERROR_OUT_OF_MEMORY;
-	pPoints = (xui_vec2_t*)xrtRealloc(pData->pScratchPoints,
-		sizeof(*pPoints) * (size_t)iPointCapacity);
-	if ( pPoints == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	pData->pScratchPoints = pPoints;
-	pData->iScratchPointCapacity = iPointCapacity;
-	return XUI_OK;
-}
-
 static int __xuiChartDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
@@ -1346,140 +1309,150 @@ static int __xuiChartDrawAxes(xui_proxy pProxy, xui_draw_context pDraw, xui_char
 	return pProxy->drawLine(pProxy, pDraw, tPlot.fX, tPlot.fY, tPlot.fX, tPlot.fY + tPlot.fH, 1.0f, pData->iAxisColor);
 }
 
-static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xui_chart_data_t* pData, xui_chart_series_t* pSeries)
+/* Only keep the four samples needed by the current Catmull-Rom span.
+ * The area and stroke traverse exactly the same flattened curve. */
+static xui_vec2_t __xuiChartLinePoint(xui_chart_data_t* pData, xui_chart_series_t* pSeries, int iSample)
 {
-	int i;
-	int iRet;
-	int iSampleCount;
-	int iDrawn;
-	int bPathDrawn;
-	float fPrevX;
-	float fPrevY;
+	int i = __xuiChartSeriesSampleIndex(pSeries, iSample);
+	double x = __xuiChartSeriesPointX(pData, pSeries, i);
+	return (xui_vec2_t){__xuiChartMapX(pData, x), __xuiChartMapY(pData, pSeries->pPoints[i].y)};
+}
 
-	iRet = __xuiChartEnsureSeriesLod(pData, pSeries);
-	if ( iRet != XUI_OK ) return iRet;
-	iSampleCount = __xuiChartSeriesSampleCount(pSeries);
-	bPathDrawn = 0;
-	if ( (pSeries->bSmooth || (pSeries->iDashCount > 0)) && (iSampleCount >= 2) ) {
-		xui_path pPath = pData->pScratchPath;
-		xui_path_style_t tStyle;
-		if ( pPath == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-		iRet = xuiPathClear(pPath);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( pSeries->bSmooth ) {
-			xui_vec2_t* pPoints = pData->pScratchPoints;
-			if ( pPoints == NULL || pData->iScratchPointCapacity < iSampleCount ) {
-				return XUI_ERROR_OUT_OF_MEMORY;
-			}
-			for ( i = 0; i < iSampleCount; i++ ) {
-				int iPoint = __xuiChartSeriesSampleIndex(pSeries, i);
-				double x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
-				pPoints[i] = (xui_vec2_t){__xuiChartMapX(pData, x),
-					__xuiChartMapY(pData, pSeries->pPoints[iPoint].y)};
-			}
-			iRet = xuiPathMoveTo(pPath, pPoints[0].fX, pPoints[0].fY);
-			for ( i = 1; (iRet == XUI_OK) && (i < iSampleCount); i++ ) {
-				xui_vec2_t p0 = pPoints[(i > 1) ? (i - 2) : (i - 1)];
-				xui_vec2_t p1 = pPoints[i - 1];
-				xui_vec2_t p2 = pPoints[i];
-				xui_vec2_t p3 = pPoints[(i + 1 < iSampleCount) ? (i + 1) : i];
-				xui_vec2_t c1 = {p1.fX + (p2.fX - p0.fX) / 6.0f, p1.fY + (p2.fY - p0.fY) / 6.0f};
-				xui_vec2_t c2 = {p2.fX - (p3.fX - p1.fX) / 6.0f, p2.fY - (p3.fY - p1.fY) / 6.0f};
-				iRet = xuiPathCubicTo(pPath, c1.fX, c1.fY, c2.fX, c2.fY, p2.fX, p2.fY);
-			}
-		} else {
-			for ( i = 0; (iRet == XUI_OK) && (i < iSampleCount); i++ ) {
-				int iPoint = __xuiChartSeriesSampleIndex(pSeries, i);
-				double x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
-				float fX = __xuiChartMapX(pData, x);
-				float fY = __xuiChartMapY(pData, pSeries->pPoints[iPoint].y);
-				iRet = i == 0 ? xuiPathMoveTo(pPath, fX, fY) : xuiPathLineTo(pPath, fX, fY);
-			}
-		}
-		if ( iRet != XUI_OK ) return iRet;
-		memset(&tStyle, 0, sizeof(tStyle));
-		tStyle.iSize = (uint32_t)sizeof(tStyle);
-		tStyle.iStrokeColor = __xuiChartAnimatedColor(pData, pSeries->iColor);
-		tStyle.fStrokeWidth = 2.0f;
-		tStyle.iLineJoin = XUI_PATH_JOIN_MITER;
-		tStyle.iLineCap = XUI_PATH_CAP_BUTT;
-		tStyle.pDashPattern = pSeries->iDashCount > 0 ? pSeries->arrDash : NULL;
-		tStyle.iDashCount = pSeries->iDashCount;
-		iRet = xuiInternalDrawPath(pProxy, pDraw, pPath, &tStyle, 1.0f);
-		if ( iRet != XUI_OK ) return iRet;
-		bPathDrawn = 1;
+static int __xuiChartAreaSpan(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t a,
+	xui_vec2_t b, float y, uint32_t color)
+{
+	if ( a.fX == b.fX || (a.fY == y && b.fY == y) ) return XUI_OK;
+	/* One indexed mesh keeps internal edges opaque to coverage calculations.
+	 * Two independently antialiased triangles would darken their shared seam. */
+	xui_mesh_vertex_t vertices[5] = {
+		{a.fX, a.fY, color}, {b.fX, b.fY, color}, {a.fX, y, color}, {b.fX, y, color}
+	};
+	static const uint32_t span[] = {0, 1, 2, 2, 1, 3};
+	static const uint32_t split[] = {0, 4, 2, 4, 1, 3};
+	if ( (a.fY < y && b.fY > y) || (a.fY > y && b.fY < y) ) {
+		/* Split at zero so translucent triangles never overlap across the baseline. */
+		float x = a.fX + (b.fX - a.fX) * ((y - a.fY) / (b.fY - a.fY));
+		vertices[4] = (xui_mesh_vertex_t){x, y, color};
+		return pProxy->drawMeshTriangles(pProxy, pDraw, vertices, 5, split, 6, 0);
 	}
-	fPrevX = 0.0f;
-	fPrevY = 0.0f;
-	iDrawn = 0;
-	for ( i = 0; i < iSampleCount; i++ ) {
-		int iPoint = __xuiChartSeriesSampleIndex(pSeries, i);
-		double x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
-		float fX = __xuiChartMapX(pData, x);
-		float fY = __xuiChartMapY(pData, pSeries->pPoints[iPoint].y);
-		if ( (iDrawn > 0) && !bPathDrawn ) {
-			iRet = pProxy->drawLine(pProxy, pDraw, fPrevX, fPrevY, fX, fY, 2.0f, __xuiChartAnimatedColor(pData, pSeries->iColor));
-			if ( iRet != XUI_OK ) return iRet;
+	return pProxy->drawMeshTriangles(pProxy, pDraw, vertices, 4, span, 6, 0);
+}
+
+typedef struct xui_chart_dash_t {
+	double lengths[XUI_CHART_DASH_CAPACITY];
+	double period;
+	double phase;
+	int count;
+} xui_chart_dash_t;
+
+static int __xuiChartClipSpan(double start, double delta, double min, double max,
+	double* from, double* to)
+{
+	if ( delta == 0 ) return start >= min && start <= max;
+	double a = (min - start) / delta;
+	double b = (max - start) / delta;
+	*from = fmax(*from, fmin(a, b));
+	*to = fmin(*to, fmax(a, b));
+	return *to > *from;
+}
+
+/* Advance over the full segment, but only emit dashes inside the plot.
+ * This also bounds work for zoomed-in data with very distant endpoints. */
+static int __xuiChartDashSpan(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t plot,
+	xui_chart_dash_t* dash, xui_vec2_t a, xui_vec2_t b, uint32_t color)
+{
+	double dx = (double)b.fX - a.fX, dy = (double)b.fY - a.fY;
+	double length = hypot(dx, dy);
+	if ( length == 0 ) return XUI_OK;
+	double phase = dash->phase, from = 0, to = 1;
+	dash->phase = fmod(phase + length, dash->period);
+	if ( !__xuiChartClipSpan(a.fX, dx, plot.fX - 1.0, plot.fX + 1.0 + plot.fW, &from, &to) ||
+	     !__xuiChartClipSpan(a.fY, dy, plot.fY - 1.0, plot.fY + 1.0 + plot.fH, &from, &to) )
+		return XUI_OK;
+	phase = fmod(phase + from * length, dash->period);
+	unsigned index = 0;
+	while ( phase >= dash->lengths[index % dash->count] ) {
+		phase -= dash->lengths[index % dash->count];
+		index++;
+	}
+	double x = a.fX + from * dx, y = a.fY + from * dy;
+	double distance = (to - from) * length;
+	dx /= length;
+	dy /= length;
+	for ( double pos = 0; pos < distance; index++ ) {
+		double end = fmin(distance, pos + (dash->lengths[index % dash->count] - phase));
+		if ( !(index & 1u) ) {
+			int ret = pProxy->drawLine(pProxy, pDraw, (float)(x + pos * dx), (float)(y + pos * dy),
+				(float)(x + end * dx), (float)(y + end * dy), 2.0f, color);
+			if ( ret != XUI_OK ) return ret;
 		}
-		iRet = __xuiChartDrawSymbol(pProxy, pDraw, fX, fY, pSeries->fSymbolSize, pSeries->iSymbol, __xuiChartAnimatedColor(pData, pSeries->iColor));
-		if ( iRet != XUI_OK ) return iRet;
-		fPrevX = fX;
-		fPrevY = fY;
-		iDrawn++;
+		pos = end;
+		phase = 0;
 	}
 	return XUI_OK;
 }
 
-static int __xuiChartDrawLineArea(xui_proxy pProxy, xui_draw_context pDraw, xui_chart_data_t* pData, xui_chart_series_t* pSeries)
+static int __xuiChartDrawLineSeries(xui_proxy pProxy, xui_draw_context pDraw, xui_chart_data_t* pData,
+	xui_chart_series_t* pSeries)
 {
-	xui_path pPath;
-	xui_path_style_t tStyle;
-	uint32_t iColor;
-	int iSampleCount;
-	int iDrawn;
-	int iRet;
-	int i;
-
-	if ( (pProxy == NULL) || (pProxy->drawMeshTriangles == NULL) || (pSeries == NULL) ||
-	     !pSeries->bAreaFill || (pSeries->iCount < 2) ) {
-		return XUI_OK;
+	int count = __xuiChartSeriesSampleCount(pSeries);
+	if ( pSeries->iLodStride > pData->iLastLodStride ) pData->iLastLodStride = pSeries->iLodStride;
+	if ( count < 1 ) return XUI_OK;
+	if ( pSeries->bAreaFill && !pProxy->drawMeshTriangles ) return XUI_ERROR_UNSUPPORTED;
+	uint32_t stroke = __xuiChartAnimatedColor(pData, pSeries->iColor);
+	uint32_t fill = __xuiChartAnimatedColor(pData, pSeries->iAreaColor);
+	float baseline = __xuiChartMapY(pData, 0.0);
+	xui_chart_dash_t dash = {0};
+	dash.count = pSeries->iDashCount;
+	for ( int i = 0; i < dash.count; i++ ) {
+		/* Subpixel dashes need a finite step even for denormal style values. */
+		dash.lengths[i] = fmax(0.25, pSeries->arrDash[i]);
+		dash.period += dash.lengths[i];
 	}
-	iRet = __xuiChartEnsureSeriesLod(pData, pSeries);
-	if ( iRet != XUI_OK ) return iRet;
-	pPath = pData->pScratchPath;
-	if ( pPath == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	iRet = xuiPathClear(pPath);
-	if ( iRet != XUI_OK ) return iRet;
-	iSampleCount = __xuiChartSeriesSampleCount(pSeries);
-	iDrawn = 0;
-	for ( i = 0; i < iSampleCount; i++ ) {
-		int iPoint = __xuiChartSeriesSampleIndex(pSeries, i);
-		double x;
-		float fX;
-		float fY;
-		x = __xuiChartSeriesPointX(pData, pSeries, iPoint);
-		fX = __xuiChartMapX(pData, x);
-		fY = __xuiChartMapY(pData, pSeries->pPoints[iPoint].y);
-		if ( iDrawn == 0 ) {
-			iRet = xuiPathMoveTo(pPath, fX, __xuiChartMapY(pData, 0.0));
-			if ( iRet == XUI_OK ) iRet = xuiPathLineTo(pPath, fX, fY);
-		} else {
-			iRet = xuiPathLineTo(pPath, fX, fY);
+	if ( dash.count & 1 ) dash.period *= 2;
+	for ( int area = pSeries->bAreaFill; area >= 0 && count > 1; area-- ) {
+		xui_vec2_t a = __xuiChartLinePoint(pData, pSeries, 0), before = a;
+		xui_vec2_t b = __xuiChartLinePoint(pData, pSeries, 1);
+		for ( int i = 1; i < count; i++ ) {
+			xui_vec2_t after = i + 1 < count ? __xuiChartLinePoint(pData, pSeries, i + 1) : b;
+			xui_vec2_t start = a, c1 = a, c2 = b;
+			int steps = 1;
+			if ( pSeries->bSmooth ) {
+				c1.fX += (b.fX - before.fX) / 6.0f;
+				c1.fY += (b.fY - before.fY) / 6.0f;
+				c2.fX -= (after.fX - a.fX) / 6.0f;
+				c2.fY -= (after.fY - a.fY) / 6.0f;
+				/* Bound chord error by the cubic's second derivative, up to 32 steps. */
+				float u = hypotf(a.fX - 2*c1.fX + c2.fX, a.fY - 2*c1.fY + c2.fY);
+				float v = hypotf(c1.fX - 2*c2.fX + b.fX, c1.fY - 2*c2.fY + b.fY);
+				steps = (int)fminf(32, fmaxf(1, ceilf(sqrtf(3 * fmaxf(u, v)))));
+			}
+			for ( int j = 1; j <= steps; j++ ) {
+				xui_vec2_t end = b;
+				if ( j != steps ) {
+					float t = (float)j / steps, s = 1.0f - t;
+					end.fX = s*s*s*a.fX + 3*s*s*t*c1.fX + 3*s*t*t*c2.fX + t*t*t*b.fX;
+					end.fY = s*s*s*a.fY + 3*s*s*t*c1.fY + 3*s*t*t*c2.fY + t*t*t*b.fY;
+				}
+				int ret;
+				if ( area ) ret = __xuiChartAreaSpan(pProxy, pDraw, start, end, baseline, fill);
+				else if ( dash.count ) ret = __xuiChartDashSpan(pProxy, pDraw, pData->tPlotRect, &dash, start, end, stroke);
+				else ret = pProxy->drawLine(pProxy, pDraw, start.fX, start.fY, end.fX, end.fY, 2.0f, stroke);
+				if ( ret != XUI_OK ) return ret;
+				start = end;
+			}
+			before = a;
+			a = b;
+			b = after;
 		}
-		if ( iRet != XUI_OK ) return iRet;
-		iDrawn++;
 	}
-	if ( iDrawn < 2 ) return XUI_OK;
-	iRet = xuiPathLineTo(pPath, __xuiChartMapX(pData, __xuiChartSeriesPointX(pData, pSeries, pSeries->iCount - 1)),
-		__xuiChartMapY(pData, 0.0));
-	if ( iRet == XUI_OK ) iRet = xuiPathClose(pPath);
-	if ( iRet != XUI_OK ) return iRet;
-	iColor = __xuiChartAnimatedColor(pData, pSeries->iAreaColor);
-	memset(&tStyle, 0, sizeof(tStyle));
-	tStyle.iSize = (uint32_t)sizeof(tStyle);
-	tStyle.iFillColor = iColor;
-	tStyle.iFillRule = XUI_PATH_FILL_NON_ZERO;
-	return xuiInternalDrawPath(pProxy, pDraw, pPath, &tStyle, 1.0f);
+	if ( pSeries->iSymbol == XUI_CHART_SYMBOL_NONE ) return XUI_OK;
+	for ( int i = 0; i < count; i++ ) {
+		xui_vec2_t p = __xuiChartLinePoint(pData, pSeries, i);
+		int ret = __xuiChartDrawSymbol(pProxy, pDraw, p.fX, p.fY, pSeries->fSymbolSize, pSeries->iSymbol, stroke);
+		if ( ret != XUI_OK ) return ret;
+	}
+	return XUI_OK;
 }
 
 static int __xuiChartVisibleBarSeries(const xui_chart_data_t* pData)
@@ -2264,8 +2237,6 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	iRet = __xuiChartEnsureRenderScratch(pOwnerData);
-	if ( iRet != XUI_OK ) return iRet;
 	__xuiChartComputeRanges(pOwnerData);
 	iRenderVersion = pOwnerData->iVersion;
 	tRenderData = *pOwnerData;
@@ -2310,8 +2281,6 @@ static int __xuiChartCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 			continue;
 		}
 		if ( pSeries->iType == XUI_CHART_SERIES_LINE ) {
-			iRet = __xuiChartDrawLineArea(pProxy, pDraw, pData, pSeries);
-			if ( iRet != XUI_OK ) goto cleanup;
 			iRet = __xuiChartDrawLineSeries(pProxy, pDraw, pData, pSeries);
 		} else if ( pSeries->iType == XUI_CHART_SERIES_BAR ) {
 			iRet = __xuiChartDrawBarSeries(pProxy, pDraw, pData, i);
@@ -3455,8 +3424,6 @@ static void __xuiChartDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	for ( i = 0; i < pData->iSeriesCount; i++ ) {
 		__xuiChartFreeSeries(&pData->arrSeries[i]);
 	}
-	xuiPathDestroy(pData->pScratchPath);
-	xrtFree(pData->pScratchPoints);
 	if ( pData->sTitle != NULL ) {
 		xrtFree(pData->sTitle);
 	}
