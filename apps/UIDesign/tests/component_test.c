@@ -1,5 +1,5 @@
 #include "uidesign_xui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "xge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -294,7 +294,8 @@ static int edit_property(uid_document *d, const uid_id *ids, int count, const ui
     return UID_OK;
 }
 static int view_tests(void) {
-    xui_test_proxy_state_t proxy;
+    xge_desc_t app = {.iWidth = 64, .iHeight = 64, .iRunMode = XGE_RUN_MANUAL, .iFlags = XGE_INIT_OFFSCREEN};
+    xge_graphics_context graphics = NULL;
     xui_context x = NULL;
     xui_widget root, left, right, grid, focus, unrelated;
     xui_font font = NULL;
@@ -309,10 +310,15 @@ static int view_tests(void) {
     uid_value v;
     int row, called = 0;
     uint64_t rev;
-    xuiTestProxyInit(&proxy);
-    T(!xuiCreate(&x));
-    T(!xuiSetProxy(x, &proxy.tProxy));
-    T(!proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test", 18, 0));
+    T(!xgeInit(&app));
+    T(!xgeGraphicsContextCreateOffscreenOwned(&graphics, 64, 64, NULL));
+    T(!xuiCreateXge(&x));
+#ifdef _WIN32
+    const char *path = "C:/Windows/Fonts/segoeui.ttf";
+#else
+    const char *path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+#endif
+    T(!xuiContextXgeLoadFont(x, &font, path, 18, XUI_FONT_FORMAT_TTF));
     T(!xuiSetDefaultFont(x, font));
     T(!xuiWidgetCreate(x, &root));
     T(!xuiSetRootWidget(x, root));
@@ -454,8 +460,10 @@ static int view_tests(void) {
     T(!uidDocumentDestroy(a));
     T(!uidDocumentDestroy(b));
     T(!uidContextDestroy(c));
-    xuiDestroy(x);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    T(!xuiDestroyChecked(x));
+    T(!xuiFontReleaseChecked(font));
+    T(!xgeGraphicsContextReleaseChecked(graphics));
+    T(!xgeUnitChecked());
     return 1;
 }
 int main(void) {

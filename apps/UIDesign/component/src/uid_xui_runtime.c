@@ -40,13 +40,9 @@ int uidXuiRegisterAdapter(uid_context *c, const uid_xui_adapter *a) {
     return UID_OK;
 }
 static int box_paint(xui_widget w, xui_draw_context draw, uint32_t state, void *user) {
-    xui_proxy_t p;
     xui_rect_t r = xuiWidgetGetContentRect(w);
     (void)state;
-    if (xuiGetProxy(xuiWidgetGetContext(w), &p))
-        return XUI_ERROR;
-    p.drawRectFill(&p, draw, r, (uint32_t)(uintptr_t)user);
-    return p.drawRectStroke(&p, draw, r, 1, 0xB9C7D8FFu);
+    return xuiDrawBox(draw, r, 0, (uint32_t)(uintptr_t)user, 1, 0xB9C7D8FFu);
 }
 static int builtin_create(xui_context xui, xui_font font, const uid_document *d, uid_id id,
                           xui_widget *out, void *user) {

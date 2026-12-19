@@ -45,7 +45,7 @@ if ($LASTEXITCODE) { throw 'Archive failed' }
 if ($LASTEXITCODE) { throw 'Shell link failed' }
 $testSource = Join-Path $PSScriptRoot 'tests/component_test.c'
 if (Test-Path -LiteralPath $testSource) {
-    & $Compiler @flags $testSource (Join-Path $sdk 'tests/xui/xui_test_proxy.c') $library $import '-o' (Join-Path $out 'component_test.exe')
+    & $Compiler @flags $testSource $library $import '-o' (Join-Path $out 'component_test.exe')
     if ($LASTEXITCODE) { throw 'Test build failed' }
 }
 $after = @(Get-FileHash -LiteralPath $inputs -Algorithm SHA256)

@@ -30,7 +30,6 @@ struct shell {
     uid_document *document;
     uid_editor *editor;
     xui_context xui;
-    xui_proxy_t proxy;
     xui_surface surface;
     xui_widget root, editor_parent, code, preview_parent, status, title, output;
     xui_font fonts[97];
@@ -97,10 +96,10 @@ static xui_font resolve_font(float size, void *u) {
             return NULL;
         if (!host_path(path, sizeof(path), windows, "Fonts/msyh.ttc"))
             return NULL;
-        if (h->proxy.fontLoadFile(&h->proxy, &h->fonts[key], path, (float)key, 0)) {
+        if (xuiContextXgeLoadFont(h->xui, &h->fonts[key], path, (float)key, 0)) {
             if (!host_path(path, sizeof(path), windows, "Fonts/segoeui.ttf"))
                 return NULL;
-            h->proxy.fontLoadFile(&h->proxy, &h->fonts[key], path, (float)key, 0);
+            xuiContextXgeLoadFont(h->xui, &h->fonts[key], path, (float)key, 0);
         }
     }
     return h->fonts[key];
@@ -553,9 +552,9 @@ done:
     h->building_code = NULL;
 }
 static int paint(xui_widget w, xui_draw_context draw, uint32_t state, void *u) {
-    shell *h = u;
+    (void)u;
     (void)state;
-    return h->proxy.drawRectFill(&h->proxy, draw, xuiWidgetGetContentRect(w), 0xE9EFF7FFu);
+    return xuiDrawBox(draw, xuiWidgetGetContentRect(w), 0, 0xE9EFF7FFu, 0, 0);
 }
 static int layout(xui_widget w, xui_rect_t rect, void *u) {
     shell *h = u;
@@ -672,10 +671,8 @@ static int setup(shell *h) {
     strcpy(h->sdk, config);
     strcpy(h->compiler, newline);
     free(config);
-    h->proxy = xuiProxyXge();
-    if ((r = xuiCreate(&h->xui)))
+    if ((r = xuiCreateXge(&h->xui)))
         return r;
-    xuiSetProxy(h->xui, &h->proxy);
     if (!resolve_font(18, h))
         return UID_ERROR;
     xuiSetDefaultFont(h->xui, resolve_font(18, h));
@@ -683,7 +680,7 @@ static int setup(shell *h) {
     /* Optional IDE-style monospace font; UI text stays in Microsoft YaHei. */
     if (host_path(path, sizeof(path), h->sdk, "apps/UIDesign/release/font/UIDesign.ttf") &&
         GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
-        h->proxy.fontLoadFile(&h->proxy, &h->code_font, path, 18, 0);
+        xuiContextXgeLoadFont(h->xui, &h->code_font, path, 18, 0);
     if (!h->code_font)
         h->code_font = resolve_font(18, h);
     if (xuiWidgetCreate(h->xui, &h->root))
@@ -760,7 +757,7 @@ static int screenshot(shell *h, const char *name) {
     void *pixels = malloc((size_t)h->width * h->height * 4);
     int r = UID_ERROR;
     if (pixels && host_path(path, sizeof(path), h->directory, name) &&
-        !h->proxy.surfaceReadRGBA(&h->proxy, h->surface, pixels, h->width * 4))
+        !xuiSurfaceReadRGBA(h->surface, pixels, h->width * 4))
         r = xgeImageSavePNG(path, h->width, h->height, pixels, h->width * 4);
     free(pixels);
     return r;
@@ -1048,7 +1045,7 @@ static int frame(void *u) {
     if (width != h->width || height != h->height) {
         xui_surface_desc_t desc = {0};
         if (h->surface)
-            h->proxy.surfaceDestroy(&h->proxy, h->surface);
+            xuiSurfaceReleaseChecked(h->surface);
         h->surface = NULL;
         h->width = width;
         h->height = height;
@@ -1057,7 +1054,7 @@ static int frame(void *u) {
         desc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
         desc.iWidth = width;
         desc.iHeight = height;
-        if (h->proxy.surfaceCreate(&h->proxy, &h->surface, &desc))
+        if (xuiSurfaceCreate(h->xui, &h->surface, &desc))
             return XGE_ERROR;
         xuiSetViewportSize(h->xui, (float)width, (float)height);
         xuiInputViewport(h->xui, (float)width, (float)height);
@@ -1065,7 +1062,7 @@ static int frame(void *u) {
     }
     if ((r = xgeBegin()))
         return r;
-    xuiProxyXgePumpInput(h->xui);
+    xuiPumpInput(h->xui);
     xuiDispatchPendingEvents(h->xui);
     commands(h);
     poll_build(h);
@@ -1076,14 +1073,13 @@ static int frame(void *u) {
     if ((r = xuiLayout(h->xui)))
         return r;
     xuiUpdate(h->xui, xgeGetDelta());
-    h->proxy.surfaceClear(&h->proxy, h->surface, 0xE9EFF7FFu);
+    xuiSurfaceClear(h->surface, 0xE9EFF7FFu);
     full = (xui_rect_i_t){0, 0, width, height};
     if ((r = xuiRender(h->xui, h->surface, &full, 1)))
         return r;
     xgeClear(0xE9EFF7FFu);
     rect = (xui_rect_t){0, 0, width, height};
-    h->proxy.surfaceDraw(&h->proxy, h->surface, rect, rect, XUI_COLOR_WHITE,
-                         XUI_SURFACE_DRAW_SCREEN_SPACE);
+    xuiContextXgeDrawSurface(h->xui, h->surface, rect, rect, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
     r = xgeEnd();
     ++h->frame;
     if (h->exercise)
@@ -1124,12 +1120,12 @@ static void cleanup(shell *h) {
     if (h->xui)
         xuiDestroy(h->xui);
     if (h->surface)
-        h->proxy.surfaceDestroy(&h->proxy, h->surface);
+        xuiSurfaceReleaseChecked(h->surface);
     if (h->code_font && h->code_font != h->fonts[18])
-        h->proxy.fontDestroy(&h->proxy, h->code_font);
+        xuiFontReleaseChecked(h->code_font);
     for (i = 0; i < 97; ++i)
         if (h->fonts[i])
-            h->proxy.fontDestroy(&h->proxy, h->fonts[i]);
+            xuiFontReleaseChecked(h->fonts[i]);
     free(h->saved_code);
 }
 int main(int argc, char **argv) {

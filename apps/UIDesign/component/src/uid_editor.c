@@ -28,7 +28,6 @@ struct uid_editor {
     float zoom, start_x, start_y, current_x, current_y;
     xui_rect_t starts[UID_MAX_NODES];
     uid_id drag_parent;
-    xui_proxy_t proxy;
 };
 enum {
     ACT_UNDO = 1,
@@ -160,12 +159,12 @@ static int canvas_paint(xui_widget w, xui_draw_context draw, uint32_t state, voi
     char title[192];
     uid_node_info n;
     (void)state;
-    e->proxy.drawRectFill(&e->proxy, draw, r, 0xE7EDF5FFu);
+    xuiDrawBox(draw, r, 0, 0xE7EDF5FFu, 0, 0);
     uidNodeGet(e->document, uidDocumentRoot(e->document), &n);
     snprintf(title, sizeof(title), "%s  /  %.0f x %.0f   |   %.0f%%", n.name,
              uid_num(e->document, n.id, "width", 800), uid_num(e->document, n.id, "height", 480),
              e->zoom * 100);
-    return e->proxy.drawText(&e->proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=e->host.font, .sText=title, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){r.fX + 24, r.fY + 8, r.fW - 30, 30}, 0x41536AFFu, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+    return xuiDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=e->host.font, .sText=title, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){r.fX + 24, r.fY + 8, r.fW - 30, 30}, 0x41536AFFu, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 static int overlay_paint(xui_widget w, xui_draw_context draw, uint32_t state, void *u) {
     uid_editor *e = u;
@@ -180,15 +179,14 @@ static int overlay_paint(xui_widget w, xui_draw_context draw, uint32_t state, vo
         r = xuiWidgetGetWorldRect(item);
         r.fX -= origin.fX;
         r.fY -= origin.fY;
-        e->proxy.drawRectStroke(&e->proxy, draw, r, 2, 0x1974D2FFu);
-        e->proxy.drawRectFill(&e->proxy, draw, (xui_rect_t){r.fX + r.fW - 4, r.fY + r.fH - 4, 8, 8},
-                              0x1974D2FFu);
+        xuiDrawBox(draw, r, 0, 0, 2, 0x1974D2FFu);
+        xuiDrawBox(draw, (xui_rect_t){r.fX + r.fW - 4, r.fY + r.fH - 4, 8, 8}, 0, 0x1974D2FFu, 0, 0);
     }
     if (e->drag == 2 || e->drag == 3) {
         x = fminf(e->start_x, e->current_x) - origin.fX;
         y = fminf(e->start_y, e->current_y) - origin.fY;
         r = (xui_rect_t){x, y, fabsf(e->current_x - e->start_x), fabsf(e->current_y - e->start_y)};
-        e->proxy.drawRectStroke(&e->proxy, draw, r, 1, 0x1974D2FFu);
+        xuiDrawBox(draw, r, 0, 0, 1, 0x1974D2FFu);
     }
     if (e->drag == 1 && e->snap && e->selection_count) {
         xui_widget item = uidEditorNodeWidget(e, e->selected[0]);
@@ -196,8 +194,8 @@ static int overlay_paint(xui_widget w, xui_draw_context draw, uint32_t state, vo
             r = xuiWidgetGetWorldRect(item);
             x = r.fX - origin.fX;
             y = r.fY - origin.fY;
-            e->proxy.drawLine(&e->proxy, draw, x, 0, x, origin.fH, 1, 0xDA7F2EFFu);
-            e->proxy.drawLine(&e->proxy, draw, 0, y, origin.fW, y, 1, 0xDA7F2EFFu);
+            xuiDrawBox(draw, (xui_rect_t){x, 0, 1, origin.fH}, 0, 0xDA7F2EFFu, 0, 0);
+            xuiDrawBox(draw, (xui_rect_t){0, y, origin.fW, 1}, 0, 0xDA7F2EFFu, 0, 0);
         }
     }
     return XUI_OK;
@@ -1016,7 +1014,6 @@ int uidEditorCreate(uid_context *c, uid_document *doc, const uid_editor_desc *de
     e->selected[0] = uidDocumentRoot(doc);
     e->selection_count = 1;
     e->runtime = (uid_runtime_host){sizeof(e->runtime), desc->user, NULL, desc->resolve_font};
-    xuiGetProxy(desc->xui, &e->proxy);
     r = xuiWidgetCreate(desc->xui, &e->root);
     if (r)
         goto fail;

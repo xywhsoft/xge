@@ -88,7 +88,7 @@ uidEditorCreate(registry, document, &desc, &editor);
 xuiLayoutArrangeChild(host_designer_pane, uidEditorRoot(editor), available_rect);
 
 /* 宿主每帧：统一输入、一次布局和渲染。组件不创建第二个帧循环。 */
-xuiProxyXgePumpInput(host_xui_context); /* 使用其他 proxy 时由宿主转换输入 */
+xuiPumpInput(host_xui_context);
 xuiDispatchPendingEvents(host_xui_context);
 uidEditorUpdate(editor);
 xuiLayout(host_xui_context);
@@ -208,5 +208,5 @@ artifacts 用 `uidCArtifactsFree` 释放。先销毁 editor / preview，再销�
    缩放不污染模型、双击事件幂等创建、修改业务代码、保存重开、真实 F5、GCC 编译、按钮/输入/勾选调用、
    停止重启、编译失败日志、过期结果拒绝、编译进程取消，以及三张截图。
 
-无窗口测试使用仓库已有的 `tests/xui/xui_test_proxy.c`；端到端测试使用真实 XGE proxy 和实际 GCC，
+无窗口测试使用 XGE 离屏上下文和真实字体。端到端测试使用 XGE 和 GCC，
 不是模拟 handler 计数或直接调用运行按钮回调。
