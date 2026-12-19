@@ -1,5 +1,5 @@
 #include "src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +26,7 @@ static int gFailures;
 	printf("FAIL line %d: %s\n", __LINE__, #expr); ++gFailures; } } while (0)
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget terminal;
 } fixture_t;
@@ -35,9 +35,8 @@ static void fixture_init(fixture_t* f, int columns, int rows, int limit)
 {
 	xui_terminal_desc_t desc;
 	memset(f, 0, sizeof(*f));
-	xuiTestProxyInit(&f->proxy);
-	CHECK(xuiCreate(&f->context) == XUI_OK);
-	CHECK(xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&f->proxy);
+	CHECK(xuiTestCreate(&f->proxy.hooks, NULL, &f->context) == XUI_OK);
 	memset(&desc, 0, sizeof(desc));
 	desc.iSize = sizeof(desc);
 	desc.iColumns = columns;
@@ -197,15 +196,15 @@ static void indexed_reads(int cells)
 	gDecodeSteps = gCellReads = 0;
 	CHECK(__xuiTerminalRebuildHistoryView(data) == XUI_OK);
 	CHECK(gDecodeSteps == 0 && gCellReads == 0);
-	CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &font, "history", 7, 13.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	CHECK(f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &font, "history", 7, 13.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	data->pFont = font;
 	CHECK(xuiTestSurfaceCreate(&f.proxy, &surface, 640, 64, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
-	CHECK(f.proxy.tProxy.drawBegin(&f.proxy.tProxy, &draw, surface) == XUI_OK);
+	CHECK(f.proxy.hooks.drawBegin(&f.proxy.hooks, &draw, surface) == XUI_OK);
 	for (j = 0; j < 32; ++j) {
 		i = data->iScrollbackCount - 3 + j % 3;
 		view = __xuiTerminalGetHistoryViewRow(data, i);
 		gDecodeSteps = gCellReads = 0;
-		CHECK(__xuiTerminalRenderHistoryRow(&f.proxy.tProxy, draw, data, i, 0.0f, 0.0f) == XUI_OK);
+		CHECK(__xuiTerminalRenderHistoryRow(draw, data, i, 0.0f, 0.0f) == XUI_OK);
 		CHECK(gCellReads <= 80 && gDecodeSteps <= 80 + XUI_TERMINAL_HISTORY_TEXT_STRIDE);
 		__xuiTerminalHistoryReaderInit(&reader, line, view->iStart);
 		for (i = 0; i < view->iEnd - view->iStart; ++i) {
@@ -218,8 +217,8 @@ static void indexed_reads(int cells)
 	CHECK(gCellReads == 80 && gDecodeSteps <= 80 + 2 * XUI_TERMINAL_HISTORY_TEXT_STRIDE);
 	printf("indexed cells=%d: 32 random reads=%zu decodes; deep 80-column copy=%zu; render <=111 per row\n",
 		cells, seekSteps, gDecodeSteps);
-	CHECK(f.proxy.tProxy.drawEnd(&f.proxy.tProxy, draw) == XUI_OK);
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, surface);
+	CHECK(f.proxy.hooks.drawEnd(&f.proxy.hooks, draw) == XUI_OK);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, surface);
 	fixture_unit(&f);
 }
 
@@ -299,7 +298,7 @@ static void memory_budget(void)
 	static const char line[] =
 		"\x1b[32m00000000\x1b[0m generated terminal output with colors and cells 0123456789\r\n";
 	const int inputSize = 4 * 1024 * 1024;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget terminal = NULL;
 	xui_terminal_desc_t desc;
@@ -311,9 +310,8 @@ static void memory_budget(void)
 	if (input == NULL) return;
 	for (i = 0; i < inputSize; ++i) input[i] = line[i % (sizeof(line) - 1)];
 	memset(&proxy, 0, sizeof(proxy));
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK);
-	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	memset(&desc, 0, sizeof(desc));
 	desc.iSize = sizeof(desc);
 	desc.iColumns = 120;

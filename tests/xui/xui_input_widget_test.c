@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -245,7 +245,7 @@ static int __xuiInputWidgetClickMenuItem(xui_context pContext, xui_widget pMenu,
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_input_widget_change_t tChange;
 	xui_input_widget_decoration_t tDecorationState;
 	xui_context pContext;
@@ -304,13 +304,13 @@ int main(void)
 		"B";
 	memset(&tChange, 0, sizeof(tChange));
 	memset(&tDecorationState, 0, sizeof(tDecorationState));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "test.ttf", 14.0f, 0);
+	iRet = tState.hooks.fontLoadFile(&tState.hooks, &pFont, "test.ttf", 14.0f, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -422,12 +422,12 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && pGoDecoration != NULL, "add text decoration");
 	iRet = xuiLayout(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "decoration layout");
-	iVectorDrawBase = xuiTestProxyGetSvgPathDrawCount(&tState);
+	iVectorDrawBase = xuiTestRecorderGetSvgPathDrawCount(&tState);
 	iRet = xuiUpdate(pContext, 0.016f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "decoration update");
 	iRet = __xuiInputWidgetRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK, "decoration render");
-	XUI_TEST_CHECK(xuiTestProxyGetSvgPathDrawCount(&tState) >= iVectorDrawBase + 2, "decoration vector icon path draw");
+	XUI_TEST_CHECK(xuiTestRecorderGetSvgPathDrawCount(&tState) >= iVectorDrawBase + 2, "decoration vector icon path draw");
 	tTextRect = xuiInputGetTextRect(pInput);
 	tSearchRect = xuiInputDecorationGetRect(pInput, pSearchDecoration);
 	tClearRect = xuiInputDecorationGetRect(pInput, pClearDecoration);
@@ -480,7 +480,7 @@ int main(void)
 	iRet = xuiInputSelectAll(pInput);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiInputHasSelection(pInput), "select all");
 	iRet = xuiInputCopy(pInput);
-	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestProxyGetClipboardText(&tState), "abcde") == 0, "copy");
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestRecorderGetClipboardText(&tState), "abcde") == 0, "copy");
 	iRet = xuiInputCut(pInput);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "") == 0, "cut");
 	XUI_TEST_CHECK(xuiInputCanUndo(pInput), "can undo cut");
@@ -491,7 +491,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "") == 0, "redo cut");
 	iRet = xuiInputUndo(pInput);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "abcde") == 0, "undo redo cut");
-	iRet = xuiTestProxySetClipboardText(&tState, "xy");
+	iRet = xuiTestRecorderSetClipboardText(&tState, "xy");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set clipboard");
 	iRet = xuiInputSelectAll(pInput);
 	XUI_TEST_CHECK(iRet == XUI_OK, "select all before paste");
@@ -508,7 +508,7 @@ int main(void)
 	sLongPaste[sizeof(sLongPaste) - 1u] = '\0';
 	iRet = xuiInputSetMaxLength(pInput, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "remove max length before long paste");
-	iRet = xuiTestProxySetClipboardText(&tState, sLongPaste);
+	iRet = xuiTestRecorderSetClipboardText(&tState, sLongPaste);
 	XUI_TEST_CHECK(iRet == XUI_OK, "set long clipboard");
 	iRet = xuiInputSelectAll(pInput);
 	XUI_TEST_CHECK(iRet == XUI_OK, "select all before long paste");
@@ -840,14 +840,14 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiInputIsPassword(pInput) && xuiWidgetGetImeMode(pInput) == XUI_IME_DISABLED, "password ime disabled");
 	iRet = xuiInputSelectAll(pInput);
 	XUI_TEST_CHECK(iRet == XUI_OK, "password select all");
-	iRet = xuiTestProxySetClipboardText(&tState, "keep");
+	iRet = xuiTestRecorderSetClipboardText(&tState, "keep");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set password clipboard");
 	iRet = xuiInputCopy(pInput);
-	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestProxyGetClipboardText(&tState), "keep") == 0, "password direct copy blocked");
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestRecorderGetClipboardText(&tState), "keep") == 0, "password direct copy blocked");
 	iRet = __xuiInputWidgetDispatchKey(pContext, 'C', XUI_MOD_CTRL);
-	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestProxyGetClipboardText(&tState), "keep") == 0, "password hotkey copy blocked");
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestRecorderGetClipboardText(&tState), "keep") == 0, "password hotkey copy blocked");
 	iRet = __xuiInputWidgetDispatchKey(pContext, 'X', XUI_MOD_CTRL);
-	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "hide") == 0 && strcmp(xuiTestProxyGetClipboardText(&tState), "keep") == 0, "password hotkey cut blocked");
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "hide") == 0 && strcmp(xuiTestRecorderGetClipboardText(&tState), "keep") == 0, "password hotkey cut blocked");
 	pMenu = xuiInputGetMenuWidget(pInput);
 	XUI_TEST_CHECK(pMenu != NULL, "password menu widget");
 	iRet = xuiInputOpenMenu(pInput, 70.0f, 64.0f);
@@ -1000,13 +1000,13 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed == 0 ) {
 		printf("xui_input_widget_test passed\n");

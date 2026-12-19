@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -87,7 +87,7 @@ static int editing(xui_widget grid, int row, int column)
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root, grid, table, editor;
 	xui_table_view_column_t columns[] = {
@@ -109,8 +109,8 @@ int main(void)
 		strcpy(model.value[row][HIDDEN_BOOL], "false");
 		strcpy(model.value[row][BOOL], "false");
 	}
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &proxy.tProxy)) && OK(xuiInputViewport(context, 480, 310)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&context)) && OK(xuiTestRecord(context, &proxy.hooks)) && OK(xuiInputViewport(context, 480, 310)));
 	REQUIRE(OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiTableGridCreate(context, &grid, &desc)) && OK(xuiWidgetAddChild(root, grid)) &&

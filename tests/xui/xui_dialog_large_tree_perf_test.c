@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,7 +135,7 @@ static void print_sample(const char* shape, int widgets, const char* mode, int i
 
 static int run_case(int widget_count, int balanced)
 {
-	xui_test_proxy_state_t proxy_state;
+	xui_test_recorder_t proxy_state;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_surface target = NULL;
@@ -150,12 +150,12 @@ static int run_case(int widget_count, int balanced)
 	int i;
 	int result;
 
-	xuiTestProxyInit(&proxy_state);
+	xuiTestRecorderInit(&proxy_state);
 	result = xuiCreate(&context);
 	if ( result != XUI_OK ) goto cleanup;
-	result = xuiSetProxy(context, &proxy_state.tProxy);
+	result = xuiTestRecord(context, &proxy_state.hooks);
 	if ( result != XUI_OK ) goto cleanup;
-	result = proxy_state.tProxy.fontLoadMemory(&proxy_state.tProxy, &font,
+	result = proxy_state.hooks.fontLoadMemory(&proxy_state.hooks, &font,
 		"body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	if ( result != XUI_OK ) goto cleanup;
 	result = xuiSetDefaultFont(context, font);
@@ -219,9 +219,9 @@ static int run_case(int widget_count, int balanced)
 
 cleanup:
 	if ( box != NULL ) xuiMsgBoxDestroy(box);
-	if ( target != NULL ) proxy_state.tProxy.surfaceDestroy(&proxy_state.tProxy, target);
+	if ( target != NULL ) proxy_state.hooks.surfaceDestroy(&proxy_state.hooks, target);
 	if ( context != NULL ) xuiDestroy(context);
-	if ( font != NULL ) proxy_state.tProxy.fontDestroy(&proxy_state.tProxy, font);
+	if ( font != NULL ) proxy_state.hooks.fontDestroy(&proxy_state.hooks, font);
 	return result;
 }
 

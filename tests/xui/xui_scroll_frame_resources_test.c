@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -22,7 +22,7 @@ static const xui_rect_t frame_rect = {20, 20, 180, 140};
 static const xui_rect_t viewport_world = {20, 20, 164, 124};
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root, frame, viewport, bars[AXES];
 	int changes;
@@ -56,9 +56,8 @@ static void free_budget(budget_t* budget)
 
 static int init_fixture(fixture_t* f)
 {
-	xuiTestProxyInit(&f->proxy);
-	return xuiCreate(&f->context) == XUI_OK &&
-		xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&f->proxy);
+	return xuiTestCreate(&f->proxy.hooks, NULL, &f->context) == XUI_OK &&
 		xuiSetViewportSize(f->context, 520, 270) == XUI_OK &&
 		xuiWidgetCreate(f->context, &f->root) == XUI_OK &&
 		xuiSetRootWidget(f->context, f->root) == XUI_OK &&
@@ -324,8 +323,8 @@ static int warm_cost(int children)
 	xui_rect_t viewport = xuiWidgetGetWorldRect(f.viewport);
 	xui_layout_stats_t before = {.iSize = sizeof(before)}, after = {.iSize = sizeof(after)};
 	CHECK(xuiGetLayoutStats(f.context, &before) == XUI_OK && before.bStabilized);
-	int measures = xuiTestProxyGetTextMeasureCount(&f.proxy);
-	int shapes = xuiTestProxyGetTextShapeCount(&f.proxy);
+	int measures = xuiTestRecorderGetTextMeasureCount(&f.proxy);
+	int shapes = xuiTestRecorderGetTextShapeCount(&f.proxy);
 	int changes = xuiScrollFrameGetChangeCount(frame);
 	probe.arrangements = probe.completions = 0;
 	xuiClearDamage(f.context);
@@ -359,8 +358,8 @@ static int warm_cost(int children)
 	 * Keep the callback probes active to catch layout deferred by the setters. */
 	CHECK(xuiRenderPrepare(f.context) == XUI_OK);
 	CHECK(xuiGetLayoutStats(f.context, &after) == XUI_OK);
-	int measured = xuiTestProxyGetTextMeasureCount(&f.proxy) - measures;
-	int shaped = xuiTestProxyGetTextShapeCount(&f.proxy) - shapes;
+	int measured = xuiTestRecorderGetTextMeasureCount(&f.proxy) - measures;
+	int shaped = xuiTestRecorderGetTextShapeCount(&f.proxy) - shapes;
 	printf("warm %d children x %d: no-op pairs %.3f ms, fractional %.3f ms, whole %.3f ms; "
 		"arrange=%d complete=%d measure=%d shape=%d peak=%zu rejects=%llu\n",
 		children, ITERATIONS, noop_ms, fractional_ms, whole_ms, probe.arrangements, probe.completions,

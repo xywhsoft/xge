@@ -1,23 +1,24 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 static xui_rect_t g_src, g_dst;
 static int g_draws;
 
-static int draw_surface(xui_proxy proxy, xui_draw_context draw, xui_surface surface,
+static int draw_surface(xui_test_hooks proxy, xui_draw_context draw, xui_surface surface,
 	xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
 	g_src = src; g_dst = dst; g_draws++;
 	return XUI_OK;
 }
 
-static int draw_path(xui_proxy proxy, xui_draw_context draw, const char* path,
+static int draw_path(xui_test_hooks proxy, xui_draw_context draw, const char* path,
 	xui_rect_t viewbox, xui_rect_t dst, const xui_path_style_t* style, float tolerance)
 {
 	g_src = viewbox; g_dst = dst; g_draws++;
 	return XUI_OK;
 }
 
-static void configure(xui_proxy proxy)
+static void configure(xui_test_hooks proxy)
 {
 	proxy->drawSurface = draw_surface;
 	proxy->drawSvgPath = draw_path;
@@ -155,24 +156,24 @@ static void icon_cases(pixel_fixture_t* f, xui_surface surface)
 	PIXEL_CHECK(xuiIconPrepare(svg, 17.5f, 12.5f) == XUI_OK);
 	for (di = 0; di < sizeof(dpis) / sizeof(dpis[0]); di++) {
 		xui_vec2_t intrinsic = {0};
-		int before = xuiTestProxyGetSvgSurfaceLoadCount(&f->proxy);
+		int before = xuiTestRecorderGetSvgSurfaceLoadCount(&f->proxy);
 		PIXEL_CHECK(xuiSetVirtualDpi(f->context, dpis[di]) == XUI_OK);
 		PIXEL_CHECK(xuiIconGetIntrinsicSize(svg, &intrinsic) == XUI_OK);
 		PIXEL_CHECK(intrinsic.fX == 17.5f && intrinsic.fY == 12.5f);
 		PIXEL_CHECK(xuiIconPrepare(svg, 0, 0) == XUI_OK);
-		PIXEL_CHECK(xuiTestProxyGetSvgSurfaceLoadCount(&f->proxy) == before + (di != 0));
-		before = xuiTestProxyGetSvgSurfaceLoadCount(&f->proxy);
+		PIXEL_CHECK(xuiTestRecorderGetSvgSurfaceLoadCount(&f->proxy) == before + (di != 0));
+		before = xuiTestRecorderGetSvgSurfaceLoadCount(&f->proxy);
 		PIXEL_CHECK(xuiIconPrepare(svg, 0, 0) == XUI_OK);
-		PIXEL_CHECK(xuiTestProxyGetSvgSurfaceLoadCount(&f->proxy) == before);
+		PIXEL_CHECK(xuiTestRecorderGetSvgSurfaceLoadCount(&f->proxy) == before);
 	}
 	{
-		int before = xuiTestProxyGetSvgSurfaceLoadCount(&f->proxy);
+		int before = xuiTestRecorderGetSvgSurfaceLoadCount(&f->proxy);
 		PIXEL_CHECK(xuiPainterBegin(f->context, f->target, &painter) == XUI_OK);
 		xuiIconDrawDescDefault(&dd);
 		dd.iFitMode = XUI_IMAGE_CONTAIN;
 		g_draws = 0;
 		PIXEL_CHECK(xuiIconDraw(painter, svg, (xui_rect_t){-20, -11, 1, 2}, &dd) == XUI_OK);
-		PIXEL_CHECK(g_draws == 0 && xuiTestProxyGetSvgSurfaceLoadCount(&f->proxy) == before);
+		PIXEL_CHECK(g_draws == 0 && xuiTestRecorderGetSvgSurfaceLoadCount(&f->proxy) == before);
 		PIXEL_CHECK(xuiIconDraw(painter, svg, (xui_rect_t){0, 0, 0, 2}, &dd) == XUI_ERROR_INVALID_ARGUMENT);
 		PIXEL_CHECK(xuiPainterEnd(painter) == XUI_OK);
 	}
@@ -187,6 +188,6 @@ int main(void)
 	image_cases(&f, surface);
 	icon_cases(&f, surface);
 	pixel_cleanup(&f);
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, surface);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, surface);
 	return pixel_result("xui_image_icon_pixel_test");
 }

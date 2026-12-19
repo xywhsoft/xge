@@ -1,10 +1,11 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 static xui_draw_text_proc base_draw;
 static xui_font branch_font, leaf_font;
 static int selections;
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if ( strcmp(item->sText, "Branch folder") == 0 ) branch_font = item->pFont;
@@ -12,7 +13,7 @@ static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 	return base_draw(proxy, draw, item, rect, color, flags);
 }
 
-static void configure(xui_proxy proxy)
+static void configure(xui_test_hooks proxy)
 {
 	base_draw = proxy->drawText;
 	proxy->drawText = track_draw;
@@ -51,7 +52,7 @@ int main(void)
 		PIXEL_CHECK(0 && "menu font fixture");
 		goto done;
 	}
-	PIXEL_CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5, 30,
+	PIXEL_CHECK(f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &large, "large", 5, 30,
 		XUI_FONT_FORMAT_TTF) == XUI_OK && large);
 	child_desc.pFont = f.font;
 	PIXEL_CHECK(xuiMenuCreate(f.context, &child, &child_desc) == XUI_OK && child);
@@ -117,6 +118,6 @@ int main(void)
 	PIXEL_CHECK(selections == 1 && !xuiMenuIsOpen(menu) && !xuiMenuIsOpen(child));
 done:
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 	return pixel_result("xui_menu_default_font_test");
 }

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -194,7 +194,7 @@ static int __xuiCascaderSameValueSettersStayClean(xui_widget pCascader)
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_cascader_test_change_t tChange;
 	xui_cascader_test_event_destroy_t tFocusDestroy;
 	xui_context pContext;
@@ -257,13 +257,13 @@ int main(void)
 	iFailed = 0;
 	memset(&tChange, 0, sizeof(tChange));
 	memset(&tFocusDestroy, 0, sizeof(tFocusDestroy));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "cascader", 8, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "cascader", 8, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -752,7 +752,7 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

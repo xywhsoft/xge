@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -34,12 +34,12 @@ static float text_width(xui_font font, const char *s)
 {
     return strlen(s) * (font == wideFont ? 7.25f : 5.25f) + .25f;
 }
-static int measure(xui_proxy p, const xui_text_item_t* pTextItem, xui_vec2_t *size)
+static int measure(xui_test_hooks p, const xui_text_item_t* pTextItem, xui_vec2_t *size)
 {
     xui_font font=pTextItem->pFont;const char* s=pTextItem->sText;
     (void)p; size->fX = text_width(font, s); size->fY = 13.5f; return XUI_OK;
 }
-static int text_capture(xui_proxy p, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t color, uint32_t flags)
+static int text_capture(xui_test_hooks p, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t color, uint32_t flags)
 {
     const char* s = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -47,7 +47,7 @@ static int text_capture(xui_proxy p, xui_draw_context draw, const xui_text_item_
     for (i = 0; i < 4; ++i) if (strcmp(s, display[i]) == 0) { textSeen[i] = r; ++textCalls; }
     return textOriginal(p, draw, pTextItem, r, color, flags);
 }
-static int copy_capture(xui_proxy p, xui_surface target, xui_surface source,
+static int copy_capture(xui_test_hooks p, xui_surface target, xui_surface source,
     xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
     if (source == tracked) { srcSeen = src; dstSeen = dst; ++copies; }
@@ -82,7 +82,7 @@ static void verify(xui_context c, xui_widget bar, const xui_menubar_metrics_t *m
 }
 static void geometry(int odd, int offset, float gap)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root, parent, bar;
     xui_font font = NULL;
@@ -91,16 +91,15 @@ static void geometry(int odd, int offset, float gap)
     xui_menubar_item_t items[4];
     xui_rect_t r, world, clipped;
     int i, x, y, before;
-    xuiTestProxyInit(&p);
-    textOriginal = p.tProxy.drawText; p.tProxy.drawText = text_capture;
-    copyOriginal = p.tProxy.surfaceDrawTo; p.tProxy.surfaceDrawTo = copy_capture;
-    p.tProxy.textMeasure = measure;
+    xuiTestRecorderInit(&p);
+    textOriginal = p.hooks.drawText; p.hooks.drawText = text_capture;
+    copyOriginal = p.hooks.surfaceDrawTo; p.hooks.surfaceDrawTo = copy_capture;
+    p.hooks.textMeasure = measure;
     textCalls = 0; memset(textSeen, 0, sizeof(textSeen));
-    CHECK(xuiCreate(&c) == XUI_OK);
-    CHECK(xuiSetProxy(c, &p.tProxy) == XUI_OK);
+    CHECK(xuiTestCreate(&p.hooks, NULL, &c) == XUI_OK);
     CHECK(xuiSetViewportSize(c, 400, 300) == XUI_OK);
-    CHECK(p.tProxy.fontLoadMemory(&p.tProxy, &font, "body", 4, 14, XUI_FONT_FORMAT_TTF) == XUI_OK);
-    CHECK(p.tProxy.fontLoadMemory(&p.tProxy, &wideFont, "body", 4, 18, XUI_FONT_FORMAT_TTF) == XUI_OK);
+    CHECK(p.hooks.fontLoadMemory(&p.hooks, &font, "body", 4, 14, XUI_FONT_FORMAT_TTF) == XUI_OK);
+    CHECK(p.hooks.fontLoadMemory(&p.hooks, &wideFont, "body", 4, 18, XUI_FONT_FORMAT_TTF) == XUI_OK);
     CHECK(xuiWidgetCreate(c, &root) == XUI_OK);
     CHECK(xuiSetRootWidget(c, root) == XUI_OK);
     CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
@@ -169,8 +168,8 @@ static void geometry(int odd, int offset, float gap)
     CHECK(same(xuiMenuBarGetItemRect(bar, 0), (xui_rect_t){0, 0, 0, 0}));
     tracked = NULL;
     xuiDestroy(c);
-    p.tProxy.surfaceDestroy(&p.tProxy, target);
-    p.tProxy.fontDestroy(&p.tProxy, font); p.tProxy.fontDestroy(&p.tProxy, wideFont);
+    p.hooks.surfaceDestroy(&p.hooks, target);
+    p.hooks.fontDestroy(&p.hooks, font); p.hooks.fontDestroy(&p.hooks, wideFont);
     wideFont = NULL; display[0] = "File"; display[3] = "Tools";
 }
 int main(void)

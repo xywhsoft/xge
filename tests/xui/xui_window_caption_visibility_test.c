@@ -1,4 +1,4 @@
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "xrt.h"
 
 #include <stdio.h>
@@ -35,7 +35,7 @@ static int state_matches(xui_widget pWindow, const caption_t* pCaption, int iClo
 static int test_caption(const caption_t* pCaption, int bReject)
 {
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pRoot, pWindow, pButton;
 	xallocationbudget* pBudget = NULL;
 	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
@@ -49,8 +49,8 @@ static int test_caption(const caption_t* pCaption, int bReject)
 #define CHECK(b, message) do { if ( !(b) ) { \
 	printf("%s %s mismatch: %s\n", pCaption->sName, sMode, message); iResult = 2; \
 } } while (0)
-	xuiTestProxyInit(&tProxy);
-	REQUIRE(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	REQUIRE(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
 		xuiSetViewportSize(pContext, 640, 480) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
 		xuiWidgetSetRect(pWindow, (xui_rect_t){60, 60, 300, 200}) == XUI_OK &&

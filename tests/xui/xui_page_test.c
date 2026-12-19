@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <limits.h>
 #include <math.h>
@@ -83,7 +83,7 @@ static int __xuiPageRender(xui_context pContext, xui_surface pTarget)
 
 static int __xuiPageClippingTest(void)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot, pClip, pPage;
 	xui_page_desc_t tDesc = {.iSize = sizeof(tDesc), .iPageCount = 5};
@@ -96,8 +96,8 @@ static int __xuiPageClippingTest(void)
 	iCases++; \
 	if ( !(expr) ) { printf("page clipping: %s\n", (msg)); iFailed++; } \
 } while ( 0 )
-	xuiTestProxyInit(&tProxy);
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	XUI_TEST_CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 640, 100) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pClip) == XUI_OK && xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
@@ -148,7 +148,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pPage;
@@ -203,13 +203,13 @@ int main(void)
 	iAccessibleId = 0;
 	memset(&tChange, 0, sizeof(tChange));
 	memset(&tDestroyChange, 0, sizeof(tDestroyChange));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont,
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont,
 		"page", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiInputViewport(pContext, 760.0f, 160.0f);
@@ -649,13 +649,13 @@ cleanup:
 	if ( pDestroyPage != NULL ) xuiWidgetDestroy(pDestroyPage);
 	if ( pChild != NULL ) xuiWidgetDestroy(pChild);
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( __xuiPageClippingTest() || iFailed ) {
 		return 1;

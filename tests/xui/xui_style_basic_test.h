@@ -14,7 +14,7 @@ static basic_draw_t basic_draws[8192];
 static int basic_count;
 static int basic_open_draws;
 static xui_draw_context basic_filter_draw;
-static xui_proxy_t basic_proxy;
+static xui_test_hooks_t basic_proxy;
 
 static void basic_record(xui_draw_context draw, int kind, uint32_t color)
 {
@@ -24,47 +24,47 @@ static void basic_record(xui_draw_context draw, int kind, uint32_t color)
 	}
 }
 
-static int basic_fill(xui_proxy p, xui_draw_context d, xui_rect_t r, uint32_t c)
+static int basic_fill(xui_test_hooks p, xui_draw_context d, xui_rect_t r, uint32_t c)
 { basic_record(d, BASIC_FILL, c); return basic_proxy.drawRectFill(p, d, r, c); }
-static int basic_stroke(xui_proxy p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
+static int basic_stroke(xui_test_hooks p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
 { basic_record(d, BASIC_STROKE, c); return basic_proxy.drawRectStroke(p, d, r, w, c); }
-static int basic_line(xui_proxy p, xui_draw_context d, float x, float y, float u, float v, float w, uint32_t c)
+static int basic_line(xui_test_hooks p, xui_draw_context d, float x, float y, float u, float v, float w, uint32_t c)
 { basic_record(d, BASIC_LINE, c); return basic_proxy.drawLine(p, d, x, y, u, v, w, c); }
-static int basic_circle(xui_proxy p, xui_draw_context d, float x, float y, float r, uint32_t c)
+static int basic_circle(xui_test_hooks p, xui_draw_context d, float x, float y, float r, uint32_t c)
 { basic_record(d, BASIC_CIRCLE, c); return basic_proxy.drawCircleFill(p, d, x, y, r, c); }
-static int basic_ring(xui_proxy p, xui_draw_context d, float x, float y, float r, float w, uint32_t c)
+static int basic_ring(xui_test_hooks p, xui_draw_context d, float x, float y, float r, float w, uint32_t c)
 { basic_record(d, BASIC_RING, c); return basic_proxy.drawCircleStroke(p, d, x, y, r, w, c); }
-static int basic_text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int basic_text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
  basic_record(d, BASIC_TEXT, c); return basic_proxy.drawText(p, d, pTextItem, r, c, flags); }
-static int basic_surface(xui_proxy p, xui_draw_context d, xui_surface s, xui_rect_t a, xui_rect_t b, uint32_t c, uint32_t flags)
+static int basic_surface(xui_test_hooks p, xui_draw_context d, xui_surface s, xui_rect_t a, xui_rect_t b, uint32_t c, uint32_t flags)
 { basic_record(d, BASIC_SURFACE, c); return basic_proxy.drawSurface(p, d, s, a, b, c, flags); }
-static int basic_triangle(xui_proxy p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color)
+static int basic_triangle(xui_test_hooks p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color)
 { basic_record(d, BASIC_TRIANGLE, color); return basic_proxy.drawTriangleFill(p, d, a, b, c, color); }
-static int basic_svg(xui_proxy p, xui_draw_context d, const char* path, xui_rect_t view, xui_rect_t target, const xui_path_style_t* style, float tolerance)
+static int basic_svg(xui_test_hooks p, xui_draw_context d, const char* path, xui_rect_t view, xui_rect_t target, const xui_path_style_t* style, float tolerance)
 {
 	basic_record(d, BASIC_SVG_FILL, style->iFillColor);
 	basic_record(d, BASIC_SVG_STROKE, style->iStrokeColor);
 	return basic_proxy.drawSvgPath(p, d, path, view, target, style, tolerance);
 }
-static int basic_begin(xui_proxy p, xui_draw_context* d, xui_surface target)
+static int basic_begin(xui_test_hooks p, xui_draw_context* d, xui_surface target)
 {
 	int ret = basic_proxy.drawBegin(p, d, target);
 	if (ret == XUI_OK) ++basic_open_draws;
 	return ret;
 }
-static int basic_end(xui_proxy p, xui_draw_context d)
+static int basic_end(xui_test_hooks p, xui_draw_context d)
 {
-	int ret = basic_proxy.drawEnd(p, d);
+	int ret = basic_proxy.onEnd(p, d);
 	if (ret == XUI_OK) --basic_open_draws;
 	return ret;
 }
 
-static void basic_configure(xui_proxy p)
+static void basic_configure(xui_test_hooks p)
 {
 	basic_proxy = *p;
 	basic_open_draws = 0;
-	p->drawBegin = basic_begin; p->drawEnd = basic_end;
+	p->drawBegin = basic_begin; p->onEnd = basic_end;
 	p->drawRectFill = basic_fill; p->drawRectStroke = basic_stroke;
 	p->drawLine = basic_line; p->drawCircleFill = basic_circle; p->drawCircleStroke = basic_ring;
 	p->drawText = basic_text; p->drawSurface = basic_surface;
@@ -82,7 +82,7 @@ static int basic_seen(int kind, uint32_t color)
 static int basic_init(pixel_fixture_t* f)
 {
 	if (!pixel_init_proxy(f, basic_configure)) return 0;
-	f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, f->target);
+	f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, f->target);
 	f->target = NULL;
 	return xuiTestSurfaceCreate(&f->proxy, &f->target, 640, 480,
 		XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED) == XUI_OK;
@@ -117,11 +117,11 @@ static void basic_paint(pixel_fixture_t* f, xui_widget w, uint32_t state)
 	void* user = NULL;
 	basic_count = 0;
 	PIXEL_CHECK(xuiWidgetGetCacheRenderCallback(w, &render, &user) == XUI_OK && render != NULL);
-	PIXEL_CHECK(f->proxy.tProxy.drawBegin(&f->proxy.tProxy, &draw, f->target) == XUI_OK);
+	PIXEL_CHECK(f->proxy.hooks.drawBegin(&f->proxy.hooks, &draw, f->target) == XUI_OK);
 	basic_filter_draw = draw;
 	if (render && draw) PIXEL_CHECK(render(w, draw, state, user) == XUI_OK);
 	basic_filter_draw = NULL;
-	if (draw) PIXEL_CHECK(f->proxy.tProxy.drawEnd(&f->proxy.tProxy, draw) == XUI_OK);
+	if (draw) PIXEL_CHECK(f->proxy.hooks.drawEnd(&f->proxy.hooks, draw) == XUI_OK);
 }
 
 static void basic_render(pixel_fixture_t* f)

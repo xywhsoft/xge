@@ -147,7 +147,7 @@ static int send_native_message(xui_context context, const step_t* step)
 static int send_native_step(xui_context context, const step_t* step)
 {
 	int result = send_native_message(context, step);
-	return result == XUI_OK ? xuiProxyXgePumpInput(context) : result;
+	return result == XUI_OK ? xuiPumpInput(context) : result;
 }
 #endif
 
@@ -266,7 +266,7 @@ static void run_native_capture_case(HWND other, const char* name, int pending, i
 	expect(control, name, &down, "mouse down", send_native_message(context, &down), XUI_OK);
 	expect(control, name, &down, "right joins chord", send_native_message(context, &add_right), XUI_OK);
 	if (!pending) {
-		expect(control, name, &down, "pump before loss", xuiProxyXgePumpInput(context), XUI_OK);
+		expect(control, name, &down, "pump before loss", xuiPumpInput(context), XUI_OK);
 		expect(control, name, &down, "XUI captures mouse", xuiGetPointerCapture(context) == widget, 1);
 		expect(control, name, &down, "XUI captures touch",
 			xuiSetPointerCaptureEx(context, touch, XUI_POINTER_TYPE_TOUCH, sibling), XUI_OK);
@@ -276,7 +276,7 @@ static void run_native_capture_case(HWND other, const char* name, int pending, i
 	if (cancel_mode) SendMessageW(native_window, WM_CANCELMODE, 0, 0);
 	else SetCapture(other);
 	expect(control, name, &loss, "native capture changed", GetCapture() == (cancel_mode ? NULL : other), 1);
-	expect(control, name, &loss, "pump loss", xuiProxyXgePumpInput(context), XUI_OK);
+	expect(control, name, &loss, "pump loss", xuiPumpInput(context), XUI_OK);
 	expect(control, name, &loss, "XUI mouse capture cleared", xuiGetPointerCapture(context) == NULL, 1);
 	expect(control, name, &loss, "active visual cleared", !!(xuiWidgetGetStateId(widget) & XUI_WIDGET_STATE_ACTIVE), 0);
 	expect(control, name, &loss, "active input cleared", !!(xuiWidgetGetInputState(widget) & XUI_WIDGET_STATE_ACTIVE), 0);
@@ -314,7 +314,7 @@ static int send_native_key(xui_context context, UINT message, UINT key, UINT sta
 	UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
 	if ( !scan ) return XUI_ERROR_INVALID_STATE;
 	SendMessageW(native_window, message, key, (LPARAM)(state | (scan << 16) | 1u));
-	return xuiProxyXgePumpInput(context);
+	return xuiPumpInput(context);
 }
 
 static void run_native_key_repeat_case(const control_t* control)
@@ -377,7 +377,7 @@ static int run_native_key_repeat(void)
 			.iKey = XGE_KEY_RIGHT, .iFlags = XGE_INPUT_EVENT_FLAG_SYNTHETIC};
 		PIXEL_CHECK(xgeInputEventPost(&key) == XGE_OK);
 		key.iFlags |= XGE_INPUT_EVENT_FLAG_REPEAT;
-		PIXEL_CHECK(xgeInputEventPost(&key) == XGE_OK && xuiProxyXgePumpInput(f.context) == XUI_OK);
+		PIXEL_CHECK(xgeInputEventPost(&key) == XGE_OK && xuiPumpInput(f.context) == XUI_OK);
 		expect(&controls[0], "navigation", &navigation, "focused key downs", target, 2);
 		expect(&controls[0], "navigation", &navigation, "ancestor key downs", parent, 2);
 	} else PIXEL_CHECK(0 && "native repeat fixture setup");

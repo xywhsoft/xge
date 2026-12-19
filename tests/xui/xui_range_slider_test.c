@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <math.h>
@@ -148,7 +148,7 @@ static int __xuiRangeSliderClick(xui_context pContext, float fX, float fY)
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pSlider;
@@ -200,11 +200,11 @@ int main(void)
 	iFailed = 0;
 	memset(&tDestroyState, 0, sizeof(tDestroyState));
 	memset(&tAccessibilityState, 0, sizeof(tAccessibilityState));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 280.0f, 260.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -959,7 +959,7 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

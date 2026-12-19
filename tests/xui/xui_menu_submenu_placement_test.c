@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -7,7 +7,7 @@
 enum { WIDE = 460, NARROW = 350, HEIGHT = 240 };
 
 typedef struct menu_fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget owner, parent, child, selected;
 	int calls, index, value;
@@ -35,9 +35,8 @@ static int setup(menu_fixture_t* f, int width)
 		{.iType = XUI_MENU_ITEM_SEPARATOR},
 		{.sText = "Last", .iState = XUI_MENU_ITEM_ENABLED, .iValue = 42},
 	};
-	xuiTestProxyInit(&f->proxy);
-	OK(xuiCreate(&f->context));
-	OK(xuiSetProxy(f->context, &f->proxy.tProxy));
+	xuiTestRecorderInit(&f->proxy);
+	OK(xuiTestCreate(&f->proxy.hooks, NULL, &f->context));
 	OK(xuiInputViewport(f->context, width, HEIGHT));
 	OK(xuiWidgetCreate(f->context, &f->owner));
 	OK(xuiWidgetSetRect(f->owner, (xui_rect_t){0, 0, width, HEIGHT}));

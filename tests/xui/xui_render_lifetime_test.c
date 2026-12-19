@@ -1,5 +1,5 @@
 #include "../src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +20,7 @@ typedef struct fixture_t {
 } fixture_t;
 static fixture_t* current;
 
-static int begin_draw(xui_proxy proxy, xui_draw_context* draw, xui_surface surface)
+static int begin_draw(xui_test_hooks proxy, xui_draw_context* draw, xui_surface surface)
 {
     int ret = current->begin(proxy, draw, surface), i;
     if (ret != XUI_OK) return ret;
@@ -30,7 +30,7 @@ static int begin_draw(xui_proxy proxy, xui_draw_context* draw, xui_surface surfa
     ++current->begins; ++current->active;
     return ret;
 }
-static int end_draw(xui_proxy proxy, xui_draw_context draw)
+static int end_draw(xui_test_hooks proxy, xui_draw_context draw)
 {
     int i;
     for (i = 0; i < 32; ++i) if (current->draws[i] == draw) break;
@@ -39,7 +39,7 @@ static int end_draw(xui_proxy proxy, xui_draw_context draw)
     ++current->ends; --current->active;
     return current->end(proxy, draw);
 }
-static void destroy_surface(xui_proxy proxy, xui_surface surface)
+static void destroy_surface(xui_test_hooks proxy, xui_surface surface)
 {
     int i;
     for (i = 0; i < 32; ++i) if (current->surfaces[i] == surface && current->draws[i] != NULL)
@@ -85,7 +85,7 @@ static void report(xui_context context, const xui_error_info_t* error, void* use
 }
 static void run_case(int mode, int overlay, int compose, int subtree)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     fixture_t f = {0};
     xui_widget_type_desc_t typeDesc = {0};
     xui_widget_type type = NULL;
@@ -94,12 +94,11 @@ static void run_case(int mode, int overlay, int compose, int subtree)
     xui_rect_i_t damage = {0, 0, 200, 140};
     int i;
     f.mode = mode; current = &f;
-    xuiTestProxyInit(&proxy);
-    f.begin = proxy.tProxy.drawBegin; proxy.tProxy.drawBegin = begin_draw;
-    f.end = proxy.tProxy.drawEnd; proxy.tProxy.drawEnd = end_draw;
-    f.destroySurface = proxy.tProxy.surfaceDestroy; proxy.tProxy.surfaceDestroy = destroy_surface;
-    CHECK(xuiCreate(&f.context) == XUI_OK);
-    CHECK(xuiSetProxy(f.context, &proxy.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    f.begin = proxy.hooks.drawBegin; proxy.hooks.drawBegin = begin_draw;
+    f.end = proxy.hooks.onEnd; proxy.hooks.onEnd = end_draw;
+    f.destroySurface = proxy.hooks.surfaceDestroy; proxy.hooks.surfaceDestroy = destroy_surface;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &f.context) == XUI_OK);
     CHECK(xuiSetViewportSize(f.context, 200, 140) == XUI_OK);
     CHECK(xuiWidgetCreate(f.context, &f.root) == XUI_OK);
     CHECK(xuiSetRootWidget(f.context, f.root) == XUI_OK);
@@ -151,7 +150,7 @@ static void run_case(int mode, int overlay, int compose, int subtree)
         xuiDestroy(f.context);
     }
     CHECK(f.destroyed == 2 && f.active == 0);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
 }
 int main(int argc, char** argv)
 {

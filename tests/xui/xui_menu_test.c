@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -25,11 +25,11 @@ typedef struct xui_menu_test_destroy_t {
 	int iCount;
 } xui_menu_test_destroy_t;
 
-static int (*originalStroke)(xui_proxy, xui_draw_context, xui_rect_t, float, uint32_t);
+static int (*originalStroke)(xui_test_hooks, xui_draw_context, xui_rect_t, float, uint32_t);
 static int popupBorders, innerFocusBorders;
 #define TEST_POPUP_BORDER XUI_COLOR_RGBA(17, 83, 211, 255)
 #define TEST_MENU_FOCUS XUI_COLOR_RGBA(211, 17, 83, 255)
-static int countStroke(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
+static int countStroke(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
 {
 	if ( color == TEST_POPUP_BORDER ) popupBorders++;
 	if ( color == TEST_MENU_FOCUS ) innerFocusBorders++;
@@ -132,7 +132,7 @@ static int __xuiMenuMoveToItem(xui_context pContext, xui_widget pMenu, int iInde
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_menu_test_select_t tSelect;
 	xui_menu_test_select_t tInheritedSelect;
 	xui_menu_test_select_t tShortcutSelect;
@@ -207,13 +207,13 @@ int main(void)
 	memset(&tInheritedSelect, 0, sizeof(tInheritedSelect));
 	memset(&tShortcutSelect, 0, sizeof(tShortcutSelect));
 	memset(&tDestroy, 0, sizeof(tDestroy));
-	xuiTestProxyInit(&tState);
-	originalStroke = tState.tProxy.drawRectStroke;
-	tState.tProxy.drawRectStroke = countStroke;
+	xuiTestRecorderInit(&tState);
+	originalStroke = tState.hooks.drawRectStroke;
+	tState.hooks.drawRectStroke = countStroke;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 320.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -331,11 +331,11 @@ int main(void)
 		"focused popup menu honors an explicitly configured focus frame");
 	iRet = xuiMenuMeasure(pMenu, &fWidth, &fHeight);
 	XUI_TEST_CHECK(iRet == XUI_OK && fWidth >= 112.0f && fHeight > 120.0f, "menu measure");
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	iRet = __xuiMenuMoveToItem(pContext, pMenu, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "cached measure pointer move");
 	iRet = __xuiMenuMoveToItem(pContext, pMenu, 0);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount,
 		"pointer moves reuse menu text measurements");
 	iRet = xuiPopupGetContentSize(xuiMenuGetPopupWidget(pMenu), &fPopupW, &fPopupH);
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiMenuNear(fWidth, fPopupW) && __xuiMenuNear(fHeight, fPopupH), "popup content size");
@@ -473,11 +473,11 @@ int main(void)
 		__xuiMenuNear(tSubAnchor.fY, tMenuWorld.fY + tItemRect.fY),
 		"submenu follows restored parent menu");
 	for ( i = 0; i < 7; i++ ) arrEquivalent[i] = *xuiMenuGetItem(pMenu, i);
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	iRet = xuiMenuSetItems(pMenu, arrEquivalent, 7);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMenuGetHoverIndex(pMenu) == 5 &&
 		xuiMenuIsOpen(pSubmenu) &&
-		xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
+		xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount,
 		"repeated items preserve active submenu and measurement cache");
 	tItemRect = xuiMenuGetItemRect(pMenu, 5);
 	for ( int update = 0; update < 16; ++update ) {
@@ -490,7 +490,7 @@ int main(void)
 			xuiMenuGetHoverIndex(pMenu) == 5 && xuiMenuIsOpen(pSubmenu), "state batch updates rows without closing live branch");
 	}
 	xui_rect_t tAfterState = xuiMenuGetItemRect(pMenu, 5);
-	const int iStateMeasures = xuiTestProxyGetTextMeasureCount(&tState) - iMeasureCount;
+	const int iStateMeasures = xuiTestRecorderGetTextMeasureCount(&tState) - iMeasureCount;
 	printf("Menu state-only batches: 16 updates, %d text measurements\n", iStateMeasures);
 	XUI_TEST_CHECK(iStateMeasures == 0 && tAfterState.fX == tItemRect.fX && tAfterState.fY == tItemRect.fY &&
 		tAfterState.fW == tItemRect.fW && tAfterState.fH == tItemRect.fH,
@@ -566,10 +566,10 @@ int main(void)
 		tMetrics.fShortcutGap + ((float)strlen(sWideShortcut) * 7.0f) + 6.0f +
 		4.0f + tMetrics.fArrowWidth;
 	XUI_TEST_CHECK(fWidth >= fExpectedWidth, "wide text and shortcut width");
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	iRet = xuiMenuSetMetrics(pMenu, &tMetrics);
 	XUI_TEST_CHECK(iRet == XUI_OK &&
-		xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
+		xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount,
 		"unchanged metrics avoid redundant measurement");
 
 	tBadMetrics = tMetrics;

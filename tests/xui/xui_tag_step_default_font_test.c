@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -50,7 +50,7 @@ static void observe(observation_t* out, const xui_text_item_t* item)
 	}
 }
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	int result = base_draw(proxy, draw, item, rect, color, flags);
@@ -58,7 +58,7 @@ static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 	return result;
 }
 
-static int track_measure(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_t* size)
+static int track_measure(xui_test_hooks proxy, const xui_text_item_t* item, xui_vec2_t* size)
 {
 	int result = base_measure(proxy, item, size);
 	if (result == XUI_OK && item && item->sText) observe(measured, item);
@@ -71,7 +71,7 @@ static int saw(const observation_t* out, int which, xui_font font)
 }
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root;
 	xui_font a, b, style;
@@ -80,17 +80,16 @@ typedef struct fixture_t {
 static int init(fixture_t* f, int with_default)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xuiTestProxyInit(&f->proxy);
-	base_draw = f->proxy.tProxy.drawText;
-	base_measure = f->proxy.tProxy.textMeasure;
-	f->proxy.tProxy.drawText = track_draw;
-	f->proxy.tProxy.textMeasure = track_measure;
-	return xuiCreateEx(&desc, &f->context) == XUI_OK &&
-		xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&f->proxy);
+	base_draw = f->proxy.hooks.drawText;
+	base_measure = f->proxy.hooks.textMeasure;
+	f->proxy.hooks.drawText = track_draw;
+	f->proxy.hooks.textMeasure = track_measure;
+	return xuiTestCreate(&f->proxy.hooks, &desc, &f->context) == XUI_OK &&
 		xuiInputViewport(f->context, 760, 300) == XUI_OK &&
-		f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->a, "a", 1, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->b, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->style, "style", 5, 56, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &f->a, "a", 1, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &f->b, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &f->style, "style", 5, 56, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		(!with_default || xuiSetDefaultFont(f->context, f->a) == XUI_OK) &&
 		xuiRegisterFont(f->context, "audit-style", f->style) == XUI_OK &&
 		xuiWidgetCreate(f->context, &f->root) == XUI_OK &&
@@ -101,9 +100,9 @@ static int init(fixture_t* f, int with_default)
 static void cleanup(fixture_t* f)
 {
 	if (f->context) xuiDestroy(f->context);
-	if (f->a) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->a);
-	if (f->b) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->b);
-	if (f->style) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->style);
+	if (f->a) f->proxy.hooks.fontDestroy(&f->proxy.hooks, f->a);
+	if (f->b) f->proxy.hooks.fontDestroy(&f->proxy.hooks, f->b);
+	if (f->style) f->proxy.hooks.fontDestroy(&f->proxy.hooks, f->style);
 }
 
 static void prepare(fixture_t* f)

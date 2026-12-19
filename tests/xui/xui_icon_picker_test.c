@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -200,7 +200,7 @@ static int __xuiIconPickerSameValueSettersStayClean(xui_widget pPicker,
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_icon_picker_test_change_t tChange;
 	xui_icon_picker_test_destroy_t tDestroy;
 	xui_icon_picker_test_popup_destroy_t tOpenDestroy;
@@ -277,13 +277,13 @@ int main(void)
 	pCategory = NULL;
 	pOtherCategory = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "iconpicker", 10, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "iconpicker", 10, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	XUI_TEST_CHECK(xuiSetDefaultFont(pContext, pFont) == XUI_OK, "default font");
 	XUI_TEST_CHECK(xuiInputViewport(pContext, 640.0f, 480.0f) == XUI_OK, "viewport");
@@ -765,7 +765,7 @@ int main(void)
 	XUI_TEST_CHECK(xuiIconPickerGetSelectedId(pPicker) == XUI_ICON_ID_INVALID, "category clear selection");
 
 cleanup:
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	if ( pOtherContext != NULL ) xuiDestroy(pOtherContext);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	if ( iFailed ) return 1;

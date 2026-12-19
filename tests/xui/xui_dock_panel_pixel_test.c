@@ -1,5 +1,5 @@
 #include "src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,7 +32,7 @@ static xui_surface tracked;
 static xui_rect_t srcSeen, dstSeen;
 static int copies;
 static xui_surface_draw_to_proc copyOriginal;
-static int copy_capture(xui_proxy p, xui_surface target, xui_surface source,
+static int copy_capture(xui_test_hooks p, xui_surface target, xui_surface source,
     xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
     if (source == tracked) { srcSeen = src; dstSeen = dst; ++copies; }
@@ -95,7 +95,7 @@ static void resize_auto_hide(xui_context c, xui_widget dock, int id, int region)
 }
 static void geometry(int odd, int offset, int region)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root, parent, dock;
     xui_surface target = NULL;
@@ -107,10 +107,9 @@ static void geometry(int odd, int offset, int region)
     int doc, side, extra, pa, pb, pc, mode, w = 640 + odd, h = 420 + odd;
     int vertical = region == XUI_DOCK_PANEL_REGION_LEFT || region == XUI_DOCK_PANEL_REGION_RIGHT;
     float value;
-    xuiTestProxyInit(&p);
-    copyOriginal = p.tProxy.surfaceDrawTo; p.tProxy.surfaceDrawTo = copy_capture;
-    CHECK(xuiCreate(&c) == XUI_OK);
-    CHECK(xuiSetProxy(c, &p.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&p);
+    copyOriginal = p.hooks.surfaceDrawTo; p.hooks.surfaceDrawTo = copy_capture;
+    CHECK(xuiTestCreate(&p.hooks, NULL, &c) == XUI_OK);
     CHECK(xuiSetViewportSize(c, 800, 600) == XUI_OK);
     CHECK(xuiWidgetCreate(c, &root) == XUI_OK);
     CHECK(xuiSetRootWidget(c, root) == XUI_OK);
@@ -219,7 +218,7 @@ static void geometry(int odd, int offset, int region)
         CHECK(fabsf(value - (.4f - 13 / basis)) < .000001f);
     }
     tracked = NULL;
-    p.tProxy.surfaceDestroy(&p.tProxy, target);
+    p.hooks.surfaceDestroy(&p.hooks, target);
     xuiDestroy(c);
 }
 int main(void)

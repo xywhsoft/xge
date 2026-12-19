@@ -10,7 +10,7 @@ if not defined SDK_DIR (
     set "SDK_DIR=%CD%\build"
 )
 if not exist "%SDK_DIR%\xge.dll" exit /b 1
-if not exist "%SDK_DIR%\xge.lib" exit /b 1
+if not exist "%SDK_DIR%\link.rsp" exit /b 1
 if not defined OUT_DIR set "OUT_DIR=%SDK_DIR%"
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%" || exit /b 1
 if /I not "%OUT_DIR%"=="%SDK_DIR%" if exist "%OUT_DIR%\xge.dll" (
@@ -19,7 +19,7 @@ if /I not "%OUT_DIR%"=="%SDK_DIR%" if exist "%OUT_DIR%\xge.dll" (
 )
 
 set "TEST=%OUT_DIR%\xui_icon_picker_resources_test.exe"
-gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%TEST%" tests\xui\xui_icon_picker_resources_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lm -luser32 -lole32
+python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -o "%TEST%" tests\xui\xui_icon_picker_resources_test.c -lm -luser32 -lole32
 if errorlevel 1 exit /b 1
 set "PATH=%SDK_DIR%;%PATH%"
 "%TEST%"

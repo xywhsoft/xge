@@ -1,11 +1,11 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
 
 typedef struct {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root;
 	xui_toast toast;
@@ -42,9 +42,8 @@ static void reentered(xui_toast toast, int id, void* user)
 
 static int open_fixture(fixture_t* f, int w, int h, int rooted)
 {
-	xuiTestProxyInit(&f->proxy);
-	if (xuiCreate(&f->context) != XUI_OK ||
-	    xuiSetProxy(f->context, &f->proxy.tProxy) != XUI_OK ||
+	xuiTestRecorderInit(&f->proxy);
+	if (xuiTestCreate(&f->proxy.hooks, NULL, &f->context) != XUI_OK ||
 	    xuiSetViewportSize(f->context, w, h) != XUI_OK) return 0;
 	if (rooted && (xuiWidgetCreate(f->context, &f->root) != XUI_OK ||
 	    xuiWidgetSetRect(f->root, (xui_rect_t){0, 0, w, h}) != XUI_OK ||
@@ -435,7 +434,7 @@ static void accessible_query_budget(void)
 	REQUIRE(xuiToastSetPlacement(f.toast, XUI_TOAST_PLACEMENT_TOP_LEFT) == XUI_OK &&
 		xuiUpdate(f.context, 0) == XUI_OK && xuiGetLayoutStats(f.context, &layout) == XUI_OK);
 	uint32_t generation = layout.iGeneration;
-	int measured = xuiTestProxyGetTextMeasureCount(&f.proxy);
+	int measured = xuiTestRecorderGetTextMeasureCount(&f.proxy);
 	for (int i = 0; i < 256; ++i) {
 		REQUIRE(xuiWidgetGetAccessibleNodeCount(slot) == 3 &&
 			xuiWidgetGetAccessibleNode(slot, 0, &group) == XUI_OK && group.iId == group_id &&
@@ -443,7 +442,7 @@ static void accessible_query_budget(void)
 			xuiWidgetGetAccessibleNode(slot, 2, &action) == XUI_OK && action.iParentId == group_id);
 	}
 	REQUIRE(xuiGetLayoutStats(f.context, &layout) == XUI_OK && layout.iGeneration == generation &&
-		xuiTestProxyGetTextMeasureCount(&f.proxy) == measured);
+		xuiTestRecorderGetTextMeasureCount(&f.proxy) == measured);
 	puts("256 accessibility enumeration cycles: no layout or text measurement");
 	REQUIRE(xuiToastClear(f.toast) == XUI_OK && show(&f, 0, clicked) > 0);
 	REQUIRE(xuiToastGetItemWidget(f.toast, 0) == slot && xuiWidgetGetAccessibleNode(slot, 0, &group) == XUI_OK &&

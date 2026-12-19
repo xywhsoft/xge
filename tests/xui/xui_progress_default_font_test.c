@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -21,7 +21,7 @@ static int failures;
 	} \
 } while (0)
 
-static int record_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int record_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	paint_sample_t* sample = NULL;
@@ -63,7 +63,7 @@ static int add_progress(xui_context context, xui_widget root, xui_widget* progre
 
 int main(void)
 {
-	xui_test_proxy_state_t state;
+	xui_test_recorder_t state;
 	xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_context context = NULL;
 	xui_widget root = NULL, progress = NULL, explicit_progress = NULL;
@@ -73,13 +73,13 @@ int main(void)
 	uint32_t revision;
 	int result;
 
-	xuiTestProxyInit(&state);
-	draw_text = state.tProxy.drawText;
-	state.tProxy.drawText = record_text;
-	if (xuiCreateEx(&desc, &context) != XUI_OK || xuiSetProxy(context, &state.tProxy) != XUI_OK ||
+	xuiTestRecorderInit(&state);
+	draw_text = state.hooks.drawText;
+	state.hooks.drawText = record_text;
+	if (xuiCreateEx(&desc, &context) != XUI_OK || xuiTestRecord(context, &state.hooks) != XUI_OK ||
 	    xuiInputViewport(context, 300, 150) != XUI_OK ||
-	    state.tProxy.fontLoadMemory(&state.tProxy, &first, "first", 5, 16, XUI_FONT_FORMAT_TTF) != XUI_OK ||
-	    state.tProxy.fontLoadMemory(&state.tProxy, &second, "second", 6, 26, XUI_FONT_FORMAT_TTF) != XUI_OK ||
+	    state.hooks.fontLoadMemory(&state.hooks, &first, "first", 5, 16, XUI_FONT_FORMAT_TTF) != XUI_OK ||
+	    state.hooks.fontLoadMemory(&state.hooks, &second, "second", 6, 26, XUI_FONT_FORMAT_TTF) != XUI_OK ||
 	    xuiSetDefaultFont(context, first) != XUI_OK || xuiWidgetCreate(context, &root) != XUI_OK ||
 	    xuiSetRootWidget(context, root) != XUI_OK ||
 	    xuiWidgetSetRect(root, (xui_rect_t){0, 0, 300, 150}) != XUI_OK ||
@@ -129,8 +129,8 @@ int main(void)
 
 done:
 	if (context != NULL) xuiDestroy(context);
-	if (second != NULL) state.tProxy.fontDestroy(&state.tProxy, second);
-	if (first != NULL) state.tProxy.fontDestroy(&state.tProxy, first);
+	if (second != NULL) state.hooks.fontDestroy(&state.hooks, second);
+	if (first != NULL) state.hooks.fontDestroy(&state.hooks, first);
 	printf("xui_progress_default_font_test: %d failures\n", failures);
 	return failures != 0;
 }

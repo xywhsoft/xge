@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -117,7 +117,7 @@ static int __xuiNonMouseCaptureCase(xui_context pContext, xui_widget pSlider, in
 	return !bPass;
 }
 
-static int __xuiCaptureRun(xui_context pContext, xui_proxy pProxy)
+static int __xuiCaptureRun(xui_context pContext, xui_test_hooks hooks)
 {
 	xui_widget pRoot = NULL;
 	xui_widget pSlider = NULL;
@@ -127,7 +127,7 @@ static int __xuiCaptureRun(xui_context pContext, xui_proxy pProxy)
 		.fStart = 25.0f, .fEnd = 75.0f};
 	int iFailed = 0;
 
-	XUI_TEST_OK(xuiSetProxy(pContext, pProxy));
+	XUI_TEST_OK(xuiTestRecord(pContext, hooks));
 	XUI_TEST_OK(xuiInputViewport(pContext, 240, 160));
 	XUI_TEST_OK(xuiWidgetCreate(pContext, &pRoot));
 	XUI_TEST_OK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 240, 160}));
@@ -168,13 +168,13 @@ static int __xuiCaptureRun(xui_context pContext, xui_proxy pProxy)
 
 int main(void)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	int iResult;
 
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	XUI_TEST_OK(xuiCreate(&pContext));
-	iResult = __xuiCaptureRun(pContext, &tProxy.tProxy);
+	iResult = __xuiCaptureRun(pContext, &hooks.hooks);
 	xuiDestroy(pContext);
 	return iResult;
 }

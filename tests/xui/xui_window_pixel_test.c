@@ -1,5 +1,5 @@
 #include "src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -153,7 +153,7 @@ static xui_surface tracked;
 static xui_rect_t copiedSrc, copiedDst;
 static int copies;
 static xui_surface_draw_to_proc originalCopy;
-static int capture_copy(xui_proxy p, xui_surface target, xui_surface source,
+static int capture_copy(xui_test_hooks p, xui_surface target, xui_surface source,
 	xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
 	if (source == tracked) { copiedSrc = src; copiedDst = dst; ++copies; }
@@ -165,7 +165,7 @@ static xui_rect_t iconDst;
 static int iconDraws;
 static xui_draw_surface_proc originalDraw;
 
-static int capture_icon(xui_proxy p, xui_draw_context draw, xui_surface surface,
+static int capture_icon(xui_test_hooks p, xui_draw_context draw, xui_surface surface,
 	xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
 	if (surface == icon) { iconDst = dst; ++iconDraws; }
@@ -174,18 +174,17 @@ static int capture_icon(xui_proxy p, xui_draw_context draw, xui_surface surface,
 
 static void window_geometry(float border)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root, parent, window, adorner;
 	xui_surface target = NULL;
 	xui_window_desc_t d;
 	xui_rect_t local, world, title, client, expected, preview;
 	int w, h, x, y;
-	xuiTestProxyInit(&proxy);
-	originalCopy = proxy.tProxy.surfaceDrawTo;
-	proxy.tProxy.surfaceDrawTo = capture_copy;
-	CHECK(xuiCreate(&context) == XUI_OK);
-	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	originalCopy = proxy.hooks.surfaceDrawTo;
+	proxy.hooks.surfaceDrawTo = capture_copy;
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, 400, 300) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(context, root) == XUI_OK);
@@ -253,24 +252,23 @@ static void window_geometry(float border)
 	CHECK(xuiLayout(context) == XUI_OK);
 	CHECK(same(preview, xuiWidgetGetRect(window)));
 	tracked = NULL;
-	proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+	proxy.hooks.surfaceDestroy(&proxy.hooks, target);
 	xuiDestroy(context);
 }
 
 static void window_system_geometry(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root, window, initiallyMaximized;
 	xui_window_desc_t d = { .iSize = sizeof(d), .bMaximized = 1 };
 	xui_layout_stats_t stats = { .iSize = sizeof(stats) };
 	xui_rect_t original = {17, 23, 245, 173};
 	xui_rect_t title, button;
-	xuiTestProxyInit(&proxy);
-	originalDraw = proxy.tProxy.drawSurface;
-	proxy.tProxy.drawSurface = capture_icon;
-	CHECK(xuiCreate(&context) == XUI_OK);
-	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	originalDraw = proxy.hooks.drawSurface;
+	proxy.hooks.drawSurface = capture_icon;
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, 400, 300) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(context, root) == XUI_OK);
@@ -286,7 +284,7 @@ static void window_system_geometry(void)
 	button = xuiWindowGetCollapseButtonRect(window);
 	CHECK(iconDraws > 0 && inside(iconDst, title) && iconDst.fX + iconDst.fW <= button.fX);
 	CHECK(xuiWindowSetIcon(window, NULL, (xui_rect_t){0}) == XUI_OK);
-	proxy.tProxy.surfaceDestroy(&proxy.tProxy, icon);
+	proxy.hooks.surfaceDestroy(&proxy.hooks, icon);
 	icon = NULL;
 
 	CHECK(xuiWindowSetCollapsed(window, 1) == XUI_OK && xuiLayout(context) == XUI_OK);

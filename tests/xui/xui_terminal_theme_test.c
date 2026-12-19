@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -7,7 +7,7 @@
 static uint32_t drawn[512];
 static int count;
 static xui_draw_text_proc baseText;
-static int text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
     if(count<512) drawn[count++]=c;
     return baseText(p, d, pTextItem, r, c, flags);
@@ -42,14 +42,14 @@ static int theme(xui_widget terminal,uint32_t fg,uint32_t bg,uint32_t red)
 int main(void)
 {
 	xui_context ctx=NULL; xui_widget terminal=NULL; xui_font font=NULL;
-	xui_test_proxy_state_t proxy; xui_terminal_desc_t desc={0};
+	xui_test_recorder_t proxy; xui_terminal_desc_t desc={0};
 	char before[1024],after[1024];
 	int failed=0;
 	const uint32_t oldfg=0x112233ff,oldbg=0x223344ff,oldred=0x334455ff;
 	const uint32_t fg=0xaabbccff,bg=0xddeeffff,red=0x778899ff;
-	xuiTestProxyInit(&proxy); baseText=proxy.tProxy.drawText; proxy.tProxy.drawText=text;
-	CHECK(xuiCreate(&ctx)==XUI_OK && xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK);
-	CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+	xuiTestRecorderInit(&proxy); baseText=proxy.hooks.drawText; proxy.hooks.drawText=text;
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK);
+	CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
 	CHECK(xuiSetDefaultFont(ctx,font)==XUI_OK && xuiInputViewport(ctx,324,56)==XUI_OK);
 	desc.iSize=sizeof(desc); desc.pFont=font; desc.iColumns=40; desc.iRows=3;
 	desc.fCellWidth=8; desc.fCellHeight=16; desc.fPadding=4; desc.iScrollbackLimit=64;
@@ -96,6 +96,6 @@ int main(void)
 	puts("terminal live theme passed: defaults, indexed, RGB collisions, saved cursor, alt screen, history, resize and both render paths");
 cleanup:
 	if(ctx) xuiDestroy(ctx);
-	if(font) proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+	if(font) proxy.hooks.fontDestroy(&proxy.hooks,font);
 	return failed;
 }

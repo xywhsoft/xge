@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #ifdef _WIN32
 #include "xge.h"
@@ -354,7 +354,7 @@ static int __xuiTimelineFrameRender(xui_widget pWidget, int iLayer, int iFrame, 
 }
 
 typedef struct timeline_audit_data_t {
-	xui_proxy pProxy;
+	xui_test_hooks hooks;
 	xui_rect_t tPaintCell;
 	xui_timeline_hit_t tContextHit;
 	int iSeenClips;
@@ -369,11 +369,11 @@ static xui_draw_line_proc onAuditDrawLine;
 static int iAuditLines;
 static int bAuditDense;
 
-static int __xuiTimelineAuditLine(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiTimelineAuditLine(xui_test_hooks hooks, xui_draw_context pDraw,
 	float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	if ( bAuditDense && ++iAuditLines > 2048 ) return XUI_ERROR_INVALID_STATE;
-	return onAuditDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+	return onAuditDrawLine(hooks, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
 }
 
 static int __xuiTimelineAuditLayer(xui_widget pWidget, int iLayer, const xui_timeline_layer_t* pLayer,
@@ -382,7 +382,7 @@ static int __xuiTimelineAuditLayer(xui_widget pWidget, int iLayer, const xui_tim
 	timeline_audit_data_t* pData = pUser;
 	xui_rect_t tClip;
 	int bClip;
-	if ( pData->pProxy->drawClipGet(pData->pProxy, pDraw, &tClip, &bClip) == XUI_OK && bClip &&
+	if ( pData->hooks->drawClipGet(pData->hooks, pDraw, &tClip, &bClip) == XUI_OK && bClip &&
 	     tClip.fX == 0.0f && tClip.fY == 24.0f && tClip.fW == 100.0f ) pData->iSeenClips |= 1;
 	return 0;
 }
@@ -393,7 +393,7 @@ static int __xuiTimelineAuditRuler(xui_widget pWidget, int iFrame,
 	timeline_audit_data_t* pData = pUser;
 	xui_rect_t tClip;
 	int bClip;
-	if ( pData->pProxy->drawClipGet(pData->pProxy, pDraw, &tClip, &bClip) == XUI_OK && bClip &&
+	if ( pData->hooks->drawClipGet(pData->hooks, pDraw, &tClip, &bClip) == XUI_OK && bClip &&
 	     tClip.fX == 100.0f && tClip.fY == 0.0f && tClip.fH == 24.0f ) pData->iSeenClips |= 2;
 	return 0;
 }
@@ -451,7 +451,7 @@ static int __xuiTimelineRunAudit(void)
 	const xui_timeline_view_desc_t tDesc = {.iSize=sizeof(tDesc), .iFrameCount=1000,
 		.fLayerHeaderWidth=100, .fFrameWidth=10, .fRowHeight=20, .fRulerHeight=24,
 		.iScrollbarMode=XUI_SCROLLBAR_MODE_FULL};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	timeline_audit_data_t tAudit = {0};
 	xui_timeline_hit_t tHit;
 	xui_context pContext = NULL;
@@ -468,12 +468,12 @@ static int __xuiTimelineRunAudit(void)
 	if ( !(expr) ) { printf("timeline audit failed: %s\n", (msg)); iFailed++; } \
 } while ( 0 )
 
-	xuiTestProxyInit(&tState);
-	onAuditDrawLine = tState.tProxy.drawLine;
-	tState.tProxy.drawLine = __xuiTimelineAuditLine;
-	tAudit.pProxy = &tState.tProxy;
+	xuiTestRecorderInit(&tState);
+	onAuditDrawLine = tState.hooks.drawLine;
+	tState.hooks.drawLine = __xuiTimelineAuditLine;
+	tAudit.hooks = &tState.hooks;
 	iRet = xuiCreate(&pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pContext, &tState.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(pContext, &tState.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pContext, 760, 420);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 760, 420});
@@ -603,7 +603,7 @@ static int __xuiTimelineRunAudit(void)
 	printf("timeline audit: %d failing checks\n", iFailed);
 
 cleanup:
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	return iFailed != 0;
 #undef AUDIT_EXPECT
@@ -622,14 +622,14 @@ static xui_rect_t arrLargeSpanFills[2];
 static int iLargeSpanFillMask;
 static xui_draw_rect_fill_proc onSpanAuditFill;
 
-static int __xuiTimelineSpanHitFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiTimelineSpanHitFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	for ( int i = 0; i < 2; ++i ) {
 		if ( iColor != arrLargeSpanColors[i] ) continue;
 		arrLargeSpanFills[i] = tRect;
 		iLargeSpanFillMask |= 1 << i;
 	}
-	return onSpanAuditFill(pProxy, pDraw, tRect, iColor);
+	return onSpanAuditFill(hooks, pDraw, tRect, iColor);
 }
 
 static int __xuiTimelineSpanHitPaint(xui_widget pWidget, int iLayer, int iSpanId,
@@ -661,10 +661,10 @@ static int __xuiTimelineSpanHitRightClick(xui_context pContext, void* pNativeWin
 		const xui_rect_t tClient = {0, 0, 600, 340};
 		int iRet;
 		SendMessageW(pWindow, WM_RBUTTONDOWN, MK_RBUTTON, iPoint);
-		iRet = xuiProxyXgePumpInputRect(pContext, tClient);
+		iRet = xuiPumpInputRect(pContext, tClient);
 		if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 		SendMessageW(pWindow, WM_RBUTTONUP, 0, iPoint);
-		if ( iRet == XUI_OK ) iRet = xuiProxyXgePumpInputRect(pContext, tClient);
+		if ( iRet == XUI_OK ) iRet = xuiPumpInputRect(pContext, tClient);
 		return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
 	}
 #endif
@@ -676,7 +676,7 @@ static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
 	const xui_timeline_view_desc_t tDesc = {.iSize=sizeof(tDesc), .iFrameCount=100,
 		.fLayerHeaderWidth=100, .fFrameWidth=10, .fRowHeight=20, .fRulerHeight=24,
 		.iScrollbarMode=XUI_SCROLLBAR_MODE_FULL};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	timeline_span_hit_audit_t tAudit = {0};
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL;
@@ -696,11 +696,11 @@ static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
 	if ( !(expr) ) { printf("timeline span hit failed: %s\n", (msg)); iFailed++; } \
 } while ( 0 )
 
-	xuiTestProxyInit(&tState);
-	onSpanAuditFill = tState.tProxy.drawRectFill;
-	tState.tProxy.drawRectFill = __xuiTimelineSpanHitFill;
+	xuiTestRecorderInit(&tState);
+	onSpanAuditFill = tState.hooks.drawRectFill;
+	tState.hooks.drawRectFill = __xuiTimelineSpanHitFill;
 	iRet = xuiCreate(&pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pContext, &tState.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(pContext, &tState.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pContext, 600, 340);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 600, 340});
@@ -825,7 +825,7 @@ static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
 	printf("timeline span hit (%s): %d/%d checks passed\n", pNativeWindow ? "Win32" : "offscreen", iChecks - iFailed, iChecks);
 
 cleanup:
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	return iFailed != 0;
 #undef SPAN_EXPECT
@@ -894,7 +894,7 @@ static int __xuiTimelineRunAccessibilityEvents(void)
 		.fLayerHeaderWidth=100, .fFrameWidth=10, .fRowHeight=20, .fRulerHeight=24};
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pTimeline = NULL, pOther = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	timeline_accessibility_events tEvents;
 	xui_accessible_node_t tTrack = {.iSize=sizeof(tTrack)}, tCell = {.iSize=sizeof(tCell)};
 	int iFailed = 0, iChecked = 0;
@@ -907,8 +907,8 @@ static int __xuiTimelineRunAccessibilityEvents(void)
 	iChecked++; \
 } while (0)
 
-	xuiTestProxyInit(&tProxy);
-	XUI_TEST_CHECK(xuiCreateEx(&tContext, &pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	XUI_TEST_CHECK(xuiTestCreate(&hooks.hooks, &tContext, &pContext) == XUI_OK &&
 		xuiSetViewportSize(pContext, 420, 180) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiWidgetSetLayoutType(pRoot, XUI_LAYOUT_MANUAL) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pOther) == XUI_OK && xuiWidgetSetFocusable(pOther, 1) == XUI_OK &&
@@ -957,7 +957,7 @@ cleanup:
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pTimeline;
@@ -1026,13 +1026,13 @@ int main(int argc, char** argv)
 	memset(&tDestroyChanging, 0, sizeof(tDestroyChanging));
 	memset(&tDestroyRender, 0, sizeof(tDestroyRender));
 	memset(&tMutateRender, 0, sizeof(tMutateRender));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "timeline", 8, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "timeline", 8, 13.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -1609,9 +1609,9 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(xuiTimeLineViewGetChangeCount(pTimeline) > 0, "change count");
 
 cleanup:
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	if ( pContext != NULL ) xuiDestroy(pContext);
-	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pFont != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	if ( iFailed ) return 1;
 	printf("xui_timeline_view_test passed\n");
 	return 0;

@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -211,7 +211,7 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 	enum { COUNT = 40, FIRST = 1, LAST = COUNT - 2 };
 	const char* arrItems[COUNT];
 	int arrEnabled[COUNT];
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pList = NULL;
 	xui_widget pRoot = NULL;
@@ -228,8 +228,8 @@ static int __xuiListViewNavigationCase(int iCase, int iMode, int iKey, uint32_t 
 		arrItems[i] = "List row";
 		arrEnabled[i] = i >= FIRST && i <= LAST;
 	}
-	xuiTestProxyInit(&tProxy);
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	XUI_TEST_CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 200, 100) == XUI_OK && xuiListViewCreate(pContext, &pList, &tDesc) == XUI_OK &&
 		xuiWidgetSetRect(pList, (xui_rect_t){0, 0, 200, 100}) == XUI_OK, "navigation fixture");
 	if ( iCase == CHECK_BOUNDARY_BUBBLE ) {
@@ -400,7 +400,7 @@ int main(int argc, char** argv)
 	int arrTooSmall[15];
 	int arrOversized[20];
 	const char* arrExpanded[17];
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pList;
@@ -473,13 +473,13 @@ int main(int argc, char** argv)
 	for ( i = 16; i < 20; i++ ) arrOversized[i] = 0x5100 + i;
 	for ( i = 0; i < 17; i++ ) arrExpanded[i] = "Expanded";
 	arrEnabled[2] = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "list", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "list", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -931,7 +931,7 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

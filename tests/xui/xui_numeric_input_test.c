@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #ifdef XRT_FEATURE_MEMORY_DEBUG
 #include <xrt/memory_debug.h>
 #endif
@@ -430,7 +430,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_numeric_input_change_t tChange;
 	xui_numeric_input_destroy_t tDestroy;
 	xui_numeric_input_edit_t tEdit;
@@ -497,13 +497,13 @@ int main(void)
 	memset(&tChange, 0, sizeof(tChange));
 	memset(&tDestroy, 0, sizeof(tDestroy));
 	memset(&tEdit, 0, sizeof(tEdit));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadFile(&tState.tProxy, &pFont, "test.ttf", 14.0f, 0);
+	iRet = tState.hooks.fontLoadFile(&tState.hooks, &pFont, "test.ttf", 14.0f, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -850,8 +850,8 @@ int main(void)
 	iRet = xuiInputGetSelection(pInput, &iSelStart, &iSelEnd);
 	XUI_TEST_CHECK(iRet == XUI_OK && iSelStart == 0 && iSelEnd == 5, "ctrl a selects child input");
 	iRet = __xuiNumericInputDispatchKey(pContext, 'C', XUI_MOD_CTRL);
-	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestProxyGetClipboardText(&tState), "12.50") == 0, "ctrl c copies child input");
-	iRet = xuiTestProxySetClipboardText(&tState, "2.25");
+	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiTestRecorderGetClipboardText(&tState), "12.50") == 0, "ctrl c copies child input");
+	iRet = xuiTestRecorderSetClipboardText(&tState, "2.25");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set numeric clipboard");
 	iRet = __xuiNumericInputDispatchKey(pContext, 'V', XUI_MOD_CTRL);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiNumericInputGetText(pNumeric), "2.25") == 0, "ctrl v pastes child input");
@@ -1184,7 +1184,7 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

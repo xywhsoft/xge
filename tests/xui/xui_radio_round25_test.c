@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -19,7 +19,7 @@ enum { DISABLE = 1, HIDE, RESELECT, FOCUS_ELSEWHERE, DESTROY_DEST, MOVE_ELSEWHER
 typedef struct fixture_t {
 	xui_context pContext;
 	xui_widget pRoot, pGroup, pDest, pElsewhere, pOption[3];
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	int bCard[3];
 	int iOptionCalls[3];
 	int iMutation, iMutationResult, iCalls, iIndex, iInvalidations;
@@ -39,9 +39,8 @@ static int create_option(fixture_t* p, int i, int bCard)
 
 static int init(fixture_t* p, int bCardFirst)
 {
-	xuiTestProxyInit(&p->tProxy);
-	return xuiCreate(&p->pContext) == XUI_OK &&
-		xuiSetProxy(p->pContext, &p->tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&p->hooks);
+	return xuiTestCreate(&p->hooks.hooks, NULL, &p->pContext) == XUI_OK &&
 		xuiInputViewport(p->pContext, 320, 240) == XUI_OK &&
 		xuiWidgetCreate(p->pContext, &p->pRoot) == XUI_OK &&
 		xuiSetRootWidget(p->pContext, p->pRoot) == XUI_OK &&
@@ -347,14 +346,14 @@ static void cache_and_geometry(void)
 			iCold[j] += xuiTestSurfaceGetDrawCount(arrCache[j]);
 			xuiTestSurfaceReset(arrCache[j]);
 		}
-		xuiTestProxyResetTextCounters(&p.tProxy);
+		xuiTestRecorderResetTextCounters(&p.hooks);
 		REQUIRE(xuiRenderPrepare(p.pContext) == XUI_OK);
 		for ( int j = 0; j < 2; ++j ) {
 			int iDraws = xuiTestSurfaceGetDrawCount(arrCache[j]);
 			iWarm[j] += iDraws;
 			CHECK(iDraws == 0, "warm cache does not redraw");
 		}
-		CHECK(xuiTestProxyGetTextMeasureCount(&p.tProxy) == 0, "warm cache does not remeasure");
+		CHECK(xuiTestRecorderGetTextMeasureCount(&p.hooks) == 0, "warm cache does not remeasure");
 	}
 	CHECK(iCold[0] > 0 && iCold[1] > 0, "both cold cache counters recorded draws");
 	printf("Mixed geometry: 4 virtual DPIs, radio/card cold draws %d/%d, warm draws %d/%d\n",

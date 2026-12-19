@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +9,7 @@
 enum { WIDTH = 400, HEIGHT = 240, ROWS = 8192 };
 
 typedef struct message_audit_t {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext;
 	xui_widget pHost, pList;
 	xui_surface pTarget;
@@ -59,7 +59,7 @@ static int renderRow(xui_widget pWidget, int iIndex, const xui_message_node_t* p
 	(void)iState;
 	if ( pAudit->iRendered++ == 0 ) {
 		pAudit->iFirstRendered = iIndex;
-		pAudit->tProxy.tProxy.drawClipGet(&pAudit->tProxy.tProxy, pDraw,
+		pAudit->hooks.hooks.drawClipGet(&pAudit->hooks.hooks, pDraw,
 			&pAudit->tRenderClip, &pAudit->bSawClip);
 		if ( pAudit->bTryScroll ) {
 			pAudit->arrScrollStatus[0] = xuiMessageListSetScroll(pWidget, 20);
@@ -109,16 +109,15 @@ int main(void)
 	clock_t iStart;
 	int iFailures = 0, i, iVisible = 0, iEnumerated = 0, bRestored;
 
-	xuiTestProxyInit(&tAudit.tProxy);
+	xuiTestRecorderInit(&tAudit.hooks);
 	REQUIRE(arrNodes != NULL);
 	for ( i = 0; i < ROWS; ++i ) {
 		arrNodes[i].iSize = sizeof(arrNodes[i]);
 		arrNodes[i].iType = XUI_MESSAGE_NODE_OTHER;
 		arrNodes[i].sText = "message body";
 	}
-	REQUIRE(xuiCreate(&tAudit.pContext) == XUI_OK &&
-		xuiSetProxy(tAudit.pContext, &tAudit.tProxy.tProxy) == XUI_OK &&
-		tAudit.tProxy.tProxy.fontLoadMemory(&tAudit.tProxy.tProxy, &tAudit.pFont, NULL, 0, 16, 0) == XUI_OK &&
+	REQUIRE(xuiTestCreate(&tAudit.hooks.hooks, NULL, &tAudit.pContext) == XUI_OK &&
+		tAudit.hooks.hooks.fontLoadMemory(&tAudit.hooks.hooks, &tAudit.pFont, NULL, 0, 16, 0) == XUI_OK &&
 		xuiSetDefaultFont(tAudit.pContext, tAudit.pFont) == XUI_OK &&
 		xuiInputViewport(tAudit.pContext, WIDTH, HEIGHT) == XUI_OK &&
 		xuiWidgetCreate(tAudit.pContext, &pRoot) == XUI_OK && xuiSetRootWidget(tAudit.pContext, pRoot) == XUI_OK &&
@@ -162,7 +161,7 @@ int main(void)
 	tAudit.iHotkeys = 0;
 	CHECK(xuiInputKeyDownEx(tAudit.pContext, 'C', XUI_MOD_CTRL, &iResult) == XUI_OK &&
 		(iResult & XUI_INPUT_RESULT_CONSUMED) && tAudit.iHotkeys == 0 &&
-		strcmp(xuiTestProxyGetClipboardText(&tAudit.tProxy), "message") == 0);
+		strcmp(xuiTestRecorderGetClipboardText(&tAudit.hooks), "message") == 0);
 	CHECK(xuiInputKeyDownEx(tAudit.pContext, 'C', XUI_MOD_CTRL | XUI_MOD_ALT, &iResult) == XUI_OK &&
 		tAudit.iHotkeys == 1 && (iResult & XUI_INPUT_RESULT_HOTKEY));
 	CHECK(xuiInputKeyDownEx(tAudit.pContext, XUI_KEY_END, XUI_MOD_SUPER, &iResult) == XUI_OK &&
@@ -208,7 +207,7 @@ int main(void)
 		tAudit.iWheelStatus == XUI_OK && xuiMessageListGetScroll(tAudit.pList) == 0);
 	tAudit.bWheelReenter = 0;
 
-	REQUIRE(xuiTestSurfaceCreate(&tAudit.tProxy, &tAudit.pTarget, WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
+	REQUIRE(xuiTestSurfaceCreate(&tAudit.hooks, &tAudit.pTarget, WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
 		xuiMessageListSetNodeRenderer(tAudit.pList, renderRow, &tAudit) == XUI_OK);
 	tRow = xuiMessageListGetNodeRect(tAudit.pList, ROWS / 2);
 	fMiddle = tRow.fY + 2;
@@ -234,21 +233,21 @@ int main(void)
 		ROWS, iVisible, iEnumerated, 1000.0 * (clock() - iStart) / CLOCKS_PER_SEC);
 
 	REQUIRE(xuiWidgetGetCacheRenderCallback(tAudit.pList, &onCacheRender, &pCacheUser) == XUI_OK && onCacheRender &&
-		tAudit.tProxy.tProxy.drawBegin(&tAudit.tProxy.tProxy, &pDraw, tAudit.pTarget) == XUI_OK);
+		tAudit.hooks.hooks.drawBegin(&tAudit.hooks.hooks, &pDraw, tAudit.pTarget) == XUI_OK);
 	tIncomingClip = (xui_rect_t){0, 0, tAudit.tContent.fX + 70, tAudit.tContent.fY + 40};
-	REQUIRE(tAudit.tProxy.tProxy.drawClipSet(&tAudit.tProxy.tProxy, pDraw, tIncomingClip) == XUI_OK);
+	REQUIRE(tAudit.hooks.hooks.drawClipSet(&tAudit.hooks.hooks, pDraw, tIncomingClip) == XUI_OK);
 	tAudit.iRendered = 0;
 	tAudit.bRenderError = 1;
 	CHECK(onCacheRender(tAudit.pList, pDraw, 0, pCacheUser) == XUI_ERROR_CALLBACK_FAILED);
 	CHECK(tAudit.iRendered == 1 && tAudit.bSawClip && sameRect(tAudit.tRenderClip,
 		(xui_rect_t){tAudit.tContent.fX, tAudit.tContent.fY, 70, 40}));
-	CHECK(tAudit.tProxy.tProxy.drawClipGet(&tAudit.tProxy.tProxy, pDraw, &tRestoredClip, &bRestored) == XUI_OK &&
+	CHECK(tAudit.hooks.hooks.drawClipGet(&tAudit.hooks.hooks, pDraw, &tRestoredClip, &bRestored) == XUI_OK &&
 		bRestored && sameRect(tRestoredClip, tIncomingClip));
 cleanup:
-	if (pDraw) tAudit.tProxy.tProxy.drawEnd(&tAudit.tProxy.tProxy, pDraw);
-	if (tAudit.pTarget) tAudit.tProxy.tProxy.surfaceDestroy(&tAudit.tProxy.tProxy, tAudit.pTarget);
+	if (pDraw) tAudit.hooks.hooks.drawEnd(&tAudit.hooks.hooks, pDraw);
+	if (tAudit.pTarget) tAudit.hooks.hooks.surfaceDestroy(&tAudit.hooks.hooks, tAudit.pTarget);
 	if (tAudit.pContext) xuiDestroy(tAudit.pContext);
-	if (tAudit.pFont) tAudit.tProxy.tProxy.fontDestroy(&tAudit.tProxy.tProxy, tAudit.pFont);
+	if (tAudit.pFont) tAudit.hooks.hooks.fontDestroy(&tAudit.hooks.hooks, tAudit.pFont);
 	free(arrNodes);
 	printf("MessageList interaction: %d failure(s)\n", iFailures);
 	return iFailures != 0;

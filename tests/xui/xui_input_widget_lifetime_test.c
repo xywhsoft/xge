@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +28,7 @@ typedef struct input_lifetime_test_t {
 	xui_widget pRoot;
 	xui_widget pInput;
 	xui_font pFont;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	const char* sName;
 	int iExpectedEditEvent;
 	int iCallbackCount;
@@ -48,12 +48,12 @@ static int setup_test(input_lifetime_test_t* pTest, const char* sName)
 
 	memset(pTest, 0, sizeof(*pTest));
 	pTest->sName = sName;
-	xuiTestProxyInit(&pTest->tProxy);
+	xuiTestRecorderInit(&pTest->hooks);
 	iRet = xuiCreate(&pTest->pContext);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pTest->pContext, &pTest->tProxy.tProxy);
-	if ( iRet == XUI_OK ) iRet = pTest->tProxy.tProxy.fontLoadFile(
-		&pTest->tProxy.tProxy, &pTest->pFont, "test.ttf", 14, 0);
+	iRet = xuiTestRecord(pTest->pContext, &pTest->hooks.hooks);
+	if ( iRet == XUI_OK ) iRet = pTest->hooks.hooks.fontLoadFile(
+		&pTest->hooks.hooks, &pTest->pFont, "test.ttf", 14, 0);
 	if ( iRet == XUI_OK ) iRet = xuiSetDefaultFont(pTest->pContext, pTest->pFont);
 	if ( iRet == XUI_OK ) iRet = xuiSetViewportSize(pTest->pContext, 320, 120);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pTest->pContext, &pTest->pRoot);
@@ -74,7 +74,7 @@ static void cleanup_test(input_lifetime_test_t* pTest)
 		xuiDestroy(pTest->pContext);
 	}
 	if ( pTest->pFont != NULL ) {
-		pTest->tProxy.tProxy.fontDestroy(&pTest->tProxy.tProxy, pTest->pFont);
+		pTest->hooks.hooks.fontDestroy(&pTest->hooks.hooks, pTest->pFont);
 	}
 }
 

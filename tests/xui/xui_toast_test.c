@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -323,7 +323,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tProxyState;
+	xui_test_recorder_t tProxyState;
 	xui_toast_test_state_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -355,15 +355,15 @@ int main(void)
 	pToast = NULL;
 	pFont = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tProxyState);
+	xuiTestRecorderInit(&tProxyState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tProxyState.tProxy);
+	iRet = xuiTestRecord(pContext, &tProxyState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 420.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tProxyState.tProxy.fontLoadMemory(&tProxyState.tProxy, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tProxyState.hooks.fontLoadMemory(&tProxyState.hooks, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -425,17 +425,17 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && tMetrics.fIconSize >= 28.0f, "large icon metrics");
 	XUI_TEST_CHECK(tItem0.fW >= 180.0f && tItem0.fH >= 58.0f && tItem0.fX > 300.0f && tItem0.fY >= 18.0f, "item0 rect");
 	XUI_TEST_CHECK(tItem1.fY > tItem0.fY && tItem1.fW == tItem0.fW, "item1 stack");
-	xuiTestProxyResetTextCounters(&tProxyState);
+	xuiTestRecorderResetTextCounters(&tProxyState);
 	iRet = xuiUpdate(pContext, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK &&
-		xuiTestProxyGetTextMeasureCount(&tProxyState) == 0 &&
-		xuiTestProxyGetTextShapeCount(&tProxyState) == 0,
+		xuiTestRecorderGetTextMeasureCount(&tProxyState) == 0 &&
+		xuiTestRecorderGetTextShapeCount(&tProxyState) == 0,
 		"stable update skips text relayout");
 	iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){20, 30, 240, 180});
 	XUI_TEST_CHECK(iRet == XUI_OK, "resize root");
 	iRet = xuiUpdate(pContext, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK &&
-		xuiTestProxyGetTextShapeCount(&tProxyState) > 0,
+		xuiTestRecorderGetTextShapeCount(&tProxyState) > 0,
 		"root resize relayout");
 	tItem0 = xuiToastGetItemRect(pToast, 0);
 	tItem1 = xuiToastGetItemRect(pToast, 1);
@@ -480,7 +480,7 @@ int main(void)
 	XUI_TEST_CHECK(pCache != NULL, "item cache");
 	XUI_TEST_CHECK(xuiTestSurfaceGetDrawCount(pCache) > 0, "item rendered");
 	XUI_TEST_CHECK(xuiTestSurfaceGetTextDrawCount(pCache) > 0, "text rendered");
-	xuiTestProxyResetTextCounters(&tProxyState);
+	xuiTestRecorderResetTextCounters(&tProxyState);
 	iRet = xuiWidgetInvalidate(xuiToastGetItemWidget(pToast, 0), XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	XUI_TEST_CHECK(iRet == XUI_OK, "invalidate toast text");
 	iRet = xuiRenderPrepare(pContext);
@@ -609,7 +609,7 @@ int main(void)
 	iId1 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Active", "Keeps the visible slot occupied.", 0.0f, NULL, NULL);
 	iId2 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO, "Oldest", "Oldest pending toast.", 0.0f, NULL, NULL);
 	XUI_TEST_CHECK(iId1 > 0 && iId2 > 0, "capacity queue setup");
-	xuiTestProxyResetTextCounters(&tProxyState);
+	xuiTestRecorderResetTextCounters(&tProxyState);
 	for ( i = 0; i < XUI_TOAST_QUEUE_CAPACITY; i++ ) {
 		iId3 = xuiToastShow(pToast, XUI_TOAST_TYPE_INFO,
 			"Queued", "Pending toast.", 0.0f, NULL, NULL);
@@ -620,7 +620,7 @@ int main(void)
 		tState.iLastCloseId == iId2 &&
 		tState.iLastReason == XUI_TOAST_CLOSE_CAPACITY_DROP,
 		"capacity drops oldest pending toast");
-	XUI_TEST_CHECK(xuiTestProxyGetTextShapeCount(&tProxyState) == 0,
+	XUI_TEST_CHECK(xuiTestRecorderGetTextShapeCount(&tProxyState) == 0,
 		"pending enqueue skips visible relayout");
 	iRet = xuiToastClear(pToast);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiToastGetActiveCount(pToast) == 0 &&
@@ -772,7 +772,7 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tProxyState.tProxy.fontDestroy(&tProxyState.tProxy, pFont);
+		tProxyState.hooks.fontDestroy(&tProxyState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

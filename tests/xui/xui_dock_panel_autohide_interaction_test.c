@@ -1,10 +1,10 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
 typedef struct {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget dock, tool_client;
 	int tool, peer, close_count, closed;
@@ -32,8 +32,8 @@ static int setup(fixture* f)
 {
 	xui_widget root = NULL, doc = NULL, peer = NULL;
 	int document = -1;
-	xuiTestProxyInit(&f->proxy);
-	return xuiCreate(&f->context) == XUI_OK && xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&f->proxy);
+	return xuiTestCreate(&f->proxy.hooks, NULL, &f->context) == XUI_OK &&
 		xuiSetViewportSize(f->context, 640, 420) == XUI_OK && xuiWidgetCreate(f->context, &root) == XUI_OK &&
 		xuiSetRootWidget(f->context, root) == XUI_OK && xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK &&
 		xuiDockPanelCreate(f->context, &f->dock, NULL) == XUI_OK && xuiWidgetAddChild(root, f->dock) == XUI_OK &&

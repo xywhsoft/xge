@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -15,12 +15,12 @@ static int run_picker(int color, int held)
 {
 	xui_context context = NULL;
 	xui_widget root = NULL, picker = NULL, panel = NULL;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	int passed = 0;
 
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreateEx(&options, &context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, &options, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, 640, 480) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);

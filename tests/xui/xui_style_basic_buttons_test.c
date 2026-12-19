@@ -75,7 +75,7 @@ int main(void)
 	if (!basic_init(&f)) return 1;
 	PIXEL_CHECK(xuiTestSurfaceCreate(&f.proxy, &surface, 16, 16, 0) == XUI_OK);
 	button_cases(&f, surface); card_cases(&f);
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, surface);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, surface);
 	pixel_cleanup(&f);
 	return pixel_result("xui_style_basic_buttons_test");
 }

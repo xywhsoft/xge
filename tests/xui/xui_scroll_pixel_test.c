@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,7 +19,7 @@ static xui_surface tracked;
 static xui_rect_t srcSeen, dstSeen;
 static int copies;
 static xui_surface_draw_to_proc copyOriginal;
-static int copy_capture(xui_proxy p, xui_surface target, xui_surface source,
+static int copy_capture(xui_test_hooks p, xui_surface target, xui_surface source,
     xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
     if (source == tracked) { srcSeen = src; dstSeen = dst; ++copies; }
@@ -65,7 +65,7 @@ static void bars(xui_context c, xui_widget parent, int vertical, int odd)
 }
 static void views(int odd, int offset, float reserve)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root, parent, view, frame, content, child;
     xui_surface target = NULL;
@@ -74,11 +74,10 @@ static void views(int odd, int offset, float reserve)
     int w = 152 + odd, h = 108 + odd, i;
     const float offsets[] = {.1f, .49f, .5f, .75f, 13.75f, 20.6f};
     float ox, oy;
-    xuiTestProxyInit(&p);
-    copyOriginal = p.tProxy.surfaceDrawTo;
-    p.tProxy.surfaceDrawTo = copy_capture;
-    CHECK(xuiCreate(&c) == XUI_OK);
-    CHECK(xuiSetProxy(c, &p.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&p);
+    copyOriginal = p.hooks.surfaceDrawTo;
+    p.hooks.surfaceDrawTo = copy_capture;
+    CHECK(xuiTestCreate(&p.hooks, NULL, &c) == XUI_OK);
     CHECK(xuiSetViewportSize(c, 400, 300) == XUI_OK);
     CHECK(xuiWidgetCreate(c, &root) == XUI_OK);
     CHECK(xuiSetRootWidget(c, root) == XUI_OK);
@@ -152,12 +151,12 @@ static void views(int odd, int offset, float reserve)
     CHECK(xuiLayout(c) == XUI_OK);
     CHECK(xuiScrollViewGetOffset(view, &ox, &oy) == XUI_OK && ox == 0 && oy == 0);
     tracked = NULL;
-    p.tProxy.surfaceDestroy(&p.tProxy, target);
+    p.hooks.surfaceDestroy(&p.hooks, target);
     xuiDestroy(c);
 }
 static void translation_keeps_layout(int odd, int offset)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root, parent, view, content, a, b, label;
     xui_font font = NULL;
@@ -169,9 +168,8 @@ static void translation_keeps_layout(int odd, int offset)
     const float offsets[] = {0, .25f, .5f, .75f, 1, 1.25f, 1.5f, 13.75f, 0};
     float ox, oy, cw, ch;
     int i, axis;
-    xuiTestProxyInit(&p);
-    CHECK(xuiCreate(&c) == XUI_OK);
-    CHECK(xuiSetProxy(c, &p.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&p);
+    CHECK(xuiTestCreate(&p.hooks, NULL, &c) == XUI_OK);
     CHECK(xuiSetViewportSize(c, 400, 300) == XUI_OK);
     CHECK(xuiWidgetCreate(c, &root) == XUI_OK);
     CHECK(xuiSetRootWidget(c, root) == XUI_OK);
@@ -200,7 +198,7 @@ static void translation_keeps_layout(int odd, int offset)
     CHECK(xuiWidgetSetFlowMode(b, XUI_FLOW_INLINE) == XUI_OK);
     CHECK(xuiWidgetSetPreferredSize(a, (xui_vec2_t){250, 20}) == XUI_OK);
     CHECK(xuiWidgetSetPreferredSize(b, (xui_vec2_t){251, 20}) == XUI_OK);
-    CHECK(p.tProxy.fontLoadMemory(&p.tProxy, &font, "body", 4, 6, XUI_FONT_FORMAT_TTF) == XUI_OK);
+    CHECK(p.hooks.fontLoadMemory(&p.hooks, &font, "body", 4, 6, XUI_FONT_FORMAT_TTF) == XUI_OK);
     memset(text, 'a', sizeof(text) - 1); text[sizeof(text) - 1] = 0;
     memset(&ld, 0, sizeof(ld)); ld.iSize = sizeof(ld);
     ld.sText = text; ld.pFont = font; ld.iWrapMode = XUI_TEXT_WRAP_CHAR;
@@ -246,14 +244,14 @@ static void translation_keeps_layout(int odd, int offset)
     CHECK(xuiScrollViewGetContentSize(view, &cw, &ch) == XUI_OK && cw == 20.25f && ch == 30.75f);
     CHECK(xuiScrollViewGetOffset(view, &ox, &oy) == XUI_OK && ox == 0 && oy == 0);
     xuiDestroy(c);
-    p.tProxy.fontDestroy(&p.tProxy, font);
+    p.hooks.fontDestroy(&p.hooks, font);
 }
 
-static void test_context(xui_test_proxy_state_t* p, xui_context* c, xui_widget* root)
+static void test_context(xui_test_recorder_t* p, xui_context* c, xui_widget* root)
 {
-    xuiTestProxyInit(p);
+    xuiTestRecorderInit(p);
     CHECK(xuiCreate(c) == XUI_OK);
-    CHECK(xuiSetProxy(*c, &p->tProxy) == XUI_OK);
+    CHECK(xuiTestRecord(*c, &p->hooks) == XUI_OK);
     CHECK(xuiSetViewportSize(*c, 320, 240) == XUI_OK);
     CHECK(xuiWidgetCreate(*c, root) == XUI_OK);
     CHECK(xuiSetRootWidget(*c, *root) == XUI_OK);
@@ -275,7 +273,7 @@ static void clear_focus(xui_widget bar, float value, void* user)
 
 static void bar_interaction(void)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root = NULL, bar = NULL;
     xui_event_t wheel = {.iSize = sizeof(wheel), .iType = XUI_EVENT_POINTER_WHEEL};
@@ -427,7 +425,7 @@ static void view_changed(xui_widget view, float x, float y, void* user)
 
 static void view_contract(void)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root = NULL, frame, content, child, hbar, vbar, viewport;
     xui_scroll_view_desc_t d = {.iSize = sizeof(d), .fContentWidth = 116, .fContentHeight = 180,

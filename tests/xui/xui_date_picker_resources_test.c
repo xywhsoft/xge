@@ -1,5 +1,5 @@
 #include "xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -480,13 +480,13 @@ cleanup:
 
 static int run_case(int kind, int popup_mutation)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	int failed = 0;
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	CHECK(xuiCreate(&context) == XUI_OK && context);
-	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK && xuiSetViewportSize(context, 1024, 768) == XUI_OK);
+	CHECK(xuiTestRecord(context, &proxy.hooks) == XUI_OK && xuiSetViewportSize(context, 1024, 768) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
 	failed = popup_mutation ? popup_mutation_failure(context, root, (enum popup_mutation)kind) :

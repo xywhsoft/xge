@@ -10,12 +10,12 @@ if not defined SDK_DIR (
 )
 if not defined OUT_DIR set "OUT_DIR=%SDK_DIR%"
 if not exist "%SDK_DIR%\xge.dll" exit /b 1
-if not exist "%SDK_DIR%\xge.lib" exit /b 1
+if not exist "%SDK_DIR%\link.rsp" exit /b 1
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%" || exit /b 1
 if /i not "%SDK_DIR%"=="%OUT_DIR%" copy /Y "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dll" >nul || exit /b 1
 if not defined CC set "CC=gcc"
 set "TEST=%OUT_DIR%\xui_flow_graph_cold_paint_test.exe"
-"%CC%" -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%TEST%" tests\xui\xui_flow_graph_cold_paint_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -lwinmm -lavrt -lm
+python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link "%CC%" -std=c11 -O2 -Wall -Wextra -Werror -o "%TEST%" tests\xui\xui_flow_graph_cold_paint_test.c -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -lwinmm -lavrt -lm
 if errorlevel 1 exit /b 1
 "%TEST%" || exit /b 1
 "%TEST%" --cost

@@ -1,16 +1,17 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 static xui_rect_t g_body;
 static int g_body_count;
 #define TRACK_COLOR XUI_COLOR_RGBA(11, 22, 33, 255)
 
-static int draw_rect(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
+static int draw_rect(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
 {
 	if (color == TRACK_COLOR) { g_body = rect; g_body_count++; }
 	return XUI_OK;
 }
 
-static void configure(xui_proxy proxy)
+static void configure(xui_test_hooks proxy)
 {
 	proxy->drawRectFill = draw_rect;
 }

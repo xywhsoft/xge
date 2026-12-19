@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -43,7 +43,7 @@ static int frame(xui_widget widget) { return xuiTimeLineViewGetCurrentFrame(widg
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root, timeline;
 	xui_rect_t world;
@@ -54,8 +54,8 @@ int main(void)
 	int layer, y, handle, code = 1;
 	float offset;
 
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &proxy.tProxy)) && OK(xuiInputViewport(context, 640, 280)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&context)) && OK(xuiTestRecord(context, &proxy.hooks)) && OK(xuiInputViewport(context, 640, 280)));
 	REQUIRE(OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	REQUIRE(OK(xuiTimeLineViewCreate(context, &timeline, &desc)) && OK(xuiWidgetAddChild(root, timeline)) &&

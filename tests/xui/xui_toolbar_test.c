@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -37,12 +37,12 @@ static int __xuiToolbarNear(float fA, float fB)
 static xui_draw_surface_proc g_xuiToolbarDrawSurface;
 static int g_iToolbarDrawSurfaceCount;
 
-static int __xuiToolbarDrawSurface(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiToolbarDrawSurface(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst,
 	uint32_t iColor, uint32_t iFlags)
 {
 	g_iToolbarDrawSurfaceCount++;
-	return g_xuiToolbarDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst,
+	return g_xuiToolbarDrawSurface(hooks, pDraw, pSurface, tSrc, tDst,
 		iColor, iFlags);
 }
 
@@ -436,7 +436,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_toolbar_test_events_t tEvents;
 	xui_toolbar_test_destroy_t tDestroy;
 	xui_context pContext;
@@ -489,13 +489,13 @@ int main(void)
 	tEvents.iOverflowFirst = -1;
 	tEvents.iOverflowItems = 0;
 	memset(arrItems, 0, sizeof(arrItems));
-	xuiTestProxyInit(&tState);
-	g_xuiToolbarDrawSurface = tState.tProxy.drawSurface;
-	tState.tProxy.drawSurface = __xuiToolbarDrawSurface;
+	xuiTestRecorderInit(&tState);
+	g_xuiToolbarDrawSurface = tState.hooks.drawSurface;
+	tState.hooks.drawSurface = __xuiToolbarDrawSurface;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 520.0f, 320.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -570,7 +570,7 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_iToolbarDrawSurfaceCount == 0,
 		"unchanged borrowed icon reuses toolbar cache");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pIcon,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	if ( iRet == XUI_OK ) iRet = __xuiToolbarLayoutRender(pContext, pTarget);
@@ -1045,10 +1045,10 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pIcon != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pIcon);
+		tState.hooks.surfaceDestroy(&tState.hooks, pIcon);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( iFailed ) {
 		return 1;

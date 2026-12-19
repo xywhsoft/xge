@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,7 +49,7 @@ static char* __xuiTerminalPerfBuildOutput(int iMegabytes, int* pSize)
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext;
 	xui_widget pTerminal;
 	xui_font pFont;
@@ -77,17 +77,17 @@ int main(int argc, char** argv)
 	pFont = NULL;
 	pOutput = NULL;
 	iFailed = 0;
-	memset(&tProxy, 0, sizeof(tProxy));
+	memset(&hooks, 0, sizeof(hooks));
 	memset(&tDesc, 0, sizeof(tDesc));
 	memset(&tStats, 0, sizeof(tStats));
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	pOutput = __xuiTerminalPerfBuildOutput(iMegabytes, &iSize);
 	XUI_PERF_CHECK(pOutput != NULL, "allocate generated output");
 	iRet = xuiCreate(&pContext);
 	XUI_PERF_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tProxy.tProxy);
+	iRet = xuiTestRecord(pContext, &hooks.hooks);
 	XUI_PERF_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tProxy.tProxy.fontLoadMemory(&tProxy.tProxy, &pFont,
+	iRet = hooks.hooks.fontLoadMemory(&hooks.hooks, &pFont,
 		"terminal-perf", 13, 13.0f, XUI_FONT_FORMAT_TTF);
 	XUI_PERF_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	(void)xuiSetDefaultFont(pContext, pFont);

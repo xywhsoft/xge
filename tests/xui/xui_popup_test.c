@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -89,7 +89,7 @@ static int __xuiPopupPointer(xui_context pContext, uint64_t iId, int iType, int 
 	return iRet == XUI_OK ? xuiDispatchPendingEvents(pContext) : iRet;
 }
 
-static int __xuiPopupCheckCaptureClose(xui_proxy pProxy)
+static int __xuiPopupCheckCaptureClose(xui_test_hooks hooks)
 {
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pOwner = NULL, pPopup = NULL, pPanel, pNested = NULL, pNestedPanel;
@@ -97,7 +97,7 @@ static int __xuiPopupCheckCaptureClose(xui_proxy pProxy)
 		.iOwnerPolicy = XUI_POPUP_OWNER_TOGGLE, .iEscapePolicy = XUI_POPUP_ESCAPE_CLOSE};
 	xui_rect_t tPanel;
 	int iOwnerDown = 0, iX, iY, iFailed = 0;
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, pProxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiTestCreate(hooks, NULL, &pContext) == XUI_OK &&
 		xuiSetViewportSize(pContext, 360, 260) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiWidgetCreate(pContext, &pOwner) == XUI_OK &&
 		xuiWidgetAddChild(pRoot, pOwner) == XUI_OK &&
@@ -180,7 +180,7 @@ cleanup:
 	return !iFailed;
 }
 
-static int __xuiPopupBenchmark(xui_proxy pProxy, int iCount)
+static int __xuiPopupBenchmark(xui_test_hooks hooks, int iCount)
 {
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pOwner = NULL;
@@ -188,7 +188,7 @@ static int __xuiPopupBenchmark(xui_proxy pProxy, int iCount)
 		.iOwnerPolicy = XUI_POPUP_OWNER_TOGGLE};
 	int iFailed = 0;
 	const int iPresses = 512;
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, pProxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiTestCreate(hooks, NULL, &pContext) == XUI_OK &&
 		xuiSetViewportSize(pContext, 360, 260) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK &&
 		xuiSetRootWidget(pContext, pRoot) == XUI_OK && xuiWidgetCreate(pContext, &pOwner) == XUI_OK &&
 		xuiWidgetAddChild(pRoot, pOwner) == XUI_OK &&
@@ -221,7 +221,7 @@ cleanup:
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pOwner;
@@ -261,16 +261,16 @@ int main(int argc, char** argv)
 	iChanged = 0;
 	iOwnerDown = 0;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 	if ( argc == 2 && strcmp(argv[1], "--benchmark") == 0 ) {
-		return __xuiPopupBenchmark(&tState.tProxy, 0) && __xuiPopupBenchmark(&tState.tProxy, 64) &&
-			__xuiPopupBenchmark(&tState.tProxy, 512) ? 0 : 1;
+		return __xuiPopupBenchmark(&tState.hooks, 0) && __xuiPopupBenchmark(&tState.hooks, 64) &&
+			__xuiPopupBenchmark(&tState.hooks, 512) ? 0 : 1;
 	}
 
-	XUI_TEST_CHECK(__xuiPopupCheckCaptureClose(&tState.tProxy), "popup capture ownership");
+	XUI_TEST_CHECK(__xuiPopupCheckCaptureClose(&tState.hooks), "popup capture ownership");
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 360.0f, 260.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");

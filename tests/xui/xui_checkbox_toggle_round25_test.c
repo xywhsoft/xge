@@ -53,7 +53,7 @@ static void geometry_and_work(pixel_fixture_t* f, xui_widget box, xui_widget tog
 		}
 	}
 	/* A height cap alone must not hide a width dependency (and vice versa). */
-	OK(f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &tall, "tall", 4, 32, XUI_FONT_FORMAT_TTF));
+	OK(f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &tall, "tall", 4, 32, XUI_FONT_FORMAT_TTF));
 	OK(xuiCheckBoxSetFont(box, tall));
 	OK(xuiToggleSetFont(toggle, tall));
 	OK(xuiWidgetMeasureContent(box, width_only, &size));
@@ -66,32 +66,32 @@ static void geometry_and_work(pixel_fixture_t* f, xui_widget box, xui_widget tog
 	CHECK(size.fX == 256 && size.fY == 20);
 	OK(xuiCheckBoxSetFont(box, NULL));
 	OK(xuiToggleSetFont(toggle, NULL));
-	if (tall) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, tall);
+	if (tall) f->proxy.hooks.fontDestroy(&f->proxy.hooks, tall);
 
-	xuiTestProxyResetTextCounters(&f->proxy);
+	xuiTestRecorderResetTextCounters(&f->proxy);
 	for (int i = 0; i < REPS; ++i) {
 		OK(xuiWidgetMeasureContent(box, capped, &size));
 		CHECK(size.fX == 24 && size.fY == 20);
 	}
-	box_work = xuiTestProxyGetTextMeasureCount(&f->proxy);
+	box_work = xuiTestRecorderGetTextMeasureCount(&f->proxy);
 	CHECK(box_work == 0);
-	xuiTestProxyResetTextCounters(&f->proxy);
+	xuiTestRecorderResetTextCounters(&f->proxy);
 	for (int i = 0; i < REPS; ++i) {
 		OK(xuiWidgetMeasureContent(toggle, capped, &size));
 		CHECK(size.fX == 24 && size.fY == 20);
 	}
-	toggle_work = xuiTestProxyGetTextMeasureCount(&f->proxy);
+	toggle_work = xuiTestRecorderGetTextMeasureCount(&f->proxy);
 	CHECK(toggle_work == 0);
 
 	/* Wider than the base track, but the 54-unit minimum already fills it. */
 	OK(xuiToggleSetThumbSize(toggle, 16));
 	OK(xuiWidgetSetRect(toggle, (xui_rect_t){8, 50, 50, 24}));
-	xuiTestProxyResetTextCounters(&f->proxy);
+	xuiTestRecorderResetTextCounters(&f->proxy);
 	for (int i = 0; i < REPS; ++i) {
 		pixel_paint(f, toggle, XUI_TOGGLE_STATE_CHECKED);
 		pixel_rect(xuiToggleGetTrackRect(toggle), 0, 2, 50, 20);
 	}
-	paint_work = xuiTestProxyGetTextMeasureCount(&f->proxy);
+	paint_work = xuiTestRecorderGetTextMeasureCount(&f->proxy);
 	CHECK(paint_work == 0);
 	printf("%d operations each; textMeasure: Checkbox capped=%d, Toggle capped=%d, Toggle saturated paint=%d\n",
 		REPS, box_work, toggle_work, paint_work);
@@ -150,17 +150,17 @@ static void style_and_cache(pixel_fixture_t* f, xui_widget widget, int toggle)
 		xui_surface cache = xuiWidgetGetCacheSurface(widget, flags[i] | value);
 		CHECK(cache && xuiTestSurfaceGetLastTextColor(cache) == colors[i]);
 	}
-	xuiTestProxyResetTextCounters(&f->proxy);
+	xuiTestRecorderResetTextCounters(&f->proxy);
 	for (int i = 0; i < REPS; ++i) {
 		OK(xuiRender(f->context, target, &damage, 1));
 		OK(xuiGetRenderStats(f->context, &stats));
 		updates += stats.iUpdatedCaches;
 	}
-	paint_calls = xuiTestProxyGetTextMeasureCount(&f->proxy);
+	paint_calls = xuiTestRecorderGetTextMeasureCount(&f->proxy);
 	CHECK(updates == 0 && paint_calls == 0);
 	printf("%s: %d steady renders, %d updated caches, %d textMeasure calls\n",
 		toggle ? "Toggle" : "Checkbox", REPS, updates, paint_calls);
-	f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, target);
+	f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, target);
 }
 
 static int add_choices(pixel_fixture_t* f, xui_widget parent, xui_widget* box, xui_widget* toggle)
@@ -303,7 +303,7 @@ enum { DISABLE_TOGGLE = WM_APP + 1 };
 
 static void pump(native_fixture_t* n)
 {
-	OK(xuiProxyXgePumpInput(n->f.context));
+	OK(xuiPumpInput(n->f.context));
 	OK(xuiDispatchPendingEvents(n->f.context));
 }
 

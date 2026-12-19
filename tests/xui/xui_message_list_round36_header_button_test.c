@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -33,7 +33,7 @@ int main(void)
 		{"left on collapsed", XUI_POINTER_BUTTON_LEFT, 1, 0},
 		{"left on expanded", XUI_POINTER_BUTTON_LEFT, 0, 1},
 	};
-	static xui_test_proxy_state_t tProxy;
+	static xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pList = NULL;
 	xui_font pFont = NULL;
@@ -48,10 +48,9 @@ int main(void)
 #define REQUIRE(expr) do { \
 	if ( !(expr) ) { printf("FAIL fixture line %d: %s\n", __LINE__, #expr); iFailures++; goto cleanup; } \
 } while (0)
-	xuiTestProxyInit(&tProxy);
-	REQUIRE(xuiCreate(&pContext) == XUI_OK &&
-		xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
-		tProxy.tProxy.fontLoadMemory(&tProxy.tProxy, &pFont, NULL, 0, 16, 0) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	REQUIRE(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
+		hooks.hooks.fontLoadMemory(&hooks.hooks, &pFont, NULL, 0, 16, 0) == XUI_OK &&
 		xuiSetDefaultFont(pContext, pFont) == XUI_OK && xuiInputViewport(pContext, 400, 220) == XUI_OK &&
 		xuiMessageListCreate(pContext, &pList, &tDesc) == XUI_OK &&
 		xuiSetRootWidget(pContext, pList) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
@@ -94,7 +93,7 @@ int main(void)
 	}
 cleanup:
 	if ( pContext ) xuiDestroy(pContext);
-	if ( pFont ) tProxy.tProxy.fontDestroy(&tProxy.tProxy, pFont);
+	if ( pFont ) hooks.hooks.fontDestroy(&hooks.hooks, pFont);
 	printf("MessageList header buttons: %d case(s), %d failure(s)\n", iRun, iFailures);
 	return iFailures != 0;
 }

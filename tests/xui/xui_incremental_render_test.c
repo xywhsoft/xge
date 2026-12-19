@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -41,7 +41,7 @@ static int bytes_equal(const unsigned char* bytes, size_t begin, size_t end, uns
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy_state;
+	xui_test_recorder_t proxy_state;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_widget branch = NULL;
@@ -57,9 +57,9 @@ int main(void)
 	int update_count = 0;
 	int failed = 0;
 
-	xuiTestProxyInit(&proxy_state);
+	xuiTestRecorderInit(&proxy_state);
 	CHECK(xuiCreate(&context) == XUI_OK, "context create");
-	CHECK(xuiSetProxy(context, &proxy_state.tProxy) == XUI_OK, "proxy set");
+	CHECK(xuiTestRecord(context, &proxy_state.hooks) == XUI_OK, "proxy set");
 	CHECK(xuiSetViewportSize(context, 320, 200) == XUI_OK, "viewport set");
 	CHECK(xuiTestSurfaceCreate(&proxy_state, &target, 320, 200, XUI_SURFACE_USAGE_TARGET) == XUI_OK,
 		"target create");
@@ -170,7 +170,7 @@ cleanup:
 	if ( overlay != NULL ) xuiWidgetDestroy(overlay);
 	if ( sibling != NULL && xuiWidgetGetParent(sibling) == NULL ) xuiWidgetDestroy(sibling);
 	if ( context != NULL ) xuiDestroy(context);
-	if ( target != NULL ) proxy_state.tProxy.surfaceDestroy(&proxy_state.tProxy, target);
+	if ( target != NULL ) proxy_state.hooks.surfaceDestroy(&proxy_state.hooks, target);
 	if ( failed ) return 1;
 	printf("xui_incremental_render_test passed\n");
 	return 0;

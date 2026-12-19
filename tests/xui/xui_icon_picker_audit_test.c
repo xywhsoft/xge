@@ -1,12 +1,12 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
 #define CHECK(expr) do { if ( !(expr) ) { printf("  line %d: %s\n", __LINE__, #expr); return 0; } } while ( 0 )
 
 typedef struct picker_test_t {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pBefore;
@@ -78,9 +78,9 @@ static int setup(picker_test_t* pTest, int iCount)
 {
 	xui_icon_picker_desc_t tDesc = {0};
 	xui_context* ppContext = &pTest->pContext;
-	xuiTestProxyInit(&pTest->tProxy);
+	xuiTestRecorderInit(&pTest->hooks);
 	CHECK(xuiCreate(ppContext) == XUI_OK);
-	CHECK(xuiSetProxy(*ppContext, &pTest->tProxy.tProxy) == XUI_OK);
+	CHECK(xuiTestRecord(*ppContext, &pTest->hooks.hooks) == XUI_OK);
 	CHECK(xuiInputViewport(*ppContext, 640.0f, 480.0f) == XUI_OK);
 	CHECK(xuiWidgetCreate(*ppContext, &pTest->pRoot) == XUI_OK);
 	CHECK(xuiWidgetSetRect(pTest->pRoot, (xui_rect_t){0, 0, 640, 480}) == XUI_OK);
@@ -103,7 +103,7 @@ static int setup(picker_test_t* pTest, int iCount)
 	CHECK(xuiWidgetAddChild(pTest->pRoot, pTest->pBefore) == XUI_OK);
 	CHECK(xuiWidgetAddChild(pTest->pRoot, pTest->pPicker) == XUI_OK);
 	CHECK(xuiWidgetAddChild(pTest->pRoot, pTest->pAfter) == XUI_OK);
-	CHECK(xuiTestSurfaceCreate(&pTest->tProxy, &pTest->pTarget, 640, 480, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+	CHECK(xuiTestSurfaceCreate(&pTest->hooks, &pTest->pTarget, 640, 480, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
 	CHECK(xuiLayout(*ppContext) == XUI_OK);
 	return 1;
 }
@@ -665,11 +665,11 @@ static int hover_after_grid_reflow(picker_test_t* pTest)
 {
 	xui_widget pPicker = pTest->pPicker;
 	xui_widget pViewport = xuiIconPickerGetViewportWidget(pPicker);
-	xui_proxy pProxy = &pTest->tProxy.tProxy;
+	xui_test_hooks hooks = &pTest->hooks.hooks;
 	xui_rect_t tWorld, tCell;
 	int iX, iY;
 
-	CHECK(pProxy->fontLoadMemory(pProxy, &pTest->pFont, "audit", 5, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	CHECK(hooks->fontLoadMemory(hooks, &pTest->pFont, "audit", 5, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	CHECK(xuiSetDefaultFont(pTest->pContext, pTest->pFont) == XUI_OK);
 	CHECK(open_picker(pTest));
 	tWorld = xuiWidgetGetWorldRect(pViewport);
@@ -771,9 +771,9 @@ int main(void)
 		picker_test_t tTest = {0};
 		int bPass = setup(&tTest, arrCases[i].iIcons) && arrCases[i].onRun(&tTest);
 		printf("%s %s\n", bPass ? "PASS" : "FAIL", arrCases[i].sName);
-		if ( tTest.pTarget != NULL ) tTest.tProxy.tProxy.surfaceDestroy(&tTest.tProxy.tProxy, tTest.pTarget);
+		if ( tTest.pTarget != NULL ) tTest.hooks.hooks.surfaceDestroy(&tTest.hooks.hooks, tTest.pTarget);
 		if ( tTest.pContext != NULL ) xuiDestroy(tTest.pContext);
-		if ( tTest.pFont != NULL ) tTest.tProxy.tProxy.fontDestroy(&tTest.tProxy.tProxy, tTest.pFont);
+		if ( tTest.pFont != NULL ) tTest.hooks.hooks.fontDestroy(&tTest.hooks.hooks, tTest.pFont);
 		iPass += bPass;
 	}
 	printf("xui_icon_picker_audit_test: %d/%d passed\n", iPass, iTotal);

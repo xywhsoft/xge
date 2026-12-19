@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -50,7 +50,7 @@ int main(void)
 	};
 	const scrub_step_t tBlankDown = {XUI_EVENT_POINTER_DOWN, 235.0f, 3, "blank ruler press"};
 	const scrub_step_t tBlankUp = {XUI_EVENT_POINTER_UP, 235.0f, 3, "blank ruler release"};
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL;
 	xui_widget pTimeline = NULL;
@@ -60,9 +60,9 @@ int main(void)
 	int iRet;
 	size_t i;
 
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	iRet = xuiCreate(&pContext);
-	if ( iRet == XUI_OK ) iRet = xuiSetProxy(pContext, &tProxy.tProxy);
+	if ( iRet == XUI_OK ) iRet = xuiTestRecord(pContext, &hooks.hooks);
 	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pContext, 800.0f, 160.0f);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetCreate(pContext, &pRoot);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 800, 160});

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -23,7 +23,7 @@ typedef struct fixture_t {
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Terminal viewport setup/control:%d: %s\n", __LINE__, #c); return 1; } } while (0)
 #define OK(c) ((c) == XUI_OK)
 
-static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int draw_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (item && item->sText && !strcmp(item->sText, url)) {
@@ -33,7 +33,7 @@ static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item
 	return base_text(proxy, draw, item, rect, color, flags);
 }
 
-static int draw_line(xui_proxy proxy, xui_draw_context draw, float x0, float y0,
+static int draw_line(xui_test_hooks proxy, xui_draw_context draw, float x0, float y0,
 	float x1, float y1, float width, uint32_t color)
 {
 	if (color == hover_color) ++hover_paints;
@@ -90,7 +90,7 @@ static int selection(const fixture_t* f, const char* expected)
 int main(void)
 {
 	fixture_t f = {0};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_widget root, parent;
 	xui_font font;
 	xui_terminal_desc_t desc = {.iSize = sizeof(desc), .iColumns = COLS, .iRows = ROWS, .iScrollbackLimit = 32,
@@ -101,13 +101,13 @@ int main(void)
 	float max_y;
 	int x, y, outer_x, top_y, tail_y, right_x, previous_links;
 
-	xuiTestProxyInit(&proxy);
-	base_text = proxy.tProxy.drawText;
-	base_line = proxy.tProxy.drawLine;
-	proxy.tProxy.drawText = draw_text;
-	proxy.tProxy.drawLine = draw_line;
-	REQUIRE(OK(xuiCreate(&f.context)) && OK(xuiSetProxy(f.context, &proxy.tProxy)) && OK(xuiInputViewport(f.context, 460, 300)));
-	REQUIRE(OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "TerminalTest.ttf", 16, 0)));
+	xuiTestRecorderInit(&proxy);
+	base_text = proxy.hooks.drawText;
+	base_line = proxy.hooks.drawLine;
+	proxy.hooks.drawText = draw_text;
+	proxy.hooks.drawLine = draw_line;
+	REQUIRE(OK(xuiCreate(&f.context)) && OK(xuiTestRecord(f.context, &proxy.hooks)) && OK(xuiInputViewport(f.context, 460, 300)));
+	REQUIRE(OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "TerminalTest.ttf", 16, 0)));
 	desc.pFont = font;
 	REQUIRE(OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) && OK(xuiWidgetCreate(f.context, &parent)) &&
@@ -176,7 +176,7 @@ int main(void)
 	REQUIRE(!strcmp(f.input, "\x1b[<0;3;1M\x1b[<0;24;1m"));
 	puts("application mouse keeps a matching release when a valid press ends outside the grid");
 	xuiDestroy(f.context);
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("Terminal viewport: %d mismatches\n", failures);
 	return failures ? 2 : 0;
 }

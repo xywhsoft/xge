@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -508,7 +508,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pTable;
@@ -556,7 +556,7 @@ int main(void)
 	pInvalid = NULL;
 	pTarget = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 	memset(&tData, 0, sizeof(tData));
 	tData.iRows = 64;
 	for ( i = 0; i < tData.iRows; i++ ) {
@@ -574,7 +574,7 @@ int main(void)
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 620.0f, 360.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -929,7 +929,7 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( iFailed ) {
 		return 1;

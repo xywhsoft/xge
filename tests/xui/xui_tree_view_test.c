@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <limits.h>
 #include <math.h>
@@ -149,16 +149,16 @@ static int g_iTreeViewRootExpanderOrder = 0;
 static int g_iTreeViewRowFocusOrder = 0;
 static uint32_t g_iTreeViewRowFocusColor = XUI_COLOR_RGBA(197, 108, 0, 255);
 
-static int __xuiTreeViewTestDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiTreeViewTestDrawRectFill(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_rect_t tRect, uint32_t iColor)
 {
 	if ( g_bTreeViewTrackFocusOrder ) {
 		g_iTreeViewDrawOrder++;
 	}
-	return g_onTreeViewDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return g_onTreeViewDrawRectFill(hooks, pDraw, tRect, iColor);
 }
 
-static int __xuiTreeViewTestDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiTreeViewTestDrawRectStroke(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	if ( g_bTreeViewTrackFocusOrder ) {
@@ -168,10 +168,10 @@ static int __xuiTreeViewTestDrawRectStroke(xui_proxy pProxy, xui_draw_context pD
 			g_iTreeViewRowFocusOrder = g_iTreeViewDrawOrder;
 		}
 	}
-	return g_onTreeViewDrawRectStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return g_onTreeViewDrawRectStroke(hooks, pDraw, tRect, fWidth, iColor);
 }
 
-static int __xuiTreeViewTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiTreeViewTestDrawLine(xui_test_hooks hooks, xui_draw_context pDraw,
 	float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	(void)fY0;
@@ -190,8 +190,8 @@ static int __xuiTreeViewTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw,
 			g_iTreeViewWhiteChevronLineCount++;
 		}
 	}
-	if ( (pProxy != NULL) && (pProxy->drawRectFill != NULL) ) {
-		return pProxy->drawRectFill(pProxy, pDraw, (xui_rect_t){0.0f, 0.0f, 1.0f, 1.0f}, iColor);
+	if ( (hooks != NULL) && (hooks->drawRectFill != NULL) ) {
+		return hooks->drawRectFill(hooks, pDraw, (xui_rect_t){0.0f, 0.0f, 1.0f, 1.0f}, iColor);
 	}
 	return XUI_OK;
 }
@@ -968,7 +968,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pTree;
@@ -998,16 +998,16 @@ int main(void)
 	iRenderCount = 0;
 	memset(&tEventState, 0, sizeof(tEventState));
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	g_onTreeViewDrawRectFill = tState.tProxy.drawRectFill;
-	g_onTreeViewDrawRectStroke = tState.tProxy.drawRectStroke;
-	tState.tProxy.drawRectFill = __xuiTreeViewTestDrawRectFill;
-	tState.tProxy.drawRectStroke = __xuiTreeViewTestDrawRectStroke;
-	tState.tProxy.drawLine = __xuiTreeViewTestDrawLine;
+	xuiTestRecorderInit(&tState);
+	g_onTreeViewDrawRectFill = tState.hooks.drawRectFill;
+	g_onTreeViewDrawRectStroke = tState.hooks.drawRectStroke;
+	tState.hooks.drawRectFill = __xuiTreeViewTestDrawRectFill;
+	tState.hooks.drawRectStroke = __xuiTreeViewTestDrawRectStroke;
+	tState.hooks.drawLine = __xuiTreeViewTestDrawLine;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 520.0f, 340.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");

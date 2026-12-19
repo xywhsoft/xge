@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -217,7 +217,7 @@ static void __xuiColorPickerStartNestedDrag(xui_widget pWidget, uint32_t iColor,
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_color_picker_test_change_t tChange;
 	xui_color_picker_test_destroy_t tDestroy;
 	xui_color_picker_test_event_destroy_t tFocusDestroy;
@@ -265,13 +265,13 @@ int main(void)
 	memset(&tChange, 0, sizeof(tChange));
 	memset(&tDestroy, 0, sizeof(tDestroy));
 	memset(&tFocusDestroy, 0, sizeof(tFocusDestroy));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "colorpicker", 11, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "colorpicker", 11, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -452,7 +452,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "open layout");
 	iRet = __xuiColorPickerRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK, "open render");
-	XUI_TEST_CHECK(xuiTestProxyGetMeshDrawCount(&tState) >= 3, "smooth color gradients use shared meshes");
+	XUI_TEST_CHECK(xuiTestRecorderGetMeshDrawCount(&tState) >= 3, "smooth color gradients use shared meshes");
 	pPopup = xuiColorPickerGetPopupWidget(pPicker);
 	pPanel = xuiColorPickerGetPanelWidget(pPicker);
 	XUI_TEST_CHECK(pPopup != NULL && pPanel != NULL && xuiGetFocusWidget(pContext) == pPanel, "popup panel focus");
@@ -1117,7 +1117,7 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

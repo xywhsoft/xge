@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -90,14 +90,14 @@ static void __xuiTerminalTestDestroySessionOnResize(xui_terminal_session_t* pSes
 	xuiTerminalSessionDestroy(pSession);
 }
 
-static int __xuiTerminalTestDestroyOnClipboardRead(xui_proxy pProxy, char* sText, int iCapacity)
+static int __xuiTerminalTestDestroyOnClipboardRead(xui_test_hooks hooks, char* sText, int iCapacity)
 {
-	xui_test_proxy_state_t* pProxyState;
+	xui_test_recorder_t* pProxyState;
 	xui_widget pWidget;
 	int iLength;
 
-	if ( pProxy == NULL || pProxy->pUser == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxyState = (xui_test_proxy_state_t*)pProxy->pUser;
+	if ( hooks == NULL || hooks->pUser == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	pProxyState = (xui_test_recorder_t*)hooks->pUser;
 	iLength = (int)strlen(pProxyState->sClipboard);
 	if ( sText != NULL && iCapacity > 0 ) {
 		int iCopy = (iLength < iCapacity - 1) ? iLength : iCapacity - 1;
@@ -404,7 +404,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tProxyState;
+	xui_test_recorder_t tProxyState;
 	xui_terminal_test_state_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -488,12 +488,12 @@ int main(void)
 	iStyledForeground = XUI_COLOR_RGBA(210, 211, 212, 255);
 	iStyledPaletteRed = XUI_COLOR_RGBA(101, 102, 103, 255);
 
-	xuiTestProxyInit(&tProxyState);
+	xuiTestRecorderInit(&tProxyState);
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tProxyState.tProxy);
+	iRet = xuiTestRecord(pContext, &tProxyState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tProxyState.tProxy.fontLoadMemory(&tProxyState.tProxy, &pFont, "terminal", 8, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tProxyState.hooks.fontLoadMemory(&tProxyState.hooks, &pFont, "terminal", 8, 13.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "font set");
@@ -1172,7 +1172,7 @@ int main(void)
 	iRet = xuiTerminalGetSelectionText(pTerminal, sBuffer, (int)sizeof(sBuffer));
 	XUI_TEST_CHECK(iRet > 0 && strstr(sBuffer, "X") != NULL, "selection text");
 	iRet = xuiTerminalCopySelection(pTerminal);
-	XUI_TEST_CHECK(iRet == XUI_OK && strstr(xuiTestProxyGetClipboardText(&tProxyState), "X") != NULL, "copy selection");
+	XUI_TEST_CHECK(iRet == XUI_OK && strstr(xuiTestRecorderGetClipboardText(&tProxyState), "X") != NULL, "copy selection");
 	iRet = xuiTerminalClearSelection(pTerminal);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTerminalGetSelectionText(pTerminal, sBuffer, (int)sizeof(sBuffer)) == 0, "clear selection");
 
@@ -1409,7 +1409,7 @@ int main(void)
 
 	pMenu = xuiTerminalGetMenuWidget(pTerminal);
 	XUI_TEST_CHECK(pMenu != NULL, "terminal menu widget");
-	iRet = xuiTestProxySetClipboardText(&tProxyState, "menu-paste");
+	iRet = xuiTestRecorderSetClipboardText(&tProxyState, "menu-paste");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set terminal clipboard");
 	iRet = xuiTerminalSetBracketedPaste(pTerminal, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "disable bracketed paste for menu");
@@ -1430,7 +1430,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "terminal copy menu hover");
 	iRet = xuiMenuCommitHover(pMenu);
 	XUI_TEST_CHECK((iRet == XUI_OK || iRet == XUI_EVENT_DISPATCH_STOP) && !xuiMenuIsOpen(pMenu), "terminal menu copy click");
-	XUI_TEST_CHECK(strcmp(xuiTestProxyGetClipboardText(&tProxyState), "alph beta\nsecond") == 0, "terminal menu copy text");
+	XUI_TEST_CHECK(strcmp(xuiTestRecorderGetClipboardText(&tProxyState), "alph beta\nsecond") == 0, "terminal menu copy text");
 
 	memset(tState.sInput, 0, sizeof(tState.sInput));
 	tState.iInputSize = 0;
@@ -1496,10 +1496,10 @@ int main(void)
 	iRet = xuiTerminalSelectAll(pTerminal);
 	XUI_TEST_CHECK(iRet == XUI_OK, "select hotcopy");
 	iRet = __xuiTerminalTestKey(pContext, 'C', XUI_MOD_CTRL | XUI_MOD_SHIFT);
-	XUI_TEST_CHECK(iRet == XUI_OK && strstr(xuiTestProxyGetClipboardText(&tProxyState), "hotcopy") != NULL, "terminal ctrl shift copy");
+	XUI_TEST_CHECK(iRet == XUI_OK && strstr(xuiTestRecorderGetClipboardText(&tProxyState), "hotcopy") != NULL, "terminal ctrl shift copy");
 	memset(tState.sInput, 0, sizeof(tState.sInput));
 	tState.iInputSize = 0;
-	iRet = xuiTestProxySetClipboardText(&tProxyState, "hotpaste");
+	iRet = xuiTestRecorderSetClipboardText(&tProxyState, "hotpaste");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set hotpaste clipboard");
 	iRet = __xuiTerminalTestKey(pContext, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT);
 	XUI_TEST_CHECK(iRet == XUI_OK && strstr(tState.sInput, "hotpaste") != NULL, "terminal ctrl shift paste");
@@ -1846,7 +1846,7 @@ cleanup:
 	tProxyState.onClipboardGetText = NULL;
 	g_pTerminalClipboardDestroyState = NULL;
 	if ( pSession != NULL ) xuiTerminalSessionDestroy(pSession);
-	if ( pTarget != NULL ) tProxyState.tProxy.surfaceDestroy(&tProxyState.tProxy, pTarget);
+	if ( pTarget != NULL ) tProxyState.hooks.surfaceDestroy(&tProxyState.hooks, pTarget);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	if ( iFailed ) return 1;
 	printf("xui_terminal_test passed\n");

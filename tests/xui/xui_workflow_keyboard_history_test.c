@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -224,9 +224,9 @@ int main(void)
 	xui_context ctx = NULL;
 	xui_widget root = NULL, sibling = NULL;
 	xui_workflow replacement = NULL;
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&ctx)) && OK(xuiSetProxy(ctx, &proxy.tProxy)) && OK(xuiInputViewport(ctx, 350, 200)));
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&ctx)) && OK(xuiTestRecord(ctx, &proxy.hooks)) && OK(xuiInputViewport(ctx, 350, 200)));
 	REQUIRE(OK(xuiWidgetCreate(ctx, &root)) && OK(xuiSetRootWidget(ctx, root)) &&
 		OK(xuiWidgetSetRect(root, (xui_rect_t){0, 0, 350, 200})) && OK(xuiWorkflowCreate(&f.model)));
 	f.graph = xuiWorkflowGetGraph(f.model);

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -9,7 +9,7 @@ enum { STABLE, RESELECT_ON_COUNT, MOVE_FOCUS_ON_DROP };
 typedef struct fixture_t {
 	xui_context ui;
 	xui_widget table, other;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	int action, reentries, result, reads;
 	size_t refs;
 	int calls, part, row, column;
@@ -107,9 +107,9 @@ static int setup(fixture_t* f, int mode, float row_height)
 	const xui_table_view_desc_t desc = {.iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = COLS,
 		.iRowCount = ROWS, .fDefaultRowHeight = row_height, .fHeaderHeight = 22,
 		.iSelectionMode = mode, .iScrollbarMode = XUI_SCROLLBAR_MODE_FULL};
-	xuiTestProxyInit(&f->proxy);
+	xuiTestRecorderInit(&f->proxy);
 	f->refs = 1;
-	return OK(xuiCreate(&f->ui)) && OK(xuiSetProxy(f->ui, &f->proxy.tProxy)) &&
+	return OK(xuiCreate(&f->ui)) && OK(xuiTestRecord(f->ui, &f->proxy.hooks)) &&
 		OK(xuiSetViewportSize(f->ui, 320, 240)) && OK(xuiWidgetCreate(f->ui, &root)) &&
 		OK(xuiSetRootWidget(f->ui, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiTableViewCreate(f->ui, &f->table, &desc)) && OK(xuiWidgetAddChild(root, f->table)) &&

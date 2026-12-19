@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -66,16 +66,15 @@ static int create_editor(xui_context context, xui_widget* widget, int kind)
 static void handoff(const char* name, int first_kind, int second_kind, int mode)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL, first = NULL, second = NULL;
 	edit_watch_t a = {.expected = "old mark"}, b = {.expected = "new mark"};
 	xallocationbudget* quota = NULL;
 	xallocationscope scope = {0};
 	int quota_active = 0, expected_old_preedits = 1;
-	xuiTestProxyInit(&proxy);
-	REQUIRE(xuiCreateEx(&desc, &context) == XUI_OK &&
-		xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(xuiTestCreate(&proxy.hooks, &desc, &context) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	REQUIRE(create_editor(context, &first, first_kind) == XUI_OK &&
 		create_editor(context, &second, second_kind) == XUI_OK);

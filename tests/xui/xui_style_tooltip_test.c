@@ -1,19 +1,19 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
 #define CHECK(e,m) do { if (!(e)) { printf("tooltip styles: %s\n",m); failed=1; goto cleanup; } } while (0)
 static uint32_t colors[128];
 static int count;
-static int (*baseFill)(xui_proxy,xui_draw_context,xui_rect_t,uint32_t);
-static int (*baseStroke)(xui_proxy,xui_draw_context,xui_rect_t,float,uint32_t);
+static int (*baseFill)(xui_test_hooks,xui_draw_context,xui_rect_t,uint32_t);
+static int (*baseStroke)(xui_test_hooks,xui_draw_context,xui_rect_t,float,uint32_t);
 static xui_draw_text_proc baseText;
-static int fill(xui_proxy p,xui_draw_context d,xui_rect_t r,uint32_t c)
+static int fill(xui_test_hooks p,xui_draw_context d,xui_rect_t r,uint32_t c)
 { if(count<128) colors[count++]=c; return baseFill(p,d,r,c); }
-static int stroke(xui_proxy p,xui_draw_context d,xui_rect_t r,float w,uint32_t c)
+static int stroke(xui_test_hooks p,xui_draw_context d,xui_rect_t r,float w,uint32_t c)
 { if(count<128) colors[count++]=c; return baseStroke(p,d,r,w,c); }
-static int text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
     if(count<128) colors[count++]=c;
     return baseText(p, d, pTextItem, r, c, flags);
@@ -22,12 +22,12 @@ static int has(uint32_t c) { int i; for(i=0;i<count;++i) if(colors[i]==c) return
 static xui_vec2_t measure_custom(xui_context ctx,xui_widget owner,void* user)
 { (void)ctx; (void)owner; (void)user; return (xui_vec2_t){80,24}; }
 static int paint_custom(xui_context ctx,xui_widget owner,xui_draw_context draw,xui_rect_t rect,void* user)
-{ xui_proxy p=user; (void)ctx; (void)owner; return p->drawRectFill(p,draw,rect,0x345678ff); }
+{ xui_test_hooks p=user; (void)ctx; (void)owner; return p->drawRectFill(p,draw,rect,0x345678ff); }
 
 int main(void)
 {
 	static const char* const names[]={"tooltip.background.color","tooltip.border.color","tooltip.text.color"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx=NULL;
 	xui_widget root=NULL,owner=NULL;
 	xui_font font=NULL;
@@ -35,12 +35,12 @@ int main(void)
 	xui_chrome_style_t chrome,base;
 	xui_tooltip_desc_t tip={0};
 	int failed=0,i;
-	xuiTestProxyInit(&proxy);
-	baseFill=proxy.tProxy.drawRectFill; proxy.tProxy.drawRectFill=fill;
-	baseStroke=proxy.tProxy.drawRectStroke; proxy.tProxy.drawRectStroke=stroke;
-	baseText=proxy.tProxy.drawText; proxy.tProxy.drawText=text;
-	CHECK(xuiCreate(&ctx)==XUI_OK && xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK,"context");
-	CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK,"font");
+	xuiTestRecorderInit(&proxy);
+	baseFill=proxy.hooks.drawRectFill; proxy.hooks.drawRectFill=fill;
+	baseStroke=proxy.hooks.drawRectStroke; proxy.hooks.drawRectStroke=stroke;
+	baseText=proxy.hooks.drawText; proxy.hooks.drawText=text;
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK,"context");
+	CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK,"font");
 	CHECK(xuiSetDefaultFont(ctx,font)==XUI_OK && xuiInputViewport(ctx,400,200)==XUI_OK,"viewport");
 	CHECK(xuiWidgetCreate(ctx,&root)==XUI_OK && xuiSetRootWidget(ctx,root)==XUI_OK,"root");
 	CHECK(xuiWidgetSetLayoutType(root,XUI_LAYOUT_MANUAL)==XUI_OK,"manual");
@@ -73,13 +73,13 @@ int main(void)
 	CHECK(xuiSetChromeStyle(ctx,&chrome)==XUI_OK && xuiRenderPrepare(ctx)==XUI_OK,"live ChromeStyle");
 	CHECK(has(chrome.iTooltipColor) && has(chrome.iTooltipTextColor),"ChromeStyle invalidates existing tooltip");
 	tip.iSize=sizeof(tip); tip.iType=XUI_TOOLTIP_CUSTOM; tip.fDelay=0;
-	tip.onMeasure=measure_custom; tip.onPaint=paint_custom; tip.pUser=&proxy.tProxy;
+	tip.onMeasure=measure_custom; tip.onPaint=paint_custom; tip.pUser=&proxy.hooks;
 	CHECK(xuiWidgetSetTooltip(owner,&tip)==XUI_OK && xuiUpdate(ctx,1.0f)==XUI_OK,"custom tooltip");
 	count=0;
 	CHECK(xuiRenderPrepare(ctx)==XUI_OK && has(0x345678ff),"custom content color retained");
 	puts("tooltip global styles passed");
 cleanup:
 	if(ctx) xuiDestroy(ctx);
-	if(font) proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+	if(font) proxy.hooks.fontDestroy(&proxy.hooks,font);
 	return failed;
 }

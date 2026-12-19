@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -110,14 +110,14 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root;
 	int fixture = 0, child = 0, code = 1;
 	REQUIRE((fixture = !!CreateDirectoryA(FIXTURE, NULL)));
 	REQUIRE((child = !!CreateDirectoryA(CHILD, NULL)));
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&context)) && OK(xuiSetProxy(context, &proxy.tProxy)) && OK(xuiInputViewport(context, 900, 620)));
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&context)) && OK(xuiTestRecord(context, &proxy.hooks)) && OK(xuiInputViewport(context, 900, 620)));
 	REQUIRE(OK(xuiWidgetCreate(context, &root)) && OK(xuiSetRootWidget(context, root)) && OK(xuiLayout(context)));
 	REQUIRE(valid_case(context, 0) && valid_case(context, XUI_MOD_SHIFT));
 	REQUIRE(invalid_case(context, 0) && invalid_case(context, XUI_MOD_SHIFT));

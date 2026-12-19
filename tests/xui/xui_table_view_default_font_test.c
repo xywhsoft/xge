@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 enum { HEADER_HEIGHT = 24, ROW_HEIGHT = 24, COLUMN_WIDTH = 300 };
@@ -12,7 +13,7 @@ typedef struct table_probe_t {
 static table_probe_t probes[2];
 static xui_draw_text_proc base_draw;
 
-static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	const char* text = item->sText;
@@ -116,14 +117,14 @@ int main(void)
 	pixel_fixture_t f = {0};
 	xui_font large = NULL;
 	const xui_context_desc_t context = {.iSize = sizeof(context), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_proxy proxy = &f.proxy.tProxy;
+	xui_test_hooks proxy = &f.proxy.hooks;
 	xui_rect_t compact, full;
 	const uint32_t paint = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
 
-	xuiTestProxyInit(&f.proxy);
+	xuiTestRecorderInit(&f.proxy);
 	base_draw = proxy->drawText;
 	proxy->drawText = track_text;
-	if (xuiCreateEx(&context, &f.context) != XUI_OK || xuiSetProxy(f.context, proxy) != XUI_OK ||
+	if (xuiCreateEx(&context, &f.context) != XUI_OK || xuiTestRecord(f.context, proxy) != XUI_OK ||
 		xuiInputViewport(f.context, 640, 480) != XUI_OK ||
 		proxy->fontLoadMemory(proxy, &f.font, "small", 5, 12, XUI_FONT_FORMAT_TTF) != XUI_OK ||
 		proxy->fontLoadMemory(proxy, &large, "large", 5, 22, XUI_FONT_FORMAT_TTF) != XUI_OK ||

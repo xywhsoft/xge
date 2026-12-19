@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -17,7 +17,7 @@ static const char* g_arrValues[] = {"alpha", "12", "Draft", "#43A77C", "2026-09-
 static const char* g_arrEnum[] = {"Draft", "Ready", "Done"};
 
 typedef struct grid_test_t {
-    xui_test_proxy_state_t tProxy;
+    xui_test_recorder_t hooks;
     xui_context pContext;
     xui_widget pRoot, pBefore, pAfter, pWidget, pGrid, pTable;
     xui_font pFont;
@@ -136,10 +136,10 @@ static int setup(grid_test_t* pTest, int bProperty)
     memset(pTest, 0, sizeof(*pTest));
     pTest->bProperty = bProperty;
     pTest->iRows = ROW_COUNT;
-    xuiTestProxyInit(&pTest->tProxy);
+    xuiTestRecorderInit(&pTest->hooks);
     if (xuiCreate(&pTest->pContext) != XUI_OK) return 0;
-    CHECK(xuiSetProxy(pTest->pContext, &pTest->tProxy.tProxy) == XUI_OK, "proxy");
-    CHECK(pTest->tProxy.tProxy.fontLoadMemory(&pTest->tProxy.tProxy, &pTest->pFont,
+    CHECK(xuiTestRecord(pTest->pContext, &pTest->hooks.hooks) == XUI_OK, "proxy");
+    CHECK(pTest->hooks.hooks.fontLoadMemory(&pTest->hooks.hooks, &pTest->pFont,
         "focus", 5, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK, "font");
     CHECK(xuiSetDefaultFont(pTest->pContext, pTest->pFont) == XUI_OK, "default font");
     CHECK(xuiInputViewport(pTest->pContext, 900, 650) == XUI_OK, "viewport");
@@ -207,7 +207,7 @@ static int setup(grid_test_t* pTest, int bProperty)
     CHECK(xuiButtonCreate(pTest->pContext, &pTest->pAfter, &tButton) == XUI_OK, "after button");
     CHECK(xuiWidgetSetRect(pTest->pAfter, (xui_rect_t){20, 550, 90, 28}) == XUI_OK, "after rect");
     CHECK(xuiWidgetAddChild(pTest->pRoot, pTest->pAfter) == XUI_OK, "after add");
-    CHECK(xuiTestSurfaceCreate(&pTest->tProxy, &pTest->pSurface, 900, 650, XUI_SURFACE_USAGE_TARGET) == XUI_OK, "surface");
+    CHECK(xuiTestSurfaceCreate(&pTest->hooks, &pTest->pSurface, 900, 650, XUI_SURFACE_USAGE_TARGET) == XUI_OK, "surface");
     render(pTest);
     return 1;
 }
@@ -215,8 +215,8 @@ static int setup(grid_test_t* pTest, int bProperty)
 static void cleanup(grid_test_t* pTest)
 {
     xuiDestroy(pTest->pContext);
-    pTest->tProxy.tProxy.surfaceDestroy(&pTest->tProxy.tProxy, pTest->pSurface);
-    pTest->tProxy.tProxy.fontDestroy(&pTest->tProxy.tProxy, pTest->pFont);
+    pTest->hooks.hooks.surfaceDestroy(&pTest->hooks.hooks, pTest->pSurface);
+    pTest->hooks.hooks.fontDestroy(&pTest->hooks.hooks, pTest->pFont);
 }
 
 static void focus_order(grid_test_t* pTest)

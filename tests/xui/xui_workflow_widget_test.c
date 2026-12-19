@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "xui_xrt_port.h"
 
 #include <stdio.h>
@@ -49,7 +49,7 @@ static int workflow_context(xui_widget pWidget, const xui_flow_hit_t* pHit,
 static xui_draw_text_proc summary_draw_next;
 static char summary_draw_text[256];
 
-static int capture_summary_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int capture_summary_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if ( item && item->sText ) {
@@ -91,7 +91,7 @@ static int test_utf8_summaries(void)
 	const char* ids[] = {"a", "b", "c", "d"};
 	char a[100], b[94], c[64], expected[256];
 	const char* stored;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_workflow workflow = NULL;
 	xui_widget widget = NULL;
@@ -100,10 +100,10 @@ static int test_utf8_summaries(void)
 	xvalue* readback = NULL;
 	int iFailed = 0;
 
-	xuiTestProxyInit(&proxy);
-	summary_draw_next = proxy.tProxy.drawText;
-	proxy.tProxy.drawText = capture_summary_draw;
-	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	summary_draw_next = proxy.hooks.drawText;
+	proxy.hooks.drawText = capture_summary_draw;
+	XUI_TEST_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 		xuiInputViewport(context, 640, 360) == XUI_OK, "summary context");
 	XUI_TEST_CHECK(xuiWorkflowCreate(&workflow) == XUI_OK &&
 		xuiWorkflowConfigSchemaCreate(&schema) == XUI_OK, "summary model and schema");
@@ -179,7 +179,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget_type pType;
 	xui_widget pRoot;
@@ -208,11 +208,11 @@ int main(void)
 	memset(&tContextMenu, 0, sizeof(tContextMenu));
 	tContextMenu.iType = XUI_FLOW_HIT_NONE;
 	tContextMenu.iNode = -1;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 360.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");

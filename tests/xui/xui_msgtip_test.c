@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -152,7 +152,7 @@ static int __xuiMsgTipTestPrefixOfFractionalText(const char* sText)
 	return memcmp(XUI_MSGTIP_TEST_FRACTIONAL_TEXT, sText, iLen) == 0;
 }
 
-static int __xuiMsgTipTestFractionalMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int __xuiMsgTipTestFractionalMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -162,7 +162,7 @@ static int __xuiMsgTipTestFractionalMeasure(xui_proxy pProxy, const xui_text_ite
 	};
 	int iCount;
 
-	(void)pProxy;
+	(void)hooks;
 	(void)pFont;
 	if ( pSize == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -182,9 +182,9 @@ static int __xuiMsgTipTestFractionalMeasure(xui_proxy pProxy, const xui_text_ite
 
 static xui_text_shape_proc g_xuiMsgTipTestShape;
 
-static int __xuiMsgTipTestEdgeShape(xui_proxy pProxy, const xui_text_item_t* pItem, xui_text_shape_t* pShape)
+static int __xuiMsgTipTestEdgeShape(xui_test_hooks hooks, const xui_text_item_t* pItem, xui_text_shape_t* pShape)
 {
-	int iRet = g_xuiMsgTipTestShape(pProxy, pItem, pShape);
+	int iRet = g_xuiMsgTipTestShape(hooks, pItem, pShape);
 	if ( iRet == XUI_OK && pShape->iTextSize == sizeof(XUI_MSGTIP_TEST_EDGE_TEXT) - 1 &&
 	     memcmp(pItem->sText, XUI_MSGTIP_TEST_EDGE_TEXT, pShape->iTextSize) == 0 ) {
 		pShape->fWidth = 0.0f;
@@ -392,7 +392,7 @@ static int __xuiMsgTipLayoutOomPreserves(xui_msgtip pTip)
 int main(void)
 {
 	static const xrtownershipops tOwnerOps = {__xuiMsgTipOwnerCount, __xuiMsgTipOwnerTrace};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_msgtip_test_close_t tClose;
 	xui_msgtip_test_destroy_t tDestroy;
 	xui_msgtip_test_reopen_t tReopen = {1, 0, 0};
@@ -426,17 +426,17 @@ int main(void)
 	pCustomIcon = NULL;
 	pFont = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	g_xuiMsgTipTestShape = tState.tProxy.textShape;
-	tState.tProxy.textShape = __xuiMsgTipTestEdgeShape;
+	xuiTestRecorderInit(&tState);
+	g_xuiMsgTipTestShape = tState.hooks.textShape;
+	tState.hooks.textShape = __xuiMsgTipTestEdgeShape;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 420.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -554,7 +554,7 @@ int main(void)
 	XUI_TEST_CHECK(pCache != NULL, "cache exists");
 	XUI_TEST_CHECK(xuiTestSurfaceGetDrawCount(pCache) > 0, "tip rendered");
 	XUI_TEST_CHECK(xuiTestSurfaceGetTextDrawCount(pCache) > 0, "text rendered");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	iRet = xuiWidgetInvalidate(xuiMsgTipGetWidget(pTip), XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	XUI_TEST_CHECK(iRet == XUI_OK, "invalidate tip text");
 	iRet = xuiRenderPrepare(pContext);
@@ -628,7 +628,7 @@ int main(void)
 	{
 		xui_layout_stats_t tWarm = {.iSize = sizeof(tWarm)};
 		xui_layout_stats_t tAfter = {.iSize = sizeof(tAfter)};
-		int iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+		int iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 		XUI_TEST_CHECK(xuiGetLayoutStats(pContext, &tWarm) == XUI_OK, "read warm tip layout generation");
 		for ( int i = 0; i < 128; ++i ) {
 			XUI_TEST_CHECK(xuiMsgTipSetText(pTip, "Custom icon") == XUI_OK &&
@@ -636,10 +636,10 @@ int main(void)
 				"stable tip update");
 		}
 		XUI_TEST_CHECK(xuiGetLayoutStats(pContext, &tAfter) == XUI_OK && tAfter.iGeneration == tWarm.iGeneration &&
-			xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount && xuiTestSurfaceGetDrawCount(pCache) == 0,
+			xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount && xuiTestSurfaceGetDrawCount(pCache) == 0,
 			"128 unchanged tip updates do not remeasure, relayout or repaint");
 	}
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pCustomIcon,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pCustomIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) > 0,
@@ -651,7 +651,7 @@ int main(void)
 	XUI_TEST_CHECK(xuiMsgTipGetShowCount(pTip) == 4, "show count includes replacement");
 	XUI_TEST_CHECK(xuiMsgTipGetChangeCount(pTip) > 0, "change count");
 
-	tState.tProxy.textMeasure = __xuiMsgTipTestFractionalMeasure;
+	tState.hooks.textMeasure = __xuiMsgTipTestFractionalMeasure;
 	iRet = xuiMsgTipShow(pTip, XUI_MSGTIP_ICON_ERROR, XUI_MSGTIP_TEST_FRACTIONAL_TEXT, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMsgTipIsOpen(pTip), "fractional show");
 	iRet = xuiLayout(pContext);
@@ -720,7 +720,7 @@ int main(void)
 
 cleanup:
 	if ( pCustomIcon != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pCustomIcon);
+		tState.hooks.surfaceDestroy(&tState.hooks, pCustomIcon);
 	}
 	if ( pTip != NULL ) {
 		xuiMsgTipDestroy(pTip);
@@ -729,7 +729,7 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

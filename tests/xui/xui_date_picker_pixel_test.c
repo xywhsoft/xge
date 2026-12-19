@@ -1,10 +1,11 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 typedef struct box_t { float x, y, w, h; } box_t;
 static xui_rect_t g_text[256];
 static int g_text_count;
 
-static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int draw_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -12,7 +13,7 @@ static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item
 	return XUI_OK;
 }
 
-static void configure(xui_proxy proxy) { proxy->drawText = draw_text; }
+static void configure(xui_test_hooks proxy) { proxy->drawText = draw_text; }
 
 static xui_rect_t rounded(box_t r)
 {

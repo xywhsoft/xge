@@ -5,7 +5,7 @@
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +24,7 @@ enum { LAYOUT_EVENT, TABLE_SELECTION, FALLBACK_SELECTED, ANCHOR_SELECTED, BOUNDS
 	OFFSCREEN_PROP, SELECTED_PROP, EVENT_COUNT };
 static xui_context context;
 static xui_widget table;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static int failures, calls, last_row, last_col;
 static volatile LONG native_events[EVENT_COUNT];
 static xui_table_view_column_t columns[COLS] = {
@@ -71,9 +71,8 @@ static void setup(void)
 	xui_table_view_desc_t desc = {.iSize = sizeof(desc), .arrColumns = columns, .iColumnCount = COLS,
 		.fDefaultRowHeight = ROW_HEIGHT, .fHeaderHeight = ROW_HEIGHT,
 		.iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL};
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiSetViewportSize(context, WIDTH, HEIGHT));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

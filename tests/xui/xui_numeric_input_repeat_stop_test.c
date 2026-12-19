@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -189,7 +189,7 @@ static int checkMissedMouseRelease(repeat_test_t* pTest, uint32_t iButtons, int 
 	return 0;
 }
 
-static int run(xui_context pContext, xui_proxy pProxy)
+static int run(xui_context pContext, xui_test_hooks hooks)
 {
 	repeat_test_t tTest = {.pContext = pContext};
 	xui_widget pRoot = NULL;
@@ -198,7 +198,7 @@ static int run(xui_context pContext, xui_proxy pProxy)
 	xui_numeric_input_desc_t tDesc = {.iSize = sizeof(tDesc), .fMax = 20, .fStep = 1};
 	int iFirst, iSecond, iOther, iMissed;
 
-	CHECK(xuiSetProxy(pContext, pProxy) == XUI_OK);
+	CHECK(xuiTestRecord(pContext, hooks) == XUI_OK);
 	CHECK(xuiInputViewport(pContext, 240, 160) == XUI_OK);
 	CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
 	CHECK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 240, 160}) == XUI_OK);
@@ -230,13 +230,13 @@ static int run(xui_context pContext, xui_proxy pProxy)
 
 int main(void)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	int iResult;
 
-	xuiTestProxyInit(&tProxy);
+	xuiTestRecorderInit(&hooks);
 	CHECK(xuiCreate(&pContext) == XUI_OK);
-	iResult = run(pContext, &tProxy.tProxy);
+	iResult = run(pContext, &hooks.hooks);
 	xuiDestroy(pContext);
 	return iResult;
 }

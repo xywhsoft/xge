@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -112,7 +112,7 @@ static int __xuiMenuBarMoveToItem(xui_context pContext, xui_widget pMenuBar, int
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_menubar_test_select_t tSelect;
 	xui_menubar_test_select_t tDirectSelect;
 	xui_menubar_test_select_t tSecondSelect;
@@ -174,15 +174,15 @@ int main(void)
 	pTarget = NULL;
 	pFont = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 520.0f, 320.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	(void)xuiSetDefaultFont(pContext, pFont);
 
@@ -312,18 +312,18 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiWidgetGetCacheSurface(pMenuBar, xuiWidgetGetStateId(pMenuBar)) != NULL, "render cache");
 	tFileRect = xuiMenuBarGetItemRect(pMenuBar, 0);
 	XUI_TEST_CHECK(tFileRect.fW >= 20.0f && tFileRect.fH > 10.0f, "item rect");
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	iRet = __xuiMenuBarMoveToItem(pContext, pMenuBar, 0);
 	if ( iRet == XUI_OK ) iRet = __xuiMenuBarMoveToItem(pContext, pMenuBar, 1);
 	if ( iRet == XUI_OK ) iRet = __xuiMenuBarMoveToItem(pContext, pMenuBar, 0);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount,
 		"pointer movement reuses menu bar layout measurements");
 	const xui_rect_t tViewBefore = xuiMenuBarGetItemRect(pMenuBar, 2);
 	tAccessible.iSize = sizeof(tAccessible);
 	iRet = xuiWidgetGetAccessibleNode(pMenuBar, 3, &tAccessible);
 	XUI_TEST_CHECK(iRet == XUI_OK, "initial View accessible node");
 	const uint64_t iViewId = tAccessible.iId;
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	for ( int j = 0; j < 16; ++j ) {
 		const int bEnabled = !(j % 2);
 		arrBarItems[2].iState = bEnabled ? XUI_MENUBAR_ITEM_ENABLED : 0;
@@ -340,7 +340,7 @@ int main(void)
 			xuiWidgetGetAccessibleNode(pMenuBar, 3, &tAccessible) == XUI_OK && tAccessible.iId == iViewId,
 			"batch preserves the retained title's geometry and accessible identity");
 	}
-	const int iBatchMeasures = xuiTestProxyGetTextMeasureCount(&tState) - iMeasureCount;
+	const int iBatchMeasures = xuiTestRecorderGetTextMeasureCount(&tState) - iMeasureCount;
 	printf("MenuBar state and mnemonic batches: 16 updates, %d title measurements\n", iBatchMeasures);
 	XUI_TEST_CHECK(iBatchMeasures == 0, "state and mnemonic batches reuse title measurements");
 	XUI_TEST_CHECK(xuiWidgetGetAccessibleNodeCount(pMenuBar) == 4, "accessible item count");
@@ -382,12 +382,12 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMenuBarGetOpenIndex(pMenuBar) == 0 && xuiMenuIsOpen(pFileMenu),
 		"accessibility expands menu");
 	iChangeCount = xuiMenuBarGetChangeCount(pMenuBar);
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	iRet = xuiMenuBarSetItems(pMenuBar, arrBarItems, 3);
 	if ( iRet == XUI_OK ) tFileRect = xuiMenuBarGetItemRect(pMenuBar, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMenuBarGetOpenIndex(pMenuBar) == 0 &&
 		xuiMenuIsOpen(pFileMenu) && xuiMenuBarGetChangeCount(pMenuBar) == iChangeCount &&
-		xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount && tFileRect.fW >= 20.0f,
+		xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount && tFileRect.fW >= 20.0f,
 		"repeated items preserve the open menu session and layout cache");
 	tBarWorld = xuiWidgetGetWorldRect(pMenuBar);
 	tMenuAnchor = xuiPopupGetAnchorRect(xuiMenuGetPopupWidget(pFileMenu));
@@ -672,11 +672,11 @@ int main(void)
 	tBadMetrics.fItemPaddingX = XUI_LAYOUT_UNBOUNDED * 0.5f;
 	XUI_TEST_CHECK(xuiMenuBarSetMetrics(pMenuBar, &tBadMetrics) == XUI_ERROR_INVALID_ARGUMENT,
 		"maximum-capacity item geometry rejected");
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	XUI_TEST_CHECK(xuiMenuBarSetMetrics(pMenuBar, &tMetrics) == XUI_OK,
 		"unchanged metrics accepted");
 	(void)xuiMenuBarGetItemRect(pMenuBar, 0);
-	XUI_TEST_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
+	XUI_TEST_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount,
 		"unchanged metrics preserve the layout cache");
 	XUI_TEST_CHECK(xuiMenuBarSetColors(pMenuBar, &tColors) == XUI_OK,
 		"unchanged colors accepted without invalidation");
@@ -729,13 +729,13 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

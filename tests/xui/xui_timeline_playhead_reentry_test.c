@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -58,7 +58,7 @@ static int ruler_pointer(xui_context context, xui_rect_t world, int frame, int d
 
 static int run_case(const char* label, int replace, int end)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	test_state_t state = {.replace = replace};
 	xui_timeline_view_desc_t desc = {.iSize = sizeof(desc), .iFrameCount = FRAMES,
 		.fLayerHeaderWidth = HEADER, .fFrameWidth = CELL, .fRulerHeight = 20, .fRowHeight = 24};
@@ -67,8 +67,8 @@ static int run_case(const char* label, int replace, int end)
 	xui_timeline_hit_t hit;
 	int change_count, result = 1;
 
-	xuiTestProxyInit(&proxy);
-	REQUIRE(OK(xuiCreate(&state.context)) && OK(xuiSetProxy(state.context, &proxy.tProxy)) &&
+	xuiTestRecorderInit(&proxy);
+	REQUIRE(OK(xuiCreate(&state.context)) && OK(xuiTestRecord(state.context, &proxy.hooks)) &&
 		OK(xuiInputViewport(state.context, 480, 220)));
 	REQUIRE(OK(xuiWidgetCreate(state.context, &root)) && OK(xuiSetRootWidget(state.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));

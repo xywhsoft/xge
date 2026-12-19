@@ -1,13 +1,13 @@
 #include "../src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
 #define CHECK(e) do { ++checks; if (!(e)) { printf("style_drag: %s (%d)\n", #e, __LINE__); return 1; } } while (0)
 static int checks, count;
 static uint32_t colors[4096];
-static int (*base_fill)(xui_proxy, xui_draw_context, xui_rect_t, uint32_t);
-static int fill(xui_proxy p, xui_draw_context d, xui_rect_t r, uint32_t c)
+static int (*base_fill)(xui_test_hooks, xui_draw_context, xui_rect_t, uint32_t);
+static int fill(xui_test_hooks p, xui_draw_context d, xui_rect_t r, uint32_t c)
 { if (count < 4096) colors[count++] = c; return base_fill(p, d, r, c); }
 static int seen(uint32_t c)
 { int i; for (i = 0; i < count; ++i) if (colors[i] == c) return 1; return 0; }
@@ -19,12 +19,12 @@ static xui_style_property_t color(const char* name, uint32_t value)
 }
 static int paint(xui_context c)
 { count = 0; return xuiRenderPrepare(c); }
-static int fixture(xui_test_proxy_state_t* proxy, xui_context* context)
+static int fixture(xui_test_recorder_t* proxy, xui_context* context)
 {
     xui_widget root;
-    xuiTestProxyInit(proxy); base_fill = proxy->tProxy.drawRectFill; proxy->tProxy.drawRectFill = fill;
+    xuiTestRecorderInit(proxy); base_fill = proxy->hooks.drawRectFill; proxy->hooks.drawRectFill = fill;
     CHECK(xuiCreate(context) == XUI_OK);
-    CHECK(xuiSetProxy(*context, &proxy->tProxy) == XUI_OK);
+    CHECK(xuiTestRecord(*context, &proxy->hooks) == XUI_OK);
     CHECK(xuiInputViewport(*context, 640, 480) == XUI_OK);
     CHECK(xuiWidgetCreate(*context, &root) == XUI_OK);
     CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
@@ -33,7 +33,7 @@ static int fixture(xui_test_proxy_state_t* proxy, xui_context* context)
 }
 static int split_colors(int orientation)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c;
     xui_widget w, divider;
     xui_split_layout_desc_t desc = {0};
@@ -96,7 +96,7 @@ static int split_colors(int orientation)
 }
 static int window_colors(int resize)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c;
     xui_widget w;
     xui_window_desc_t desc = {0};

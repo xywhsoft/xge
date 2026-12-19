@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 typedef struct bar_case_t {
@@ -38,7 +39,7 @@ static observation_t* observation(const char* text)
 	return NULL;
 }
 
-static int track_measure(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_t* size)
+static int track_measure(xui_test_hooks proxy, const xui_text_item_t* item, xui_vec2_t* size)
 {
 	int result = base_measure(proxy, item, size);
 	observation_t* seen = observation(item->sText);
@@ -49,7 +50,7 @@ static int track_measure(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_
 	return result;
 }
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	observation_t* seen = observation(item->sText);
@@ -85,13 +86,13 @@ static int statusbar(pixel_fixture_t* f, xui_widget* out, xui_font font, xui_sur
 static int init(pixel_fixture_t* f, xui_font* large, xui_surface* icon)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_proxy proxy = &f->proxy.tProxy;
-	xuiTestProxyInit(&f->proxy);
+	xui_test_hooks proxy = &f->proxy.hooks;
+	xuiTestRecorderInit(&f->proxy);
 	base_measure = proxy->textMeasure;
 	base_draw = proxy->drawText;
 	proxy->textMeasure = track_measure;
 	proxy->drawText = track_draw;
-	return xuiCreateEx(&desc, &f->context) == XUI_OK && xuiSetProxy(f->context, proxy) == XUI_OK &&
+	return xuiTestCreate(proxy, &desc, &f->context) == XUI_OK &&
 		xuiInputViewport(f->context, 640, 240) == XUI_OK &&
 		proxy->fontLoadMemory(proxy, &f->font, "a", 1, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		proxy->fontLoadMemory(proxy, large, "b", 1, 28, XUI_FONT_FORMAT_TTF) == XUI_OK &&
@@ -227,8 +228,8 @@ static void run_case(const bar_case_t* bar, int late)
 	check_geometry(bar, fixed, cell_a, bar_a);
 cleanup:
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
-	if ( icon ) f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, icon);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
+	if ( icon ) f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, icon);
 	printf("%s %s: %d failures\n", bar->name, late ? "late default" : "default replacement",
 		g_failures - before);
 }

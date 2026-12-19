@@ -1,5 +1,5 @@
 #include "src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,7 +24,7 @@ static xui_surface tracked;
 static xui_rect_t srcSeen, dstSeen;
 static int copies;
 static xui_surface_draw_to_proc copyOriginal;
-static int copy_capture(xui_proxy p, xui_surface target, xui_surface source,
+static int copy_capture(xui_test_hooks p, xui_surface target, xui_surface source,
     xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
     if (source == tracked) { srcSeen = src; dstSeen = dst; ++copies; }
@@ -32,18 +32,17 @@ static int copy_capture(xui_proxy p, xui_surface target, xui_surface source,
 }
 static void geometry(int vertical, int odd, int offset)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root, parent, split, divider;
     xui_surface target = NULL;
     xui_split_layout_desc_t d;
     xui_rect_t layout, visual, hit, world, clipped, shadow, final;
     int x, y, dx = vertical ? 14 : 0, dy = vertical ? 0 : -12;
-    xuiTestProxyInit(&p);
-    copyOriginal = p.tProxy.surfaceDrawTo;
-    p.tProxy.surfaceDrawTo = copy_capture;
-    CHECK(xuiCreate(&c) == XUI_OK);
-    CHECK(xuiSetProxy(c, &p.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&p);
+    copyOriginal = p.hooks.surfaceDrawTo;
+    p.hooks.surfaceDrawTo = copy_capture;
+    CHECK(xuiTestCreate(&p.hooks, NULL, &c) == XUI_OK);
     CHECK(xuiSetViewportSize(c, 400, 300) == XUI_OK);
     CHECK(xuiWidgetCreate(c, &root) == XUI_OK);
     CHECK(xuiSetRootWidget(c, root) == XUI_OK);
@@ -108,7 +107,7 @@ static void geometry(int vertical, int odd, int offset)
     CHECK(fabsf(xuiSplitLayoutGetPaneFixedSize(split, 0) -
         fmaxf(80.75f, (vertical ? layout.fX + dx : layout.fY + dy))) < .001f);
     tracked = NULL;
-    p.tProxy.surfaceDestroy(&p.tProxy, target);
+    p.hooks.surfaceDestroy(&p.hooks, target);
     xuiDestroy(c);
 }
 
@@ -121,7 +120,7 @@ static void count_change(xui_widget split, int divider, void* user)
 
 static void constrained_noop_drag(int vertical, int at_max)
 {
-    xui_test_proxy_state_t p;
+    xui_test_recorder_t p;
     xui_context c = NULL;
     xui_widget root = NULL, split = NULL;
     xui_split_layout_desc_t d = {0};
@@ -132,9 +131,8 @@ static void constrained_noop_drag(int vertical, int at_max)
     const int dx = vertical ? delta : 0, dy = vertical ? 0 : delta;
     int x, y, callbacks = 0;
 
-    xuiTestProxyInit(&p);
-    CHECK(xuiCreate(&c) == XUI_OK);
-    CHECK(xuiSetProxy(c, &p.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&p);
+    CHECK(xuiTestCreate(&p.hooks, NULL, &c) == XUI_OK);
     CHECK(xuiSetViewportSize(c, 400, 360) == XUI_OK);
     CHECK(xuiWidgetCreate(c, &root) == XUI_OK);
     CHECK(xuiSetRootWidget(c, root) == XUI_OK);

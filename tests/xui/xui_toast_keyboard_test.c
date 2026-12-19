@@ -1,10 +1,10 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
 typedef struct {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_toast toast;
 	xui_widget root, before, after;
@@ -17,7 +17,7 @@ static xui_draw_rect_stroke_proc stroke;
 #define CHECK(c) do { if (!(c)) FAIL(c); } while (0)
 #define REQUIRE(c) do { if (!(c)) { FAIL(c); goto cleanup; } } while (0)
 
-static int paint_stroke(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
+static int paint_stroke(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
 {
 	if (width == 2 && rect.fX == 2 && rect.fY == 2) ++focus_rings;
 	return stroke(proxy, draw, rect, width, color);
@@ -72,10 +72,10 @@ static int focus_shortcut(xui_widget widget, const xui_event_t* event, void* use
 static int fixture_open(fixture* f, int max_visible)
 {
 	xui_toast_metrics_t metrics = {0};
-	xuiTestProxyInit(&f->proxy);
-	stroke = f->proxy.tProxy.drawRectStroke;
-	f->proxy.tProxy.drawRectStroke = paint_stroke;
-	if (!stroke || xuiCreate(&f->context) != XUI_OK || xuiSetProxy(f->context, &f->proxy.tProxy) != XUI_OK ||
+	xuiTestRecorderInit(&f->proxy);
+	stroke = f->proxy.hooks.drawRectStroke;
+	f->proxy.hooks.drawRectStroke = paint_stroke;
+	if (!stroke || xuiTestCreate(&f->proxy.hooks, NULL, &f->context) != XUI_OK ||
 	    xuiSetViewportSize(f->context, 600, 300) != XUI_OK || xuiWidgetCreate(f->context, &f->root) != XUI_OK ||
 	    xuiSetRootWidget(f->context, f->root) != XUI_OK || xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) != XUI_OK ||
 	    xuiWidgetCreate(f->context, &f->before) != XUI_OK || xuiWidgetAddChild(f->root, f->before) != XUI_OK ||

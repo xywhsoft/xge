@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -50,7 +50,7 @@ static void __xuiTerminalParserTestTitle(xui_widget pWidget, const char* sTitle,
 
 int main(void)
 {
-	xui_test_proxy_state_t tProxyState;
+	xui_test_recorder_t tProxyState;
 	xui_terminal_parser_test_state_t tState;
 	xui_terminal_desc_t tDesc;
 	xui_context pContext;
@@ -74,12 +74,12 @@ int main(void)
 	pFont = NULL;
 	iFailed = 0;
 
-	xuiTestProxyInit(&tProxyState);
+	xuiTestRecorderInit(&tProxyState);
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tProxyState.tProxy);
+	iRet = xuiTestRecord(pContext, &tProxyState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tProxyState.tProxy.fontLoadMemory(&tProxyState.tProxy, &pFont, "terminal-parser", 15, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tProxyState.hooks.fontLoadMemory(&tProxyState.hooks, &pFont, "terminal-parser", 15, 13.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "font set");

@@ -1,6 +1,6 @@
 #ifndef XUI_STYLE_COLLECTIONS_TEST_H
 #define XUI_STYLE_COLLECTIONS_TEST_H
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +14,7 @@
 #define COLOR_D 0x3179a3ffu
 typedef struct collection_key_t { const char* sKey; size_t iOffset; } collection_key_t;
 typedef void (*collection_resolve_proc)(xui_widget, void*, void*);
-static xui_test_proxy_state_t gProxy;
+static xui_test_recorder_t gProxy;
 static xui_context gContext;
 static xui_font gFont;
 static xui_surface gTarget;
@@ -29,30 +29,29 @@ static xui_draw_circle_fill_proc gCircle;
 static xui_text_measure_proc gMeasure;
 
 static void collectionRecord(uint32_t c) { gDraws++; if ((c & 255u) && gColorCount < COUNT(gColors)) gColors[gColorCount++] = c; }
-static int collectionFill(xui_proxy p, xui_draw_context d, xui_rect_t r, uint32_t c) { collectionRecord(c); return gFill(p,d,r,c); }
-static int collectionStroke(xui_proxy p, xui_draw_context d, xui_rect_t r, float w, uint32_t c) { collectionRecord(c); return gStroke(p,d,r,w,c); }
-static int collectionText(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags) {
+static int collectionFill(xui_test_hooks p, xui_draw_context d, xui_rect_t r, uint32_t c) { collectionRecord(c); return gFill(p,d,r,c); }
+static int collectionStroke(xui_test_hooks p, xui_draw_context d, xui_rect_t r, float w, uint32_t c) { collectionRecord(c); return gStroke(p,d,r,w,c); }
+static int collectionText(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags) {
  collectionRecord(c); return gText(p, d, pTextItem, r, c, flags); }
-static int collectionLine(xui_proxy p, xui_draw_context d, float x, float y, float a, float b, float w, uint32_t c) { collectionRecord(c); return gLine(p,d,x,y,a,b,w,c); }
-static int collectionTriangle(xui_proxy p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color) { collectionRecord(color); return gTriangle(p,d,a,b,c,color); }
-static int collectionCircle(xui_proxy p, xui_draw_context d, float x, float y, float r, uint32_t c) { collectionRecord(c); return gCircle(p,d,x,y,r,c); }
-static int collectionMeasure(xui_proxy p, const xui_text_item_t* pTextItem, xui_vec2_t* v) {
+static int collectionLine(xui_test_hooks p, xui_draw_context d, float x, float y, float a, float b, float w, uint32_t c) { collectionRecord(c); return gLine(p,d,x,y,a,b,w,c); }
+static int collectionTriangle(xui_test_hooks p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color) { collectionRecord(color); return gTriangle(p,d,a,b,c,color); }
+static int collectionCircle(xui_test_hooks p, xui_draw_context d, float x, float y, float r, uint32_t c) { collectionRecord(c); return gCircle(p,d,x,y,r,c); }
+static int collectionMeasure(xui_test_hooks p, const xui_text_item_t* pTextItem, xui_vec2_t* v) {
  gMeasures++; return gMeasure(p, pTextItem, v); }
 static int collectionSeen(uint32_t c) { int i; for(i=0;i<gColorCount;i++) if(gColors[i]==c) return 1; return 0; }
 
 static void collectionInit(void)
 {
-    xuiTestProxyInit(&gProxy);
-    gFill=gProxy.tProxy.drawRectFill; gProxy.tProxy.drawRectFill=collectionFill;
-    gStroke=gProxy.tProxy.drawRectStroke; gProxy.tProxy.drawRectStroke=collectionStroke;
-    gText=gProxy.tProxy.drawText; gProxy.tProxy.drawText=collectionText;
-    gLine=gProxy.tProxy.drawLine; gProxy.tProxy.drawLine=collectionLine;
-    gTriangle=gProxy.tProxy.drawTriangleFill; gProxy.tProxy.drawTriangleFill=collectionTriangle;
-    gCircle=gProxy.tProxy.drawCircleFill; gProxy.tProxy.drawCircleFill=collectionCircle;
-    gMeasure=gProxy.tProxy.textMeasure; gProxy.tProxy.textMeasure=collectionMeasure;
-    CHECK(xuiCreate(&gContext)==XUI_OK);
-    CHECK(xuiSetProxy(gContext,&gProxy.tProxy)==XUI_OK);
-    CHECK(gProxy.tProxy.fontLoadMemory(&gProxy.tProxy,&gFont,NULL,0,16,0)==XUI_OK);
+    xuiTestRecorderInit(&gProxy);
+    gFill=gProxy.hooks.drawRectFill; gProxy.hooks.drawRectFill=collectionFill;
+    gStroke=gProxy.hooks.drawRectStroke; gProxy.hooks.drawRectStroke=collectionStroke;
+    gText=gProxy.hooks.drawText; gProxy.hooks.drawText=collectionText;
+    gLine=gProxy.hooks.drawLine; gProxy.hooks.drawLine=collectionLine;
+    gTriangle=gProxy.hooks.drawTriangleFill; gProxy.hooks.drawTriangleFill=collectionTriangle;
+    gCircle=gProxy.hooks.drawCircleFill; gProxy.hooks.drawCircleFill=collectionCircle;
+    gMeasure=gProxy.hooks.textMeasure; gProxy.hooks.textMeasure=collectionMeasure;
+    CHECK(xuiTestCreate(&gProxy.hooks, NULL, &gContext)==XUI_OK);
+    CHECK(gProxy.hooks.fontLoadMemory(&gProxy.hooks,&gFont,NULL,0,16,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(gContext,gFont)==XUI_OK);
     CHECK(xuiInputViewport(gContext,640,480)==XUI_OK);
     CHECK(xuiTestSurfaceCreate(&gProxy,&gTarget,640,480,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
@@ -182,7 +181,7 @@ static void collectionVerifyKeys(xui_widget w, void* base, size_t size, collecti
 static void collectionDone(void)
 {
     xuiDestroy(gContext);
-    gProxy.tProxy.surfaceDestroy(&gProxy.tProxy,gTarget);
-    gProxy.tProxy.fontDestroy(&gProxy.tProxy,gFont);
+    gProxy.hooks.surfaceDestroy(&gProxy.hooks,gTarget);
+    gProxy.hooks.fontDestroy(&gProxy.hooks,gFont);
 }
 #endif

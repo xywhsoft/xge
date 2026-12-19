@@ -1,5 +1,5 @@
 #include "src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 #include "src/xui/controls/xui_dock_panel.c"
@@ -17,7 +17,7 @@ static xui_draw_surface_proc surface_original;
 static xui_draw_text_proc text_original;
 static xui_draw_line_proc line_original;
 static xui_draw_triangle_fill_proc triangle_original;
-static int capture_triangle(xui_proxy p, xui_draw_context d, xui_vec2_t a,
+static int capture_triangle(xui_test_hooks p, xui_draw_context d, xui_vec2_t a,
     xui_vec2_t b, xui_vec2_t c, uint32_t color)
 {
     if (color_count < 4096) colors[color_count++] = color;
@@ -37,7 +37,7 @@ static int count_button_render(xui_widget w, xui_draw_context d, uint32_t state,
     ++button_renders;
     return button_render_original(w, d, state, button_render_user);
 }
-static xui_test_proxy_state_t* active_proxy;
+static xui_test_recorder_t* active_proxy;
 static int count_frame_render(xui_widget w, xui_draw_context d, uint32_t state, void* user)
 {
     (void)user;
@@ -48,7 +48,7 @@ static void record(uint32_t color)
 {
     if (color_count < 4096) colors[color_count++] = color;
 }
-static int capture_surface(xui_proxy p, xui_draw_context d, xui_surface surface,
+static int capture_surface(xui_test_hooks p, xui_draw_context d, xui_surface surface,
     xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
     if (color == 0xa17352ff || color == 0x765432ff) ++styled_icon_surfaces;
@@ -56,25 +56,25 @@ static int capture_surface(xui_proxy p, xui_draw_context d, xui_surface surface,
     record(color);
     return surface_original(p, d, surface, src, dst, color, flags);
 }
-static int capture_text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t color, uint32_t flags)
+static int capture_text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t color, uint32_t flags)
 {
 
     record(color);
     return text_original(p, d, pTextItem, r, color, flags);
 }
-static int capture_line(xui_proxy p, xui_draw_context d, float x, float y,
+static int capture_line(xui_test_hooks p, xui_draw_context d, float x, float y,
     float x1, float y1, float width, uint32_t color)
 {
     if (color == 0xa17352ff || color == 0x765432ff) ++styled_icon_vectors;
     record(color);
     return line_original(p, d, x, y, x1, y1, width, color);
 }
-static int capture_fill(xui_proxy p, xui_draw_context draw, xui_rect_t r, uint32_t color)
+static int capture_fill(xui_test_hooks p, xui_draw_context draw, xui_rect_t r, uint32_t color)
 {
     if (color_count < 4096) colors[color_count++] = color;
     return fill_original(p, draw, r, color);
 }
-static int capture_stroke(xui_proxy p, xui_draw_context draw, xui_rect_t r, float width, uint32_t color)
+static int capture_stroke(xui_test_hooks p, xui_draw_context draw, xui_rect_t r, float width, uint32_t color)
 {
     record(color);
     return stroke_original(p, draw, r, width, color);
@@ -101,20 +101,19 @@ static xui_style_desc_t style(xui_style_property_t* props, int count)
     s.pProperties = props; s.iPropertyCount = count;
     return s;
 }
-static xui_context setup(xui_test_proxy_state_t* proxy)
+static xui_context setup(xui_test_recorder_t* proxy)
 {
     xui_context c = NULL;
-    xuiTestProxyInit(proxy);
+    xuiTestRecorderInit(proxy);
     active_proxy = proxy;
-    fill_original = proxy->tProxy.drawRectFill;
-    proxy->tProxy.drawRectFill = capture_fill;
-    stroke_original = proxy->tProxy.drawRectStroke; proxy->tProxy.drawRectStroke = capture_stroke;
-    surface_original = proxy->tProxy.drawSurface; proxy->tProxy.drawSurface = capture_surface;
-    text_original = proxy->tProxy.drawText; proxy->tProxy.drawText = capture_text;
-    line_original = proxy->tProxy.drawLine; proxy->tProxy.drawLine = capture_line;
-    triangle_original = proxy->tProxy.drawTriangleFill; proxy->tProxy.drawTriangleFill = capture_triangle;
-    CHECK(xuiCreate(&c) == XUI_OK);
-    CHECK(xuiSetProxy(c, &proxy->tProxy) == XUI_OK);
+    fill_original = proxy->hooks.drawRectFill;
+    proxy->hooks.drawRectFill = capture_fill;
+    stroke_original = proxy->hooks.drawRectStroke; proxy->hooks.drawRectStroke = capture_stroke;
+    surface_original = proxy->hooks.drawSurface; proxy->hooks.drawSurface = capture_surface;
+    text_original = proxy->hooks.drawText; proxy->hooks.drawText = capture_text;
+    line_original = proxy->hooks.drawLine; proxy->hooks.drawLine = capture_line;
+    triangle_original = proxy->hooks.drawTriangleFill; proxy->hooks.drawTriangleFill = capture_triangle;
+    CHECK(xuiTestCreate(&proxy->hooks, NULL, &c) == XUI_OK);
     CHECK(xuiSetViewportSize(c, 640, 420) == XUI_OK);
     return c;
 }
@@ -129,7 +128,7 @@ static void paint(xui_context c)
     CHECK(xuiRenderPrepare(c) == XUI_OK);
     CHECK(xuiWidgetRenderTree(xuiGetRootWidget(c), target) == XUI_OK);
     CHECK(frame_renders <= 1);
-    active_proxy->tProxy.surfaceDestroy(&active_proxy->tProxy, target);
+    active_proxy->hooks.surfaceDestroy(&active_proxy->hooks, target);
 }
 static void paint_only(xui_widget widget)
 {
@@ -137,7 +136,7 @@ static void paint_only(xui_widget widget)
 }
 static void scroll_styles(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = setup(&proxy);
     xui_widget view, frame, bar;
     xui_scroll_view_desc_t desc;
@@ -237,7 +236,7 @@ static void scroll_styles(void)
 }
 static void dock_styles(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = setup(&proxy);
     xui_widget dock;
     xui_font font = NULL;
@@ -252,7 +251,7 @@ static void dock_styles(void)
     size_t count = sizeof(__xuiDockColorProperties) / sizeof(__xuiDockColorProperties[0]);
     CHECK(xuiDockPanelCreate(c, &dock, NULL) == XUI_OK);
     CHECK(xuiSetRootWidget(c, dock) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, NULL, 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, NULL, 14, 0) == XUI_OK);
     CHECK(xuiDockPanelSetFont(dock, font) == XUI_OK);
     CHECK(xuiDockPanelAddWindow(dock, "Document", NULL, &doc) == XUI_OK);
     CHECK(xuiDockPanelDockWindow(dock, doc, XUI_DOCK_PANEL_REGION_DOCUMENT, XUI_DOCK_PANEL_SIDE_FILL, .5f, &pane) == XUI_OK);
@@ -357,13 +356,13 @@ static void dock_styles(void)
     paint(c); CHECK(!seen(props[0].tValue.iColor) && !seen(props[1].tValue.iColor));
     paint(c); CHECK(frame_renders == 0 && button_renders == 0);
     xuiDestroy(c);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, content_icon); content_icon = NULL;
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, content_icon); content_icon = NULL;
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 static void dock_drag_styles(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = setup(&proxy);
     xui_widget dock;
     xui_style_property_t props[4];
@@ -451,7 +450,7 @@ static int grid_editor_config(xui_widget widget, int row, int column, int type,
 }
 static void table_grid_styles(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = setup(&proxy);
     xui_widget grid, table, input, viewport, combo;
     xui_font font = NULL;
@@ -464,7 +463,7 @@ static void table_grid_styles(void)
     uint32_t background, text, border, focus;
     uint32_t layout_version, table_layout_version;
     int selected_row, selected_column;
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, NULL, 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, NULL, 14, 0) == XUI_OK);
     memset(&desc, 0, sizeof(desc)); memset(&column, 0, sizeof(column)); memset(rows, 0, sizeof(rows));
     desc.iSize = sizeof(desc); desc.pFont = font;
     column.sTitle = "Column"; column.fWidth = 320; rows[0].fHeight = rows[1].fHeight = 32;
@@ -575,11 +574,11 @@ static void table_grid_styles(void)
     CHECK(grid->iLayoutVersion == layout_version && table->iLayoutVersion == table_layout_version);
     CHECK(xuiTableGridEndEdit(grid, 0) != 0);
     xuiDestroy(c);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 static void property_styles(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = setup(&proxy);
     xui_widget grid, table, viewport;
     xui_font font = NULL;
@@ -594,7 +593,7 @@ static void property_styles(void)
     xui_rect_t before;
     uint32_t owner_layout, table_layout, viewport_layout;
     int category, property, choice, i, painted_keys[15] = {0};
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, NULL, 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, NULL, 14, 0) == XUI_OK);
     CHECK(xuiPropertyGridCreate(c, &grid, NULL) == XUI_OK);
     CHECK(xuiSetRootWidget(c, grid) == XUI_OK);
     CHECK(xuiPropertyGridSetFont(grid, font) == XUI_OK);
@@ -794,7 +793,7 @@ static void property_styles(void)
         xuiWidgetDestroy(grid);
     }
     xuiDestroy(c);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 int main(int argc, char** argv)

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -49,7 +49,7 @@ static int __xuiFlowContextClick(xui_context pContext, float fX, float fY)
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pWidget;
@@ -83,11 +83,11 @@ int main(void)
 	memset(&tContextMenu, 0, sizeof(tContextMenu));
 	tContextMenu.iType = XUI_FLOW_HIT_NONE;
 	tContextMenu.iNode = -1;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 360.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");

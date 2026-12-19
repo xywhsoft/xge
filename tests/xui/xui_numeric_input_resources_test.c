@@ -1,5 +1,5 @@
 #include "xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -435,13 +435,13 @@ static int run_case(int kind)
 {
 	const char* name = kind == READONLY_DAMAGE ? "readonly/damage" : kind == SPINNER_DAMAGE ? "spinner visibility/damage" :
 		kind == CONSTRUCTOR ? "warm constructor" : mutation_names[kind];
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	int failed = 0;
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	CHECK(xuiCreate(&context) == XUI_OK && context);
-	CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK && xuiSetViewportSize(context, 640, 480) == XUI_OK);
+	CHECK(xuiTestRecord(context, &proxy.hooks) == XUI_OK && xuiSetViewportSize(context, 640, 480) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);
 	if (kind < CONSTRUCTOR) failed = spinner_mode_failure(context, root, kind == READONLY_DAMAGE);

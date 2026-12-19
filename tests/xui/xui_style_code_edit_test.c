@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -8,7 +8,7 @@ static uint32_t colors[4096];
 static xui_rect_t rects[4096];
 static int count;
 static xui_draw_text_proc baseText;
-static int (*baseFill)(xui_proxy,xui_draw_context,xui_rect_t,uint32_t);
+static int (*baseFill)(xui_test_hooks,xui_draw_context,xui_rect_t,uint32_t);
 static xui_draw_text_spans_proc baseSpans;
 static xui_draw_line_proc baseLine;
 static xui_draw_surface_proc baseSurface;
@@ -16,18 +16,18 @@ static xui_surface infoAtlas;
 static xui_rect_t infoSource;
 static int infoIcons;
 static int has(uint32_t c) { int i; for(i=0;i<count;i++) if(colors[i]==c) return 1; return 0; }
-static int text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
  if(count<4096) { rects[count]=r; colors[count++]=c; } return baseText(p, d, pTextItem, r, c, flags); }
-static int fill(xui_proxy p,xui_draw_context d,xui_rect_t r,uint32_t c)
+static int fill(xui_test_hooks p,xui_draw_context d,xui_rect_t r,uint32_t c)
 { if(count<4096) { rects[count]=r; colors[count++]=c; } return baseFill(p,d,r,c); }
-static int line(xui_proxy p, xui_draw_context d, float x0, float y0, float x1, float y1,
+static int line(xui_test_hooks p, xui_draw_context d, float x0, float y0, float x1, float y1,
 	float width, uint32_t color)
 {
 	if (count < 4096) { rects[count]=(xui_rect_t){x0,y0,x1-x0,y1-y0}; colors[count++]=color; }
 	return baseLine(p,d,x0,y0,x1,y1,width,color);
 }
-static int surface(xui_proxy p, xui_draw_context d, xui_surface asset, xui_rect_t src,
+static int surface(xui_test_hooks p, xui_draw_context d, xui_surface asset, xui_rect_t src,
 	xui_rect_t dst, uint32_t color, uint32_t flags)
 {
 	if (asset == infoAtlas && src.fX == infoSource.fX && src.fY == infoSource.fY &&
@@ -35,7 +35,7 @@ static int surface(xui_proxy p, xui_draw_context d, xui_surface asset, xui_rect_
 		++infoIcons;
 	return baseSurface(p,d,asset,src,dst,color,flags);
 }
-static int spans(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags, const xui_text_paint_span_t* paints, int n)
+static int spans(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags, const xui_text_paint_span_t* paints, int n)
 {
 
 	for(int i=0;i<n && count<4096;i++) { rects[count]=r; colors[count++]=paints[i].iColor; }
@@ -58,7 +58,7 @@ int main(void)
 		"codeedit.marker.color","codeedit.fold.color","codeedit.assist.active_color",
 		"codeedit.assist.text.color","codeedit.assist.documentation.color","codeedit.diagnostic.info.color",
 		"popup.panel.color"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx=NULL;
 	xui_surface target=NULL;
 	xui_font font=NULL;
@@ -69,16 +69,16 @@ int main(void)
 	xui_style_property_t props[11];
 	xui_rect_i_t damage={0,0,640,480};
 	int i,failed=0;
-	xuiTestProxyInit(&proxy);
-	baseText=proxy.tProxy.drawText; proxy.tProxy.drawText=text;
-	baseFill=proxy.tProxy.drawRectFill; proxy.tProxy.drawRectFill=fill;
-	baseSpans=proxy.tProxy.drawTextSpans; proxy.tProxy.drawTextSpans=spans;
-	baseLine=proxy.tProxy.drawLine; proxy.tProxy.drawLine=line;
-	baseSurface=proxy.tProxy.drawSurface; proxy.tProxy.drawSurface=surface;
-	CHECK(xuiCreate(&ctx)==XUI_OK && xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK,"context");
+	xuiTestRecorderInit(&proxy);
+	baseText=proxy.hooks.drawText; proxy.hooks.drawText=text;
+	baseFill=proxy.hooks.drawRectFill; proxy.hooks.drawRectFill=fill;
+	baseSpans=proxy.hooks.drawTextSpans; proxy.hooks.drawTextSpans=spans;
+	baseLine=proxy.hooks.drawLine; proxy.hooks.drawLine=line;
+	baseSurface=proxy.hooks.drawSurface; proxy.hooks.drawSurface=surface;
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK,"context");
 	CHECK(xuiBuiltinAssetGetAtlas(ctx,&infoAtlas)==XUI_OK && infoAtlas &&
 		xuiBuiltinAssetGetRect("msgbox_info",&infoSource)==XUI_OK,"info diagnostic atlas cell");
-	CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK,"font");
+	CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK,"font");
 	CHECK(xuiSetDefaultFont(ctx,font)==XUI_OK && xuiInputViewport(ctx,640,480)==XUI_OK,"viewport");
 	CHECK(xuiTestSurfaceCreate(&proxy,&target,640,480,XUI_SURFACE_USAGE_TARGET)==XUI_OK,"target");
 	memset(&desc,0,sizeof(desc)); desc.iSize=sizeof(desc); desc.pFont=font;
@@ -149,7 +149,7 @@ int main(void)
 	puts("code editor global style colors passed");
 cleanup:
 	if(ctx) xuiDestroy(ctx);
-	if(target) proxy.tProxy.surfaceDestroy(&proxy.tProxy,target);
-	if(font) proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+	if(target) proxy.hooks.surfaceDestroy(&proxy.hooks,target);
+	if(font) proxy.hooks.fontDestroy(&proxy.hooks,font);
 	return failed;
 }

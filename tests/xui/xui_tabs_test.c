@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -272,7 +272,7 @@ int main(void)
 	static const int arrEnabledMove[] = {1, 0, 0, 1, 1};
 	static const int arrDirty[] = {0, 1, 0, 0, 0};
 	static const char* arrMutationItems[] = {"Alpha", "Beta", "Gamma"};
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_tabs_test_events_t tEvents;
 	xui_tabs_destroy_events_t tDestroyEvents;
 	xui_tabs_remove_events_t tRemoveEvents;
@@ -351,11 +351,11 @@ int main(void)
 	memset(arrIcons, 0, sizeof(arrIcons));
 	memset(arrIconSrc, 0, sizeof(arrIconSrc));
 	memset(tBadIconSrc, 0, sizeof(tBadIconSrc));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 360.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -649,7 +649,7 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pTabCache) == 0,
 		"unchanged borrowed tab icon reuses cache");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pIcon,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pTabCache) > 0,
@@ -1032,10 +1032,10 @@ cleanup:
 		xuiWidgetDestroy(pUtf8Tabs);
 	}
 	if ( pIcon != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pIcon);
+		tState.hooks.surfaceDestroy(&tState.hooks, pIcon);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

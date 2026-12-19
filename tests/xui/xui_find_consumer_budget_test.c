@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,14 +65,14 @@ static void measure(xui_context c, xui_widget editor, int doc, int next)
 static void audit(int doc)
 {
     const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = NULL;
     xui_font font = NULL;
     xui_widget editor = NULL, window = NULL;
     xui_document document = NULL;
-    xuiTestProxyInit(&proxy);
-    REQUIRE(OK(xuiCreateEx(&desc, &c)) && OK(xuiSetProxy(c, &proxy.tProxy)) && OK(xuiInputViewport(c, 920, 660)));
-    REQUIRE(OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "probe.ttf", 14, 0)) && OK(xuiSetDefaultFont(c, font)));
+    xuiTestRecorderInit(&proxy);
+    REQUIRE(OK(xuiCreateEx(&desc, &c)) && OK(xuiTestRecord(c, &proxy.hooks)) && OK(xuiInputViewport(c, 920, 660)));
+    REQUIRE(OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "probe.ttf", 14, 0)) && OK(xuiSetDefaultFont(c, font)));
     if (doc) {
         REQUIRE(OK(xuiDocumentCreate(NULL, &document)));
         xui_doc_editor_desc_t setup = {.iSize = sizeof(setup), .tView = {.iSize = sizeof(setup.tView), .pDocument = document}};
@@ -109,7 +109,7 @@ static void audit(int doc)
     REQUIRE(revision == (doc ? xuiDocumentGetRevision(document) : (uint64_t)xuiTextEditGetChangeCount(editor)));
     REQUIRE(OK(xuiDestroyChecked(c)));
     if (document) xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 int main(void)

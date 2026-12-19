@@ -1,6 +1,6 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -24,14 +24,14 @@ static void fail(int line, const char* expr)
 #define CHECK(expr) do { if (!(expr)) fail(__LINE__, #expr); } while (0)
 #define REQUIRE(expr) do { if (!(expr)) { fail(__LINE__, #expr); goto done; } } while (0)
 
-static int track_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+static int track_shape(xui_test_hooks proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	if (item->iTextSize == sizeof(draft) - 1 && memcmp(item->sText, draft, sizeof(draft) - 1) == 0)
 		shaped_font = item->pFont;
 	return base_shape(proxy, item, shape);
 }
 
-static int track_triangle(xui_proxy proxy, xui_draw_context draw, xui_vec2_t a, xui_vec2_t b,
+static int track_triangle(xui_test_hooks proxy, xui_draw_context draw, xui_vec2_t a, xui_vec2_t b,
 	xui_vec2_t c, uint32_t color)
 {
 	if (color == arrow_color && arrow_count < 2) {
@@ -67,8 +67,8 @@ int main(void)
 		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING, .sText = "numeric-test"}};
 	const xui_rect_i_t frame = {0, 0, 320, 180};
 	const xui_vec2_t constraint = {320, 180};
-	xui_test_proxy_state_t backend;
-	xui_proxy proxy = &backend.tProxy;
+	xui_test_recorder_t backend;
+	xui_test_hooks proxy = &backend.hooks;
 	xui_context context = NULL;
 	xui_font a = NULL, b = NULL;
 	xui_surface target = NULL;
@@ -79,13 +79,13 @@ int main(void)
 	float value;
 
 	phase = "setup";
-	xuiTestProxyInit(&backend);
-	xuiTestProxyEnableRetainedText(&backend);
+	xuiTestRecorderInit(&backend);
+	xuiTestRecorderEnableRetainedText(&backend);
 	base_shape = proxy->textShape;
 	base_triangle = proxy->drawTriangleFill;
 	proxy->textShape = track_shape;
 	proxy->drawTriangleFill = track_triangle;
-	REQUIRE(xuiCreateEx(&context_desc, &context) == XUI_OK && xuiSetProxy(context, proxy) == XUI_OK);
+	REQUIRE(xuiTestCreate(proxy, &context_desc, &context) == XUI_OK);
 	REQUIRE(proxy->fontLoadFile(proxy, &a, "a.ttf", 12, 0) == XUI_OK &&
 		proxy->fontLoadFile(proxy, &b, "b.ttf", 36, 0) == XUI_OK &&
 		xuiSetDefaultFont(context, a) == XUI_OK && xuiRegisterFont(context, "numeric-test", b) == XUI_OK);

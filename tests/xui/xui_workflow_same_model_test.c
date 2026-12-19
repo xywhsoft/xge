@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -54,7 +54,7 @@ static int near(float a, float b) { return fabsf(a - b) < 0.01f; }
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL, widget = NULL;
 	xui_workflow model = NULL, next = NULL, retained = NULL;
@@ -65,10 +65,10 @@ int main(void)
 #define REQUIRE(condition) do { ++checks; if (!(condition)) { \
 	++failures; fprintf(stderr, "line %d: %s\n", __LINE__, #condition); goto cleanup; } } while (0)
 
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE(make_model(&model, "Original task", 64, 80) && make_model(&next, "Replacement task", 220, 150));
 	const xui_workflow_desc_t desc = {.iSize = sizeof(desc), .pWorkflow = model};
-	REQUIRE(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+	REQUIRE(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 		xuiInputViewport(context, 500, 320) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiSetRootWidget(context, root) == XUI_OK && xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK &&
 		xuiWidgetSetRect(root, (xui_rect_t){0, 0, 500, 320}) == XUI_OK &&
@@ -103,9 +103,9 @@ int main(void)
 
 	for (int i = 0; i < 3; ++i)
 		REQUIRE(xuiUpdate(context, 0.016f) == XUI_OK && xuiRenderPrepare(context) == XUI_OK);
-	int destroyed_before = xuiTestProxyGetSurfaceDestroyCount(&proxy);
-	int path_before = xuiTestProxyGetPathDrawCount(&proxy);
-	int mesh_before = xuiTestProxyGetMeshDrawCount(&proxy);
+	int destroyed_before = xuiTestRecorderGetSurfaceDestroyCount(&proxy);
+	int path_before = xuiTestRecorderGetPathDrawCount(&proxy);
+	int mesh_before = xuiTestRecorderGetMeshDrawCount(&proxy);
 	unsigned tree_before = access.tree_changes, selection_before = access.selection_changes;
 	int dirty_binds = 0, damaged_binds = 0, completed = 0;
 	const uint32_t dirty_mask = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
@@ -119,9 +119,9 @@ int main(void)
 		if (xuiGetDamageRects(context, &damage, 1) > 0) ++damaged_binds;
 		if (xuiUpdate(context, 0.016f) != XUI_OK || xuiRenderPrepare(context) != XUI_OK) break;
 	}
-	int destroyed = xuiTestProxyGetSurfaceDestroyCount(&proxy) - destroyed_before;
-	int paths = xuiTestProxyGetPathDrawCount(&proxy) - path_before;
-	int meshes = xuiTestProxyGetMeshDrawCount(&proxy) - mesh_before;
+	int destroyed = xuiTestRecorderGetSurfaceDestroyCount(&proxy) - destroyed_before;
+	int paths = xuiTestRecorderGetPathDrawCount(&proxy) - path_before;
+	int meshes = xuiTestRecorderGetMeshDrawCount(&proxy) - mesh_before;
 	unsigned trees = access.tree_changes - tree_before, selections = access.selection_changes - selection_before;
 	printf("warm same-model binds: %d/%d, new dirty=%d, damaged=%d, surfaces destroyed=%d, path draws=%d, mesh draws=%d, tree=%u, selection=%u\n",
 		completed, WARM_BINDS, dirty_binds, damaged_binds, destroyed, paths, meshes, trees, selections);

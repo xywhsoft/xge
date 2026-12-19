@@ -1,5 +1,5 @@
 #include "../src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +11,7 @@ enum { GET_COUNT, SET_COLUMNS, SET_ROWS, SET_ADAPTER, METRICS, WIDTH, REFRESH_PA
     CONTENT_RECT, CELL_RECT, ITEM_AT, ENSURE, SELECT_ROW, SELECT_CELL, PAINT, HEADER, RENDER, PATHS };
 
 typedef struct fixture_t {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_widget root, parent, table;
     xui_surface target;
@@ -144,7 +144,7 @@ static int provider_merge(xui_widget table, int row, int column, int* rows, int*
     *columns = 1;
     return 1;
 }
-static int draw_line(xui_proxy proxy, xui_draw_context draw, float x1, float y1, float x2, float y2, float width, uint32_t color)
+static int draw_line(xui_test_hooks proxy, xui_draw_context draw, float x1, float y1, float x2, float y2, float width, uint32_t color)
 {
     if (painting && painting->invalidated && painting->attempt == painting->invalidatedAttempt && !painting->inside) ++painting->drawsAfter;
     return XUI_OK;
@@ -174,9 +174,9 @@ static int setup(fixture_t* f)
     xui_widget_type type = NULL;
     xui_widget sentinel = NULL;
     int i;
-    xuiTestProxyInit(&f->proxy);
-    f->proxy.tProxy.drawLine = draw_line;
-    if (xuiCreate(&f->context) != XUI_OK || xuiSetProxy(f->context, &f->proxy.tProxy) != XUI_OK ||
+    xuiTestRecorderInit(&f->proxy);
+    f->proxy.hooks.drawLine = draw_line;
+    if (xuiTestCreate(&f->proxy.hooks, NULL, &f->context) != XUI_OK ||
         xuiInputViewport(f->context, 400, 240) != XUI_OK || xuiWidgetCreate(f->context, &f->root) != XUI_OK ||
         xuiWidgetCreate(f->context, &f->parent) != XUI_OK ||
         xuiTableViewCreate(f->context, &f->table, NULL) != XUI_OK) return 0;
@@ -245,11 +245,11 @@ static int run_case(int callback, int action, int path, int warm)
     case HEADER:
         widget = path == HEADER ? f.table : xuiTableViewGetViewportWidget(f.table);
         CHECK(xuiWidgetGetCacheRenderCallback(widget, &paint, &user) == XUI_OK && paint != NULL);
-        CHECK(f.proxy.tProxy.drawBegin(&f.proxy.tProxy, &draw, f.target) == XUI_OK);
+        CHECK(f.proxy.hooks.drawBegin(&f.proxy.hooks, &draw, f.target) == XUI_OK);
         painting = &f;
         result = paint(widget, draw, 0, user);
         painting = NULL;
-        (void)f.proxy.tProxy.drawEnd(&f.proxy.tProxy, draw);
+        (void)f.proxy.hooks.drawEnd(&f.proxy.hooks, draw);
         break;
     case RENDER:
         result = xuiRender(f.context, f.target, &damage, 1);
@@ -284,7 +284,7 @@ static int run_case(int callback, int action, int path, int warm)
     if (!f.contextDestroyed) CHECK(f.context->iOperationDepth == 0);
 cleanup:
     if (f.context && !f.contextDestroyed) xuiDestroy(f.context);
-    if (f.target) f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+    if (f.target) f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
     CHECK(f.destructs == 1);
     ++cases;
     if (failures != before) printf("case callback=%d action=%d path=%d warm=%d result=%d failed\n", callback, action, path, warm, result);
@@ -369,7 +369,7 @@ static void event_case(int kind, int action, int callback)
 cleanup:
     f.armed = 0;
     if (f.context && !f.contextDestroyed) xuiDestroy(f.context);
-    if (f.target) f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+    if (f.target) f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
     CHECK(f.destructs == 1);
     ++cases;
     if (failures != before) printf("event kind=%d callback=%d action=%d failed\n", kind, callback, action);
@@ -484,7 +484,7 @@ static void cold_owned_discovery_cases(void)
         CHECK(f.context->iOperationDepth == 0);
         xuiDestroy(f.context);
         CHECK(p.refs == 1 && payload.refs == 1 && payload.calls == 0 && f.destructs == 1);
-        f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+        f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
         ++cases;
     }
 }
@@ -528,7 +528,7 @@ static void owned_drop_cases(void)
         CHECK(f.context->iOperationDepth == 0 && p.refs == 2 && p.action == 0);
         xuiDestroy(f.context);
         CHECK(p.refs == 1 && f.destructs == 1);
-        f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+        f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
         ++cases;
     }
 }

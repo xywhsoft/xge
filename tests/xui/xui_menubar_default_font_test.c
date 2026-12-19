@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 static const uint32_t font_dirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
@@ -13,7 +14,7 @@ static xui_draw_text_proc base_draw;
 	if (!(expr)) { ++g_failures; printf("%s, line %d: %s\n", phase, __LINE__, #expr); } \
 } while (0)
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	int result = base_draw(proxy, draw, item, rect, color, flags);
@@ -28,11 +29,11 @@ static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 static int init(pixel_fixture_t* f, xui_font* large, int late)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_proxy proxy = &f->proxy.tProxy;
-	xuiTestProxyInit(&f->proxy);
+	xui_test_hooks proxy = &f->proxy.hooks;
+	xuiTestRecorderInit(&f->proxy);
 	base_draw = proxy->drawText;
 	proxy->drawText = track_draw;
-	return xuiCreateEx(&desc, &f->context) == XUI_OK && xuiSetProxy(f->context, proxy) == XUI_OK &&
+	return xuiTestCreate(proxy, &desc, &f->context) == XUI_OK &&
 		xuiInputViewport(f->context, 640, 240) == XUI_OK &&
 		proxy->fontLoadMemory(proxy, &f->font, "a", 1, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		proxy->fontLoadMemory(proxy, large, "b", 1, 28, XUI_FONT_FORMAT_TTF) == XUI_OK &&
@@ -144,7 +145,7 @@ static void late_default(void)
 	PIXEL_CHECK(painted[0] == NULL && painted[1] == NULL);
 cleanup:
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 }
 
 static void open_menu(int inherit_menu)
@@ -220,7 +221,7 @@ static void open_menu(int inherit_menu)
 	check_bar(bar, NULL, 56);
 cleanup:
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 }
 
 int main(int argc, char** argv)

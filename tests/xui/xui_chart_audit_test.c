@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -7,7 +7,7 @@
 #include <string.h>
 
 typedef struct chart_fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget chart;
 	xui_font font;
@@ -28,12 +28,11 @@ static int init_chart(chart_fixture_t* f)
 {
 	xui_context_desc_t config;
 	xui_widget root = NULL;
-	xuiTestProxyInit(&f->proxy);
+	xuiTestRecorderInit(&f->proxy);
 	xuiContextDescDefault(&config);
 	config.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
-	return xuiCreateEx(&config, &f->context) == XUI_OK &&
-		xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK &&
-		f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->font, "body", 4, 14, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+	return xuiTestCreate(&f->proxy.hooks, &config, &f->context) == XUI_OK &&
+		f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &f->font, "body", 4, 14, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		xuiSetDefaultFont(f->context, f->font) == XUI_OK &&
 		xuiInputViewport(f->context, 640, 420) == XUI_OK &&
 		xuiWidgetCreate(f->context, &root) == XUI_OK && xuiSetRootWidget(f->context, root) == XUI_OK &&
@@ -323,7 +322,7 @@ int main(int argc, char** argv)
 		test_ranges(&f, argc > 1 && strcmp(argv[1], "--perf") == 0);
 	}
 	if (f.context) xuiDestroy(f.context);
-	if (f.font) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, f.font);
+	if (f.font) f.proxy.hooks.fontDestroy(&f.proxy.hooks, f.font);
 	printf("chart audit: %d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

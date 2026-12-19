@@ -1,4 +1,4 @@
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "xrt.h"
 #ifdef XUI_WINDOW_STYLE_FAULTS
 #include "xrt/memory_debug.h"
@@ -65,7 +65,7 @@ static int run(const gesture_t* gesture, const char* property, float value, tran
 {
 	static const char* names[] = {"change", "equivalent", "paint", "clear", "token", "queued up", "other pointer",
 		"reject copy", "reject resolve", "reject damage", "restore after damage rejection"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root, window, button, owner, preview = NULL;
 	xui_rect_t title, button_rect = {0};
@@ -86,9 +86,9 @@ static int run(const gesture_t* gesture, const char* property, float value, tran
 #define REQUIRE(expr) do { if (!(expr)) { \
 	printf("  FIXTURE %s:%d: %s\n", gesture->name, __LINE__, #expr); fixture = 1; goto cleanup; \
 } } while (0)
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	printf("%s / %s / %s\n", gesture->name, property, names[transition]);
-	REQUIRE(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+	REQUIRE(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 		xuiSetViewportSize(context, 640, 480) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiSetRootWidget(context, root) == XUI_OK && xuiWindowCreate(context, &window, NULL) == XUI_OK &&
 		xuiWidgetSetRect(window, initial) == XUI_OK && xuiWindowSetClose(window, on_close, &closes) == XUI_OK);

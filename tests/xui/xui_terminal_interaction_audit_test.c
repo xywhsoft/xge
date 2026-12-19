@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -7,7 +7,7 @@
 typedef struct {
 	xui_context context;
 	xui_widget terminal;
-	xui_test_proxy_state_t* proxy;
+	xui_test_recorder_t* proxy;
 	char input[8192];
 	int inputSize;
 	int x;
@@ -112,9 +112,9 @@ static int scrolled_clipboard_shortcuts(fixture_t* f)
 {
 	CHECK(prepare_scrolled_selection(f));
 	CHECK(send_key(f, 'C', XUI_MOD_CTRL | XUI_MOD_SHIFT));
-	CHECK(strcmp(xuiTestProxyGetClipboardText(f->proxy), "one") == 0);
+	CHECK(strcmp(xuiTestRecorderGetClipboardText(f->proxy), "one") == 0);
 	CHECK(input_is(f, "") && has_offset(f, 16.0f) && selection_is(f, "one"));
-	CHECK(xuiTestProxySetClipboardText(f->proxy, "paste\n") == XUI_OK);
+	CHECK(xuiTestRecorderSetClipboardText(f->proxy, "paste\n") == XUI_OK);
 	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
 	CHECK(input_is(f, "paste\n") && has_offset(f, 64.0f) && selection_is(f, "one"));
 	f->inputSize = 0;
@@ -134,7 +134,7 @@ static int scrolled_long_clipboard_paste(fixture_t* f)
 	memcpy(expected, "\x1b[200~", 6);
 	memset(expected + 6, 'x', 4096);
 	expected[6 + 4096] = '\0';
-	CHECK(xuiTestProxySetClipboardText(f->proxy, expected + 6) == XUI_OK);
+	CHECK(xuiTestRecorderSetClipboardText(f->proxy, expected + 6) == XUI_OK);
 	memcpy(expected + 6 + 4096, "\x1b[201~", 7);
 	CHECK(send_key(f, 'V', XUI_MOD_CTRL | XUI_MOD_SHIFT));
 	CHECK(input_is(f, expected) && has_offset(f, 64.0f) && selection_is(f, "one"));
@@ -151,24 +151,24 @@ static int scrolled_tui_control_keys(fixture_t* f)
 		{XUI_KEY_INSERT, XUI_MOD_SHIFT, "\x1b[2;2~"},
 	};
 	CHECK(prepare_scrolled_selection(f));
-	CHECK(xuiTestProxySetClipboardText(f->proxy, "sentinel") == XUI_OK);
+	CHECK(xuiTestRecorderSetClipboardText(f->proxy, "sentinel") == XUI_OK);
 	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
 		f->inputSize = 0;
 		CHECK(xuiTerminalSetScrollOffset(f->terminal, 16.0f) == XUI_OK);
 		CHECK(send_key(f, keys[i].key, keys[i].modifiers));
 		CHECK(input_is(f, keys[i].bytes) && has_offset(f, 64.0f) && selection_is(f, "one"));
-		CHECK(strcmp(xuiTestProxyGetClipboardText(f->proxy), "sentinel") == 0);
+		CHECK(strcmp(xuiTestRecorderGetClipboardText(f->proxy), "sentinel") == 0);
 	}
 	return 1;
 }
 
-static int clipboard_unavailable(xui_proxy proxy, char* text, int capacity)
+static int clipboard_unavailable(xui_test_hooks proxy, char* text, int capacity)
 {
 	if (capacity > 0) text[0] = '\0';
 	return XUI_ERROR_BACKEND_FAILED;
 }
 
-static int clipboard_becomes_empty(xui_proxy proxy, char* text, int capacity)
+static int clipboard_becomes_empty(xui_test_hooks proxy, char* text, int capacity)
 {
 	if (capacity > 4096) {
 		text[0] = '\0';
@@ -179,7 +179,7 @@ static int clipboard_becomes_empty(xui_proxy proxy, char* text, int capacity)
 	return 4096;
 }
 
-static int clipboard_grows(xui_proxy proxy, char* text, int capacity)
+static int clipboard_grows(xui_test_hooks proxy, char* text, int capacity)
 {
 	memset(text, 'x', (size_t)capacity - 1);
 	text[capacity - 1] = '\0';
@@ -552,16 +552,15 @@ static int triple_click_selects_line(fixture_t* f)
 	return 1;
 }
 
-static int setup(fixture_t* f, xui_test_proxy_state_t* proxy)
+static int setup(fixture_t* f, xui_test_recorder_t* proxy)
 {
 	xui_widget root;
 	xui_rect_t world, content;
 	xui_terminal_desc_t desc = {.iSize = sizeof(desc), .iColumns = 12, .iRows = 4,
 		.iScrollbackLimit = 8, .fCellWidth = 8.0f, .fCellHeight = 16.0f, .fPadding = 2.0f};
 	f->proxy = proxy;
-	xuiTestProxyInit(proxy);
-	CHECK(xuiCreate(&f->context) == XUI_OK);
-	CHECK(xuiSetProxy(f->context, &proxy->tProxy) == XUI_OK);
+	xuiTestRecorderInit(proxy);
+	CHECK(xuiTestCreate(&proxy->hooks, NULL, &f->context) == XUI_OK);
 	CHECK(xuiWidgetCreate(f->context, &root) == XUI_OK);
 	CHECK(xuiWidgetSetRect(root, (xui_rect_t){0, 0, 200, 120}) == XUI_OK);
 	CHECK(xuiSetRootWidget(f->context, root) == XUI_OK);
@@ -614,7 +613,7 @@ int main(void)
 	int failed = 0;
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 		fixture_t f = {0};
-		xui_test_proxy_state_t proxy = {0};
+		xui_test_recorder_t proxy = {0};
 		int passed = setup(&f, &proxy) && cases[i].run(&f);
 		printf("%s %s\n", passed ? "PASS" : "FAIL", cases[i].name);
 		if (!passed) ++failed;

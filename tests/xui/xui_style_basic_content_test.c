@@ -73,7 +73,7 @@ static void image_icon_cases(pixel_fixture_t* f)
 	PIXEL_CHECK(xuiIconRemove(category, "alias") == XUI_OK);
 	PIXEL_CHECK(xuiIconRemove(category, "surface") == XUI_OK);
 	xuiWidgetDestroy(w);
-	f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, surface);
+	f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, surface);
 }
 
 int main(void)

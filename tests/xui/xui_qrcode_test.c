@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -61,7 +61,7 @@ static uint32_t __xuiQrCodeMatrixHash(xui_widget pQrCode)
 	return iHash;
 }
 
-static int __xuiQrCodeTraceRectFill(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiQrCodeTraceRectFill(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_rect_t tRect, uint32_t iColor)
 {
 	if ( (g_xuiQrCodeTraceColor != 0u) && (iColor == g_xuiQrCodeTraceColor) ) {
@@ -86,19 +86,19 @@ static int __xuiQrCodeTraceRectFill(xui_proxy pProxy, xui_draw_context pDraw,
 		}
 		g_xuiQrCodeTraceCount++;
 	}
-	return g_xuiQrCodeDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return g_xuiQrCodeDrawRectFill(hooks, pDraw, tRect, iColor);
 }
 
-static int __xuiQrCodeTraceSurface(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiQrCodeTraceSurface(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
 	if ( g_xuiQrCodeIcon != NULL && pSurface == g_xuiQrCodeIcon ) ++g_xuiQrCodeIconDrawCount;
-	return g_xuiQrCodeDrawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, iFlags);
+	return g_xuiQrCodeDrawSurface(hooks, pDraw, pSurface, tSrc, tDst, iColor, iFlags);
 }
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pQrCode;
@@ -136,16 +136,16 @@ int main(void)
 	pCache = NULL;
 	pBudget = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	g_xuiQrCodeDrawRectFill = tState.tProxy.drawRectFill;
-	tState.tProxy.drawRectFill = __xuiQrCodeTraceRectFill;
-	g_xuiQrCodeDrawSurface = tState.tProxy.drawSurface;
-	tState.tProxy.drawSurface = __xuiQrCodeTraceSurface;
+	xuiTestRecorderInit(&tState);
+	g_xuiQrCodeDrawRectFill = tState.hooks.drawRectFill;
+	tState.hooks.drawRectFill = __xuiQrCodeTraceRectFill;
+	g_xuiQrCodeDrawSurface = tState.hooks.drawSurface;
+	tState.hooks.drawSurface = __xuiQrCodeTraceSurface;
 	__xuiQrCodeTraceReset(0u);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 260.0f, 220.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -469,7 +469,7 @@ int main(void)
 	XUI_TEST_CHECK(xuiQrCodeSetVersionRange(pQrCode, 1, 1) == XUI_OK &&
 		xuiRender(pContext, pTarget, &tFullRect, 1) == XUI_OK, "restore version after logo geometry check");
 	xuiTestSurfaceReset(pCache);
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pIcon,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "icon surface update");
 	iRet = xuiUpdate(pContext, 0.016f);
@@ -536,10 +536,10 @@ int main(void)
 	}
 	{
 		int iChildren = xuiWidgetGetChildCount(pRoot);
-		int iDestroyed = xuiTestProxyGetSurfaceDestroyCount(&tState);
+		int iDestroyed = xuiTestRecorderGetSurfaceDestroyCount(&tState);
 		XUI_TEST_CHECK(xuiWidgetDestroyChecked(pQrCode) == XUI_OK &&
 			xuiWidgetGetChildCount(pRoot) == iChildren - 1 &&
-			xuiTestProxyGetSurfaceDestroyCount(&tState) == iDestroyed + 1,
+			xuiTestRecorderGetSurfaceDestroyCount(&tState) == iDestroyed + 1,
 			"destroy detaches the QR and releases just its cache, not the borrowed icon");
 	}
 
@@ -551,10 +551,10 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pIcon != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pIcon);
+		tState.hooks.surfaceDestroy(&tState.hooks, pIcon);
 	}
 	if ( iFailed ) {
 		return 1;

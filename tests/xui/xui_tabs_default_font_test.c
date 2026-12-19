@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 static xui_draw_text_proc draw_text;
@@ -6,7 +7,7 @@ static xui_font_get_metrics_proc font_metrics;
 static xui_font descriptor_font, vertical_font, explicit_font;
 static int measures, metric_queries;
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if ( strcmp(item->sText, "Descriptor selected") == 0 ) descriptor_font = item->pFont;
@@ -15,19 +16,19 @@ static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 	return draw_text(proxy, draw, item, rect, color, flags);
 }
 
-static int track_measure(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_t* size)
+static int track_measure(xui_test_hooks proxy, const xui_text_item_t* item, xui_vec2_t* size)
 {
 	++measures;
 	return measure_text(proxy, item, size);
 }
 
-static int track_metrics(xui_proxy proxy, xui_font font, xui_font_metrics_t* metrics)
+static int track_metrics(xui_test_hooks proxy, xui_font font, xui_font_metrics_t* metrics)
 {
 	++metric_queries;
 	return font_metrics(proxy, font, metrics);
 }
 
-static void configure(xui_proxy proxy)
+static void configure(xui_test_hooks proxy)
 {
 	draw_text = proxy->drawText;
 	measure_text = proxy->textMeasure;
@@ -79,7 +80,7 @@ int main(void)
 		goto done;
 	}
 	fixed_desc.pFont = f.font;
-	if ( f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5, 28, XUI_FONT_FORMAT_TTF) != XUI_OK ||
+	if ( f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &large, "large", 5, 28, XUI_FONT_FORMAT_TTF) != XUI_OK ||
 	     !large || xuiWidgetSetLayoutType(f.root, XUI_LAYOUT_MANUAL) != XUI_OK ||
 	     xuiTabsCreate(f.context, &inherited, &desc) != XUI_OK ||
 	     xuiTabsCreate(f.context, &vertical, NULL) != XUI_OK ||
@@ -148,6 +149,6 @@ int main(void)
 		xuiTabsGetScroll(inherited) > 0 && xuiTabsGetSelected(inherited) == 1 && xuiTabsGetChangeCount(inherited) == changes);
 done:
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 	return pixel_result("xui_tabs_default_font_test");
 }

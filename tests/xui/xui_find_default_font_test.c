@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -12,7 +12,7 @@ static xui_font table_font, table_body_font;
 #define CHECK(e) do { ++checks; if (!(e)) { ++failures; printf("%s:%d: %s\n", phase, __LINE__, #e); } } while (0)
 #define REQUIRE(e) do { ++checks; if (!(e)) { ++failures; printf("%s:%d: %s\n", phase, __LINE__, #e); goto done; } } while (0)
 
-static int draw(xui_proxy proxy, xui_draw_context target, const xui_text_item_t* item,
+static int draw(xui_test_hooks proxy, xui_draw_context target, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if ( item && item->sText && table_heading ) {
@@ -120,7 +120,7 @@ static int apply_theme_font(xui_context ctx, xui_font font)
 static void run_find(int code, int shared)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx = NULL;
 	xui_widget root = NULL, editor = NULL, target = NULL, window = NULL;
 	xui_code_find_scope scope = NULL;
@@ -133,13 +133,13 @@ static void run_find(int code, int shared)
 	xui_widget (*get_window)(xui_widget) = code ? xuiCodeEditGetFindWindow : xuiTextEditGetFindWindow;
 
 	phase = shared ? "shared/create" : code ? "CodeEdit/create" : "TextEdit/create";
-	xuiTestProxyInit(&proxy);
-	base_draw = proxy.tProxy.drawText;
-	proxy.tProxy.drawText = draw;
+	xuiTestRecorderInit(&proxy);
+	base_draw = proxy.hooks.drawText;
+	proxy.hooks.drawText = draw;
 	REQUIRE(xuiCreateEx(&desc, &ctx) == XUI_OK);
-	REQUIRE(xuiSetProxy(ctx, &proxy.tProxy) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &small, "small.ttf", 14, 0) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &large, "large.ttf", 25, 0) == XUI_OK);
+	REQUIRE(xuiTestRecord(ctx, &proxy.hooks) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &small, "small.ttf", 14, 0) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &large, "large.ttf", 25, 0) == XUI_OK);
 	REQUIRE(xuiSetDefaultFont(ctx, small) == XUI_OK);
 	REQUIRE(xuiInputViewport(ctx, 1100, 780) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(ctx, &root) == XUI_OK);
@@ -196,7 +196,7 @@ static void run_find(int code, int shared)
 
 		phase = shared ? "shared/same-metrics" : "CodeEdit/same-metrics";
 		height = xuiWidgetGetPreferredSize(query).fY;
-		REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &same_metrics, "same-metrics.ttf", 25, 0) == XUI_OK);
+		REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &same_metrics, "same-metrics.ttf", 25, 0) == XUI_OK);
 		REQUIRE(xuiSetDefaultFont(ctx, same_metrics) == XUI_OK);
 		REQUIRE(frame(ctx));
 		CHECK(table_font == same_metrics);
@@ -252,9 +252,9 @@ done:
 	table_heading = NULL;
 	if ( scope ) CHECK(xuiCodeFindScopeDestroyChecked(scope) == XUI_OK);
 	if ( ctx ) CHECK(xuiDestroyChecked(ctx) == XUI_OK);
-	if ( small ) proxy.tProxy.fontDestroy(&proxy.tProxy, small);
-	if ( large ) proxy.tProxy.fontDestroy(&proxy.tProxy, large);
-	if ( same_metrics ) proxy.tProxy.fontDestroy(&proxy.tProxy, same_metrics);
+	if ( small ) proxy.hooks.fontDestroy(&proxy.hooks, small);
+	if ( large ) proxy.hooks.fontDestroy(&proxy.hooks, large);
+	if ( same_metrics ) proxy.hooks.fontDestroy(&proxy.hooks, same_metrics);
 }
 
 int main(void)

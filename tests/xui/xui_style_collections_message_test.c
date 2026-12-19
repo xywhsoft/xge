@@ -31,7 +31,7 @@ static void resolve(xui_widget w,void* b,void* e) { __xuiMessageResolvePaint(w,_
 static int custom(xui_widget w,int index,const xui_message_node_t* node,xui_draw_context draw,xui_rect_t rect,int state,void* user)
 {
     if(index!=4) return 0;
-    CHECK(gProxy.tProxy.drawRectFill(&gProxy.tProxy,draw,rect,0xe37b21ffu)==XUI_OK);
+    CHECK(gProxy.hooks.drawRectFill(&gProxy.hooks,draw,rect,0xe37b21ffu)==XUI_OK);
     return 1;
 }
 int main(void)

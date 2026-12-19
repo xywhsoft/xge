@@ -1,5 +1,5 @@
 #include "xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +12,7 @@
 } } while (0)
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root;
 	xui_icon_category source, incoming;
@@ -47,8 +47,8 @@ static int make_category(xui_context context, const char* name, int count, xui_i
 
 static int setup(fixture_t* test, int incoming_count)
 {
-	xuiTestProxyInit(&test->proxy);
-	if (xuiCreate(&test->context) != XUI_OK || xuiSetProxy(test->context, &test->proxy.tProxy) != XUI_OK ||
+	xuiTestRecorderInit(&test->proxy);
+	if (xuiTestCreate(&test->proxy.hooks, NULL, &test->context) != XUI_OK ||
 	    xuiInputViewport(test->context, 640, 480) != XUI_OK || xuiWidgetCreate(test->context, &test->root) != XUI_OK ||
 	    xuiWidgetSetRect(test->root, (xui_rect_t){0, 0, 640, 480}) != XUI_OK ||
 	    xuiSetRootWidget(test->context, test->root) != XUI_OK ||

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -121,7 +121,7 @@ static int __xuiWindowAddFixedChild(xui_context pContext, xui_widget pWindow)
 
 static int __xuiWindowExistingTests(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_window_test_events_t tEvents;
 	xui_window_focus_events_t tFocusEvents;
 	xui_context pContext;
@@ -187,15 +187,15 @@ static int __xuiWindowExistingTests(void)
 	pCache = NULL;
 	pFont = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 420.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "font default");
@@ -384,7 +384,7 @@ static int __xuiWindowExistingTests(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) == 0,
 		"unchanged borrowed window icon reuses cache");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pTarget,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pTarget,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pCache) > 0,
@@ -830,13 +830,13 @@ static int __xuiWindowExistingTests(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;
@@ -844,11 +844,11 @@ cleanup:
 	return 0;
 }
 
-static int __xuiWindowTestContext(xui_context* ppContext, xui_test_proxy_state_t* pProxy)
+static int __xuiWindowTestContext(xui_context* ppContext, xui_test_recorder_t* hooks)
 {
 	xui_widget pRoot;
-	xuiTestProxyInit(pProxy);
-	return xuiCreate(ppContext) == XUI_OK && xuiSetProxy(*ppContext, &pProxy->tProxy) == XUI_OK &&
+	xuiTestRecorderInit(hooks);
+	return xuiCreate(ppContext) == XUI_OK && xuiTestRecord(*ppContext, &hooks->hooks) == XUI_OK &&
 		xuiSetViewportSize(*ppContext, 640, 480) == XUI_OK &&
 		xuiWidgetCreate(*ppContext, &pRoot) == XUI_OK && xuiSetRootWidget(*ppContext, pRoot) == XUI_OK;
 }
@@ -873,7 +873,7 @@ static int __xuiWindowContextMenu(xui_widget pWidget, int iPart, float fX, float
 static int __xuiWindowTitleTest(void)
 {
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pWindow;
 	xui_event_t tEvent = { .iSize = sizeof(tEvent), .iType = XUI_EVENT_POINTER_DOUBLE_CLICK,
 		.iButton = XUI_POINTER_BUTTON_LEFT };
@@ -882,7 +882,7 @@ static int __xuiWindowTitleTest(void)
 	int bCaptured;
 	int iFailed = 0;
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "title test context");
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &hooks), "title test context");
 	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
 		xuiWidgetSetRect(pWindow, (xui_rect_t){30, 40, 280, 230}) == XUI_OK &&
 		xuiWindowSetChrome(pWindow, 30, 8, 55, 20) == XUI_OK && xuiLayout(pContext) == XUI_OK,
@@ -941,14 +941,14 @@ cleanup:
 static int __xuiWindowModalTest(void)
 {
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_msgbox pBox = NULL, pNested = NULL;
 	xui_widget pWindow, pChild, pModal, pModalButton, pNestedWindow;
 	xui_msgbox_desc_t tDesc = { .iSize = sizeof(tDesc), .sTitle = "Modal", .sMessage = "Focus",
 		.bHasModal = 1, .bModal = 1 };
 	int iFailed = 0;
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "modal test context");
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &hooks), "modal test context");
 	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pChild) == XUI_OK && xuiWidgetSetFocusable(pChild, 1) == XUI_OK &&
 		xuiWindowAddChild(pWindow, pChild) == XUI_OK && xuiSetFocusWidget(pContext, pChild) == XUI_OK,
@@ -1007,11 +1007,11 @@ static int __xuiWindowCaptureLost(xui_widget pWidget, const xui_event_t* pEvent,
 static int __xuiWindowHideTest(int bDestroyContext)
 {
 	xui_window_hide_test_t tState = { .bDestroyContext = bDestroyContext };
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pChild;
 	int iFailed = 0;
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&tState.pContext, &tProxy), "hide test context");
+	XUI_TEST_CHECK(__xuiWindowTestContext(&tState.pContext, &hooks), "hide test context");
 	XUI_TEST_CHECK(xuiWindowCreate(tState.pContext, &tState.pWindow, NULL) == XUI_OK &&
 		xuiWidgetCreate(tState.pContext, &pChild) == XUI_OK && xuiWindowAddChild(tState.pWindow, pChild) == XUI_OK &&
 		xuiWidgetSetEventHandler(pChild, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiWindowCaptureLost, &tState) == XUI_OK &&
@@ -1028,14 +1028,14 @@ cleanup:
 static int __xuiWindowAccessibilityTest(void)
 {
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_window_test_events_t tEvents = {0};
 	xui_accessible_node_t tNode = { .iSize = sizeof(tNode) };
 	xui_widget pWindow;
 	uint32_t iCloseMask = XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_CLOSE);
 	int iFailed = 0;
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "accessibility test context");
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &hooks), "accessibility test context");
 	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK && xuiWindowSetTitle(pWindow, "Named Window") == XUI_OK &&
 		xuiWindowSetClose(pWindow, __xuiWindowClosed, &tEvents) == XUI_OK && xuiWindowSetCollapsed(pWindow, 1) == XUI_OK &&
 		xuiLayout(pContext) == XUI_OK && xuiWidgetGetAccessibleNode(pWindow, 0, &tNode) == XUI_OK &&
@@ -1060,7 +1060,7 @@ cleanup:
 static int __xuiWindowCaptionCaptureTest(int bMaximize)
 {
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_window_test_events_t tEvents = {0};
 	xui_widget pWindow, pButton;
 	xui_rect_t tButton;
@@ -1068,7 +1068,7 @@ static int __xuiWindowCaptionCaptureTest(int bMaximize)
 	int iPart = bMaximize ? XUI_WINDOW_PART_MAXIMIZE : XUI_WINDOW_PART_CLOSE;
 	int iFailed = 0;
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy), "caption capture test context");
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &hooks), "caption capture test context");
 	XUI_TEST_CHECK(xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
 		xuiWidgetSetRect(pWindow, (xui_rect_t){60, 60, 300, 200}) == XUI_OK &&
 		xuiWindowSetClose(pWindow, __xuiWindowClosed, &tEvents) == XUI_OK &&
@@ -1114,14 +1114,14 @@ cleanup:
 static int __xuiWindowConstructorQuota(size_t iLimit, int bReject, size_t* pPeak)
 {
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pWindow = NULL;
 	xallocationbudget* pBudget = NULL;
 	xallocationscope tScope = {0};
 	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
 	int iRet, iFailed = 0;
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy) &&
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &hooks) &&
 		xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
 		xuiWidgetDestroyChecked(pWindow) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
 		"warm Window constructor and context");
@@ -1172,7 +1172,7 @@ static int __xuiWindowClientArranged(xui_widget pClient, xui_rect_t tContent, vo
 static int __xuiWindowChromeCaptureTest(int iPart, int bMetrics, int bReject)
 {
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pWindow, pButton, pOwner, pPreview = NULL;
 	xallocationbudget* pBudget = NULL;
 	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
@@ -1185,7 +1185,7 @@ static int __xuiWindowChromeCaptureTest(int iPart, int bMetrics, int bReject)
 	const char* sPart = iPart == XUI_WINDOW_PART_MAXIMIZE ? "maximize" :
 		iPart == XUI_WINDOW_PART_RESIZE ? "resize" : "title drag";
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy) &&
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &hooks) &&
 		xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
 		xuiWidgetSetRect(pWindow, tInitial) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
 		xuiWindowGetChrome(pWindow, &fTitle, &fBorder, &fGrip, &fButton) == XUI_OK,
@@ -1283,7 +1283,7 @@ static int __xuiWindowWarmChromeTest(void)
 {
 	enum { FRAMES = 128 };
 	xui_context pContext = NULL;
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_widget pWindow;
 	xallocationbudget* pBudget = NULL;
 	xallocationbudgetinfo tInfo = {.Size = sizeof(tInfo)};
@@ -1292,7 +1292,7 @@ static int __xuiWindowWarmChromeTest(void)
 	float fTitle, fBorder, fGrip, fButton;
 	int iArranged = 0, iFailed = 0;
 
-	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &tProxy) &&
+	XUI_TEST_CHECK(__xuiWindowTestContext(&pContext, &hooks) &&
 		xuiWindowCreate(pContext, &pWindow, NULL) == XUI_OK &&
 		xuiWindowSetShowCollapse(pWindow, 1) == XUI_OK && xuiWindowSetShowMaximize(pWindow, 1) == XUI_OK &&
 		xuiWidgetSetRect(pWindow, (xui_rect_t){60, 60, 300, 200}) == XUI_OK &&

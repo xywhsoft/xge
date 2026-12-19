@@ -33,11 +33,11 @@ static void adapter_lifetime(int decorations, int action)
     else adapter.onCellBackground = adapter_chrome;
     CHECK(xuiInternalTableViewSetPaintAdapter(f.table, &adapter) == XUI_OK);
     CHECK(xuiWidgetGetCacheRenderCallback(xuiTableViewGetViewportWidget(f.table), &paint, &user) == XUI_OK);
-    CHECK(f.proxy.tProxy.drawBegin(&f.proxy.tProxy, &draw, f.target) == XUI_OK);
+    CHECK(f.proxy.hooks.drawBegin(&f.proxy.hooks, &draw, f.target) == XUI_OK);
     f.armed = 1; adapter_calls = 0; painting = &f;
     CHECK(paint(xuiTableViewGetViewportWidget(f.table), draw, 0, user) == XUI_OK);
     painting = NULL;
-    CHECK(f.proxy.tProxy.drawEnd(&f.proxy.tProxy, draw) == XUI_OK);
+    CHECK(f.proxy.hooks.drawEnd(&f.proxy.hooks, draw) == XUI_OK);
     CHECK(f.fired == 1 && f.missingBarrier == 0);
     CHECK(f.stale == 0 && f.drawsAfter == 0);
     CHECK(adapter_calls == 1);
@@ -46,7 +46,7 @@ static void adapter_lifetime(int decorations, int action)
         CHECK(f.context->iOperationDepth == 0);
         xuiDestroy(f.context);
     }
-    f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+    f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
     CHECK(f.destructs == 1);
     ++cases;
 }
@@ -101,7 +101,7 @@ static void adapter_palette(void)
     attempts = f.nextAttempt;
     CHECK(xuiRenderPrepare(f.context) == XUI_OK && f.nextAttempt == attempts);
     xuiDestroy(f.context);
-    f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+    f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
     CHECK(f.destructs == 1);
 }
 

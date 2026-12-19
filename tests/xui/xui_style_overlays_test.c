@@ -1,5 +1,5 @@
 #include "src/xui/core/xui_internal.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -12,12 +12,12 @@ typedef struct fixture_t {
 	xui_widget root;
 	xui_surface target;
 	xui_font font;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 } fixture_t;
 
 static xui_draw_begin_proc original_begin;
 
-static int record_begin(xui_proxy proxy, xui_draw_context* draw, xui_surface target)
+static int record_begin(xui_test_hooks proxy, xui_draw_context* draw, xui_surface target)
 {
 	/* Record the final cache rebuild, not stale draws replaced earlier in this frame. */
 	xuiTestSurfaceReset(target);
@@ -27,12 +27,11 @@ static int record_begin(xui_proxy proxy, xui_draw_context* draw, xui_surface tar
 static int init(fixture_t* f)
 {
 	memset(f, 0, sizeof(*f));
-	xuiTestProxyInit(&f->proxy);
-	original_begin = f->proxy.tProxy.drawBegin;
-	f->proxy.tProxy.drawBegin = record_begin;
-	OK(xuiCreate(&f->context));
-	OK(xuiSetProxy(f->context, &f->proxy.tProxy));
-	OK(f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->font, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF));
+	xuiTestRecorderInit(&f->proxy);
+	original_begin = f->proxy.hooks.drawBegin;
+	f->proxy.hooks.drawBegin = record_begin;
+	OK(xuiTestCreate(&f->proxy.hooks, NULL, &f->context));
+	OK(f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &f->font, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF));
 	OK(xuiSetDefaultFont(f->context, f->font));
 	OK(xuiInputViewport(f->context, 800.0f, 600.0f));
 	OK(xuiWidgetCreate(f->context, &f->root));
@@ -44,9 +43,9 @@ static int init(fixture_t* f)
 
 static void finish(fixture_t* f)
 {
-	f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, f->target);
+	f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, f->target);
 	xuiDestroy(f->context);
-	f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->font);
+	f->proxy.hooks.fontDestroy(&f->proxy.hooks, f->font);
 }
 
 static void reset_draws(xui_widget widget)
@@ -392,7 +391,7 @@ static int msgtip_colors(void)
 	OK(xuiWidgetSetStyleName(widget, NULL));
 	CHECK(render(&f) == 0 && fill(widget, base.iBackgroundColor) > 0);
 	xuiMsgTipDestroy(tip);
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, icon);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, icon);
 	finish(&f);
 	puts("PASS msgtip named styles, rendered text/icon/shadow, clear/transparent zero, API/custom icon preservation");
 	return 0;
@@ -533,7 +532,7 @@ static int msgbox_colors(void)
 
 static int custom_file_row(xui_widget widget, int index, xui_draw_context draw, xui_rect_t row, int state, void* user)
 {
-	xui_proxy proxy = xuiInternalContextGetProxy(xuiWidgetGetContext(widget));
+	xui_test_hooks proxy = xuiTestContextHooks(xuiWidgetGetContext(widget));
 	int* calls = (int*)user;
 	(void)index;
 	(void)state;

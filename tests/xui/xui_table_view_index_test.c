@@ -67,7 +67,7 @@ static void table_cell_project(xui_table_view_cell_t* pCell, const xui_table_vie
 #undef xrtMalloc
 #undef xrtRealloc
 #undef xrtFree
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(expr) do { if ( !(expr) ) { \
 	printf("FAIL line %d: %s\n", __LINE__, #expr); iFailed++; \
@@ -498,7 +498,7 @@ static int covered_anchor_cell(xui_widget pWidget, int r, int c, xui_table_view_
 
 static int covered_paint_case(void)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pTable = NULL;
 	xui_surface pTarget = NULL;
@@ -512,9 +512,8 @@ static int covered_paint_case(void)
 	tDesc.iColumnCount = 3;
 	tDesc.iRowCount = 12;
 	tDesc.onCell = covered_anchor_cell;
-	xuiTestProxyInit(&tProxy);
-	CHECK(xuiCreate(&pContext) == XUI_OK);
-	CHECK(xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&hooks);
+	CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK);
 	CHECK(xuiInputViewport(pContext, 300, 120) == XUI_OK);
 	CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
 	CHECK(xuiSetRootWidget(pContext, pRoot) == XUI_OK);
@@ -522,7 +521,7 @@ static int covered_paint_case(void)
 	CHECK(xuiWidgetAddChild(pRoot, pTable) == XUI_OK);
 	CHECK(xuiWidgetSetRect(pTable, (xui_rect_t){0, 0, 300, 120}) == XUI_OK);
 	CHECK(xuiTableViewSetCellRenderer(pTable, capture_cell, &tCapture) == XUI_OK);
-	CHECK(xuiTestSurfaceCreate(&tProxy, &pTarget, 300, 120, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+	CHECK(xuiTestSurfaceCreate(&hooks, &pTarget, 300, 120, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
 	CHECK(xuiLayout(pContext) == XUI_OK);
 	CHECK(xuiTableViewSetOffset(pTable, 0, 24) == XUI_OK);
 	CHECK(xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK);
@@ -543,7 +542,7 @@ static int covered_paint_case(void)
 	CHECK(xuiTableViewGetItemAt(pTable, tView.fX + 161, tView.fY + 1, &r, &c) == XUI_OK);
 	CHECK(r == 1 && c == 1);
 	xuiDestroy(pContext);
-	tProxy.tProxy.surfaceDestroy(&tProxy.tProxy, pTarget);
+	hooks.hooks.surfaceDestroy(&hooks.hooks, pTarget);
 	return iFailed;
 }
 
@@ -559,7 +558,7 @@ static void change_resize(xui_widget pWidget, int c, float fWidth, void* pUser)
 
 static int viewport_case(int iRows, int bMerge)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pTable = NULL;
 	xui_surface pTarget = NULL;
@@ -582,9 +581,8 @@ static int viewport_case(int iRows, int bMerge)
 	CHECK(arrRows != NULL);
 	if ( arrRows == NULL ) return 1;
 	for ( i = 0; i < iRows; i++ ) arrRows[i].fHeight = (i % 8 == 0) ? 30.0f : 0.0f;
-	xuiTestProxyInit(&tProxy);
-	CHECK(xuiCreate(&pContext) == XUI_OK);
-	CHECK(xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&hooks);
+	CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK);
 	CHECK(xuiInputViewport(pContext, 620.0f, 360.0f) == XUI_OK);
 	CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
 	CHECK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 620, 360}) == XUI_OK);
@@ -606,7 +604,7 @@ static int viewport_case(int iRows, int bMerge)
 	CHECK(xuiWidgetSetRect(pTable, (xui_rect_t){24, 18, 220, 178}) == XUI_OK);
 	if ( bMerge ) CHECK(xuiTableViewSetMergeProvider(pTable, merge_data, &tAdapter) == XUI_OK);
 	CHECK(xuiTableViewSetCellRenderer(pTable, capture_cell, &tCapture) == XUI_OK);
-	CHECK(xuiTestSurfaceCreate(&tProxy, &pTarget, 620, 360, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
+	CHECK(xuiTestSurfaceCreate(&hooks, &pTarget, 620, 360, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
 	CHECK(xuiLayout(pContext) == XUI_OK);
 	fAnchorTop = __xuiTableViewRowTop(pData, base);
 	fRowTop = fAnchorTop + 30.0f;
@@ -788,7 +786,7 @@ static int viewport_case(int iRows, int bMerge)
 	CHECK(xuiTableViewGetFirstVisible(pTable) == 0 && xuiTableViewGetPaintVisibleCount(pTable) == 0);
 	free(arrRows);
 	xuiDestroy(pContext);
-	tProxy.tProxy.surfaceDestroy(&tProxy.tProxy, pTarget);
+	hooks.hooks.surfaceDestroy(&hooks.hooks, pTarget);
 	return iFailed;
 }
 

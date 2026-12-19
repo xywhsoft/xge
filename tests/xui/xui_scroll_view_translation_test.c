@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -20,7 +20,7 @@ static const xui_scroll_view_desc_t view_desc = {
 };
 
 typedef struct {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_surface target;
 	xui_surface_draw_to_proc original_blit;
 	xui_widget root;
@@ -87,7 +87,7 @@ static int put_view(xui_context context, xui_widget parent, xui_widget* view, xu
 static int draw_swatch(xui_widget widget, xui_draw_context draw, uint32_t state, void* user)
 {
 	paint_fixture_t* f = user;
-	xui_proxy proxy = &f->proxy.tProxy;
+	xui_test_hooks proxy = &f->proxy.hooks;
 	xui_rect_t rect = xuiWidgetGetRect(widget);
 	(void)state;
 	rect.fX = rect.fY = 0;
@@ -100,7 +100,7 @@ static int draw_swatch(xui_widget widget, xui_draw_context draw, uint32_t state,
 
 /* Replay the renderer's actual source/destination blits for the two opaque
  * test widgets. Keep pixels across frames so missing damage leaves a trace. */
-static int blit(xui_proxy proxy, xui_surface target, xui_surface source,
+static int blit(xui_test_hooks proxy, xui_surface target, xui_surface source,
 	xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
 	paint_fixture_t* f = (paint_fixture_t*)proxy->pUser;
@@ -175,10 +175,10 @@ static int test_clean_scroll_and_damage(void)
 	} steps[] = {{12.25f, 9.75f, 12, 10}, {29.75f, 20.25f, 30, 20},
 		{105, 74, 105, 74}, {79, 56, 79, 56}};
 
-	xuiTestProxyInit(&f.proxy);
-	f.original_blit = f.proxy.tProxy.surfaceDrawTo;
-	f.proxy.tProxy.surfaceDrawTo = blit;
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &f.proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&f.proxy);
+	f.original_blit = f.proxy.hooks.surfaceDrawTo;
+	f.proxy.hooks.surfaceDrawTo = blit;
+	CHECK(xuiTestCreate(&f.proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, WIDTH, HEIGHT) == XUI_OK);
 	CHECK(xuiTestSurfaceCreate(&f.proxy, &f.target, WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &f.root) == XUI_OK && xuiSetRootWidget(context, f.root) == XUI_OK);
@@ -274,7 +274,7 @@ static int test_clean_scroll_and_damage(void)
 cleanup:
 	if (scope_active) (void)xuiCallScopeEnd(&scope);
 	if (context) xuiDestroy(context);
-	if (f.target) f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+	if (f.target) f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
 	return passed;
 }
 
@@ -305,7 +305,7 @@ static int reenter_scroll(xui_widget leaf, xui_rect_t rect, void* user)
 
 static int test_dirty_nested_reentry(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root, branch;
 	reentry_t r = {.desired = {8, 4, 14, 10}};
@@ -314,8 +314,8 @@ static int test_dirty_nested_reentry(void)
 	float x, y;
 	int passed = 0;
 
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	CHECK(xuiSetViewportSize(context, WIDTH, HEIGHT) == XUI_OK);
 	CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	CHECK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK);

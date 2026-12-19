@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -38,13 +38,13 @@ static xui_text_draw_proc gDockTextDraw;
 static xui_font gDockTrackedFont;
 static int gDockTrackedFontDrawCount;
 
-static int __xuiDockTestTextDraw(xui_proxy pProxy, xui_surface pTarget,
+static int __xuiDockTestTextDraw(xui_test_hooks hooks, xui_surface pTarget,
 	const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
 	if ( pTextItem != NULL && pTextItem->pFont == gDockTrackedFont ) {
 		gDockTrackedFontDrawCount++;
 	}
-	return gDockTextDraw(pProxy, pTarget, pTextItem, tRect, iColor, iFlags);
+	return gDockTextDraw(hooks, pTarget, pTextItem, tRect, iColor, iFlags);
 }
 
 static void __xuiDockTestDestroyWidget(xui_widget pWidget, dock_destroy_test_data_t* pData)
@@ -470,7 +470,7 @@ static int __xuiDockTestCapacityRollback(xui_context pContext, xui_widget pRoot,
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pDock;
@@ -626,21 +626,21 @@ int main(void)
 	memset(&tData, 0, sizeof(tData));
 	memset(&tDestroyData, 0, sizeof(tDestroyData));
 	memset(&tReplaceCloseData, 0, sizeof(tReplaceCloseData));
-	xuiTestProxyInit(&tState);
-	gDockTextDraw = tState.tProxy.textDraw;
+	xuiTestRecorderInit(&tState);
+	gDockTextDraw = tState.hooks.textDraw;
 	gDockTrackedFont = NULL;
 	gDockTrackedFontDrawCount = 0;
-	tState.tProxy.textDraw = __xuiDockTestTextDraw;
+	tState.hooks.textDraw = __xuiDockTestTextDraw;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 420.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "dock", 4, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "dock", 4, 13.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont2, "dock2", 5, 13.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont2, "dock2", 5, 13.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont2 != NULL, "second font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -2342,9 +2342,9 @@ cleanup:
 	if ( pTempClient != NULL && xuiWidgetGetParent(pTempClient) == NULL ) xuiWidgetDestroy(pTempClient);
 	if ( pTempDock != NULL ) xuiWidgetDestroy(pTempDock);
 	if ( pState != NULL ) xuiDockPanelStateFree(pState);
-	if ( pTarget != NULL ) tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
-	if ( pFont2 != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont2);
-	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+	if ( pTarget != NULL ) tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
+	if ( pFont2 != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont2);
+	if ( pFont != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	if ( iFailed ) return 1;
 	printf("xui_dock_panel_test passed\n");

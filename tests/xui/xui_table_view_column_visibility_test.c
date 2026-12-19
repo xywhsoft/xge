@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -9,7 +9,7 @@ typedef struct fixture_t {
 	xui_context ui;
 	xui_widget root;
 	xui_widget table;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_table_view_column_t columns[COLS];
 	const char* label;
 	int provider_calls;
@@ -90,8 +90,8 @@ static int setup(fixture_t* f, const char* label)
 		f->columns[i] = (xui_table_view_column_t){.iId = i + 1, .sTitle = "Column",
 			.fWidth = COLUMN_WIDTH, .bVisibleSet = 1, .bVisible = 1};
 	}
-	xuiTestProxyInit(&f->proxy);
-	return xuiCreate(&f->ui) == XUI_OK && xuiSetProxy(f->ui, &f->proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&f->proxy);
+	return xuiTestCreate(&f->proxy.hooks, NULL, &f->ui) == XUI_OK &&
 		xuiSetViewportSize(f->ui, 320, 240) == XUI_OK && xuiWidgetCreate(f->ui, &f->root) == XUI_OK &&
 		xuiSetRootWidget(f->ui, f->root) == XUI_OK && xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) == XUI_OK;
 }

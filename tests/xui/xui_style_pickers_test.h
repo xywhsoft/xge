@@ -1,7 +1,7 @@
 #ifndef XUI_STYLE_PICKERS_TEST_H
 #define XUI_STYLE_PICKERS_TEST_H
 #include "src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 #include <stddef.h>
@@ -15,13 +15,13 @@ static xui_context context;
 static xui_widget root;
 static xui_surface target;
 static xui_font font;
-static xui_test_proxy_state_t proxy;
-static xui_proxy_t original;
+static xui_test_recorder_t proxy;
+static xui_test_hooks_t original;
 static uint32_t painted[32768];
 static xui_surface painted_targets[32768];
 static int painted_count;
 static struct { xui_draw_context draw; xui_surface surface; } draws[32];
-static int begin_draw(xui_proxy p, xui_draw_context* d, xui_surface surface)
+static int begin_draw(xui_test_hooks p, xui_draw_context* d, xui_surface surface)
 {
     int i, result = original.drawBegin(p, d, surface);
     if (result != XUI_OK) return result;
@@ -32,11 +32,11 @@ static int begin_draw(xui_proxy p, xui_draw_context* d, xui_surface surface)
     CHECK(0 && "draw recorder capacity");
     return result;
 }
-static int end_draw(xui_proxy p, xui_draw_context d)
+static int end_draw(xui_test_hooks p, xui_draw_context d)
 {
     int i;
     for (i = 0; i < 32; ++i) if (draws[i].draw == d) draws[i].draw = NULL;
-    return original.drawEnd(p, d);
+    return original.onEnd(p, d);
 }
 static void record_color(xui_draw_context d, uint32_t color)
 {
@@ -65,22 +65,22 @@ static int cache_has_color(xui_widget w, uint32_t color)
         if (painted[i] == color && painted_targets[i] == surface) return 1;
     return 0;
 }
-static int fill(xui_proxy p, xui_draw_context d, xui_rect_t r, uint32_t c)
+static int fill(xui_test_hooks p, xui_draw_context d, xui_rect_t r, uint32_t c)
 { record_color(d, c); return original.drawRectFill(p, d, r, c); }
-static int stroke(xui_proxy p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
+static int stroke(xui_test_hooks p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
 { record_color(d, c); return original.drawRectStroke(p, d, r, w, c); }
-static int line(xui_proxy p, xui_draw_context d, float x1, float y1, float x2, float y2, float w, uint32_t c)
+static int line(xui_test_hooks p, xui_draw_context d, float x1, float y1, float x2, float y2, float w, uint32_t c)
 { record_color(d, c); return original.drawLine(p, d, x1, y1, x2, y2, w, c); }
-static int circle_fill(xui_proxy p, xui_draw_context d, float x, float y, float r, uint32_t c)
+static int circle_fill(xui_test_hooks p, xui_draw_context d, float x, float y, float r, uint32_t c)
 { record_color(d, c); return original.drawCircleFill(p, d, x, y, r, c); }
-static int circle_stroke(xui_proxy p, xui_draw_context d, float x, float y, float r, float w, uint32_t c)
+static int circle_stroke(xui_test_hooks p, xui_draw_context d, float x, float y, float r, float w, uint32_t c)
 { record_color(d, c); return original.drawCircleStroke(p, d, x, y, r, w, c); }
-static int triangle(xui_proxy p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color)
+static int triangle(xui_test_hooks p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color)
 { record_color(d, color); return original.drawTriangleFill(p, d, a, b, c, color); }
-static int draw_text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int draw_text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
  record_color(d, c); return original.drawText(p, d, pTextItem, r, c, flags); }
-static int draw_svg(xui_proxy p, xui_draw_context d, const char* path, xui_rect_t view, xui_rect_t rect, const xui_path_style_t* style, float tolerance)
+static int draw_svg(xui_test_hooks p, xui_draw_context d, const char* path, xui_rect_t view, xui_rect_t rect, const xui_path_style_t* style, float tolerance)
 {
     record_color(d, style->iFillColor);
     record_color(d, style->iStrokeColor);
@@ -88,21 +88,20 @@ static int draw_svg(xui_proxy p, xui_draw_context d, const char* path, xui_rect_
 }
 static void setup(void)
 {
-    xuiTestProxyInit(&proxy);
-    original = proxy.tProxy;
-    proxy.tProxy.drawBegin = begin_draw;
-    proxy.tProxy.drawEnd = end_draw;
-    proxy.tProxy.drawRectFill = fill;
-    proxy.tProxy.drawRectStroke = stroke;
-    proxy.tProxy.drawLine = line;
-    proxy.tProxy.drawCircleFill = circle_fill;
-    proxy.tProxy.drawCircleStroke = circle_stroke;
-    proxy.tProxy.drawTriangleFill = triangle;
-    proxy.tProxy.drawText = draw_text;
-    proxy.tProxy.drawSvgPath = draw_svg;
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, "test", 4, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    original = proxy.hooks;
+    proxy.hooks.drawBegin = begin_draw;
+    proxy.hooks.onEnd = end_draw;
+    proxy.hooks.drawRectFill = fill;
+    proxy.hooks.drawRectStroke = stroke;
+    proxy.hooks.drawLine = line;
+    proxy.hooks.drawCircleFill = circle_fill;
+    proxy.hooks.drawCircleStroke = circle_stroke;
+    proxy.hooks.drawTriangleFill = triangle;
+    proxy.hooks.drawText = draw_text;
+    proxy.hooks.drawSvgPath = draw_svg;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, "test", 4, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiInputViewport(context, 1000.0f, 800.0f) == XUI_OK);
     CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
@@ -134,8 +133,8 @@ static void settle(void)
 static int finish(void)
 {
     xuiDestroy(context);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("style_pickers: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

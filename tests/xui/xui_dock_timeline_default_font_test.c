@@ -1,4 +1,4 @@
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +27,7 @@ static int failures;
 #define REQUIRE(test) do { if (!(test)) { CHECK(0 && #test); goto done; } } while (0)
 
 typedef struct {
-    xui_test_proxy_state_t backend;
+    xui_test_recorder_t backend;
     xui_context context;
     xui_widget root;
     xui_font a, b, style;
@@ -42,7 +42,7 @@ static int index_of(const xui_text_item_t *item)
     return -1;
 }
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t *item,
+static int track_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t *item,
     xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     int i = index_of(item);
@@ -50,14 +50,14 @@ static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
     return draw_text(proxy, draw, item, rect, color, flags);
 }
 
-static int track_measure(xui_proxy proxy, const xui_text_item_t *item, xui_vec2_t *size)
+static int track_measure(xui_test_hooks proxy, const xui_text_item_t *item, xui_vec2_t *size)
 {
     int i = index_of(item);
     if (i >= 0) seen[i].measure = item->pFont;
     return measure_text(proxy, item, size);
 }
 
-static int track_raster(xui_proxy proxy, xui_surface target, const xui_text_item_t *item,
+static int track_raster(xui_test_hooks proxy, xui_surface target, const xui_text_item_t *item,
     xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     int i = index_of(item);
@@ -66,7 +66,7 @@ static int track_raster(xui_proxy proxy, xui_surface target, const xui_text_item
     return raster_text(proxy, target, item, rect, color, flags);
 }
 
-static int track_quad(xui_proxy proxy, xui_draw_context draw, xui_surface surface,
+static int track_quad(xui_test_hooks proxy, xui_draw_context draw, xui_surface surface,
     const xui_surface_vertex_t *vertices, uint32_t flags)
 {
     if (surface == side_surface) ++side_composites;
@@ -76,8 +76,8 @@ static int track_quad(xui_proxy proxy, xui_draw_context draw, xui_surface surfac
 static int init(fixture *f)
 {
     const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-    xui_proxy proxy = &f->backend.tProxy;
-    xuiTestProxyInit(&f->backend);
+    xui_test_hooks proxy = &f->backend.hooks;
+    xuiTestRecorderInit(&f->backend);
     draw_text = proxy->drawText;
     measure_text = proxy->textMeasure;
     raster_text = proxy->textDraw;
@@ -87,8 +87,7 @@ static int init(fixture *f)
     proxy->textDraw = track_raster;
     proxy->drawSurfaceQuad = track_quad;
     side_surface = NULL;
-    return xuiCreateEx(&desc, &f->context) == XUI_OK &&
-        xuiSetProxy(f->context, proxy) == XUI_OK &&
+    return xuiTestCreate(proxy, &desc, &f->context) == XUI_OK &&
         proxy->fontLoadMemory(proxy, &f->a, "a", 1, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&
         proxy->fontLoadMemory(proxy, &f->b, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK &&
         proxy->fontLoadMemory(proxy, &f->style, "c", 1, 24, XUI_FONT_FORMAT_TTF) == XUI_OK &&
@@ -101,7 +100,7 @@ static int init(fixture *f)
 
 static void destroy(fixture *f)
 {
-    xui_proxy proxy = &f->backend.tProxy;
+    xui_test_hooks proxy = &f->backend.hooks;
     if (f->context) xuiDestroy(f->context);
     if (f->a) proxy->fontDestroy(proxy, f->a);
     if (f->b) proxy->fontDestroy(proxy, f->b);
@@ -249,14 +248,14 @@ static void dock_tab_measure_cache(void)
     REQUIRE(xuiDockPanelGetPaneTabScrollRects(dock, pane_id, &prev, &next) == XUI_OK && next.fW > 0);
     x = (int)(next.fX + next.fW / 2);
     y = (int)(next.fY + next.fH / 2);
-    count = xuiTestProxyGetTextMeasureCount(&f.backend);
+    count = xuiTestRecorderGetTextMeasureCount(&f.backend);
     for (int i = 0; i < 4; ++i) {
         REQUIRE(xuiInputPointerWheel(f.context, x, y, 1, 0, 0) == XUI_OK &&
             xuiDispatchPendingEvents(f.context) == XUI_OK && prepare(&f));
     }
     REQUIRE(xuiDockPanelGetPaneInfo(dock, pane_id, &pane) == XUI_OK);
     CHECK(pane.iFirstVisibleTab >= 4);
-    CHECK(xuiTestProxyGetTextMeasureCount(&f.backend) == count);
+    CHECK(xuiTestRecorderGetTextMeasureCount(&f.backend) == count);
     REQUIRE(xuiDockPanelSetWindowTitle(dock, first, names[SIDE]) == XUI_OK && prepare(&f));
     CHECK(seen[SIDE].measure == f.a && !seen[OTHER_TAB].measure);
     REQUIRE(xuiSetVirtualDpi(f.context, 1.25f) == XUI_OK && prepare(&f));

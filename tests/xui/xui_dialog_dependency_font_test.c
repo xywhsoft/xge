@@ -1,4 +1,4 @@
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -78,17 +78,17 @@ done:
 
 int main(void)
 {
-	xui_test_proxy_state_t backend;
+	xui_test_recorder_t backend;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_font small = NULL, large = NULL;
 	xui_context_desc_t desc;
-	xui_proxy proxy = &backend.tProxy;
-	xuiTestProxyInit(&backend);
+	xui_test_hooks proxy = &backend.hooks;
+	xuiTestRecorderInit(&backend);
 	xuiContextDescDefault(&desc);
 	desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
 	phase = "setup";
-	REQUIRE(xuiCreateEx(&desc, &context) == XUI_OK && xuiSetProxy(context, proxy) == XUI_OK);
+	REQUIRE(xuiTestCreate(proxy, &desc, &context) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(context, 720, 520) == XUI_OK && xuiInputViewport(context, 720, 520) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	REQUIRE(proxy->fontLoadMemory(proxy, &small, "s", 1, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&

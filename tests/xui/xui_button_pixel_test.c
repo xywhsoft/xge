@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 typedef struct box_t { float x, y, w, h; } box_t;
@@ -9,14 +10,14 @@ static uint32_t g_shape_flags, g_draw_flags;
 static int g_coverage[24][24];
 static int g_patch_width, g_patch_height;
 
-static int measure(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_vec2_t* size)
+static int measure(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_vec2_t* size)
 {
 	g_measure_count++;
 	*size = (xui_vec2_t){23.5f, 11.5f};
 	return XUI_OK;
 }
 
-static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int draw_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	g_text_rect = rect;
 	g_shape_flags = pTextItem->iFlags;
@@ -25,7 +26,7 @@ static int draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item
 	return XUI_OK;
 }
 
-static int draw_surface(xui_proxy proxy, xui_draw_context draw, xui_surface surface,
+static int draw_surface(xui_test_hooks proxy, xui_draw_context draw, xui_surface surface,
 	xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
 	int x, y;
@@ -44,7 +45,7 @@ static int draw_surface(xui_proxy proxy, xui_draw_context draw, xui_surface surf
 	return XUI_OK;
 }
 
-static void configure(xui_proxy proxy)
+static void configure(xui_test_hooks proxy)
 {
 	proxy->textMeasure = measure;
 	proxy->drawText = draw_text;
@@ -239,8 +240,8 @@ int main(void)
 		}
 	}
 	pixel_cleanup(&f);
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, g_icon);
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, g_badge);
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, g_patch);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, g_icon);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, g_badge);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, g_patch);
 	return pixel_result("xui_button_pixel_test");
 }

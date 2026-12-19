@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 static const char message[] =
@@ -8,7 +9,7 @@ static xui_draw_text_proc base_draw;
 static xui_font drawn_message, drawn_action;
 static int results, last_result;
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if ( strncmp(item->sText, "Message", 7) == 0 ) drawn_message = item->pFont;
@@ -20,11 +21,11 @@ static int init(pixel_fixture_t* f)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	memset(f, 0, sizeof(*f));
-	xuiTestProxyInit(&f->proxy);
-	xui_proxy proxy = &f->proxy.tProxy;
+	xuiTestRecorderInit(&f->proxy);
+	xui_test_hooks proxy = &f->proxy.hooks;
 	base_draw = proxy->drawText;
 	proxy->drawText = track_draw;
-	return xuiCreateEx(&desc, &f->context) == XUI_OK && xuiSetProxy(f->context, proxy) == XUI_OK &&
+	return xuiTestCreate(proxy, &desc, &f->context) == XUI_OK &&
 		xuiInputViewport(f->context, 640, 480) == XUI_OK &&
 		proxy->fontLoadMemory(proxy, &f->font, "small", 5, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		xuiSetDefaultFont(f->context, f->font) == XUI_OK &&
@@ -78,7 +79,7 @@ int main(void)
 		PIXEL_CHECK(0 && "message box font fixture");
 		goto done;
 	}
-	PIXEL_CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5, 36,
+	PIXEL_CHECK(f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &large, "large", 5, 36,
 		XUI_FONT_FORMAT_TTF) == XUI_OK && large);
 	PIXEL_CHECK(xuiWidgetCreate(f.context, &invoker) == XUI_OK &&
 		xuiWidgetAddChild(f.root, invoker) == XUI_OK && xuiWidgetSetFocusable(invoker, 1) == XUI_OK &&
@@ -116,11 +117,11 @@ int main(void)
 	PIXEL_CHECK(xuiMsgBoxIsOpen(box) && xuiGetFocusWidget(f.context) == button &&
 		!xuiWidgetGetEnabled(cancel) && xuiMsgBoxGetChangeCount(box) == changes && results == 0);
 	paint(&f, box, large);
-	measures = xuiTestProxyGetTextMeasureCount(&f.proxy);
-	shapes = xuiTestProxyGetTextShapeCount(&f.proxy);
+	measures = xuiTestRecorderGetTextMeasureCount(&f.proxy);
+	shapes = xuiTestRecorderGetTextShapeCount(&f.proxy);
 	PIXEL_CHECK(xuiUpdate(f.context, 0.0f) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK &&
-		xuiTestProxyGetTextMeasureCount(&f.proxy) == measures &&
-		xuiTestProxyGetTextShapeCount(&f.proxy) == shapes);
+		xuiTestRecorderGetTextMeasureCount(&f.proxy) == measures &&
+		xuiTestRecorderGetTextShapeCount(&f.proxy) == shapes);
 
 	world = xuiWidgetGetWorldRect(button);
 	x = world.fX + world.fW / 2;
@@ -191,6 +192,6 @@ done:
 	if (pinned) xuiMsgBoxDestroy(pinned);
 	if (box) xuiMsgBoxDestroy(box);
 	pixel_cleanup(&f);
-	if (large) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if (large) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 	return pixel_result("MsgBox default font");
 }

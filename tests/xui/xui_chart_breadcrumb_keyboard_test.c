@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -19,7 +19,7 @@ static float g_fCircleY;
 } while ( 0 )
 
 typedef struct keyboard_test_t {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pWidget;
@@ -34,19 +34,19 @@ typedef struct keyboard_test_t {
 	xui_chart_hit_t tHit;
 } keyboard_test_t;
 
-static int record_stroke(xui_proxy pProxy, xui_draw_context pDraw,
+static int record_stroke(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
-	(void)pProxy; (void)pDraw; (void)fWidth; (void)iColor;
+	(void)hooks; (void)pDraw; (void)fWidth; (void)iColor;
 	g_iStrokes++;
 	g_tStroke = tRect;
 	return XUI_OK;
 }
 
-static int record_circle(xui_proxy pProxy, xui_draw_context pDraw,
+static int record_circle(xui_test_hooks hooks, xui_draw_context pDraw,
 	float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
-	(void)pProxy; (void)pDraw; (void)fRadius; (void)fWidth; (void)iColor;
+	(void)hooks; (void)pDraw; (void)fRadius; (void)fWidth; (void)iColor;
 	g_iCircles++;
 	g_fCircleX = fX;
 	g_fCircleY = fY;
@@ -117,12 +117,12 @@ static void focus(keyboard_test_t* pTest)
 static int setup(keyboard_test_t* pTest, int bChart)
 {
 	memset(pTest, 0, sizeof(*pTest));
-	xuiTestProxyInit(&pTest->tProxy);
-	pTest->tProxy.tProxy.drawRectStroke = record_stroke;
-	pTest->tProxy.tProxy.drawCircleStroke = record_circle;
+	xuiTestRecorderInit(&pTest->hooks);
+	pTest->hooks.hooks.drawRectStroke = record_stroke;
+	pTest->hooks.hooks.drawCircleStroke = record_circle;
 	if ( xuiCreate(&pTest->pContext) != XUI_OK ) return 0;
-	if ( xuiSetProxy(pTest->pContext, &pTest->tProxy.tProxy) != XUI_OK ) return 0;
-	if ( pTest->tProxy.tProxy.fontLoadMemory(&pTest->tProxy.tProxy,
+	if ( xuiTestRecord(pTest->pContext, &pTest->hooks.hooks) != XUI_OK ) return 0;
+	if ( pTest->hooks.hooks.fontLoadMemory(&pTest->hooks.hooks,
 		&pTest->pFont, "keyboard", 8, 14.0f, XUI_FONT_FORMAT_TTF) != XUI_OK ) return 0;
 	(void)xuiSetDefaultFont(pTest->pContext, pTest->pFont);
 	(void)xuiInputViewport(pTest->pContext, 600, 400);
@@ -145,7 +145,7 @@ static int setup(keyboard_test_t* pTest, int bChart)
 static void cleanup(keyboard_test_t* pTest)
 {
 	if ( pTest->pContext != NULL ) xuiDestroy(pTest->pContext);
-	if ( pTest->pFont != NULL ) pTest->tProxy.tProxy.fontDestroy(&pTest->tProxy.tProxy, pTest->pFont);
+	if ( pTest->pFont != NULL ) pTest->hooks.hooks.fontDestroy(&pTest->hooks.hooks, pTest->pFont);
 }
 
 static void pointer(keyboard_test_t* pTest, xui_rect_t tLocal, int bDown)

@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 static xui_draw_text_proc base_draw;
@@ -12,7 +13,7 @@ static xui_font draft_font;
 static int popup_draws, field_draws;
 static int row_counts, cell_reads, config_reads, model_writes, changes;
 
-static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (popup_label && item->sText && strcmp(item->sText, popup_label) == 0) {
@@ -27,7 +28,7 @@ static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 	return base_draw(proxy, draw, item, rect, color, flags);
 }
 
-static int track_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+static int track_shape(xui_test_hooks proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	if (draft_text && item->sText && item->iTextSize == (int)strlen(draft_text) &&
 		memcmp(item->sText, draft_text, item->iTextSize) == 0) draft_font = item->pFont;
@@ -277,15 +278,15 @@ int main(void)
 	pixel_fixture_t f = {0};
 	xui_widget grid = NULL;
 	xui_font large = NULL;
-	xui_proxy proxy = &f.proxy.tProxy;
+	xui_test_hooks proxy = &f.proxy.hooks;
 
-	xuiTestProxyInit(&f.proxy);
-	xuiTestProxyEnableRetainedText(&f.proxy);
+	xuiTestRecorderInit(&f.proxy);
+	xuiTestRecorderEnableRetainedText(&f.proxy);
 	base_draw = proxy->drawText;
 	base_shape = proxy->textShape;
 	proxy->drawText = track_text;
 	proxy->textShape = track_shape;
-	if (xuiCreateEx(&context, &f.context) == XUI_OK && xuiSetProxy(f.context, proxy) == XUI_OK &&
+	if (xuiTestCreate(proxy, &context, &f.context) == XUI_OK &&
 		xuiInputViewport(f.context, 640, 480) == XUI_OK &&
 		proxy->fontLoadMemory(proxy, &f.font, "small", 5, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		proxy->fontLoadMemory(proxy, &large, "large", 5, 29, XUI_FONT_FORMAT_TTF) == XUI_OK &&

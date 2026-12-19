@@ -2,7 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <inttypes.h>
@@ -22,7 +22,7 @@
 
 static xui_context context;
 static xui_widget chart;
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static uint64_t digest;
 static int meshes, triangles, recording, fallback;
 
@@ -50,7 +50,7 @@ static void mix_rect(xui_rect_t r)
 	mix(r.fX); mix(r.fY); mix(r.fW); mix(r.fH);
 }
 
-static int mesh(xui_proxy p, xui_draw_context d, const xui_mesh_vertex_t* v, int nv,
+static int mesh(xui_test_hooks p, xui_draw_context d, const xui_mesh_vertex_t* v, int nv,
 	const uint32_t* index, int ni, uint32_t flags)
 {
 	(void)p; (void)d;
@@ -65,7 +65,7 @@ static int mesh(xui_proxy p, xui_draw_context d, const xui_mesh_vertex_t* v, int
 	return fallback ? XUI_ERROR_UNSUPPORTED : XUI_OK;
 }
 
-static int triangle(xui_proxy p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color)
+static int triangle(xui_test_hooks p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b, xui_vec2_t c, uint32_t color)
 {
 	(void)p; (void)d;
 	++triangles;
@@ -79,11 +79,10 @@ static int triangle(xui_proxy p, xui_draw_context d, xui_vec2_t a, xui_vec2_t b,
 static void setup(void)
 {
 	xui_widget root;
-	xuiTestProxyInit(&proxy);
-	proxy.tProxy.drawMeshTriangles = mesh;
-	proxy.tProxy.drawTriangleFill = triangle;
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	proxy.hooks.drawMeshTriangles = mesh;
+	proxy.hooks.drawTriangleFill = triangle;
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiInputViewport(context, 920, 690));
 	OK(xuiWidgetCreate(context, &root));
 	OK(xuiSetRootWidget(context, root));

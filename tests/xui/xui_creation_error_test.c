@@ -1,7 +1,7 @@
 /* Real native constructors, callbacks and controls; the proxy supplies CPU
  * font geometry only. No callback or error result is replaced by a stub. */
 #include "xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,12 +70,12 @@ static void parts(int closeOwner)
 }
 static void controls(void)
 {
-    xui_test_proxy_state_t proxy;xuiTestProxyInit(&proxy);xui_context c=NULL;xui_font font=NULL;CHECK(xuiCreate(&c)==XUI_OK && xuiSetProxy(c,&proxy.tProxy)==XUI_OK);CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK && xuiSetDefaultFont(c,font)==XUI_OK);
+    xui_test_recorder_t proxy;xuiTestRecorderInit(&proxy);xui_context c=NULL;xui_font font=NULL;CHECK(xuiTestCreate(&proxy.hooks, NULL, &c)==XUI_OK);CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK && xuiSetDefaultFont(c,font)==XUI_OK);
     const xerror* old=seed();xui_widget base=NULL;CHECK(xuiWidgetCreate(c,&base)==XUI_OK && base && xrtGetError()==old);
     xui_text_edit_desc_t td={.iSize=sizeof(td),.pFont=font,.sText="one\ntwo"};xui_widget text=NULL;CHECK(xuiTextEditCreate(c,&text,&td)==XUI_OK && text && xrtGetError()==old);CHECK(xuiTextEditSetText(text,"next\n中文")==XUI_OK && !strcmp(xuiTextEditGetText(text),"next\n中文") && xrtGetError()==old);CHECK(xuiTextEditSetSelection(text,0,2)==XUI_OK && xrtGetError()==old);(void)xuiTextEditGetCursorRect(text);CHECK(xrtGetError()==old);
     xui_code_edit_desc_t cd={.iSize=sizeof(cd),.pFont=font};xui_widget code=NULL;CHECK(xuiCodeEditCreate(c,&code,&cd)==XUI_OK && xrtGetError()==old);xui_rect_t rect={0};CHECK(xuiCodeEditGetOffsetRect(code,0,&rect)==XUI_OK && xrtGetError()==old);
     xui_message_list_desc_t md={.iSize=sizeof(md),.pFont=font};xui_widget messages=NULL;CHECK(xuiMessageListCreate(c,&messages,&md)==XUI_OK && xrtGetError()==old);xui_message_node_t node={.iSize=sizeof(node),.sId="one",.sText="body",.iType=XUI_MESSAGE_NODE_SYSTEM};CHECK(xuiMessageListSetNodes(messages,&node,1)==XUI_OK && xrtGetError()==old && xuiMessageListGetNodeCount(messages)==1);CHECK(xuiMessageListUpdateNodeText(messages,"one","changed")==XUI_OK && xrtGetError()==old);CHECK(!strcmp(xuiMessageListGetNode(messages,0)->sText,"changed"));(void)xuiMessageListGetNodeRect(messages,0);CHECK(xrtGetError()==old);
-    xrtClearError();CHECK(xuiDestroyChecked(c)==XUI_OK);proxy.tProxy.fontDestroy(&proxy.tProxy,font);CHECK(!xrtGetError());
+    xrtClearError();CHECK(xuiDestroyChecked(c)==XUI_OK);proxy.hooks.fontDestroy(&proxy.hooks,font);CHECK(!xrtGetError());
 }
 int main(void)
 {

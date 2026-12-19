@@ -1,4 +1,4 @@
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,7 +59,7 @@ static void release(panel_probe_t* probe, int x, int y)
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	panel_probe_t probe = {0};
 	xui_widget root, title, icon;
 	xui_surface surface;
@@ -68,10 +68,9 @@ int main(void)
 	const xui_rect_t source = {0, 0, 16, 16};
 	const xui_panel_desc_t desc = {.iSize = sizeof(desc), .sTitle = "Panel audit", .bClipClient = 1};
 	setvbuf(stdout, NULL, _IONBF, 0);
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&probe.context));
-	OK(xuiSetProxy(probe.context, &proxy.tProxy));
-	OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, "body", 4, 14, XUI_FONT_FORMAT_TTF));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &probe.context));
+	OK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, "body", 4, 14, XUI_FONT_FORMAT_TTF));
 	OK(xuiSetDefaultFont(probe.context, font));
 	OK(xuiInputViewport(probe.context, 360, 250));
 	OK(xuiWidgetCreate(probe.context, &root));
@@ -101,7 +100,7 @@ int main(void)
 	CHECK(xuiWidgetGetVisible(icon) && xuiPanelGetIconSurface(probe.panel) == surface);
 	xui_surface iconCache = xuiWidgetGetCacheSurface(icon, xuiWidgetGetStateId(icon));
 	CHECK(iconCache != NULL && xuiTestSurfaceGetDrawCount(iconCache) > 0);
-	CHECK(xuiTestProxyGetTextMeasureCount(&proxy) + xuiTestProxyGetTextShapeCount(&proxy) > 0);
+	CHECK(xuiTestRecorderGetTextMeasureCount(&proxy) + xuiTestRecorderGetTextShapeCount(&proxy) > 0);
 	CHECK(xuiHitTest(probe.context, titleX, y, XUI_WIDGET_HIT_DEFAULT) == probe.header);
 	press(&probe, titleX, y);
 	CHECK(probe.target == probe.header && probe.phase == XUI_EVENT_PHASE_TARGET);
@@ -122,7 +121,7 @@ int main(void)
 	press(&probe, x, y);
 	CHECK(probe.target == probe.header && probe.phase == XUI_EVENT_PHASE_TARGET);
 	release(&probe, x, y);
-	proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface);
+	proxy.hooks.surfaceDestroy(&proxy.hooks, surface);
 
 	OK(xuiWidgetSetFocusable(probe.header, 1));
 	OK(xuiWidgetSetEventHandler(probe.header, XUI_EVENT_POINTER_CAPTURE_LOST, onHeader, &probe));
@@ -148,15 +147,15 @@ int main(void)
 		probe.captureLost, probe.blur, probe.clicks);
 
 	OK(xuiWidgetMeasure(title, (xui_vec2_t){180, 28}, &first));
-	xuiTestProxyResetTextCounters(&proxy);
+	xuiTestRecorderResetTextCounters(&proxy);
 	for ( int n = 0; n < 4; ++n ) {
 		OK(xuiWidgetMeasure(title, (xui_vec2_t){180, 28}, &again));
 		CHECK(first.fX == again.fX && first.fY == again.fY);
 		OK(xuiRenderPrepare(probe.context));
 	}
-	CHECK(xuiTestProxyGetTextMeasureCount(&proxy) == 0 && xuiTestProxyGetTextShapeCount(&proxy) == 0);
+	CHECK(xuiTestRecorderGetTextMeasureCount(&proxy) == 0 && xuiTestRecorderGetTextShapeCount(&proxy) == 0);
 	printf("PASS warm title: %.0fx%.0f, four passes, no proxy measure or shape\n", first.fX, first.fY);
 	OK(xuiDestroyChecked(probe.context));
-	proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	return iconPass ? 0 : 1;
 }

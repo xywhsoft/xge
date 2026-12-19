@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 
 #include <windows.h>
@@ -12,7 +13,7 @@ static xui_draw_text_proc original_draw;
 static int row_draws, saw_last;
 static const char* last_name;
 
-static int draw_text(xui_proxy proxy, xui_draw_context target, const xui_text_item_t* item,
+static int draw_text(xui_test_hooks proxy, xui_draw_context target, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (item && item->sText && (item->iTextSize < 0 || item->iTextSize >= 6) && !strncmp(item->sText, "entry-", 6)) {
@@ -26,14 +27,14 @@ static int draw_text(xui_proxy proxy, xui_draw_context target, const xui_text_it
 static int work_init(pixel_fixture_t* f)
 {
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xuiTestProxyInit(&f->proxy);
-	original_draw = f->proxy.tProxy.drawText;
-	f->proxy.tProxy.drawText = draw_text;
-	return xuiCreateEx(&desc, &f->context) == XUI_OK && xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&f->proxy);
+	original_draw = f->proxy.hooks.drawText;
+	f->proxy.hooks.drawText = draw_text;
+	return xuiTestCreate(&f->proxy.hooks, &desc, &f->context) == XUI_OK &&
 		xuiSetViewportSize(f->context, WIDTH, HEIGHT) == XUI_OK &&
 		xuiWidgetCreate(f->context, &f->root) == XUI_OK && xuiSetRootWidget(f->context, f->root) == XUI_OK &&
 		xuiTestSurfaceCreate(&f->proxy, &f->target, WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
-		f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->font, "fixture", 7, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		f->proxy.hooks.fontLoadMemory(&f->proxy.hooks, &f->font, "fixture", 7, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		xuiSetDefaultFont(f->context, f->font) == XUI_OK;
 }
 

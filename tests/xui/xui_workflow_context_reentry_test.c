@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -8,7 +8,7 @@
 enum change { KEEP, REPLACE, RELOAD };
 
 typedef struct {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget widget, canvas;
 	xui_workflow original, replacement;
@@ -76,11 +76,11 @@ static int setup(fixture* f, enum change mode)
 	static const xrtownershipops ops = {count, trace};
 	const xui_callback_owner_t owner = {{f, &ops}, hold, drop};
 	xui_widget root = NULL;
-	xuiTestProxyInit(&f->proxy);
+	xuiTestRecorderInit(&f->proxy);
 	if (!make_model(&f->original, "original") || !make_model(&f->replacement, "replacement") ||
 	    xuiWorkflowToXValue(f->replacement, &f->saved) != XUI_OK) return 0;
 	xui_workflow_desc_t desc = {.iSize = sizeof(desc), .pWorkflow = f->original, .bOwnWorkflow = mode == REPLACE};
-	if (xuiCreate(&f->context) != XUI_OK || xuiSetProxy(f->context, &f->proxy.tProxy) != XUI_OK ||
+	if (xuiTestCreate(&f->proxy.hooks, NULL, &f->context) != XUI_OK ||
 	    xuiInputViewport(f->context, 500, 300) != XUI_OK || xuiWidgetCreate(f->context, &root) != XUI_OK ||
 	    xuiSetRootWidget(f->context, root) != XUI_OK || xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) != XUI_OK ||
 	    xuiWidgetSetRect(root, (xui_rect_t){0, 0, 500, 300}) != XUI_OK ||

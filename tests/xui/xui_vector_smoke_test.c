@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +15,7 @@
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_surface pSurface;
 	xui_painter pPainter;
@@ -34,11 +34,11 @@ int main(void)
 	iFailed = 0;
 	arrDash[0] = 12.0f;
 	arrDash[1] = 6.0f;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiTestSurfaceCreate(&tState, &pSurface, 320, 220, XUI_SURFACE_USAGE_TARGET);
 	XUI_TEST_CHECK(iRet == XUI_OK && pSurface != NULL, "surface create");
@@ -53,8 +53,8 @@ int main(void)
 	if ( iRet == XUI_OK ) iRet = xuiPathClose(pPath);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiPathGetCommandCount(pPath) == 4, "path command recording");
 
-	iPathBase = xuiTestProxyGetPathDrawCount(&tState);
-	iSvgPathBase = xuiTestProxyGetSvgPathDrawCount(&tState);
+	iPathBase = xuiTestRecorderGetPathDrawCount(&tState);
+	iSvgPathBase = xuiTestRecorderGetSvgPathDrawCount(&tState);
 	iRet = xuiPainterFillPath(pPainter, pPath, XUI_COLOR_RGBA(58, 132, 210, 180), 1.5f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "fill path");
 	memset(&tStyle, 0, sizeof(tStyle));
@@ -99,9 +99,9 @@ int main(void)
 	iRet = xuiPainterEnd(pPainter);
 	pPainter = NULL;
 	XUI_TEST_CHECK(iRet == XUI_OK, "painter end");
-	XUI_TEST_CHECK(xuiTestProxyGetPathDrawCount(&tState) == iPathBase + 3, "ShapeEx path backend draw count");
-	XUI_TEST_CHECK(xuiTestProxyGetSvgPathDrawCount(&tState) == iSvgPathBase + 3, "ShapeEx SVG path backend draw count");
-	XUI_TEST_CHECK(xuiTestProxyGetLastPathCommandCount(&tState) == 2, "last path command count");
+	XUI_TEST_CHECK(xuiTestRecorderGetPathDrawCount(&tState) == iPathBase + 3, "ShapeEx path backend draw count");
+	XUI_TEST_CHECK(xuiTestRecorderGetSvgPathDrawCount(&tState) == iSvgPathBase + 3, "ShapeEx SVG path backend draw count");
+	XUI_TEST_CHECK(xuiTestRecorderGetLastPathCommandCount(&tState) == 2, "last path command count");
 
 cleanup:
 	if ( pPainter != NULL ) {
@@ -111,7 +111,7 @@ cleanup:
 		xuiPathDestroy(pPath);
 	}
 	if ( pSurface != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pSurface);
+		tState.hooks.surfaceDestroy(&tState.hooks, pSurface);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

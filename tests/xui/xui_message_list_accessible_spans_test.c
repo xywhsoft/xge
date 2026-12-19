@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -130,14 +130,13 @@ static void benchmark(xui_widget list, int count)
 
 int main(int argc, char** argv)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget list = NULL;
     xui_font font = NULL;
-    xuiTestProxyInit(&proxy);
-    OK(xuiCreate(&context));
-    OK(xuiSetProxy(context, &proxy.tProxy));
-    OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0));
+    xuiTestRecorderInit(&proxy);
+    OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+    OK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0));
     OK(xuiSetDefaultFont(context, font));
     OK(xuiInputViewport(context, 280, 180));
     OK(xuiMessageListCreate(context, &list, NULL));
@@ -151,6 +150,6 @@ int main(int argc, char** argv)
         benchmark(list, 50000);
     } else CHECK(argc == 1);
     OK(xuiDestroyChecked(context));
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     return 0;
 }

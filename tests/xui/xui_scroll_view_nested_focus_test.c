@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -35,16 +35,15 @@ static int check_focus(xui_context pContext, xui_widget pOuter, xui_widget pInne
 
 int main(void)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot, pOuter, pInner, pWide, pClip, pOverflow;
 	xui_scroll_view_desc_t tDesc = {0};
 	int bPassed;
 	int iExit = 1;
 
-	xuiTestProxyInit(&tProxy);
-	CHECK(xuiCreate(&pContext) == XUI_OK);
-	CHECK(xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&hooks);
+	CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK);
 	CHECK(xuiInputViewport(pContext, 360, 160) == XUI_OK);
 	CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
 	CHECK(xuiSetRootWidget(pContext, pRoot) == XUI_OK);

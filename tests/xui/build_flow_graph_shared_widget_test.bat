@@ -15,18 +15,18 @@ if not defined SDK_DIR (
 	set "SDK_DIR=%CD%\build"
 )
 if not defined OUT_DIR set "OUT_DIR=%CD%\build\flow-graph-shared"
-if not exist "%SDK_DIR%\xge.lib" goto missing_sdk
+if not exist "%SDK_DIR%\link.rsp" goto missing_sdk
 if not exist "%SDK_DIR%\xge.dll" goto missing_sdk
 if not exist "%OUT_DIR%" (
 	mkdir "%OUT_DIR%" || goto failed
 )
 
 set "OUT=%OUT_DIR%\xui_flow_graph_shared_widget_test.exe"
-set SRC=tests\xui\xui_flow_graph_shared_widget_test.c tests\xui\xui_test_proxy.c
-set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXGE_DEBUGMODE=0
+set SRC=tests\xui\xui_flow_graph_shared_widget_test.c
+set FLAGS=-O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type
 if defined XUI_FLOW_GRAPH_SHARED_MEMDEBUG set "FLAGS=%FLAGS% -DXUI_FLOW_GRAPH_SHARED_MEMDEBUG"
 set SYSTEM_LIBS=-lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -lwinmm -lavrt
-gcc %FLAGS% "-I%SDK_DIR%\source\include" @config/includes.rsp -o "%OUT%" %SRC% "%SDK_DIR%\xge.lib" %SYSTEM_LIBS% || goto failed
+python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link gcc %FLAGS% "-I%SDK_DIR%\source\include" -o "%OUT%" %SRC% %SYSTEM_LIBS% || goto failed
 for %%F in ("%SDK_DIR%\xge.dll") do set "SDK_DLL=%%~fF"
 for %%F in ("%OUT_DIR%\xge.dll") do set "RUN_DLL=%%~fF"
 if /i not "%SDK_DLL%"=="%RUN_DLL%" (

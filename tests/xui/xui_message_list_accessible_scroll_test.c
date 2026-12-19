@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,7 +135,7 @@ int main(void)
         "Paragraph nine\n\nParagraph ten\n\nParagraph eleven\n\nParagraph twelve\n\n"
         "| Column |\n| --- |\n| Cell marker |\n\nEnd marker\n";
     const xui_doc_desc_t doc_desc = {.iSize = sizeof(doc_desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_widget root_widget = NULL, host = NULL, list = NULL;
     xui_font font = NULL;
@@ -149,10 +149,9 @@ int main(void)
     xui_rect_t content, world;
     xui_accessible_node_t node;
 
-    xuiTestProxyInit(&proxy);
-    OK(xuiCreate(&context));
-    OK(xuiSetProxy(context, &proxy.tProxy));
-    OK(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, NULL, 0, 14, 0));
+    xuiTestRecorderInit(&proxy);
+    OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+    OK(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, NULL, 0, 14, 0));
     OK(xuiSetDefaultFont(context, font));
     OK(xuiInputViewport(context, 320, 240));
     OK(xuiWidgetCreate(context, &root_widget));
@@ -326,7 +325,7 @@ int main(void)
 
     xuiDocumentRelease(document);
     OK(xuiDestroyChecked(context));
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     if (!failures) puts("Embedded MessageList accessibility scroll passed");
     return failures ? 1 : 0;
 }

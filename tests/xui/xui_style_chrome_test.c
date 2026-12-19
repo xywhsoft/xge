@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
 #include "../src/xui/controls/xui_slider.c"
 #include "../src/xui/controls/xui_range_slider.c"
@@ -29,24 +30,24 @@ static int chrome_record(uint32_t color)
 	return XUI_OK;
 }
 
-static int chrome_fill(xui_proxy p, xui_draw_context d, xui_rect_t r, uint32_t c)
+static int chrome_fill(xui_test_hooks p, xui_draw_context d, xui_rect_t r, uint32_t c)
 { return chrome_record(c); }
-static int chrome_stroke(xui_proxy p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
+static int chrome_stroke(xui_test_hooks p, xui_draw_context d, xui_rect_t r, float w, uint32_t c)
 { return chrome_record(c); }
-static int chrome_circle(xui_proxy p, xui_draw_context d, float x, float y, float r, uint32_t c)
+static int chrome_circle(xui_test_hooks p, xui_draw_context d, float x, float y, float r, uint32_t c)
 { return chrome_record(c); }
-static int chrome_ring(xui_proxy p, xui_draw_context d, float x, float y, float r, float w, uint32_t c)
+static int chrome_ring(xui_test_hooks p, xui_draw_context d, float x, float y, float r, float w, uint32_t c)
 { return chrome_record(c); }
-static int chrome_line(xui_proxy p, xui_draw_context d, float x, float y, float xx, float yy, float w, uint32_t c)
+static int chrome_line(xui_test_hooks p, xui_draw_context d, float x, float y, float xx, float yy, float w, uint32_t c)
 { return chrome_record(c); }
-static int chrome_text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int chrome_text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
 
  return chrome_record(c); }
-static int chrome_surface(xui_proxy p, xui_draw_context d, xui_surface s, xui_rect_t src, xui_rect_t dst, uint32_t c, uint32_t flags)
+static int chrome_surface(xui_test_hooks p, xui_draw_context d, xui_surface s, xui_rect_t src, xui_rect_t dst, uint32_t c, uint32_t flags)
 { return chrome_record(c); }
 
-static void chrome_configure(xui_proxy p)
+static void chrome_configure(xui_test_hooks p)
 {
 	p->drawRectFill = chrome_fill;
 	p->drawRectStroke = chrome_stroke;
@@ -517,7 +518,7 @@ int main(void)
 {
 	pixel_fixture_t f;
 	if (!pixel_init_proxy(&f, chrome_configure)) return 1;
-	f.proxy.tProxy.surfaceDestroy(&f.proxy.tProxy, f.target);
+	f.proxy.hooks.surfaceDestroy(&f.proxy.hooks, f.target);
 	PIXEL_CHECK(xuiTestSurfaceCreate(&f.proxy, &f.target, 640, 480, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
 	chrome_sliders(&f);
 	chrome_bars(&f);

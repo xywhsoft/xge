@@ -102,9 +102,9 @@ static void cache(pixel_fixture_t* f, xui_widget link)
 			xui_render_stats_t stats = {.iSize = sizeof(stats)};
 			xui_vec2_t size;
 			PIXEL_CHECK(xuiWidgetSetPadding(link, padding[step]) == XUI_OK && xuiLayout(f->context) == XUI_OK);
-			xuiTestProxyResetTextCounters(&f->proxy);
+			xuiTestRecorderResetTextCounters(&f->proxy);
 			PIXEL_CHECK(xuiWidgetMeasureContent(link, (xui_vec2_t){0, 0}, &size) == XUI_OK && size.fX == 0 && size.fY == 0);
-			PIXEL_CHECK(xuiTestProxyGetTextShapeCount(&f->proxy) == 0 && xuiTestProxyGetTextMeasureCount(&f->proxy) == 0);
+			PIXEL_CHECK(xuiTestRecorderGetTextShapeCount(&f->proxy) == 0 && xuiTestRecorderGetTextMeasureCount(&f->proxy) == 0);
 			for (size_t v = 0; v < sizeof(visual_states) / sizeof(*visual_states); ++v) {
 				xui_surface s = xuiWidgetGetCacheSurface(link, visual_states[v]);
 				draws[v] = s ? xuiTestSurfaceGetTextDrawCount(s) : 0;
@@ -113,9 +113,9 @@ static void cache(pixel_fixture_t* f, xui_widget link)
 			xui_rect_t content = xuiWidgetGetContentRect(link);
 			xui_rect_t outer = xuiWidgetGetWorldRect(link);
 			PIXEL_CHECK(outer.fX == 36 && outer.fY == 28 && outer.fW == 120 && outer.fH == 80);
-			int shapes = xuiTestProxyGetTextShapeCount(&f->proxy);
+			int shapes = xuiTestRecorderGetTextShapeCount(&f->proxy);
 			cold_shapes += shapes;
-			PIXEL_CHECK(shapes == 1 && xuiTestProxyGetTextMeasureCount(&f->proxy) == 0);
+			PIXEL_CHECK(shapes == 1 && xuiTestRecorderGetTextMeasureCount(&f->proxy) == 0);
 			PIXEL_CHECK((f->proxy.iLastTextShapeFlags & XUI_TEXT_SHAPE_RTL) != 0);
 			for (size_t v = 0; v < sizeof(visual_states) / sizeof(*visual_states); ++v) {
 				xui_surface s = xuiWidgetGetCacheSurface(link, visual_states[v]);
@@ -137,11 +137,11 @@ static void cache(pixel_fixture_t* f, xui_widget link)
 					pixel_rect(stroke, content.fX, content.fY, content.fW, content.fH);
 				}
 			}
-			xuiTestProxyResetTextCounters(&f->proxy);
+			xuiTestRecorderResetTextCounters(&f->proxy);
 			PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK && xuiGetRenderStats(f->context, &stats) == XUI_OK);
 			warm_updates += stats.iUpdatedCaches;
-			PIXEL_CHECK(stats.iUpdatedCaches == 0 && xuiTestProxyGetTextShapeCount(&f->proxy) == 0 &&
-				xuiTestProxyGetTextMeasureCount(&f->proxy) == 0);
+			PIXEL_CHECK(stats.iUpdatedCaches == 0 && xuiTestRecorderGetTextShapeCount(&f->proxy) == 0 &&
+				xuiTestRecorderGetTextMeasureCount(&f->proxy) == 0);
 		}
 	}
 	printf("Cache: 12 invalidated and 12 quiet frames, %d shape calls, %d recorded text draws, %d quiet cache updates\n",
@@ -176,7 +176,7 @@ static void lifetime(pixel_fixture_t* f, xui_widget host, int key)
 	if (!link) return;
 	PIXEL_CHECK(xuiWidgetSetRect(link, (xui_rect_t){4, 4, 64, 24}) == XUI_OK &&
 		xuiWidgetAddChild(host, link) == XUI_OK && xuiRenderPrepare(f->context) == XUI_OK);
-	int destroyed = xuiTestProxyGetSurfaceDestroyCount(&f->proxy);
+	int destroyed = xuiTestRecorderGetSurfaceDestroyCount(&f->proxy);
 	PIXEL_CHECK(xuiWidgetLifetimeWatch(link, &watch, retired, &state) == XUI_OK);
 	PIXEL_CHECK(xuiHyperlinkSetClick(link, destroy_link, &state) == XUI_OK);
 	if (key) {
@@ -189,7 +189,7 @@ static void lifetime(pixel_fixture_t* f, xui_widget host, int key)
 	}
 	PIXEL_CHECK(state.callbacks == 1 && state.retired == 1 && xuiWidgetGetChildCount(host) == 0);
 	PIXEL_CHECK(xuiGetFocusWidget(f->context) == NULL && xuiGetPointerCapture(f->context) == NULL);
-	PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK && xuiTestProxyGetSurfaceDestroyCount(&f->proxy) == destroyed + 6);
+	PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK && xuiTestRecorderGetSurfaceDestroyCount(&f->proxy) == destroyed + 6);
 	xuiLifetimeUnwatch(&watch);
 	if (!state.retired) (void)xuiWidgetDestroyChecked(link);
 }

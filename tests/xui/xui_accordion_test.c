@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -501,7 +501,7 @@ cleanup:
 }
 
 static int __xuiAccordionMeasureAndRollbackTest(xui_context pContext, xui_widget pRoot,
-	xui_test_proxy_state_t* pProxy)
+	xui_test_recorder_t* hooks)
 {
 	static const float arrWidths[] = {0, 120, 500, XUI_LAYOUT_UNBOUNDED};
 	static const float arrExpected[] = {0, 120, 320, 320};
@@ -524,8 +524,8 @@ static int __xuiAccordionMeasureAndRollbackTest(xui_context pContext, xui_widget
 	XUI_TEST_CHECK(iRet == XUI_OK && pClient != NULL, "measure/fault fixture");
 	pFirst = pClient;
 	iChanges = xuiAccordionGetChangeCount(pAccordion);
-	iMeasures = xuiTestProxyGetTextMeasureCount(pProxy);
-	iShapes = xuiTestProxyGetTextShapeCount(pProxy);
+	iMeasures = xuiTestRecorderGetTextMeasureCount(hooks);
+	iShapes = xuiTestRecorderGetTextShapeCount(hooks);
 	XUI_TEST_CHECK(xrtAllocationBudgetCreate(1, &pBudget), "measure quota create");
 	bActive = xrtAllocationBudgetEnter(pBudget, &tScope);
 	XUI_TEST_CHECK(bActive, "measure quota enter");
@@ -540,8 +540,8 @@ static int __xuiAccordionMeasureAndRollbackTest(xui_context pContext, xui_widget
 	bActive = 0;
 	XUI_TEST_CHECK(xrtAllocationBudgetInfo(pBudget, &tInfo) && tInfo.PeakBytes == 0 &&
 		tInfo.Rejections == 0 && xuiAccordionGetChangeCount(pAccordion) == iChanges &&
-		xuiTestProxyGetTextMeasureCount(pProxy) == iMeasures &&
-		xuiTestProxyGetTextShapeCount(pProxy) == iShapes,
+		xuiTestRecorderGetTextMeasureCount(hooks) == iMeasures &&
+		xuiTestRecorderGetTextShapeCount(hooks) == iShapes,
 		"128 repeat measurements use no XRT allocation or proxy text work and do not mutate");
 	xrtAllocationBudgetFree(pBudget);
 	pBudget = NULL;
@@ -727,7 +727,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_accordion_test_events_t tEvents;
 	xui_accordion_destroy_events_t tDestroy;
 	xui_accordion_reentrant_destroy_t tReentrantDestroy;
@@ -788,7 +788,7 @@ int main(void)
 	tReentrantDestroy.iAddResult = XUI_ERROR_INVALID_STATE;
 	tEvents.iLastIndex = -1;
 	tEvents.iLastId = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
@@ -801,7 +801,7 @@ int main(void)
 	iRet = xuiWidgetRegisterType(pContext, &pReentrantType, &tTypeDesc);
 	XUI_TEST_CHECK(iRet == XUI_OK && pReentrantType != NULL,
 		"reentrant child type register");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 360.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -1359,7 +1359,7 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

@@ -2,13 +2,13 @@
 #define XRT_MODULE_MEMORY_DEBUG
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #undef NDEBUG
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 
-static xui_test_proxy_state_t proxy;
+static xui_test_recorder_t proxy;
 static size_t refs(xui_flow_graph graph)
 {
     xrtownershipref ref=xuiFlowGraphOwnership(graph);size_t count=0;
@@ -17,8 +17,7 @@ static size_t refs(xui_flow_graph graph)
 }
 static xui_context context(void)
 {
-    xui_context ctx=NULL;assert(xuiCreate(&ctx)==XUI_OK);
-    assert(xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK);return ctx;
+    xui_context ctx=NULL;assert(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK);return ctx;
 }
 static xui_widget canvas(xui_context ctx)
 {xui_widget widget=NULL;assert(xuiFlowGraphWidgetCreate(ctx,&widget,NULL)==XUI_OK);return widget;}
@@ -126,7 +125,7 @@ int main(void)
     xmemdebugsnapshot heap;
     assert(xrtMemDebugEnable(true));
 #endif
-    xuiTestProxyInit(&proxy);
+    xuiTestRecorderInit(&proxy);
     assert(xrtAllocationBudgetCreate(SIZE_MAX,&budget) && xrtAllocationBudgetEnter(budget,&scope));
     aliases();consuming_failure(0);consuming_failure(1);borrowed_slots();
     assert(!xrtGetError() && xrtAllocationBudgetLeave(&scope));

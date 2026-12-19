@@ -1,4 +1,4 @@
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -6,7 +6,7 @@
 enum { WIDTH = 720, HEIGHT = 520 };
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t backend;
+	xui_test_recorder_t backend;
 	xui_context context;
 	xui_surface target;
 } fixture_t;
@@ -26,7 +26,7 @@ static const char* phase;
 	printf("%s:%d: %s\n", phase, __LINE__, #expr); ++failures; } } while (0)
 #define REQUIRE(expr) do { if (!(expr)) { CHECK(0 && #expr); goto done; } } while (0)
 
-static int capture(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int capture(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (item != NULL && item->sText != NULL) for (size_t i = 0; i < sizeof(titles)/sizeof(titles[0]); ++i) {
@@ -44,13 +44,12 @@ static int init(fixture_t* f, int font_policy)
 {
 	xui_context_desc_t desc;
 	xui_widget root = NULL;
-	xuiTestProxyInit(&f->backend);
-	draw_text = f->backend.tProxy.drawText;
-	f->backend.tProxy.drawText = capture;
+	xuiTestRecorderInit(&f->backend);
+	draw_text = f->backend.hooks.drawText;
+	f->backend.hooks.drawText = capture;
 	xuiContextDescDefault(&desc);
 	desc.iSystemFontPolicy = font_policy;
-	return xuiCreateEx(&desc, &f->context) == XUI_OK &&
-		xuiSetProxy(f->context, &f->backend.tProxy) == XUI_OK &&
+	return xuiTestCreate(&f->backend.hooks, &desc, &f->context) == XUI_OK &&
 		xuiSetViewportSize(f->context, WIDTH, HEIGHT) == XUI_OK &&
 		xuiInputViewport(f->context, WIDTH, HEIGHT) == XUI_OK &&
 		xuiWidgetCreate(f->context, &root) == XUI_OK && xuiSetRootWidget(f->context, root) == XUI_OK &&
@@ -59,7 +58,7 @@ static int init(fixture_t* f, int font_policy)
 
 static void cleanup(fixture_t* f, xui_font a, xui_font b)
 {
-	xui_proxy proxy = &f->backend.tProxy;
+	xui_test_hooks proxy = &f->backend.hooks;
 	if (f->context != NULL) xuiDestroy(f->context);
 	if (f->target != NULL) (void)proxy->surfaceDestroy(proxy, f->target);
 	if (a != NULL) (void)proxy->fontDestroy(proxy, a);
@@ -90,7 +89,7 @@ static int same(xui_rect_t a, xui_rect_t b)
 static void font_case(void)
 {
 	fixture_t f = {0};
-	xui_proxy proxy = &f.backend.tProxy;
+	xui_test_hooks proxy = &f.backend.hooks;
 	xui_widget inherited = NULL, pinned = NULL, focus = NULL;
 	xui_font a = NULL, b = NULL;
 	xui_theme_t theme = {.iSize = sizeof(theme)};
@@ -153,7 +152,7 @@ done:
 static void lazy_case(void)
 {
 	fixture_t f = {0};
-	xui_proxy proxy = &f.backend.tProxy;
+	xui_test_hooks proxy = &f.backend.hooks;
 	xui_widget window = NULL;
 	xui_font named = NULL;
 	const xui_style_property_t style = {.iSize = sizeof(style), .sName = "font.name",

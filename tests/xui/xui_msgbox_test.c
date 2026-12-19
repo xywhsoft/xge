@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -173,7 +173,7 @@ static void __xuiMsgBoxDestroyResult(xui_msgbox pBox, int iResult, void* pUser)
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_msgbox_test_result_t tResult;
 	xui_msgbox_destroy_result_t tDestroyResult;
 	xui_context pContext;
@@ -232,15 +232,15 @@ int main(void)
 	pFont = NULL;
 	pContentCache = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 420.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -356,7 +356,7 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pContentCache) == 0,
 		"unchanged borrowed msgbox icon reuses cache");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pCustomIcon,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pCustomIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestSurfaceGetDrawCount(pContentCache) > 0,
@@ -364,7 +364,7 @@ int main(void)
 	iRet = xuiMsgBoxUseBuiltinIcon(pBox);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore builtin icon");
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	iRet = xuiWidgetInvalidate(xuiMsgBoxGetContentWidget(pBox), XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	XUI_TEST_CHECK(iRet == XUI_OK, "invalidate message content");
 	iRet = xuiRenderPrepare(pContext);
@@ -646,7 +646,7 @@ int main(void)
 cleanup:
 	if ( pNestedBox != NULL ) xuiMsgBoxDestroy(pNestedBox);
 	if ( pCustomIcon != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pCustomIcon);
+		tState.hooks.surfaceDestroy(&tState.hooks, pCustomIcon);
 	}
 	if ( pBox != NULL ) {
 		xuiMsgBoxDestroy(pBox);
@@ -658,7 +658,7 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

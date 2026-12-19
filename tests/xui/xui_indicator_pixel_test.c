@@ -61,19 +61,19 @@ static void toggle_layout_cases(pixel_fixture_t* f, xui_widget toggle)
 		PIXEL_CHECK(xuiToggleSetIndicatorSurface(toggle, NULL, src, NULL, src) == XUI_OK);
 		PIXEL_CHECK(xuiWidgetMeasure(toggle, constraint, &without_text) == XUI_OK);
 		PIXEL_CHECK(without_text.fX == with_text.fX);
-		f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, surface);
+		f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, surface);
 	}
 
 	PIXEL_CHECK(xuiWidgetSetLayoutType(f->root, XUI_LAYOUT_MANUAL) == XUI_OK);
 	PIXEL_CHECK(xuiWidgetSetRect(toggle, (xui_rect_t){0, 0, 32, 25}) == XUI_OK);
-	xuiTestProxyResetTextCounters(&f->proxy);
+	xuiTestRecorderResetTextCounters(&f->proxy);
 	pixel_paint(f, toggle, 0);
-	PIXEL_CHECK(xuiTestProxyGetTextMeasureCount(&f->proxy) == 0);
+	PIXEL_CHECK(xuiTestRecorderGetTextMeasureCount(&f->proxy) == 0);
 	pixel_rect(xuiToggleGetTrackRect(toggle), 0, 1.25f, 32, 22.5f);
 	PIXEL_CHECK(xuiWidgetSetRect(toggle, (xui_rect_t){0, 0, 300, 25}) == XUI_OK);
-	xuiTestProxyResetTextCounters(&f->proxy);
+	xuiTestRecorderResetTextCounters(&f->proxy);
 	pixel_paint(f, toggle, 0);
-	PIXEL_CHECK(xuiTestProxyGetTextMeasureCount(&f->proxy) == 2);
+	PIXEL_CHECK(xuiTestRecorderGetTextMeasureCount(&f->proxy) == 2);
 	PIXEL_CHECK(xuiToggleGetTrackRect(toggle).fW > 64);
 }
 
@@ -107,7 +107,7 @@ static void dpi_cases(pixel_fixture_t* f, xui_widget checkbox, xui_widget radio,
 		pixel_rect(xuiToggleGetInnerTextRect(toggle), 75, 5.75f, 42.5f, 22.5f);
 		pixel_rect(xuiToggleGetTextRect(toggle), 0, 0, 55, 34);
 	}
-	f->proxy.tProxy.surfaceDestroy(&f->proxy.tProxy, target);
+	f->proxy.hooks.surfaceDestroy(&f->proxy.hooks, target);
 }
 
 static void cache_error(xui_context context, const xui_error_info_t* error, void* user)
@@ -127,7 +127,7 @@ static void cache_failure_case(pixel_fixture_t* f, xui_widget widget)
 	bounds.fW += 5;
 	PIXEL_CHECK(xuiWidgetSetRect(widget, bounds) == XUI_OK);
 	PIXEL_CHECK(xuiSetErrorCallback(f->context, cache_error, &failed) == XUI_OK);
-	xuiTestProxyFailNextSurfaceCreate(&f->proxy, XUI_ERROR_OUT_OF_MEMORY);
+	xuiTestRecorderFailNextSurfaceCreate(&f->proxy, XUI_ERROR_OUT_OF_MEMORY);
 	PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK);
 	PIXEL_CHECK(failed == widget);
 	PIXEL_CHECK(xuiWidgetGetStateId(widget) == state);

@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <math.h>
@@ -52,34 +52,34 @@ static void __xuiStepBarTestError(xui_context pContext, const xui_error_info_t* 
 	g_pLastErrorWidget = pError->pWidget;
 }
 
-static int __xuiStepBarTestCircleStroke(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiStepBarTestCircleStroke(xui_test_hooks hooks, xui_draw_context pDraw,
 	float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
 	if ( g_bFailCircleStroke ) {
 		g_bFailCircleStroke = 0;
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
-	return g_onCircleStroke(pProxy, pDraw, fX, fY, fRadius, fWidth, iColor);
+	return g_onCircleStroke(hooks, pDraw, fX, fY, fRadius, fWidth, iColor);
 }
 
-static int __xuiStepBarTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiStepBarTestDrawLine(xui_test_hooks hooks, xui_draw_context pDraw,
 	float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	if ( iColor == XUI_TEST_STEP_LINK_COLOR ) {
 		g_iStepLinkCalls++;
 		if ( fX1 <= fX0 && fY1 <= fY0 ) g_iStepLinksWithoutGap++;
 	}
-	return g_onDrawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+	return g_onDrawLine(hooks, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
 }
 
-static int __xuiStepBarTestDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiStepBarTestDrawRectFill(xui_test_hooks hooks, xui_draw_context pDraw,
 	xui_rect_t tRect, uint32_t iColor)
 {
 	if ( iColor == XUI_TEST_STEP_PADDING_BACKGROUND ) g_tPaddingBackground = tRect;
-	return g_onDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return g_onDrawRectFill(hooks, pDraw, tRect, iColor);
 }
 
-static int __xuiStepBarTestDrawText(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiStepBarTestDrawText(xui_test_hooks hooks, xui_draw_context pDraw,
 	const xui_text_item_t* pText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
 	const char* sText = pText->sText;
@@ -94,7 +94,7 @@ static int __xuiStepBarTestDrawText(xui_proxy pProxy, xui_draw_context pDraw,
 			g_arrSlotDraws[iAxis][iStep].iCount++;
 		}
 	}
-	return g_onDrawText(pProxy, pDraw, pText, tRect, iColor, iFlags);
+	return g_onDrawText(hooks, pDraw, pText, tRect, iColor, iFlags);
 }
 
 static int __xuiStepBarTestDotSlots(xui_context pContext, xui_widget pDot, xui_widget pVertical)
@@ -442,7 +442,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pArrow;
@@ -483,23 +483,23 @@ int main(void)
 	pFont = NULL;
 	pBudget = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	g_onCircleStroke = tState.tProxy.drawCircleStroke;
-	tState.tProxy.drawCircleStroke = __xuiStepBarTestCircleStroke;
-	g_onDrawLine = tState.tProxy.drawLine;
-	tState.tProxy.drawLine = __xuiStepBarTestDrawLine;
-	g_onDrawText = tState.tProxy.drawText;
-	tState.tProxy.drawText = __xuiStepBarTestDrawText;
-	g_onDrawRectFill = tState.tProxy.drawRectFill;
-	tState.tProxy.drawRectFill = __xuiStepBarTestDrawRectFill;
+	xuiTestRecorderInit(&tState);
+	g_onCircleStroke = tState.hooks.drawCircleStroke;
+	tState.hooks.drawCircleStroke = __xuiStepBarTestCircleStroke;
+	g_onDrawLine = tState.hooks.drawLine;
+	tState.hooks.drawLine = __xuiStepBarTestDrawLine;
+	g_onDrawText = tState.hooks.drawText;
+	tState.hooks.drawText = __xuiStepBarTestDrawText;
+	g_onDrawRectFill = tState.hooks.drawRectFill;
+	tState.hooks.drawRectFill = __xuiStepBarTestDrawRectFill;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
 	iRet = xuiSetErrorCallback(pContext, __xuiStepBarTestError, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK, "error callback set");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "step", 4, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "step", 4, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -847,9 +847,9 @@ int main(void)
 		printf("dot geometry matrix passed; max-count draws: %d cold, 0 warm\n", iDraws);
 
 		iChildren = xuiWidgetGetChildCount(pRoot);
-		iDestroyBefore = xuiTestProxyGetSurfaceDestroyCount(&tState);
+		iDestroyBefore = xuiTestRecorderGetSurfaceDestroyCount(&tState);
 		XUI_TEST_CHECK(xuiWidgetDestroyChecked(pDot) == XUI_OK && xuiWidgetGetChildCount(pRoot) == iChildren - 1 &&
-			xuiTestProxyGetSurfaceDestroyCount(&tState) > iDestroyBefore,
+			xuiTestRecorderGetSurfaceDestroyCount(&tState) > iDestroyBefore,
 			"checked destroy detaches the bar and releases its cache");
 	}
 
@@ -858,13 +858,13 @@ cleanup:
 		xrtAllocationBudgetFree(pBudget);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

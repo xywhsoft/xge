@@ -3,7 +3,7 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 typedef struct cache_state {
@@ -28,8 +28,8 @@ static void report(xui_context context,const xui_error_info_t* error,void* raw)
 static void check(int action,int diagnostic,int ambientPresent,int tail)
 {
     cache_state s={0};s.action=action;s.diagnostic=diagnostic;s.tail=tail;
-    xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);xui_widget widget=NULL;xui_surface target=NULL;
-    assert(xrtGetError()==NULL && xuiCreate(&s.context)==XUI_OK && xuiSetProxy(s.context,&backend.tProxy)==XUI_OK);
+    xui_test_recorder_t backend;xuiTestRecorderInit(&backend);xui_widget widget=NULL;xui_surface target=NULL;
+    assert(xrtGetError()==NULL && xuiTestCreate(&backend.hooks, NULL, &s.context)==XUI_OK);
     assert(xuiContextLifetimeWatch(s.context,&s.link,gone,&s)==XUI_OK);
     assert(xuiWidgetCreate(s.context,&widget)==XUI_OK && xuiWidgetSetRect(widget,(xui_rect_t){0,0,64,64})==XUI_OK);
     assert(xuiSetRootWidget(s.context,widget)==XUI_OK && xuiWidgetSetCacheRenderCallback(widget,render,&s)==XUI_OK);
@@ -45,7 +45,7 @@ static void check(int action,int diagnostic,int ambientPresent,int tail)
     if(!action)assert(s.reports>0);
     xrtClearError();xrtErrorFree(s.expected);xrtErrorFree(ambient);
     if(!s.gone)xuiDestroy(s.context);
-    assert(s.gone==1);backend.tProxy.surfaceDestroy(&backend.tProxy,target);xrtClearError();
+    assert(s.gone==1);backend.hooks.surfaceDestroy(&backend.hooks,target);xrtClearError();
 }
 
 typedef struct cache_invalidation {
@@ -63,12 +63,12 @@ static int invalidateOnFirstPaint(xui_widget widget,xui_draw_context draw,uint32
 
 static void checkInvalidationDuringPaint(bool allStates,uint32_t flags)
 {
-    xui_test_proxy_state_t backend;
+    xui_test_recorder_t backend;
     xui_context context=NULL;
     xui_widget widget=NULL;
     cache_invalidation test={.flags=flags};
-    xuiTestProxyInit(&backend);
-    assert(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&backend.tProxy)==XUI_OK);
+    xuiTestRecorderInit(&backend);
+    assert(xuiTestCreate(&backend.hooks, NULL, &context)==XUI_OK);
     assert(xuiInputViewport(context,64,64)==XUI_OK);
     assert(xuiWidgetCreate(context,&widget)==XUI_OK && xuiWidgetSetRect(widget,(xui_rect_t){0,0,64,64})==XUI_OK);
     assert(xuiSetRootWidget(context,widget)==XUI_OK);

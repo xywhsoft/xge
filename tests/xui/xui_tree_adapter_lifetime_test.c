@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #define main xui_tree_reference_main
 #include "xui_tree_view_test.c"
 #undef main
@@ -65,17 +66,16 @@ static int adapter_node(xui_widget tree, int index, xui_tree_view_node_t* node, 
 
 static int run_case(int mode, int atNode)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	adapter_case_t state = {0};
 	xui_widget tree = NULL;
 	xui_tree_view_node_t old = __xuiTreeViewTestNode(50, -1);
 	xvalue* current = NULL;
 	int iFailed = 0, result;
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	state.mode = mode;
 	state.atNode = atNode;
-	XUI_TEST_CHECK(xuiCreate(&state.context) == XUI_OK &&
-		xuiSetProxy(state.context, &proxy.tProxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiTestCreate(&proxy.hooks, NULL, &state.context) == XUI_OK &&
 		xuiWidgetCreate(state.context, &state.parent) == XUI_OK &&
 		xuiTreeViewCreate(state.context, &tree, NULL) == XUI_OK, "adapter fixture");
 	(void)xuiSetRootWidget(state.context, state.parent);
@@ -174,15 +174,15 @@ static int owned_node(xui_widget tree, int index, xui_tree_view_node_output_t* n
 static int run_owner_edge(enum owner_edge edge)
 {
 	static const xrtownershipops ops = {owner_refs, owner_trace};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	adapter_owner_t count = {.refs = 1, .mutation = XUI_ERROR_INVALID_STATE};
 	adapter_owner_t node = {.refs = 1, .isNode = 1, .mutation = XUI_ERROR_INVALID_STATE};
 	const xui_callback_owner_t countOwner = {{&count, &ops}, owner_hold, owner_drop};
 	const xui_callback_owner_t nodeOwner = {{&node, &ops}, owner_hold, owner_drop};
 	int iFailed = 0, result;
-	xuiTestProxyInit(&proxy);
-	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&proxy);
+	XUI_TEST_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
 		xuiTreeViewCreate(context, &count.tree, NULL) == XUI_OK, "owned adapter fixture");
 	node.tree = count.tree;
 	XUI_TEST_CHECK(xuiTreeViewSetAdapterOwned(count.tree, owned_count, &count, &countOwner,

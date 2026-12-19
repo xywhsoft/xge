@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -27,7 +27,7 @@ typedef struct {
 	xui_surface target;
 } fixture_t;
 
-static xui_proxy_t original;
+static xui_test_hooks_t original;
 static commands_t commands;
 static int failures;
 
@@ -39,27 +39,27 @@ static int failures;
 	fprintf(stderr, "line %d: %s\n", __LINE__, #expr); ++failures; goto cleanup; \
 } } while (0)
 
-static int rect_fill(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
+static int rect_fill(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
 {
 	++commands.fills;
 	if (color == node_color || color == selected) ++commands.nodes;
 	return original.drawRectFill(proxy, draw, rect, color);
 }
 
-static int circle_fill(xui_proxy proxy, xui_draw_context draw, float x, float y, float r, uint32_t color)
+static int circle_fill(xui_test_hooks proxy, xui_draw_context draw, float x, float y, float r, uint32_t color)
 {
 	if (color == port_color) ++commands.ports;
 	return original.drawCircleFill(proxy, draw, x, y, r, color);
 }
 
-static int line(xui_proxy proxy, xui_draw_context draw, float x0, float y0, float x1, float y1,
+static int line(xui_test_hooks proxy, xui_draw_context draw, float x0, float y0, float x1, float y1,
 	float width, uint32_t color)
 {
 	if (color == edge_color) ++commands.edges;
 	return original.drawLine(proxy, draw, x0, y0, x1, y1, width, color);
 }
 
-static void capture(xui_proxy proxy)
+static void capture(xui_test_hooks proxy)
 {
 	original = *proxy;
 	proxy->drawRectFill = rect_fill;
@@ -67,7 +67,7 @@ static void capture(xui_proxy proxy)
 	proxy->drawLine = line;
 }
 
-static int create_fixture(fixture_t* f, xui_proxy proxy, xui_flow_graph graph, int clipped)
+static int create_fixture(fixture_t* f, xui_test_hooks proxy, xui_flow_graph graph, int clipped)
 {
 	const xui_context_desc_t ctx = {.iSize = sizeof(ctx), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	const xui_surface_desc_t surface = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
@@ -77,7 +77,7 @@ static int create_fixture(fixture_t* f, xui_proxy proxy, xui_flow_graph graph, i
 		.iSelectedNodeColor = selected, .iPortColor = port_color, .iEdgeColor = edge_color};
 	xui_widget root, clip;
 	if (proxy) {
-		if (!OK(xuiCreateEx(&ctx, &f->ui)) || !OK(xuiSetProxy(f->ui, proxy)) ||
+		if (!OK(xuiCreateEx(&ctx, &f->ui)) || !OK(xuiTestRecord(f->ui, proxy)) ||
 		    !OK(proxy->surfaceCreate(proxy, &f->target, &surface))) return 0;
 	} else if (!OK(xuiCreateXgeEx(&ctx, &f->ui)) || !OK(xuiSurfaceCreate(f->ui, &f->target, &surface))) {
 		return 0;
@@ -92,7 +92,7 @@ static int create_fixture(fixture_t* f, xui_proxy proxy, xui_flow_graph graph, i
 		OK(xuiWidgetSetRect(f->canvas, (xui_rect_t){8, 10, 248, 170}));
 }
 
-static void destroy_fixture(fixture_t* f, xui_proxy proxy)
+static void destroy_fixture(fixture_t* f, xui_test_hooks proxy)
 {
 	if (f->ui) CHECK(OK(xuiDestroyChecked(f->ui)));
 	if (f->target && proxy) proxy->surfaceDestroy(proxy, f->target);
@@ -179,12 +179,12 @@ static void count(const char* phase, int nodes, int edges, int ports, int max_fi
  * actual pixels and cache statistics and never installs drawing callbacks. */
 static void command_cases(void)
 {
-	static xui_test_proxy_state_t state;
+	static xui_test_recorder_t state;
 	xui_flow_graph graph = NULL;
 	fixture_t f = {0};
-	xuiTestProxyInit(&state);
-	capture(&state.tProxy);
-	REQUIRE(create_pixel_graph(&graph) && create_fixture(&f, &state.tProxy, graph, 1));
+	xuiTestRecorderInit(&state);
+	capture(&state.hooks);
+	REQUIRE(create_pixel_graph(&graph) && create_fixture(&f, &state.hooks, graph, 1));
 	commands = (commands_t){0};
 	REQUIRE(OK(xuiRender(f.ui, f.target, &damage, 1)));
 	count("cold", 2, 1, 4, 24);
@@ -196,7 +196,7 @@ static void command_cases(void)
 		OK(xuiRender(f.ui, f.target, &damage, 1)));
 	count("warm repaint", 2, 1, 4, 24);
 cleanup:
-	destroy_fixture(&f, &state.tProxy);
+	destroy_fixture(&f, &state.hooks);
 	if (graph) CHECK(OK(xuiFlowGraphDestroyChecked(graph)));
 }
 
@@ -260,14 +260,14 @@ static int timed_render(const fixture_t* f, LONGLONG* elapsed)
 
 static void cost_cases(void)
 {
-	static xui_test_proxy_state_t state;
+	static xui_test_recorder_t state;
 	xui_flow_graph graph = NULL;
 	fixture_t f = {0};
 	LARGE_INTEGER freq;
 	LONGLONG times[3][COST_SAMPLES];
 	const char* phases[] = {"cold", "warm retained", "warm repaint"};
-	xuiTestProxyInit(&state);
-	capture(&state.tProxy);
+	xuiTestRecorderInit(&state);
+	capture(&state.hooks);
 	REQUIRE(QueryPerformanceFrequency(&freq) && OK(xuiFlowGraphCreate(&graph)));
 	for (int i = 0; i < COST_NODES; ++i) {
 		int node;
@@ -280,7 +280,7 @@ static void cost_cases(void)
 		}
 	}
 	for (int i = 0; i < COST_SAMPLES; ++i) {
-		REQUIRE(create_fixture(&f, &state.tProxy, graph, 0));
+		REQUIRE(create_fixture(&f, &state.hooks, graph, 0));
 		for (int phase = 0; phase < 3; ++phase) {
 			int paint = phase != 1;
 			if (phase == 2) REQUIRE(OK(xuiWidgetInvalidate(f.canvas, XUI_WIDGET_DIRTY_CACHE)));
@@ -289,7 +289,7 @@ static void cost_cases(void)
 				paint * (COST_NODES + 24));
 			else CHECK(commands.nodes == paint * COST_NODES && commands.ports == paint * COST_NODES * COST_PORTS);
 		}
-		destroy_fixture(&f, &state.tProxy);
+		destroy_fixture(&f, &state.hooks);
 		f = (fixture_t){0};
 	}
 	for (int phase = 0; phase < 3; ++phase) {
@@ -298,7 +298,7 @@ static void cost_cases(void)
 			1e6 * times[phase][COST_SAMPLES / 2] / freq.QuadPart, COST_SAMPLES, COST_NODES, COST_PORTS);
 	}
 cleanup:
-	destroy_fixture(&f, &state.tProxy);
+	destroy_fixture(&f, &state.hooks);
 	if (graph) CHECK(OK(xuiFlowGraphDestroyChecked(graph)));
 }
 

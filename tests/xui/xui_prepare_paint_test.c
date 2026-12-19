@@ -1,5 +1,5 @@
 #include "../src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -58,7 +58,7 @@ static int paint(xui_widget widget, xui_draw_context draw, uint32_t state, void*
 
 static void run_case(int mode, int overlay, int initial_style)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	fixture_t f = {0};
 	xui_widget root;
 	xui_widget_type parent, derived;
@@ -69,9 +69,8 @@ static void run_case(int mode, int overlay, int initial_style)
 	xui_cache_policy_t policy;
 	int count;
 	f.mode = mode;
-	xuiTestProxyInit(&proxy);
-	CHECK(xuiCreate(&f.context) == XUI_OK);
-	CHECK(xuiSetProxy(f.context, &proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&proxy);
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &f.context) == XUI_OK);
 	CHECK(xuiSetViewportSize(f.context, 200, 100) == XUI_OK);
 	CHECK(xuiWidgetCreate(f.context, &root) == XUI_OK);
 	CHECK(xuiSetRootWidget(f.context, root) == XUI_OK);

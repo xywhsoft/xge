@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -71,7 +71,7 @@ static int watch_option(xui_widget pOption, int bCard, observer_t* p)
 
 static void run_case(const char* sCase, enum attach_kind iKind, int bPending)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	observer_t tObserver = {0};
 	xallocationbudgetinfo tBudgetInfo = {.Size = sizeof(tBudgetInfo)};
 	xui_context pContext = NULL;
@@ -83,8 +83,8 @@ static void run_case(const char* sCase, enum attach_kind iKind, int bPending)
 	const int bCard = iKind == WIDGET_INSERT || iKind == ADD_CARD || iKind == SET_CARD_GROUP;
 	int iStatus, bSuccess, iExpectedIndex;
 
-	xuiTestProxyInit(&tProxy);
-	REQUIRE(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	REQUIRE(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 640, 1024) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiRadioGroupCreate(pContext, &pGroup, &tGroup) == XUI_OK && xuiWidgetAddChild(pRoot, pGroup) == XUI_OK);

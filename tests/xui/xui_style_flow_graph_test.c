@@ -1,20 +1,20 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
 #define CHECK(e,m) do { if(!(e)) { printf("flow graph style: %s (%d)\n",m,__LINE__); failed=1; goto cleanup; } } while(0)
 static uint32_t seen[4096];
 static int count;
-static int (*baseFill)(xui_proxy,xui_draw_context,xui_rect_t,uint32_t);
-static int (*baseLine)(xui_proxy,xui_draw_context,float,float,float,float,float,uint32_t);
+static int (*baseFill)(xui_test_hooks,xui_draw_context,xui_rect_t,uint32_t);
+static int (*baseLine)(xui_test_hooks,xui_draw_context,float,float,float,float,float,uint32_t);
 static xui_draw_text_proc baseText;
 static int has(uint32_t c) { int i; for(i=0;i<count;i++) if(seen[i]==c) return 1; return 0; }
-static int fill(xui_proxy p,xui_draw_context d,xui_rect_t r,uint32_t c)
+static int fill(xui_test_hooks p,xui_draw_context d,xui_rect_t r,uint32_t c)
 { if(count<4096) seen[count++]=c; return baseFill(p,d,r,c); }
-static int line(xui_proxy p,xui_draw_context d,float x,float y,float x2,float y2,float w,uint32_t c)
+static int line(xui_test_hooks p,xui_draw_context d,float x,float y,float x2,float y2,float w,uint32_t c)
 { if(count<4096) seen[count++]=c; return baseLine(p,d,x,y,x2,y2,w,c); }
-static int text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
+static int text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
 {
     if(count<4096) seen[count++]=c;
     return baseText(p, d, pTextItem, r, c, flags);
@@ -64,7 +64,7 @@ int main(void)
 		"flowgraph.badge.success_color","flowgraph.text.color","flowgraph.text.summary_color",
 		"flowgraph.node.disabled_color","flowgraph.text.disabled_color","flowgraph.edge.taken_color",
 		"flowgraph.diagnostic.badge_color","flowgraph.diagnostic.text_color"};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context ctx=NULL;
 	xui_flow_graph graph=NULL;
 	xui_widget widget=NULL;
@@ -77,12 +77,12 @@ int main(void)
 	xui_style_property_t props[11];
 	uint32_t revision;
 	int i,a,b,failed=0;
-	xuiTestProxyInit(&proxy);
-	baseFill=proxy.tProxy.drawRectFill; proxy.tProxy.drawRectFill=fill;
-	baseLine=proxy.tProxy.drawLine; proxy.tProxy.drawLine=line;
-	baseText=proxy.tProxy.drawText; proxy.tProxy.drawText=text;
-	CHECK(xuiCreate(&ctx)==XUI_OK && xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK,"context");
-	CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK,"font");
+	xuiTestRecorderInit(&proxy);
+	baseFill=proxy.hooks.drawRectFill; proxy.hooks.drawRectFill=fill;
+	baseLine=proxy.hooks.drawLine; proxy.hooks.drawLine=line;
+	baseText=proxy.hooks.drawText; proxy.hooks.drawText=text;
+	CHECK(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK,"context");
+	CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK,"font");
 	CHECK(xuiSetDefaultFont(ctx,font)==XUI_OK && xuiInputViewport(ctx,640,400)==XUI_OK,"viewport");
 	CHECK(xuiFlowGraphCreate(&graph)==XUI_OK,"graph");
 	memset(&node,0,sizeof(node)); node.iSize=sizeof(node); node.sId="a"; node.sType="start"; node.sTitle="Node";
@@ -138,6 +138,6 @@ int main(void)
 cleanup:
 	if(ctx) xuiDestroy(ctx);
 	if(graph) xuiFlowGraphDestroy(graph);
-	if(font) proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+	if(font) proxy.hooks.fontDestroy(&proxy.hooks,font);
 	return failed;
 }
