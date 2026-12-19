@@ -1,3 +1,5 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalXgeTextShape) __real_xuiInternalXgeTextShape;
 #include "xge.h"
 #include "xui.h"
 
@@ -10,16 +12,16 @@
 #define BLACK XUI_COLOR_RGBA(0, 0, 0, 255)
 enum { W = 260, H = 88 };
 static unsigned char pixels[H][W][4], reference[H][W][4];
-static xui_text_shape_proc shape_proc;
+
 static int shapes, checks, failures, ran, arabic;
 
 #define REQUIRE(c) do { if (!(c)) { fprintf(stderr, "Input bidi render setup line %d: %s\n", __LINE__, #c); goto done; } } while (0)
 #define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr, "Input bidi render line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
-static int count_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+int __wrap_xuiInternalXgeTextShape(const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	++shapes;
-	return shape_proc(proxy, item, shape);
+	return __real_xuiInternalXgeTextShape(item, shape);
 }
 
 static int selected_at(int x, int y)
@@ -30,7 +32,6 @@ static int selected_at(int x, int y)
 
 static int frame(void* user)
 {
-	xui_proxy_t proxy = xuiProxyXge();
 	xui_context context = NULL;
 	xui_widget root, input;
 	xui_font font = NULL;
@@ -44,17 +45,15 @@ static int frame(void* user)
 		.iFormat=XUI_SURFACE_FORMAT_RGBA8, .iFlags=XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	const xui_rect_i_t full = {0, 0, W, H};
 	const xui_rect_t widget = {13, 14, 226, 62};
-	shape_proc = proxy.textShape;
-	REQUIRE(shape_proc && proxy.surfaceReadRGBA);
-	proxy.textShape = count_shape;
-	REQUIRE(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK);
-	REQUIRE(proxy.fontLoadFile(&proxy, &font, user, 32, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+
+	REQUIRE(xuiCreate(&context) == XUI_OK);
+	REQUIRE(xuiContextXgeLoadFont(context, &font, user, 32, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
 		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK && xuiSetViewportSize(context, W, H) == XUI_OK);
 	REQUIRE(xuiInputCreate(context, &input, &desc) == XUI_OK && xuiWidgetAddChild(root, input) == XUI_OK &&
 		xuiWidgetSetRect(input, widget) == XUI_OK && xuiLayout(context) == XUI_OK);
-	REQUIRE(proxy.surfaceCreate(&proxy, &image, &surface) == XUI_OK &&
-		proxy.surfaceCreate(&proxy, &expected, &surface) == XUI_OK);
+	REQUIRE(xuiSurfaceCreate(context, &image, &surface) == XUI_OK &&
+		xuiSurfaceCreate(context, &expected, &surface) == XUI_OK);
 	xui_text_item_t item = {.iSize=sizeof(item), .pFont=font, .sText="AB ", .iTextSize=3,
 		.iFlags=XUI_TEXT_SHAPE_DEFAULT};
 	REQUIRE(xuiTextShape(context, &item, &ltr) == XUI_OK && ltr.iClusterCount == 3);
@@ -67,15 +66,14 @@ static int frame(void* user)
 	content.fX += widget.fX; content.fY += widget.fY;
 	int x = content.fX + (int)lroundf(latin);
 	int y = (int)lroundf(content.fY + (content.fH - rtl.fHeight) * .5f);
-	REQUIRE(proxy.surfaceClear(&proxy, expected, XUI_COLOR_WHITE) == XUI_OK &&
-		proxy.drawBegin(&proxy, &draw, expected) == XUI_OK);
-	REQUIRE(proxy.drawTextShapeRange(&proxy, draw, &rtl, 0, 6,
-		(xui_rect_t){x, y, (int)ceilf(rtl_width), (int)ceilf(rtl.fHeight)}, BLACK, XUI_TEXT_RTL) == XUI_OK);
-	int draw_status = proxy.drawEnd(&proxy, draw);
+	REQUIRE(xuiSurfaceClear(expected, XUI_COLOR_WHITE) == XUI_OK &&
+		xuiDrawBegin(expected, &draw) == XUI_OK);
+	REQUIRE(xuiDrawTextShapeRange(draw, &rtl, 0, 6, (xui_rect_t){x, y, (int)ceilf(rtl_width), (int)ceilf(rtl.fHeight)}, BLACK, XUI_TEXT_RTL) == XUI_OK);
+	int draw_status = xuiDrawReleaseChecked(draw);
 	draw = NULL;
-	REQUIRE(draw_status == XUI_OK && proxy.surfaceReadRGBA(&proxy, expected, &reference[0][0][0], W * 4) == XUI_OK);
-	REQUIRE(proxy.surfaceClear(&proxy, image, XUI_COLOR_WHITE) == XUI_OK && xuiRender(context, image, &full, 1) == XUI_OK &&
-		proxy.surfaceReadRGBA(&proxy, image, &pixels[0][0][0], W * 4) == XUI_OK);
+	REQUIRE(draw_status == XUI_OK && xuiSurfaceReadRGBA(expected, &reference[0][0][0], W * 4) == XUI_OK);
+	REQUIRE(xuiSurfaceClear(image, XUI_COLOR_WHITE) == XUI_OK && xuiRender(context, image, &full, 1) == XUI_OK &&
+		xuiSurfaceReadRGBA(image, &pixels[0][0][0], W * 4) == XUI_OK);
 	int ink = 0, different = 0;
 	for (int row = content.fY + 1; row < content.fY + content.fH - 1; ++row) {
 		for (int col = x + 1; col < x + (int)rtl_width - 1; ++col) {
@@ -90,7 +88,7 @@ static int frame(void* user)
 	CHECK(different < ink / 20);
 	int before = shapes;
 	REQUIRE(xuiInputSetSelection(input, 0, 5) == XUI_OK && xuiRender(context, image, &full, 1) == XUI_OK &&
-		proxy.surfaceReadRGBA(&proxy, image, &pixels[0][0][0], W * 4) == XUI_OK);
+		xuiSurfaceReadRGBA(image, &pixels[0][0][0], W * 4) == XUI_OK);
 	int band = content.fY + 5;
 	CHECK(selected_at(content.fX + 6, band));
 	CHECK(!selected_at(x + 5, band));
@@ -100,13 +98,13 @@ static int frame(void* user)
 	CHECK(shapes == before);
 	ran = 1;
 done:
-	if (draw) proxy.drawEnd(&proxy, draw);
+	if (draw) xuiDrawReleaseChecked(draw);
 	xuiTextShapeFree(&rtl);
 	xuiTextShapeFree(&ltr);
 	if (context) xuiDestroy(context);
-	if (font) proxy.fontDestroy(&proxy, font);
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (expected) proxy.surfaceDestroy(&proxy, expected);
+	if (font) xuiFontReleaseChecked(font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (expected) xuiSurfaceReleaseChecked(expected);
 	xgeQuit();
 	return XGE_OK;
 }

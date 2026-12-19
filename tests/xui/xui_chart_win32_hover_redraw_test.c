@@ -1,3 +1,5 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalDrawCircleStroke) __real_xuiInternalDrawCircleStroke;
 #include "xge.h"
 #include "xui.h"
 
@@ -9,14 +11,13 @@
 enum { WIDTH = 360, HEIGHT = 256, CLIP_LEFT = 18, CLIP_TOP = 50, CLIP_RIGHT = 286 };
 static const uint32_t tip = XUI_COLOR_RGBA(220, 51, 171, 255);
 static unsigned char pixels[HEIGHT][WIDTH][4];
-static xui_draw_circle_stroke_proc draw_circle;
+
 static int checks, failures, setup, ran, rings;
 
 typedef struct fixture_t {
 	HWND window;
 	xui_context ui;
 	xui_widget chart;
-	xui_proxy_t proxy;
 	xui_surface target;
 	int tips, item;
 } fixture_t;
@@ -27,11 +28,11 @@ typedef struct fixture_t {
 #define REQUIRE(expr) do { if (!(expr)) { ++setup; \
 	fprintf(stderr, "Chart hover redraw setup line %d: %s\n", __LINE__, #expr); goto cleanup; } } while (0)
 
-static int track_ring(xui_proxy proxy, xui_draw_context draw, float x, float y,
+int __wrap_xuiInternalDrawCircleStroke(xui_draw_context draw, float x, float y,
 	float radius, float width, uint32_t color)
 {
 	if (radius == 7 && width == 2) ++rings;
-	return draw_circle(proxy, draw, x, y, radius, width, color);
+	return __real_xuiInternalDrawCircleStroke(draw, x, y, radius, width, color);
 }
 
 static int tooltip(xui_widget widget, int series, int item, char* text, int capacity, void* user)
@@ -49,7 +50,7 @@ static int mouse(fixture_t* f, UINT msg, WPARAM buttons, POINT at)
 {
 	if (msg == WM_MOUSEWHEEL && !ClientToScreen(f->window, &at)) return 0;
 	SendMessageW(f->window, msg, buttons, MAKELPARAM(at.x, at.y));
-	return OK(xuiProxyXgePumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->ui));
 }
 
@@ -60,7 +61,7 @@ static int paint(fixture_t* f, int initial)
 	f->item = -1;
 	return OK(xuiUpdate(f->ui, 0)) && (initial || xuiHasDamage(f->ui)) &&
 		OK(xuiRender(f->ui, f->target, initial ? &full : NULL, initial ? 1 : 0)) &&
-		OK(f->proxy.surfaceReadRGBA(&f->proxy, f->target, pixels, WIDTH * 4));
+		OK(xuiSurfaceReadRGBA(f->target, pixels, WIDTH * 4));
 }
 
 static void witness(fixture_t* f, const char* name, int expected, int edge)
@@ -107,7 +108,7 @@ static int hit_at(fixture_t* f, POINT p, int expected)
 
 static void run(HWND window)
 {
-	fixture_t f = {.window = window, .proxy = xuiProxyXge()};
+	fixture_t f = {.window = window};
 	xui_context_desc_t config;
 	xui_widget root, parent;
 	xui_font font = NULL;
@@ -121,9 +122,7 @@ static void run(HWND window)
 		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xuiContextDescDefault(&config);
 	config.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
-	draw_circle = f.proxy.drawCircleStroke;
-	f.proxy.drawCircleStroke = track_ring;
-	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) && OK(xuiSetProxy(f.ui, &f.proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) &&
 		OK(xuiSetViewportSize(f.ui, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.ui, &root)) &&
 		OK(xuiSetRootWidget(f.ui, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiWidgetCreate(f.ui, &parent)) && OK(xuiWidgetAddChild(root, parent)) &&
@@ -133,11 +132,11 @@ static void run(HWND window)
 		OK(xuiWidgetSetRect(f.chart, (xui_rect_t){14, -105, 300, 278})) &&
 		OK(xuiChartSetXAxis(f.chart, XUI_CHART_AXIS_VALUE)) && OK(xuiChartSetLegendVisible(f.chart, 0)) &&
 		OK(xuiChartSetViewRange(f.chart, 20, 80, 20, 80)) && OK(xuiLayout(f.ui)) &&
-		OK(f.proxy.fontLoadFile(&f.proxy, &font, "res/xui/document_web/fonts/KaTeX_SansSerif-Regular.ttf", 14, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiContextXgeLoadFont(f.ui, &font, "res/xui/document_web/fonts/KaTeX_SansSerif-Regular.ttf", 14, XUI_FONT_FORMAT_TTF)) &&
 		OK(xuiChartSetFont(f.chart, font)) && OK(xuiChartSetTooltipCallback(f.chart, tooltip, &f)) &&
 		OK(xuiChartGetColors(f.chart, &background, &plot, &grid, &axis, &text, NULL, &tip_text)) &&
 		OK(xuiChartSetColors(f.chart, background, plot, grid, axis, text, tip, tip_text)) &&
-		OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)));
+		OK(xuiSurfaceCreate(f.ui, &f.target, &surface)));
 	const xui_rect_t world = xuiWidgetGetWorldRect(f.chart);
 	REQUIRE(OK(xuiChartPixelToData(f.chart, CLIP_RIGHT + 2 - world.fX, CLIP_TOP - 2 - world.fY,
 		&data[3].x, &data[3].y)) && OK(xuiChartAddSeries(f.chart, XUI_CHART_SERIES_SCATTER, "points", &series)) &&
@@ -179,8 +178,8 @@ static void run(HWND window)
 	witness(&f, "reenter after replacement", 2, 0);
 cleanup:
 	if (f.ui) CHECK(OK(xuiDestroyChecked(f.ui)));
-	if (f.target) f.proxy.surfaceDestroy(&f.proxy, f.target);
-	if (font) f.proxy.fontDestroy(&f.proxy, font);
+	if (f.target) xuiSurfaceReleaseChecked(f.target);
+	if (font) xuiFontReleaseChecked(font);
 }
 
 static int frame(void* user)

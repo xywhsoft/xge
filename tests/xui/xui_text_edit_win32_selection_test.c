@@ -1,3 +1,6 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalXgeTextShape) __real_xuiInternalXgeTextShape;
+extern __typeof__(xuiInternalXgeDrawTextShapeRange) __real_xuiInternalXgeDrawTextShapeRange;
 #include "xge.h"
 #include "xui.h"
 #ifdef __GNUC__
@@ -46,7 +49,7 @@ static int checks, failures, setup_failed;
 
 static int pump(const fixture* f)
 {
-	return (!f->native || OK(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}))) &&
+	return (!f->native || OK(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}))) &&
 		OK(xuiDispatchPendingEvents(f->context));
 }
 
@@ -220,7 +223,6 @@ static void run(int native, const char* font_path)
 {
 	const char* mode = native ? "Win32" : "XUI queue";
 	fixture f = {.host = xgePlatformNativeHandle(), .native = native};
-	xui_proxy_t proxy = xuiProxyXge();
 	xui_font font = NULL;
 	xui_widget root = NULL;
 	HWND other = NULL;
@@ -234,10 +236,10 @@ static void run(int native, const char* font_path)
 		SetFocus(f.host);
 		REQUIRE(other && GetFocus() == f.host);
 	}
-	REQUIRE(OK(proxy.fontLoadFile(&proxy, &font, font_path, 14.0f, XUI_FONT_FORMAT_TTF)));
+	REQUIRE(OK(xuiCreateEx(&context, &f.context)) &&
+		OK(xuiContextXgeLoadFont(f.context, &font, font_path, 14.0f, XUI_FONT_FORMAT_TTF)));
 	edit.pFont = font;
-	REQUIRE(OK(xuiCreateEx(&context, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
-		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+	REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiTextEditCreate(f.context, &f.edit, &edit)) && OK(xuiWidgetAddChild(root, f.edit)) &&
 		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 190, 92})) &&
@@ -336,7 +338,7 @@ cleanup:
 	if (native && (GetCapture() == f.host || GetCapture() == other)) (void)ReleaseCapture();
 	if (other) DestroyWindow(other);
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (font) xuiFontReleaseChecked(font);
 }
 
 static int frame(void* user)
@@ -350,13 +352,13 @@ static int frame(void* user)
 
 static unsigned char ime_reference[HEIGHT][WIDTH][4], ime_pixels[HEIGHT][WIDTH][4];
 
-static int ime_render(xui_proxy proxy, xui_context context, xui_surface image,
+static int ime_render(xui_context context, xui_surface image,
 	unsigned char pixels[HEIGHT][WIDTH][4])
 {
 	const xui_rect_i_t full = {0, 0, WIDTH, HEIGHT};
-	return OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) &&
+	return OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) &&
 		OK(xuiRender(context, image, &full, 1)) &&
-		OK(proxy->surfaceReadRGBA(proxy, image, &pixels[0][0][0], WIDTH * 4));
+		OK(xuiSurfaceReadRGBA(image, &pixels[0][0][0], WIDTH * 4));
 }
 
 static int ime_changed_pixels(int left, int top, int right, int bottom)
@@ -377,15 +379,13 @@ static int ime_pixels_frame(void* user)
 	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
 		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .iMaxLength = 8};
-	xui_proxy_t proxy = xuiProxyXge();
 	xui_surface image = NULL;
 	xui_context context = NULL;
 	xui_widget root, edit;
 	xui_font font = NULL;
-	REQUIRE(proxy.surfaceReadRGBA &&
-		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)) &&
-		OK(xuiCreateEx(&options, &context)) && OK(xuiSetProxy(context, &proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&options, &context)) &&
+		OK(xuiContextXgeLoadFont(context, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(context, &image, &surface)) &&
 		OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(context, &root)) &&
 		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	desc.pFont = font;
@@ -394,7 +394,7 @@ static int ime_pixels_frame(void* user)
 		OK(xuiSetFocusWidget(context, edit)) && OK(xuiDispatchPendingEvents(context)));
 	for (int wrap = 0; wrap < 2; ++wrap) {
 		REQUIRE(OK(xuiTextEditSetWordWrap(edit, wrap)) && OK(xuiTextEditSetSelection(edit, 7, 7)) &&
-			ime_render(&proxy, context, image, ime_reference));
+			ime_render(context, image, ime_reference));
 		const xui_rect_t world = xuiWidgetGetWorldRect(edit);
 		const xui_rect_t caret = xuiTextEditGetCursorRect(edit);
 		const xui_rect_t text = xuiTextEditGetTextRect(edit);
@@ -404,11 +404,11 @@ static int ime_pixels_frame(void* user)
 		REQUIRE(left >= 0 && top >= 0 && right > left + 50 && bottom > top &&
 			right <= WIDTH && bottom <= HEIGHT);
 		REQUIRE(OK(xuiInputImeComposition(context, "WWWW", 4, 0, 4)) &&
-			OK(xuiDispatchPendingEvents(context)) && ime_render(&proxy, context, image, ime_pixels));
+			OK(xuiDispatchPendingEvents(context)) && ime_render(context, image, ime_pixels));
 		const int active = ime_changed_pixels(left, top, right, bottom);
 		REQUIRE(active > 100);
 		REQUIRE(OK(xuiInputImeComposition(context, "\xC3\xA9", 2, 0, 0)) &&
-			OK(xuiDispatchPendingEvents(context)) && ime_render(&proxy, context, image, ime_pixels));
+			OK(xuiDispatchPendingEvents(context)) && ime_render(context, image, ime_pixels));
 		const int after = ime_changed_pixels(left, top, right, bottom);
 		printf("wrap=%d: preedit changed %d pixels, rejected commit leaves %d changed\n", wrap, active, after);
 		CHECK(after == 0, "cached glyphs and underline are removed after a rejected commit");
@@ -417,8 +417,8 @@ static int ime_pixels_frame(void* user)
 	}
 cleanup:
 	if (context && !OK(xuiDestroyChecked(context))) setup_failed = 1;
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -443,16 +443,14 @@ static int ime_range_frame(void* user)
 	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
 		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial, .iMaxLength = LAST_END};
-	xui_proxy_t proxy = xuiProxyXge();
 	xui_surface image = NULL;
 	xui_widget root;
 	xui_font font = NULL;
 	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
 
-	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA &&
-		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)) && OK(xuiCreateEx(&options, &f.context)) &&
-		OK(xuiSetProxy(f.context, &proxy)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
+	REQUIRE(IsWindow(f.host) && OK(xuiCreateEx(&options, &f.context)) &&
+		OK(xuiContextXgeLoadFont(f.context, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(f.context, &image, &surface)) && OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) &&
 		OK(xuiWidgetCreate(f.context, &root)) && OK(xuiSetRootWidget(f.context, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)));
 	desc.pFont = font;
@@ -464,7 +462,7 @@ static int ime_range_frame(void* user)
 		printf("wrap=%d\n", wrap);
 		REQUIRE(OK(xuiTextEditSetWordWrap(f.edit, wrap)) && OK(xuiTextEditSetText(f.edit, initial)) &&
 			OK(xuiTextEditSetSelection(f.edit, LAST_END, LAST_START)) &&
-			xuiTextEditGetLineCount(f.edit) >= 3 + wrap && ime_render(&proxy, f.context, image, ime_reference));
+			xuiTextEditGetLineCount(f.edit) >= 3 + wrap && ime_render(f.context, image, ime_reference));
 		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit);
 		const xui_rect_t area = xuiTextEditGetTextRect(f.edit);
 		const xui_rect_t caret = xuiTextEditGetCursorRect(f.edit);
@@ -473,14 +471,14 @@ static int ime_range_frame(void* user)
 		/* Compare the edited rows but exclude the original blinking caret on the last row. */
 		REQUIRE(left >= 0 && top >= 0 && right <= WIDTH && bottom <= HEIGHT && right > left && bottom > top);
 		REQUIRE(post_ime(&f, XGE_EVENT_IME_UPDATE, "WWWW", START, END) &&
-			ime_render(&proxy, f.context, image, ime_pixels));
+			ime_render(f.context, image, ime_pixels));
 		const int active = ime_changed_pixels(left, top, right, bottom);
 		CHECK(active > 100 && !strcmp(xuiTextEditGetText(f.edit), initial) && bounds(&f, LAST_START, LAST_END),
 			"preedit paints the cross-line range without changing the document or selection");
 
 		/* Three bytes are available after replacing e-acute and its newline, not four. */
 		REQUIRE(post_ime(&f, XGE_EVENT_IME_COMMIT, "\xF0\x9F\x98\x80", START, END) &&
-			post_ime(&f, XGE_EVENT_IME_END, "", -1, -1) && ime_render(&proxy, f.context, image, ime_pixels));
+			post_ime(&f, XGE_EVENT_IME_END, "", -1, -1) && ime_render(f.context, image, ime_pixels));
 		const int after = ime_changed_pixels(left, top, right, bottom);
 		printf("preedit changed %d pixels; rejected replacement leaves %d changed\n", active, after);
 		CHECK(after == 0, "rejected replacement restores the original pixels above the caret");
@@ -508,8 +506,8 @@ static int ime_range_frame(void* user)
 	}
 cleanup:
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -525,25 +523,22 @@ static int horizontal_pixels_frame(void* user)
 		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = initial};
 	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
-	xui_proxy_t proxy = xuiProxyXge();
 	xui_surface image = NULL;
 	xui_widget root;
 	xui_font font = NULL;
 
-	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA && proxy.drawTextShapeRange &&
-		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	REQUIRE(IsWindow(f.host) && OK(xuiCreateEx(&options, &f.context)) &&
+		OK(xuiContextXgeLoadFont(f.context, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(f.context, &image, &surface)));
 	desc.pFont = font;
-	for (int shaped = 1; shaped >= 0; --shaped) {
-		mode = shaped ? "Win32 TextEdit shaped horizontal pixels" : "Win32 TextEdit raw horizontal pixels";
-		if (!shaped) proxy.drawTextShapeRange = NULL;
-		REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
-			OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+	{
+		mode = "Win32 TextEdit shaped horizontal pixels";
+		REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 			OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 			OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
 			OK(xuiTextEditSetWordWrap(f.edit, 0)) && OK(xuiTextEditSetLineNumbers(f.edit, 1, 36.0f)) &&
 			OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 200, 112})) && OK(xuiLayout(f.context)) &&
-			ime_render(&proxy, f.context, image, ime_reference));
+			ime_render(f.context, image, ime_reference));
 
 		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit);
 		const xui_rect_t area = xuiTextEditGetTextRect(f.edit);
@@ -552,7 +547,7 @@ static int horizontal_pixels_frame(void* user)
 		selection previous, current;
 		REQUIRE(right - left > SCROLL + 20 && bottom - top > 60 &&
 			OK(xuiTextEditSetScroll(f.edit, SCROLL, 0)) && sample(&f, &current) && current.x == SCROLL &&
-			ime_render(&proxy, f.context, image, ime_pixels));
+			ime_render(f.context, image, ime_pixels));
 		int shifted = 0;
 		for (int y = top + 1; y < bottom - 1; ++y) {
 			for (int x = left + 2; x < right - SCROLL - 2; ++x)
@@ -574,8 +569,8 @@ static int horizontal_pixels_frame(void* user)
 	}
 cleanup:
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -610,19 +605,17 @@ static int wrap_affinity_frame(void* user)
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .bWordWrap = 1,
 		.iCursorColor = XUI_COLOR_RGBA(255, 0, 255, 255)};
 	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
-	xui_proxy_t proxy = xuiProxyXge();
 	xui_surface image = NULL;
 	xui_font font = NULL;
 	xui_text_layout layout = NULL;
 	xui_widget root;
 
-	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA &&
-		OK(proxy.fontLoadFile(&proxy, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	REQUIRE(IsWindow(f.host) && OK(xuiCreateEx(&options, &f.context)) &&
+		OK(xuiContextXgeLoadFont(f.context, &font, user, 20.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(f.context, &image, &surface)));
 	desc.pFont = font;
 	desc.sText = cases[0].text;
-	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
-		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+	REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
 		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 131, 124})) && OK(xuiLayout(f.context)));
@@ -656,12 +649,12 @@ static int wrap_affinity_frame(void* user)
 			y0 >= 2 && y1 > y0 + 4 && y1 < HEIGHT - 2);
 
 		REQUIRE(begin(&f, right, y0) && end(&f, right, y0) &&
-			ime_render(&proxy, f.context, image, ime_pixels));
+			ime_render(f.context, image, ime_pixels));
 		CHECK(bounds(&f, boundary, boundary) && caret_pixels_at(right, y0) == 5,
 			"previous row end paints the caret at the shared byte boundary");
 
 		REQUIRE(begin(&f, left, y1) && end(&f, left, y1) &&
-			ime_render(&proxy, f.context, image, ime_pixels));
+			ime_render(f.context, image, ime_pixels));
 		const xui_rect_t actual = xuiTextEditGetCursorRect(f.edit);
 		printf("  byte=%d; clicked=(%d,%d); caret=(%d,%d); ink previous=%d, continuation=%d\n",
 			boundary, left, y1, world.fX + actual.fX, world.fY + actual.fY,
@@ -677,7 +670,7 @@ static int wrap_affinity_frame(void* user)
 			"End after the click uses the clicked visual row");
 
 		REQUIRE(begin(&f, right, y0) && end(&f, left, y1) &&
-			ime_render(&proxy, f.context, image, ime_pixels));
+			ime_render(f.context, image, ime_pixels));
 		CHECK(bounds(&f, boundary, boundary) && caret_pixels_at(left, y1) == 5 && caret_pixels_at(right, y0) == 0,
 			"drag release at the other side of the same byte boundary preserves its visual row");
 
@@ -712,8 +705,8 @@ cleanup:
 	if (layout) xuiTextLayoutDestroy(layout);
 	if (GetCapture() == f.host) (void)ReleaseCapture();
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -732,16 +725,10 @@ static int underline_red(const unsigned char pixel[4])
 	return pixel[0] == 220 && pixel[1] == 38 && pixel[2] == 38;
 }
 
-static xui_text_shape_proc bidi_shape_next;
+
 static unsigned bidi_shape_calls;
 
-static int bidi_shape_count(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
-{
-	++bidi_shape_calls;
-	return bidi_shape_next(proxy, item, shape);
-}
-
-static int bidi_ime_checks(const fixture* f, xui_proxy proxy, xui_surface image, const char* text,
+static int bidi_ime_checks(const fixture* f, xui_surface image, const char* text,
 	int wrap, int origin, int top, int underline, float left, float right, float gimel, float aleph)
 {
 	const char* mode = wrap ? "TextEdit wrapped bidi preedit" : "TextEdit bidi preedit";
@@ -750,10 +737,10 @@ static int bidi_ime_checks(const fixture* f, xui_proxy proxy, xui_surface image,
 	xui_rect_t anchor;
 	REQUIRE(underline > top + 8 && underline < HEIGHT);
 	REQUIRE(OK(xuiSetFocusWidget(f->context, f->edit)) && OK(xuiTextEditSetSelection(f->edit, 1, 1)) &&
-		ime_render(proxy, f->context, image, ime_reference));
+		ime_render(f->context, image, ime_reference));
 	if (wrap) REQUIRE(xuiTextEditGetLineCount(f->edit) > 2);
 	REQUIRE(bidi_preedit(f, "\xd7\x92", 7, 9, 2) &&
-		ime_render(proxy, f->context, image, ime_pixels));
+		ime_render(f->context, image, ime_pixels));
 	anchor = xuiGetImeCandidateRect(f->context);
 	int moved = 0;
 	for (int y = top + 2; y < underline - 1; ++y) for (int x = (int)left + 1; x < (int)right - 1; ++x) {
@@ -783,17 +770,17 @@ static int bidi_ime_checks(const fixture* f, xui_proxy proxy, xui_surface image,
 	CHECK(warm.fX == anchor.fX && warm.fY == anchor.fY && bidi_shape_calls == warm_calls,
 		"repeated candidate queries reuse the unchanged preedit layout and glyphs");
 	REQUIRE(bidi_preedit(f, "AB \xd7\x90", 0, 5, 0) &&
-		ime_render(proxy, f->context, image, ime_pixels));
+		ime_render(f->context, image, ime_pixels));
 	CHECK(underline_red(ime_pixels[underline][origin + 2]) && !underline_red(ime_pixels[underline][l]) &&
 		underline_red(ime_pixels[underline][r]), "mixed preedit underline has two disjoint visual spans");
 	REQUIRE(bidi_preedit(f, "\xd7\x93", 7, 9, 0) &&
-		ime_render(proxy, f->context, image, ime_pixels));
+		ime_render(f->context, image, ime_pixels));
 	anchor = xuiGetImeCandidateRect(f->context);
 	printf("bidi IME: wrap=%d RTL start x=%d; changed glyph pixels=%d\n", wrap,
 		anchor.fX, ime_changed_pixels((int)left + 2, top + 2, l, underline - 1));
 	CHECK(ime_changed_pixels((int)left + 2, top + 2, l, underline - 1) > 5,
 		"a different same-size preedit replaces the visible glyph");
-	REQUIRE(post_ime(f, XGE_EVENT_IME_END, "", -1, -1) && ime_render(proxy, f->context, image, ime_pixels));
+	REQUIRE(post_ime(f, XGE_EVENT_IME_END, "", -1, -1) && ime_render(f->context, image, ime_pixels));
 	CHECK(!underline_red(ime_pixels[underline][origin + 2]) && !underline_red(ime_pixels[underline][r]) &&
 		ime_changed_pixels((int)left + 1, top + 2, (int)right - 1, underline - 1) == 0 &&
 		bounds(f, 1, 1) && !strcmp(xuiTextEditGetText(f->edit), text),
@@ -822,7 +809,7 @@ static int bidi_selection_pixels(int left, int top, int right, int bottom)
 	return count;
 }
 
-static void bidi_range_scroll_checks(const fixture* f, xui_proxy proxy, xui_surface image)
+static void bidi_range_scroll_checks(const fixture* f, xui_surface image)
 {
 	const char* mode = "TextEdit bidi selection range scrolling";
 	const xui_internal_accessible_text_request query = {XUI_INTERNAL_TEXT_SELECTION, 0, 0, 0};
@@ -853,11 +840,11 @@ static void bidi_range_scroll_checks(const fixture* f, xui_proxy proxy, xui_surf
 			selection current, repeat;
 			REQUIRE(OK(xuiTextEditSetScroll(f->edit, initial_x, 0)) &&
 				OK(range->ops->getRects(range, NULL, 0, &count)) && count == 0 &&
-				ime_render(proxy, f->context, image, ime_pixels) &&
+				ime_render(f->context, image, ime_pixels) &&
 				bidi_selection_pixels(origin, top, origin + width, top + 35) == 0 &&
 				OK(range->ops->scrollIntoView(range, align_top)) && sample(f, &current) &&
 				OK(range->ops->getRects(range, actual, 2, &count)) &&
-				ime_render(proxy, f->context, image, ime_pixels));
+				ime_render(f->context, image, ime_pixels));
 			const int pixels = bidi_selection_pixels(origin, top, origin + width, top + 35);
 			const xui_rect_t expected = reference[split && !align_top];
 			const float expected_width = expected.fW < width ? expected.fW : width;
@@ -933,11 +920,8 @@ static int bidi_frame_impl(void* user, int composition)
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text,
 		.iCursorColor = XUI_COLOR_RGBA(255, 0, 255, 255), .iSelectionColor = XUI_COLOR_RGBA(0, 255, 255, 255)};
 	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
-	xui_proxy_t proxy = xuiProxyXge();
 	if (composition) {
-		bidi_shape_next = proxy.textShape;
 		bidi_shape_calls = 0;
-		proxy.textShape = bidi_shape_count;
 	}
 	xui_surface image = NULL;
 	xui_font font = NULL;
@@ -947,12 +931,11 @@ static int bidi_frame_impl(void* user, int composition)
 	xui_internal_accessible_text_range *native_left = NULL, *native_right = NULL, *clone = NULL;
 	xui_internal_accessible_text_range *native_caret = NULL;
 
-	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA &&
-		OK(proxy.fontLoadFile(&proxy, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	REQUIRE(IsWindow(f.host) && OK(xuiCreateEx(&options, &f.context)) &&
+		OK(xuiContextXgeLoadFont(f.context, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(f.context, &image, &surface)));
 	desc.pFont = font;
-	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
-		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+	REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
 		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, composition == 2 ? 115 : 250, 124})) &&
@@ -975,7 +958,7 @@ static int bidi_frame_impl(void* user, int composition)
 
 	if (composition) {
 		int top = world.fY + view.fY;
-		REQUIRE(bidi_ime_checks(&f, &proxy, image, text, composition == 2,
+		REQUIRE(bidi_ime_checks(&f, image, text, composition == 2,
 			(int)origin, top, top + cursor.fH + 2, left, right, gimel, aleph));
 		goto cleanup;
 	}
@@ -989,16 +972,16 @@ static int bidi_frame_impl(void* user, int composition)
 
 	const int blank = (int)(origin + view.fW - 8);
 	REQUIRE(begin(&f, blank, y) && end(&f, blank, y) &&
-		begin(&f, before_rtl, y) && end(&f, before_rtl, y) && ime_render(&proxy, f.context, image, ime_pixels));
+		begin(&f, before_rtl, y) && end(&f, before_rtl, y) && ime_render(f.context, image, ime_pixels));
 	const int leading = (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX);
 	CHECK(bounds(&f, 3, 3) && leading >= (int)left - 1 && leading <= (int)left + 1 &&
 		caret_pixels_at(leading, y) == 5, "the LTR edge at byte 3 paints at the left split position");
-	REQUIRE(begin(&f, after_rtl, y) && end(&f, after_rtl, y) && ime_render(&proxy, f.context, image, ime_pixels));
+	REQUIRE(begin(&f, after_rtl, y) && end(&f, after_rtl, y) && ime_render(f.context, image, ime_pixels));
 	const int trailing = (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX);
 	CHECK(bounds(&f, 3, 3) && trailing >= (int)right - 1 && trailing <= (int)right + 1 &&
 		caret_pixels_at(trailing, y) == 5, "the RTL edge at byte 3 paints at the right split position");
 
-	REQUIRE(OK(xuiTextEditSetSelection(f.edit, 0, 5)) && ime_render(&proxy, f.context, image, ime_pixels));
+	REQUIRE(OK(xuiTextEditSetSelection(f.edit, 0, 5)) && ime_render(f.context, image, ime_pixels));
 	const int columns[] = {(int)(origin + lead.fWidth - 2), leftmost, selected_rtl};
 	int ink[3] = {0};
 	for (int i = 0; i < 3; ++i) for (int yy = y - 6; yy <= y + 6; ++yy) {
@@ -1030,10 +1013,10 @@ static int bidi_frame_impl(void* user, int composition)
 	CHECK(a == 3 && b == 3, "the left native point and its clone represent byte 3");
 	REQUIRE(OK(native_right->ops->getOffsets(native_right, &a, &b, &bytes)));
 	CHECK(a == 3 && b == 3, "the right native point also represents byte 3");
-	REQUIRE(OK(clone->ops->select(clone)) && ime_render(&proxy, f.context, image, ime_pixels));
+	REQUIRE(OK(clone->ops->select(clone)) && ime_render(f.context, image, ime_pixels));
 	CHECK(bounds(&f, 3, 3) && (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX) == leading &&
 		caret_pixels_at(leading, y) == 5, "Select on the cloned left native range restores the left edge");
-	REQUIRE(OK(native_right->ops->select(native_right)) && ime_render(&proxy, f.context, image, ime_pixels));
+	REQUIRE(OK(native_right->ops->select(native_right)) && ime_render(f.context, image, ime_pixels));
 	CHECK(bounds(&f, 3, 3) && (int)(world.fX + xuiTextEditGetCursorRect(f.edit).fX) == trailing &&
 		caret_pixels_at(trailing, y) == 5, "Select on the right native range restores the right edge");
 	query = (xui_internal_accessible_text_request){XUI_INTERNAL_TEXT_CARET, 0, 0, 0};
@@ -1051,7 +1034,7 @@ static int bidi_frame_impl(void* user, int composition)
 		OK(xuiTextEditGetScroll(f.edit, &scroll_x, &scroll_y)));
 	CHECK(scroll_x >= right - origin - narrowed,
 		"ScrollIntoView reveals the native right edge even when the same byte's left edge is already visible");
-	bidi_range_scroll_checks(&f, &proxy, image);
+	bidi_range_scroll_checks(&f, image);
 	bidi_wrapped_range_scroll_checks(&f);
 cleanup:
 	if (native_caret) native_caret->ops->release(native_caret);
@@ -1064,8 +1047,8 @@ cleanup:
 	xuiTextShapeFree(&lead);
 	if (GetCapture() == f.host) (void)ReleaseCapture();
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -1074,14 +1057,15 @@ static int bidi_ime_frame(void* user) { return bidi_frame_impl(user, 1); }
 static int bidi_wrap_ime_frame(void* user) { return bidi_frame_impl(user, 2); }
 
 static const char shy_word[] = "\xd7\x90\xd7\x91\xd7\x92-";
-static xui_draw_text_shape_range_proc shy_draw_next;
+
 static const void* shy_rtl_paint;
 static unsigned shy_paint_calls, shy_rtl_calls, shy_rtl_draws;
 
-static int shy_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+int __wrap_xuiInternalXgeTextShape(const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	const int suffix = (int)sizeof(shy_word) - 1;
-	int result = bidi_shape_next(proxy, item, shape);
+	++bidi_shape_calls;
+	int result = __real_xuiInternalXgeTextShape(item, shape);
 	if (OK(result) && (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT) && item->iTextSize >= suffix &&
 		!memcmp(item->sText + item->iTextSize - suffix, shy_word, suffix)) {
 		++shy_paint_calls;
@@ -1093,10 +1077,10 @@ static int shy_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shap
 	return result;
 }
 
-static int shy_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_shape_t* shape,
+int __wrap_xuiInternalXgeDrawTextShapeRange(xui_draw_context draw, const xui_text_shape_t* shape,
 	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
-	int result = shy_draw_next(proxy, draw, shape, start, end, rect, color, flags);
+	int result = __real_xuiInternalXgeDrawTextShapeRange(draw, shape, start, end, rect, color, flags);
 	if (OK(result) && shy_rtl_paint && shy_rtl_paint == shape->pPaint && (flags & XUI_TEXT_RTL) &&
 		start == 0 && end == (int)sizeof(shy_word) - 1) ++shy_rtl_draws;
 	return result;
@@ -1113,11 +1097,6 @@ static int bidi_shy_frame(void* user)
 	const xui_surface_desc_t surface = {.iWidth = WIDTH, .iHeight = HEIGHT, .iKind = XUI_SURFACE_KIND_TEXTURE,
 		.iFormat = XUI_SURFACE_FORMAT_RGBA8, .iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	fixture f = {.host = xgePlatformNativeHandle(), .native = 1};
-	xui_proxy_t proxy = xuiProxyXge();
-	bidi_shape_next = proxy.textShape;
-	shy_draw_next = proxy.drawTextShapeRange;
-	proxy.textShape = shy_shape;
-	proxy.drawTextShapeRange = shy_draw;
 	xui_surface image = NULL;
 	xui_font font = NULL;
 	xui_widget root;
@@ -1127,17 +1106,17 @@ static int bidi_shy_frame(void* user)
 	uint64_t a, b, bytes, count;
 	char source[sizeof(text)];
 
-	REQUIRE(IsWindow(f.host) && proxy.surfaceReadRGBA && shy_draw_next &&
-		OK(proxy.fontLoadFile(&proxy, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	REQUIRE(IsWindow(f.host) &&
+		OK(xuiCreateEx(&options, &f.context)) &&
+		OK(xuiContextXgeLoadFont(f.context, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(f.context, &image, &surface)));
 	const xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .pFont = font, .sText = text, .bWordWrap = 1,
 		.iSelectionColor = XUI_COLOR_RGBA(0, 255, 255, 255)};
-	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
-		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+	REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
 		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 196})) && OK(xuiLayout(f.context)) &&
-		ime_render(&proxy, f.context, image, ime_pixels));
+		ime_render(f.context, image, ime_pixels));
 	xui_text_item_t item = {.iSize = sizeof(item), .pFont = font, .sText = "AB ", .iTextSize = 3};
 	REQUIRE(OK(xuiTextShape(f.context, &item, &lead)));
 	item.sText = shy_word; item.iTextSize = sizeof(shy_word) - 1; item.iFlags = XUI_TEXT_SHAPE_RTL;
@@ -1151,7 +1130,7 @@ static int bidi_shy_frame(void* user)
 		shy_rtl_paint = NULL;
 		REQUIRE(OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, narrow ? outer_width : 250, 196})) &&
 			OK(xuiLayout(f.context)) && OK(xuiTextEditSetSelection(f.edit, SHY_START, SHY_END)) &&
-			ime_render(&proxy, f.context, image, ime_pixels));
+			ime_render(f.context, image, ime_pixels));
 		const xui_rect_t world = xuiWidgetGetWorldRect(f.edit), view = xuiTextEditGetTextRect(f.edit);
 		const xui_rect_t caret = xuiTextEditGetCursorRect(f.edit);
 		const float left = world.fX + view.fX + lead.fWidth;
@@ -1208,7 +1187,7 @@ static int bidi_shy_frame(void* user)
 		range->ops->release(range); range = NULL;
 
 		REQUIRE(OK(xuiTextEditSetSelection(f.edit, ROW_START, ALEPH_END)) &&
-			ime_render(&proxy, f.context, image, ime_pixels));
+			ime_render(f.context, image, ime_pixels));
 		CHECK(bidi_selection_pixels((int)left - 2, y - 6, (int)left - 1, y + 6) > 0 &&
 			bidi_selection_pixels(hyphen, y - 6, hyphen + 1, y + 6) == 0 &&
 			bidi_selection_pixels(aleph, y - 6, aleph + 1, y + 6) > 0,
@@ -1225,7 +1204,7 @@ static int bidi_shy_frame(void* user)
 
 	REQUIRE(OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 196})) &&
 		OK(xuiTextEditSetText(f.edit, marked)) && OK(xuiLayout(f.context)) &&
-		OK(xuiTextEditSetSelection(f.edit, 11, 14)) && ime_render(&proxy, f.context, image, ime_pixels));
+		OK(xuiTextEditSetSelection(f.edit, 11, 14)) && ime_render(f.context, image, ime_pixels));
 	const xui_rect_t world = xuiWidgetGetWorldRect(f.edit), view = xuiTextEditGetTextRect(f.edit);
 	const xui_rect_t caret = xuiTextEditGetCursorRect(f.edit);
 	xui_internal_accessible_text_request point = {XUI_INTERNAL_TEXT_POINT, 0,
@@ -1240,8 +1219,8 @@ cleanup:
 	xuiTextShapeFree(&lead);
 	if (GetCapture() == f.host) (void)ReleaseCapture();
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -1275,15 +1254,14 @@ static int bidi_paragraph_frame(void* user)
 	const xui_context_desc_t options = {.iSize = sizeof(options), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	xui_text_edit_desc_t desc = {.iSize = sizeof(desc), .sText = text};
 	fixture f = {.host = xgePlatformNativeHandle()};
-	xui_proxy_t proxy = xuiProxyXge();
 	xui_font font = NULL;
 	xui_widget root;
 	xui_rect_t caret[sizeof(text)] = {0};
 
-	REQUIRE(IsWindow(f.host) && OK(proxy.fontLoadFile(&proxy, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)));
+	REQUIRE(IsWindow(f.host) && OK(xuiCreateEx(&options, &f.context)) &&
+		OK(xuiContextXgeLoadFont(f.context, &font, user, 24.0f, XUI_FONT_FORMAT_TTF)));
 	desc.pFont = font;
-	REQUIRE(OK(xuiCreateEx(&options, &f.context)) && OK(xuiSetProxy(f.context, &proxy)) &&
-		OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
+	REQUIRE(OK(xuiSetViewportSize(f.context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.context, &root)) &&
 		OK(xuiSetRootWidget(f.context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiTextEditCreate(f.context, &f.edit, &desc)) && OK(xuiWidgetAddChild(root, f.edit)) &&
 		OK(xuiWidgetSetRect(f.edit, (xui_rect_t){23, 19, 250, 135})) && OK(xuiLayout(f.context)) &&
@@ -1338,9 +1316,9 @@ static int bidi_paragraph_frame(void* user)
 		{"Shift+Left across LF, injected IME", BOTTOM_START, XUI_KEY_LEFT, 9, BOTTOM_START,
 			"L0\r\n\xd7\x90\xd7\x91 \xd7\x94R1"},
 	};
-	f.native = 1; /* Pump synthetic XGE events through the proxy, without a replacement range. */
+	f.native = 1; /* Pump synthetic XGE events through XUI, without a replacement range. */
 	/* Emulate a candidate list that arrived before the preedit on a private
-	 * desktop. The proxy creates the real popup; this is not a live TSF run. */
+	 * desktop. XGE creates the real popup; this is not a live TSF run. */
 	xui_widget previous_head = f.context->pAllWidgets;
 	const int ime_status = xgeImeSetMode(XGE_IME_MODE_FULL);
 	REQUIRE((ime_status == XGE_OK || ime_status == XGE_ERROR_UNSUPPORTED) &&
@@ -1409,7 +1387,7 @@ static int bidi_paragraph_frame(void* user)
 	}
 cleanup:
 	if (f.context && !OK(xuiDestroyChecked(f.context))) setup_failed = 1;
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }
@@ -1453,10 +1431,10 @@ int main(int argc, char** argv)
 		else return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
-	HMODULE module = GetModuleHandleW(L"xge.dll");
+	HMODULE module = GetModuleHandleW(NULL);
 	DWORD length = module ? GetModuleFileNameA(module, dll, MAX_PATH) : 0;
 	if (!length || length >= MAX_PATH) return 2;
-	printf("Loaded DLL: %s\n", dll);
+	printf("Linked SDK test: %s\n", dll);
 	snprintf(name, sizeof(name), "XUI-TextEdit-Selection-%lu", GetCurrentProcessId());
 	run_options options = {.desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL),
 		.font_path = argc > 1 ? argv[1] : "res/xui/document_web/fonts/KaTeX_Typewriter-Regular.ttf",

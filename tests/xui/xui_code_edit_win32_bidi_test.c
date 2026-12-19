@@ -1,3 +1,5 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalXgeTextShape) __real_xuiInternalXgeTextShape;
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #define INITGUID
@@ -27,10 +29,10 @@ static const xui_rect_t viewport = {0, 0, WIDTH, HEIGHT};
 #define NEED(x) do { if (!(x)) { fprintf(stderr, "setup %d: %s\n", __LINE__, #x); goto done; } } while (0)
 #define CHECK(x, label) do { ++checks; if (!(x)) { ++failures; fprintf(stderr, "FAIL: %s\n", label); } } while (0)
 
-static xui_text_shape_proc native_shape;
+
 static struct { int calls, bytes, max_bytes, retained_bytes, rtl_calls; } shape_work;
 
-static int count_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+int __wrap_xuiInternalXgeTextShape(const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	const int bytes = item->iTextSize < 0 ? (int)strlen(item->sText) : item->iTextSize;
 	++shape_work.calls;
@@ -38,7 +40,7 @@ static int count_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_sh
 	if (bytes > shape_work.max_bytes) shape_work.max_bytes = bytes;
 	if (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT) shape_work.retained_bytes += bytes;
 	if (item->iFlags & XUI_TEXT_SHAPE_RTL) ++shape_work.rtl_calls;
-	return native_shape(proxy, item, shape);
+	return __real_xuiInternalXgeTextShape(item, shape);
 }
 
 static int rgb_matches(int x, int y, int r, int g, int b)
@@ -64,9 +66,9 @@ static int magenta_ink(int x, int width)
 static int click(xui_context context, HWND window, int x, int y)
 {
 	SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
-	if (!OK(xuiProxyXgePumpInputRect(context, viewport)) || !OK(xuiDispatchPendingEvents(context))) return 0;
+	if (!OK(xuiPumpInputRect(context, viewport)) || !OK(xuiDispatchPendingEvents(context))) return 0;
 	SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
-	return OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context));
+	return OK(xuiPumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context));
 }
 
 static int key(xui_context context, HWND window, UINT vk, bool shift)
@@ -78,9 +80,9 @@ static int key(xui_context context, HWND window, UINT vk, bool shift)
 	keys[VK_SHIFT] = keys[VK_LSHIFT] = shift ? 0x80 : 0;
 	if (!SetKeyboardState(keys)) return 0;
 	SendMessageW(window, WM_KEYDOWN, vk, (LPARAM)(0x01000001u | (scan << 16)));
-	int ok = OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context));
+	int ok = OK(xuiPumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context));
 	SendMessageW(window, WM_KEYUP, vk, (LPARAM)(0xc1000001u | (scan << 16)));
-	ok = OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)) && ok;
+	ok = OK(xuiPumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)) && ok;
 	return SetKeyboardState(saved) && ok;
 }
 
@@ -113,7 +115,7 @@ static int line_number_rect(xui_widget editor, xui_rect_t* rect)
 }
 
 static void wrapped_case(xui_context context, HWND window, xui_widget editor,
-	xui_proxy proxy, xui_surface image, xui_font font, int scenario)
+	xui_surface image, xui_font font, int scenario)
 {
 	static const char* const labels[] = {
 		"Latin prefix before Hebrew", "Hebrew first on continuation, LTR paragraph",
@@ -172,8 +174,8 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 	NEED(width >= 4 && left > 0 && right < WIDTH && home.fH > 0 && home.fY >= 0 &&
 		row_top + 2 * home.fH <= HEIGHT && gutter.fX >= 0 && gutter.fW > 0 &&
 		gutter.fX + gutter.fW <= next.fX);
-	NEED(OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-		OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+	NEED(OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+		OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 	const int ink = color_ink(left, row_top, width, home.fH, 255, 0, 255);
 	const int row_ink = color_ink(0, row_top, WIDTH, home.fH, 255, 0, 255);
 	const int head_ink = color_ink(gutter.fX, home.fY, gutter.fW, home.fH, 0, 192, 0);
@@ -279,7 +281,7 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 		CHECK(selected.iAnchorOffset == end && selected.iCaretOffset == end,
 			"Right during active preedit retains the existing logical fallback");
 		SendMessageW(window, WM_CHAR, 'Q', 1);
-		NEED(OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)));
+		NEED(OK(xuiPumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)));
 		CHECK(xuiCodeDocumentGetVersion(document) == version && !strcmp(xuiCodeEditGetText(editor), source),
 			"Right leaves preedit active and ordinary character input suppressed until cancellation");
 		preedit = (xui_ime_composition_t){.iSize=sizeof(preedit), .sText=""};
@@ -317,8 +319,8 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 			caret.fY + world.fY == row_top, "Down preserves the visual X goal on the mixed continuation");
 	}
 	NEED(OK(xuiEditSetSelection(editor, gimel, end)) &&
-		OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-		OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+		OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+		OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 	const int selected_ink = color_ink(left, row_top, width, home.fH, 0, 248, 255);
 	CHECK(selected_ink > 4 && selected_ink == color_ink(left, row_top, WIDTH - left, home.fH, 0, 248, 255) &&
 		color_ink(0, row_top, left, home.fH, 0, 248, 255) == 0,
@@ -348,8 +350,8 @@ static void wrapped_case(xui_context context, HWND window, xui_widget editor,
 		expect_caret(editor, end, end, tab.fX, row_top, "native click finds the leading Tab edge");
 		NEED(key(context, window, VK_RIGHT, true));
 		expect_caret(editor, end, end + 1, latin.fX, row_top, "Shift+Right selects exactly one Tab byte");
-		NEED(OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+		NEED(OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 		CHECK(color_ink(tab.fX, row_top, tab_width, home.fH, 0, 248, 255) > 4 &&
 			color_ink(0, row_top, tab.fX, home.fH, 0, 248, 255) == 0 &&
 			color_ink(latin.fX, row_top, WIDTH - latin.fX, home.fH, 0, 248, 255) == 0,
@@ -403,11 +405,11 @@ done:
 	return;
 }
 
-static int render_pixels(xui_context context, xui_proxy proxy, xui_surface image)
+static int render_pixels(xui_context context, xui_surface image)
 {
-	return OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) &&
+	return OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) &&
 		OK(xuiRender(context, image, &damage, 1)) &&
-		OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4));
+		OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4));
 }
 
 static int color_islands(int y, int r, int g, int b)
@@ -421,7 +423,7 @@ static int color_islands(int y, int r, int g, int b)
 	return islands;
 }
 
-static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy proxy,
+static void mixed_virtual_case(xui_context context, xui_widget editor,
 	xui_surface image, int wrap, int ime, int replace, int long_bytes)
 {
 	static const char preview[] = "\xd7\x93" "x" "\xd7\x94";
@@ -468,7 +470,7 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), source_tokens,
 		tabbed ? 2 : 1, version, 0, source_bytes + 2)));
 	if (long_bytes) {
-		NEED(render_pixels(context, proxy, image));
+		NEED(render_pixels(context, image));
 		memset(&shape_work, 0, sizeof(shape_work));
 	}
 	if (ime) {
@@ -481,7 +483,7 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	} else {
 		NEED(OK(xuiCodeEditSetInlineCompletion(editor, anchor, preview)));
 	}
-	NEED(row.fY >= 0 && row.fH >= 8 && row.fY + row.fH <= HEIGHT && render_pixels(context, proxy, image));
+	NEED(row.fY >= 0 && row.fH >= 8 && row.fY + row.fH <= HEIGHT && render_pixels(context, image));
 	if (long_bytes) {
 		printf("  long preview shaped %d bytes (%d retained)\n", shape_work.bytes, shape_work.retained_bytes);
 		CHECK(shape_work.bytes < 512, "long preview shapes visible text only");
@@ -506,7 +508,7 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 			.iReplacementStart=anchor, .iReplacementEnd=anchor + removed, .iAttribute=XUI_IME_ATTRIBUTE_INPUT_ERROR};
 		if (long_bytes) memset(&shape_work, 0, sizeof(shape_work));
 		NEED(OK(xuiInputImeCompositionEx(context, &clause)) && OK(xuiDispatchPendingEvents(context)) &&
-			render_pixels(context, proxy, image));
+			render_pixels(context, image));
 		if (long_bytes) {
 			printf("  clause update shaped %d retained bytes\n", shape_work.retained_bytes);
 			CHECK(shape_work.retained_bytes == 0, "clause-only update reuses the long-row projection");
@@ -528,7 +530,7 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	} else {
 		NEED(OK(xuiCodeEditClearInlineCompletion(editor)));
 	}
-	NEED(render_pixels(context, proxy, image));
+	NEED(render_pixels(context, image));
 	CHECK(color_ink(0, row.fY, WIDTH, row.fH, ime ? 37 : 24, ime ? 99 : 151, ime ? 235 : 195) == 0,
 		"cancel clears virtual glyphs");
 
@@ -545,7 +547,7 @@ static void mixed_virtual_case(xui_context context, xui_widget editor, xui_proxy
 	NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), tokens, tabbed ? 3 : 2,
 		xuiCodeDocumentGetVersion(document), 0, committed_bytes + 2)) &&
 		OK(xuiCodeEditGetOffsetRect(editor, anchor + cursor, &expected)) &&
-		expected.fY == row.fY && render_pixels(context, proxy, image));
+		expected.fY == row.fY && render_pixels(context, image));
 	int diff[3] = {0}, reference = 0;
 	for (int y = row.fY; y < row.fY + row.fH - 3; ++y)
 		for (int x = 0; x < WIDTH; ++x) {
@@ -579,7 +581,7 @@ done:
 	return;
 }
 
-static void reflow_virtual_case(xui_context context, xui_widget editor, xui_proxy proxy,
+static void reflow_virtual_case(xui_context context, xui_widget editor,
 	xui_surface image, int ime, bool shrink, bool tab, int bytes, int prefix)
 {
 	const char* short_line = tab ? "AB " HEBREW "\tCD" : "AB " HEBREW " CD";
@@ -633,7 +635,7 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 		scroll = anchor.fY - 23;
 		NEED(scroll > 0 && OK(xuiCodeEditSetScroll(editor, 0, scroll)));
 	}
-	NEED(render_pixels(context, proxy, image) &&
+	NEED(render_pixels(context, image) &&
 		OK(xuiCodeEditGetOffsetRect(editor, tail, &before)));
 	if (prefix) {
 		float actual = 0;
@@ -658,7 +660,7 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 	}
 	NEED(OK(xuiLayout(context)) && OK(xuiCodeEditGetOffsetRect(editor, tail, &during)) &&
 		OK(xuiCodeEditGetOffsetRect(editor, suffixAt, &suffix)) &&
-		render_pixels(context, proxy, image));
+		render_pixels(context, image));
 	xui_code_edit_text_hit_t hit = {.iSize = sizeof(hit)};
 	NEED(OK(xuiCodeEditHitTestText(editor, suffix.fX + 1, suffix.fY + 8, &hit)));
 	CHECK(hit.iClusterStart == suffixAt && hit.iClusterEnd == suffixAt + 1 && hit.tCharacterRect.fY == suffix.fY,
@@ -698,7 +700,7 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 				.iReplacementEnd = last, .iAttribute = XUI_IME_ATTRIBUTE_INPUT_ERROR};
 			memset(&shape_work, 0, sizeof(shape_work));
 			NEED(OK(xuiInputImeCompositionEx(context, &clause)) && OK(xuiDispatchPendingEvents(context)) &&
-				render_pixels(context, proxy, image));
+				render_pixels(context, image));
 			int highlighted = 0;
 			for (int y = 0; y < HEIGHT; ++y)
 				if (underlined[y] && color_ink(0, y, WIDTH, 1, 0, 248, 255) +
@@ -715,13 +717,15 @@ static void reflow_virtual_case(xui_context context, xui_widget editor, xui_prox
 	}
 	NEED(OK(xuiLayout(context)) && OK(xuiCodeEditGetOffsetRect(editor, tail, &after)));
 	CHECK(after.fY == before.fY && !strcmp(xuiCodeEditGetText(editor), source), "cancel restores following row and source");
+	/* Keep the active-line background identical for the two pixel masks. */
 	NEED(OK(xuiCodeEditSetText(editor, committed)) && OK(xuiLayout(context)) &&
+		OK(xuiEditSetSelection(editor, first, first)) &&
 		OK(xuiCodeEditSetScroll(editor, 0, scroll)) &&
 		OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &projected, 1,
 			xuiCodeDocumentGetVersion(doc), 0, (int)strlen(committed))) &&
 		OK(xuiCodeEditGetOffsetRect(editor, first + size, &expected)) &&
 		OK(xuiCodeEditGetOffsetRect(editor, tail + size - (last - first), &after)) &&
-		render_pixels(context, proxy, image));
+		render_pixels(context, image));
 	/* The underline can replace descender pixels on its scanline. */
 	for (int y = 0; y < HEIGHT; ++y) {
 		if (underlined[y]) continue;
@@ -848,7 +852,7 @@ done:
 }
 
 static void wrapped_bounds(xui_context context, HWND window, xui_widget editor,
-	xui_proxy proxy, xui_surface image)
+	xui_surface image)
 {
 	enum { BOUND = 16 * 1024, ALEF = 8, GIMEL = 12 };
 	static const char prefix[] = "\t" HEBREW " " HEBREW " - CD ";
@@ -903,27 +907,27 @@ static void wrapped_bounds(xui_context context, HWND window, xui_widget editor,
 		const xui_code_token_t token = {.iStartOffset=GIMEL, .iEndOffset=GIMEL + 2,
 			.iKind=XUI_CODE_TOKEN_STRING, .iStyle=XUI_CODE_TOKEN_STRING};
 		NEED(OK(xuiCodeTokenBufferSetRange(xuiCodeEditGetTokenBuffer(editor), &token, 1, version, 0, bytes)) &&
-			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+			OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 		CHECK(color_ink(gimel.fX - 11, gimel.fY, 11, gimel.fH, 255, 0, 255) > 0,
 			"retained long-row paint colors the RTL glyph on the correct side of its caret");
 		const int painted_calls = shape_work.calls;
 		NEED(OK(xuiWidgetInvalidate(editor, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER)) &&
-			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)));
+			OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)));
 		CHECK(shape_work.calls == painted_calls, "warm paints do not reshape visible rows");
 
 		NEED(OK(xuiEditSetSelection(editor, GIMEL, GIMEL)) &&
 			OK(xuiCodeEditSetInlineCompletion(editor, GIMEL, "M")) &&
-			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+			OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 		CHECK(color_ink(gimel.fX, gimel.fY, 27, gimel.fH, 24, 151, 195) > 0,
 			"inline completion paints at the wrapped visual caret");
 		NEED(OK(xuiCodeEditClearInlineCompletion(editor)));
 		xui_ime_composition_t preedit = {.iSize=sizeof(preedit), .sText="X", .iTextSize=1, .bActive=1,
 			.iCursor=1, .iSelectionStart=1, .iSelectionEnd=1};
 		NEED(OK(xuiInputImeCompositionEx(context, &preedit)) && OK(xuiDispatchPendingEvents(context)) &&
-			OK(proxy->surfaceClear(proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-			OK(proxy->surfaceReadRGBA(proxy, image, pixels[0][0], WIDTH * 4)));
+			OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+			OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 		CHECK(color_ink(gimel.fX, gimel.fY, 24, gimel.fH, 37, 99, 235) > 0,
 			"synthetic IME preedit paints at the wrapped visual caret");
 		preedit = (xui_ime_composition_t){.iSize=sizeof(preedit), .sText=""};
@@ -1115,11 +1119,6 @@ static int frame(void* user)
 	xui_surface image = NULL;
 	xui_font font = NULL;
 	xui_widget root, clipper, editor;
-	xui_proxy_t proxy = xuiProxyXge();
-	if (mode == TEST_WRAP_BOUNDS || mode == TEST_VIRTUAL_LONG || mode == TEST_REFLOW_LONG) {
-		native_shape = proxy.textShape;
-		proxy.textShape = count_shape;
-	}
 	xui_internal_accessible_text_range *point = NULL, *selection = NULL;
 	xui_text_shape_t prefix = {0}, rtl = {0};
 	HWND window = xgePlatformNativeHandle();
@@ -1145,16 +1144,16 @@ static int frame(void* user)
 		{.iSize=sizeof(*style), .sName="codeedit.caret.color",
 		 .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=0}}
 	};
-	NEED(IsWindow(window) && proxy.surfaceReadRGBA);
+	NEED(IsWindow(window));
 	ShowWindow(window, SW_HIDE);
 	char fontpath[MAX_PATH];
 	NEED(GetWindowsDirectoryA(fontpath, MAX_PATH - 20) > 0);
 	strcat(fontpath, "/Fonts/arial.ttf");
-	NEED(OK(proxy.fontLoadFile(&proxy, &font, fontpath, 28, XUI_FONT_FORMAT_TTF)) &&
-		OK(proxy.surfaceCreate(&proxy, &image, &surface)));
+	NEED(OK(xuiCreateEx(&options, &context)) &&
+		OK(xuiContextXgeLoadFont(context, &font, fontpath, 28, XUI_FONT_FORMAT_TTF)) &&
+		OK(xuiSurfaceCreate(context, &image, &surface)));
 	desc.pFont = font;
-	NEED(OK(xuiCreateEx(&options, &context)) && OK(xuiSetProxy(context, &proxy)) &&
-		OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(context, &root)) &&
+	NEED(OK(xuiSetViewportSize(context, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(context, &root)) &&
 		OK(xuiSetRootWidget(context, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiWidgetCreate(context, &clipper)) && OK(xuiWidgetAddChild(root, clipper)) &&
 		OK(xuiWidgetSetLayoutType(clipper, XUI_LAYOUT_MANUAL)) &&
@@ -1168,18 +1167,18 @@ static int frame(void* user)
 		OK(xuiLayout(context)));
 	if (mode == TEST_VIRTUAL) {
 		for (int wrap = 0; wrap <= 3; ++wrap) {
-			mixed_virtual_case(context, editor, &proxy, image, wrap, 0, 0, 0);
-			mixed_virtual_case(context, editor, &proxy, image, wrap, 1, 0, 0);
-			mixed_virtual_case(context, editor, &proxy, image, wrap, 1, 1, 0);
+			mixed_virtual_case(context, editor, image, wrap, 0, 0, 0);
+			mixed_virtual_case(context, editor, image, wrap, 1, 0, 0);
+			mixed_virtual_case(context, editor, image, wrap, 1, 1, 0);
 		}
 		goto done;
 	}
 	if (mode == TEST_VIRTUAL_TABS) {
 		NEED(OK(xuiCodeEditSetTabColumns(editor, 2)));
 		for (int tab = 5; tab <= 6; ++tab) {
-			mixed_virtual_case(context, editor, &proxy, image, tab, 0, 0, 0);
-			mixed_virtual_case(context, editor, &proxy, image, tab, 1, 0, 0);
-			mixed_virtual_case(context, editor, &proxy, image, tab, 1, 1, 0);
+			mixed_virtual_case(context, editor, image, tab, 0, 0, 0);
+			mixed_virtual_case(context, editor, image, tab, 1, 0, 0);
+			mixed_virtual_case(context, editor, image, tab, 1, 1, 0);
 		}
 		goto done;
 	}
@@ -1188,26 +1187,26 @@ static int frame(void* user)
 			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)));
 		if (mode == TEST_REFLOW_LONG) {
 			for (int bytes = 16384; bytes <= 65536; bytes *= 4) {
-				reflow_virtual_case(context, editor, &proxy, image, 0, false, false, bytes, 0);
-				reflow_virtual_case(context, editor, &proxy, image, 1, false, true, bytes, 0);
-				reflow_virtual_case(context, editor, &proxy, image, 1, false, true, bytes, bytes - 128);
-				reflow_virtual_case(context, editor, &proxy, image, 1, true, false, bytes + 64, bytes - 128);
+				reflow_virtual_case(context, editor, image, 0, false, false, bytes, 0);
+				reflow_virtual_case(context, editor, image, 1, false, true, bytes, 0);
+				reflow_virtual_case(context, editor, image, 1, false, true, bytes, bytes - 128);
+				reflow_virtual_case(context, editor, image, 1, true, false, bytes + 64, bytes - 128);
 			}
 			goto done;
 		}
-		reflow_virtual_case(context, editor, &proxy, image, 0, false, false, 0, 0);
-		reflow_virtual_case(context, editor, &proxy, image, 1, false, false, 0, 0);
-		reflow_virtual_case(context, editor, &proxy, image, 1, true, false, 0, 0);
-		reflow_virtual_case(context, editor, &proxy, image, 1, false, true, 0, 0);
+		reflow_virtual_case(context, editor, image, 0, false, false, 0, 0);
+		reflow_virtual_case(context, editor, image, 1, false, false, 0, 0);
+		reflow_virtual_case(context, editor, image, 1, true, false, 0, 0);
+		reflow_virtual_case(context, editor, image, 1, false, true, 0, 0);
 		reflow_candidate_scroll(context, editor);
 		goto done;
 	}
 	if (mode == TEST_VIRTUAL_LONG) {
 		for (int bytes = 16384; bytes <= 65536; bytes *= 4) {
-			mixed_virtual_case(context, editor, &proxy, image, 1, 0, 0, bytes);
-			mixed_virtual_case(context, editor, &proxy, image, 3, 1, 0, bytes);
-			mixed_virtual_case(context, editor, &proxy, image, 3, 1, 1, bytes);
-			mixed_virtual_case(context, editor, &proxy, image, 4, 1, 1, bytes);
+			mixed_virtual_case(context, editor, image, 1, 0, 0, bytes);
+			mixed_virtual_case(context, editor, image, 3, 1, 0, bytes);
+			mixed_virtual_case(context, editor, image, 3, 1, 1, bytes);
+			mixed_virtual_case(context, editor, image, 4, 1, 1, bytes);
 		}
 		goto done;
 	}
@@ -1215,18 +1214,18 @@ static int frame(void* user)
 		NEED(OK(xuiWidgetSetRect(editor, (xui_rect_t){23, 19, 176, 140})) &&
 			OK(xuiCodeEditSetDefaultMargins(editor, 1, 0, 0, 0)) && OK(xuiCodeEditSetWordWrap(editor, 1)));
 		if (mode == TEST_WRAP_BOUNDS) {
-			wrapped_bounds(context, window, editor, &proxy, image);
+			wrapped_bounds(context, window, editor, image);
 			goto done;
 		}
 		if (mode == TEST_UIA_WRAP) {
 			wrapped_uia(context, window, editor);
 			goto done;
 		}
-		wrapped_case(context, window, editor, &proxy, image, font, WRAP_LATIN_FIRST);
-		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_LTR);
-		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_IN_RTL);
-		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_AFTER_RTL_TAB);
-		wrapped_case(context, window, editor, &proxy, image, font, WRAP_HEBREW_THEN_TAB);
+		wrapped_case(context, window, editor, image, font, WRAP_LATIN_FIRST);
+		wrapped_case(context, window, editor, image, font, WRAP_HEBREW_IN_LTR);
+		wrapped_case(context, window, editor, image, font, WRAP_HEBREW_IN_RTL);
+		wrapped_case(context, window, editor, image, font, WRAP_HEBREW_AFTER_RTL_TAB);
+		wrapped_case(context, window, editor, image, font, WRAP_HEBREW_THEN_TAB);
 		wrapped_tab(context, window, editor);
 		goto done;
 	}
@@ -1251,8 +1250,8 @@ static int frame(void* user)
 	const int left = home.fX + (int)lroundf(prefix.fWidth);
 	const int width = (int)lroundf(rtl.pClusters[2].fAdvance);
 	const int right = left + (int)lroundf(rtl.fWidth), y = home.fY + 11;
-	NEED(OK(proxy.surfaceClear(&proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-		OK(proxy.surfaceReadRGBA(&proxy, image, pixels[0][0], WIDTH * 4)));
+	NEED(OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+		OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 	CHECK(magenta_ink(left, width) >= 10 && magenta_ink(left + width + 1, right - left - width - 1) == 0,
 		"syntax-colored Gimel was drawn in its actual RTL run position");
 	xui_code_edit_text_hit_t hit = {.iSize=sizeof(hit)};
@@ -1275,9 +1274,9 @@ static int frame(void* user)
 	point->ops->release(point); point = NULL;
 	UINT scan = MapVirtualKeyW(VK_RIGHT, MAPVK_VK_TO_VSC);
 	SendMessageW(window, WM_KEYDOWN, VK_RIGHT, (LPARAM)(0x01000001u | (scan << 16)));
-	NEED(OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)));
+	NEED(OK(xuiPumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)));
 	SendMessageW(window, WM_KEYUP, VK_RIGHT, (LPARAM)(0xc1000001u | (scan << 16)));
-	NEED(OK(xuiProxyXgePumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)));
+	NEED(OK(xuiPumpInputRect(context, viewport)) && OK(xuiDispatchPendingEvents(context)));
 	NEED(OK(xuiCodeSelectionGetState(model, &selected)));
 	printf("Right: byte=%d expected=%d\n", selected.iCaretOffset, gimel);
 	CHECK(selected.iCaretOffset == gimel, "Right moves from Gimel toward Bet in visual order");
@@ -1298,8 +1297,8 @@ static int frame(void* user)
 	CHECK(selected.iCaretOffset == split &&
 		abs(right_caret.fX + world.fX - right) <= 1, "same byte at the visual RTL edge stays at that edge");
 	NEED(OK(xuiEditSetSelection(editor, tab, split + 2)));
-	NEED(OK(proxy.surfaceClear(&proxy, image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
-		OK(proxy.surfaceReadRGBA(&proxy, image, pixels[0][0], WIDTH * 4)));
+	NEED(OK(xuiSurfaceClear(image, XUI_COLOR_WHITE)) && OK(xuiRender(context, image, &damage, 1)) &&
+		OK(xuiSurfaceReadRGBA(image, pixels[0][0], WIDTH * 4)));
 	int ink[3] = {0};
 	for (int py = home.fY + 2; py < home.fY + home.fH - 2; ++py) {
 		ink[0] += rgb_matches(home.fX + 2, py, 0,248,255);
@@ -1331,8 +1330,8 @@ done:
 	xuiTextShapeFree(&prefix);
 	xuiTextShapeFree(&rtl);
 	if (context) xuiDestroy(context);
-	if (image) proxy.surfaceDestroy(&proxy, image);
-	if (font) proxy.fontDestroy(&proxy, font);
+	if (image) xuiSurfaceReleaseChecked(image);
+	if (font) xuiFontReleaseChecked(font);
 	xgeQuit();
 	return XGE_OK;
 }

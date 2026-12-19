@@ -1,3 +1,6 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalDrawCircleStroke) __real_xuiInternalDrawCircleStroke;
+extern __typeof__(xuiInternalDrawLine) __real_xuiInternalDrawLine;
 #include "xge.h"
 #include "xui.h"
 
@@ -17,13 +20,12 @@ typedef struct fixture_t {
 	HWND window;
 	xui_context ui;
 	xui_widget parent, chart;
-	xui_proxy_t proxy;
 	xui_surface target;
 	int moves;
 } fixture_t;
 
-static xui_draw_circle_stroke_proc draw_circle;
-static xui_draw_line_proc draw_line;
+
+
 static const uint32_t line_color = XUI_COLOR_RGBA(213, 40, 88, 255);
 static int overlays, line_segments;
 static xui_vec2_t overlay;
@@ -33,21 +35,21 @@ static xui_vec2_t overlay;
 	fprintf(stderr, "Chart hover line %d: %s\n", __LINE__, #test); ++failures; goto cleanup; \
 } } while (0)
 
-static int track_overlay(xui_proxy proxy, xui_draw_context draw, float x, float y,
+int __wrap_xuiInternalDrawCircleStroke(xui_draw_context draw, float x, float y,
 	float radius, float width, uint32_t color)
 {
 	if (radius == 7 && width == 2) {
 		++overlays;
 		overlay = (xui_vec2_t){x, y};
 	}
-	return draw_circle(proxy, draw, x, y, radius, width, color);
+	return __real_xuiInternalDrawCircleStroke(draw, x, y, radius, width, color);
 }
 
-static int track_line(xui_proxy proxy, xui_draw_context draw, float x0, float y0,
+int __wrap_xuiInternalDrawLine(xui_draw_context draw, float x0, float y0,
 	float x1, float y1, float width, uint32_t color)
 {
 	if (color == line_color) ++line_segments;
-	return draw_line(proxy, draw, x0, y0, x1, y1, width, color);
+	return __real_xuiInternalDrawLine(draw, x0, y0, x1, y1, width, color);
 }
 
 static int move_event(xui_widget widget, const xui_event_t* event, void* user)
@@ -61,7 +63,7 @@ static int move_event(xui_widget widget, const xui_event_t* event, void* user)
 static int mouse(fixture_t* f, UINT message, WPARAM state, POINT at)
 {
 	SendMessageW(f->window, message, state, MAKELPARAM(at.x, at.y));
-	return OK(xuiProxyXgePumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
+	return OK(xuiPumpInputRect(f->ui, (xui_rect_t){0, 0, WIDTH, HEIGHT})) &&
 		OK(xuiDispatchPendingEvents(f->ui));
 }
 
@@ -217,19 +219,14 @@ cleanup:
 
 static void run(HWND window, int which)
 {
-	fixture_t f = {.window = window, .proxy = xuiProxyXge()};
+	fixture_t f = {.window = window};
 	xui_widget root;
 	xui_context_desc_t config;
 	const xui_surface_desc_t surface = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
 		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	xuiContextDescDefault(&config);
 	config.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
-	draw_circle = f.proxy.drawCircleStroke;
-	f.proxy.drawCircleStroke = track_overlay;
-	draw_line = f.proxy.drawLine;
-	f.proxy.drawLine = track_line;
-	if (which == 4) f.proxy.drawMeshTriangles = NULL;
-	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) && OK(xuiSetProxy(f.ui, &f.proxy)) &&
+	REQUIRE(OK(xuiCreateEx(&config, &f.ui)) &&
 		OK(xuiSetViewportSize(f.ui, WIDTH, HEIGHT)) && OK(xuiWidgetCreate(f.ui, &root)) &&
 		OK(xuiSetRootWidget(f.ui, root)) && OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiWidgetCreate(f.ui, &f.parent)) && OK(xuiWidgetAddChild(root, f.parent)) &&
@@ -241,12 +238,12 @@ static void run(HWND window, int which)
 		OK(xuiChartSetTooltipVisible(f.chart, 0)) &&
 		OK(xuiWidgetSetEventHandler(f.parent, XUI_EVENT_POINTER_MOVE, move_event, &f)) && OK(xuiLayout(f.ui)));
 	if (which == 4) {
-		REQUIRE(OK(f.proxy.surfaceCreate(&f.proxy, &f.target, &surface)));
+		REQUIRE(OK(xuiSurfaceCreate(f.ui, &f.target, &surface)));
 		behavior(&f);
 	} else cost(&f, which);
 cleanup:
 	if (f.ui && !OK(xuiDestroyChecked(f.ui))) ++failures;
-	if (f.target) f.proxy.surfaceDestroy(&f.proxy, f.target);
+	if (f.target) xuiSurfaceReleaseChecked(f.target);
 }
 
 static int frame(void* user)

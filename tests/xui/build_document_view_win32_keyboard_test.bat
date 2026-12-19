@@ -25,7 +25,7 @@ if /I not "%OUT_DIR%"=="%SDK_DIR%" (
     copy /Y "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dll" >nul || goto failed
 )
 set "TEST=%OUT_DIR%\xui_document_view_win32_keyboard_test.exe"
-"%CC%" -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%TEST%" tests\xui\xui_document_view_win32_keyboard_test.c "%SDK_DIR%\xge.lib" -lm -luser32
+python tests/xui/run_internal.py --sdk "%SDK_DIR%" --link "%CC%" -std=c11 -O2 -Wall -Wextra -Werror -o "%TEST%" tests\xui\xui_document_view_win32_keyboard_test.c -lm -luser32
 if errorlevel 1 goto failed
 "%TEST%" "%FONT%"
 set "RESULT=%ERRORLEVEL%"

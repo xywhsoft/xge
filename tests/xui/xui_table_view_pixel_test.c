@@ -1,3 +1,5 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalDrawLine) __real_xuiInternalDrawLine;
 #include "xge.h"
 #include "xui.h"
 #include <stdio.h>
@@ -7,13 +9,13 @@ enum { WIDTH=160, HEIGHT=96 };
 static int started,failed,strict,lines;
 static unsigned alpha=255;
 static const char* output;
-static xui_proxy_t raw;
+
 static int count(xui_widget w,void* u) {(void)w;(void)u;return 2;}
 static int cell(xui_widget w,int row,int column,xui_table_view_cell_t* out,void* u) {
     (void)w;(void)row;(void)column;(void)u;out->sText="";return XUI_OK;
 }
-static int line(xui_proxy p,xui_draw_context d,float x0,float y0,float x1,float y1,float width,uint32_t color) {
-    (void)p;++lines;return raw.drawLine(&raw,d,x0,y0,x1,y1,width,color);
+int __wrap_xuiInternalDrawLine(xui_draw_context d,float x0,float y0,float x1,float y1,float width,uint32_t color) {
+    ++lines;return __real_xuiInternalDrawLine(d,x0,y0,x1,y1,width,color);
 }
 static int occupied(const unsigned char* pixels,int x,int y,unsigned char background) {
     const unsigned char* p=pixels+4*(y*WIDTH+x);return p[0]!=background || p[1]!=background || p[2]!=background;
@@ -23,8 +25,8 @@ static int run(void* u) {
     xui_context context=NULL;xui_surface target=NULL;xui_widget root=NULL,table=NULL;int began=0;
     unsigned char pixels[WIDTH*HEIGHT*4];xui_rect_t row={0};int horizontal=0,vertical=0;char path[32768];FILE* f=NULL;
 #define CHECK(e) do{if(!(e)){fprintf(stderr,"table_view_pixel:%d: %s\n",__LINE__,#e);failed=1;goto cleanup;}}while(0)
-    CHECK(xgeBegin()==XGE_OK);began=1;raw=xuiProxyXge();xui_proxy_t proxy=raw;proxy.drawLine=line;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK && xuiInputViewport(context,WIDTH,HEIGHT)==XUI_OK);
+    CHECK(xgeBegin()==XGE_OK);began=1;
+    CHECK(xuiCreate(&context)==XUI_OK && xuiInputViewport(context,WIDTH,HEIGHT)==XUI_OK);
     CHECK(xuiWidgetCreate(context,&root)==XUI_OK && xuiWidgetSetLayoutType(root,XUI_LAYOUT_MANUAL)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK);
     xui_table_view_column_t columns[2]={{0}};
     for(int i=0;i<2;++i) {columns[i].iId=i;columns[i].sTitle="";columns[i].fWidth=64;}
@@ -38,8 +40,8 @@ static int run(void* u) {
     border.tValue.iSize=sizeof(border.tValue);border.tValue.iType=XUI_STYLE_VALUE_FLOAT;border.tValue.fFloat=0;
     CHECK(xuiWidgetSetInlineStyle(table,&border,1)==XUI_OK && xuiLayout(context)==XUI_OK && xuiUpdate(context,0)==XUI_OK);
     xui_surface_desc_t surface={XUI_SURFACE_KIND_TEXTURE,XUI_SURFACE_FORMAT_RGBA8,WIDTH,HEIGHT,XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED};
-    CHECK(proxy.surfaceCreate(&proxy,&target,&surface)==XUI_OK && proxy.surfaceClear(&proxy,target,0x303030ff)==XUI_OK);
-    xui_rect_i_t clip={0,0,WIDTH,HEIGHT};CHECK(xuiRender(context,target,&clip,1)==XUI_OK && proxy.surfaceReadRGBA(&proxy,target,pixels,WIDTH*4)==XUI_OK);
+    CHECK(xuiSurfaceCreate(context, &target, &surface)==XUI_OK && xuiSurfaceClear(target, 0x303030ff)==XUI_OK);
+    xui_rect_i_t clip={0,0,WIDTH,HEIGHT};CHECK(xuiRender(context,target,&clip,1)==XUI_OK && xuiSurfaceReadRGBA(target, pixels, WIDTH*4)==XUI_OK);
     CHECK(xuiTableViewGetCellRect(table,0,0,&row)==XUI_OK);
     int edgeX=row.fX+row.fW-1,edgeY=row.fY+row.fH-1;
     CHECK(edgeX>=2 && edgeX+2<WIDTH && edgeY>=2 && edgeY+2<HEIGHT);
@@ -59,14 +61,14 @@ static int run(void* u) {
     xui_rect_t viewport=xuiTableViewGetViewportRect(table);
     int cutoff=viewport.fX+viewport.fW;
     CHECK(cutoff>10 && cutoff+3<WIDTH && xuiTableViewSetOffset(table,204-viewport.fW-3,0)==XUI_OK);
-    CHECK(proxy.surfaceClear(&proxy,target,0x303030ff)==XUI_OK &&
-        xuiRender(context,target,&clip,1)==XUI_OK && proxy.surfaceReadRGBA(&proxy,target,pixels,WIDTH*4)==XUI_OK);
+    CHECK(xuiSurfaceClear(target, 0x303030ff)==XUI_OK &&
+        xuiRender(context,target,&clip,1)==XUI_OK && xuiSurfaceReadRGBA(target, pixels, WIDTH*4)==XUI_OK);
     for(int x=cutoff;x<cutoff+4;++x)CHECK(!occupied(pixels,x,12,0x30));
     printf("table_view_pixel: header gutter clipped at x=%d (4 pixels checked)\n",cutoff);
 cleanup:
     if(f)fclose(f);
     if(context)xuiDestroy(context);
-    if(target)raw.surfaceDestroy(&raw,target);
+    if(target)xuiSurfaceReleaseChecked(target);
     if(began)xgeEnd();
     xgeQuit();return XGE_OK;
 #undef CHECK

@@ -1,3 +1,5 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalDrawRectStroke) __real_xuiInternalDrawRectStroke;
 #include "xge.h"
 #include "xui_document_ui.h"
 
@@ -32,13 +34,13 @@ typedef struct {
 } fixture;
 
 static unsigned focus_strokes;
-static xui_draw_rect_stroke_proc original_stroke;
+
 #define LINK_FOCUS_COLOR XUI_COLOR_RGBA(173, 91, 51, 255)
 
-static int record_stroke(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
+int __wrap_xuiInternalDrawRectStroke(xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
 {
     if (color == LINK_FOCUS_COLOR && rect.fH > 1 && rect.fW > 1) ++focus_strokes;
-    return original_stroke(proxy, draw, rect, width, color);
+    return __real_xuiInternalDrawRectStroke(draw, rect, width, color);
 }
 
 static void activate(xui_widget widget, xui_doc_node_id node, const char* destination, void* user)
@@ -71,7 +73,7 @@ static int target_key(xui_widget widget, const xui_event_t* event, void* user)
 
 static void pump(fixture* f)
 {
-    REQUIRE(xuiProxyXgePumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
+    REQUIRE(xuiPumpInputRect(f->context, (xui_rect_t){0, 0, WIDTH, HEIGHT}) == XUI_OK);
     REQUIRE(xuiDispatchPendingEvents(f->context) == XUI_OK);
 }
 
@@ -219,7 +221,7 @@ static void test_vertical(fixture* f, xui_document document)
     printf("Vertical: three arrows %.0f px, page %.0f px, bottom %.1f px\n", down, page, tail);
 }
 
-static void test_links(fixture* f, xui_proxy proxy)
+static void test_links(fixture* f)
 {
     enum { GAP_ROWS = 4096 };
     static const char start[] = "[first **bold** ![picture](a.png) end](/same)[separate](/same)\n\n![plain](plain.png)\n\n";
@@ -262,7 +264,7 @@ static void test_links(fixture* f, xui_proxy proxy)
     REQUIRE(xuiWidgetSetRect(f->view, (xui_rect_t){20, 20, 260, VIEW_HEIGHT}) == XUI_OK);
     REQUIRE(xuiWidgetSetPadding(f->view, (xui_thickness_t){4, 8, 4, 8}) == XUI_OK);
     REQUIRE(xuiLayout(f->context) == XUI_OK);
-    REQUIRE(proxy->surfaceCreate(proxy, &surface, &surface_desc) == XUI_OK);
+    REQUIRE(xuiSurfaceCreate(f->context, &surface, &surface_desc) == XUI_OK);
     REQUIRE(xuiDocumentViewHitTest(f->view, 7, 15, &selection.tAnchor) == XUI_OK);
     REQUIRE(xuiDocumentViewHitTest(f->view, 31, 15, &selection.tCaret) == XUI_OK);
     REQUIRE(xuiDocumentViewSetSelection(f->view, &selection) == XUI_OK);
@@ -376,7 +378,7 @@ static void test_links(fixture* f, xui_proxy proxy)
         key(f, VK_TAB, 0, 0, 0);
         CHECK(xuiGetFocusWidget(f->context) == next);
     }
-    proxy->surfaceDestroy(proxy, surface);
+    xuiSurfaceReleaseChecked(surface);
 
 #if XUI_ENABLE_SCROLL_VIEW
     scenario = "nonselectable auto-height view in a ScrollView";
@@ -616,7 +618,6 @@ static int frame(void* arg)
 {
     const keyboard_args* options = arg;
     fixture f = {.window = (HWND)xgePlatformNativeHandle()};
-    xui_proxy_t proxy = xuiProxyXge();
     xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
     xui_document document = NULL;
     xui_font font = NULL;
@@ -627,10 +628,8 @@ static int frame(void* arg)
     SetFocus(f.window);
     REQUIRE(GetFocus() == f.window);
     REQUIRE(xuiCreate(&f.context) == XUI_OK);
-    original_stroke = proxy.drawRectStroke;
-    proxy.drawRectStroke = record_stroke;
-    REQUIRE(xuiSetProxy(f.context, &proxy) == XUI_OK);
-    REQUIRE(proxy.fontLoadFile(&proxy, &font, options->font, 16, 0) == XUI_OK);
+
+    REQUIRE(xuiContextXgeLoadFont(f.context, &font, options->font, 16, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(f.context, font) == XUI_OK);
     REQUIRE(xuiSetViewportSize(f.context, WIDTH, HEIGHT) == XUI_OK);
     REQUIRE(xuiWidgetCreate(f.context, &f.root) == XUI_OK);
@@ -689,14 +688,14 @@ static int frame(void* arg)
 #if XUI_ENABLE_DOCUMENT_EDITOR
     test_editor(&f, document);
 #endif
-    test_links(&f, &proxy);
+    test_links(&f);
 
 #if XUI_ENABLE_SCROLL_VIEW
 cleanup:
 #endif
     xuiDestroy(f.context);
     xuiDocumentRelease(document);
-    proxy.fontDestroy(&proxy, font);
+    xuiFontReleaseChecked(font);
     xgeQuit();
     return XGE_OK;
 }

@@ -72,6 +72,22 @@ static ime_calls platform_ime;
 /* The standalone HWND has no XGE window backend. Keep XUI caret geometry,
  * but do not forward IME state or placement requests to that backend. */
 
+int __wrap_xuiInternalImeSetEnabled(xui_context proxy, int enabled)
+{
+	(void)proxy;
+	(void)enabled;
+	++platform_ime.enabled;
+	return XUI_ERROR_UNSUPPORTED;
+}
+
+int __wrap_xuiInternalImeSetCandidateRect(xui_context proxy, xui_rect_t rect)
+{
+	(void)proxy;
+	(void)rect;
+	++platform_ime.rect;
+	return XUI_ERROR_UNSUPPORTED;
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	switch (message) {
