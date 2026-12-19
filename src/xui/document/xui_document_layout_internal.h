@@ -166,6 +166,7 @@ typedef struct doc_render_block {
     doc_render_paint_seed* paint_seeds; size_t paint_seed_count, paint_seed_capacity;
     doc_render_paint_variant* variants;
     int lines_sorted; /* False for overlapping cell lines or index OOM. */
+    int paint_seeds_unsorted;
     doc_box* boxes; size_t box_count, box_capacity;
     size_t cache_bytes;
 } doc_render_block;

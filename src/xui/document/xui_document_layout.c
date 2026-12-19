@@ -178,6 +178,7 @@ int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
         b->line_count = b->line_capacity = b->box_count = b->box_capacity =
         b->paint_group_count = b->paint_group_capacity = 0;
     b->paint_seed_count = b->paint_seed_capacity = 0;
+    b->paint_seeds_unsorted = 0;
     b->lines_sorted = 0;
     b->run_cursor = 0;
     b->measured = b->reflow = b->partial = b->line_partial = 0;
@@ -1647,6 +1648,20 @@ pending_done:
 done:
     doc_layout_variant_free(r,variant);free(selected);free(forbidden);free(limits);free(widths);return result;
 }
+/* New spans normally follow the last seed. Reflow can append a missing
+ * span out of order, so retain the linear lookup for those blocks. */
+static size_t doc_layout_seed_start(const doc_render_block* b, size_t first)
+{
+    size_t lo = 0, hi = b->paint_seed_count;
+    if (b->paint_seeds_unsorted) return 0;
+    if (hi && b->paint_seeds[hi - 1].first_fragment < first) return hi;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (b->paint_seeds[mid].first_fragment < first) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
 /* Shape the exact strings that will be drawn on each visual line. Replan after
  * shaping because a kerning change at a style or wrap boundary may change the
  * line cuts. No fragment geometry is published until the cuts converge. */
@@ -1717,6 +1732,12 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
                 '\n', length)) return XUI_OK;
     }
     if (!runs) return XUI_OK;
+    /* A single line needs no scratch arrays. Soft hyphens still need the
+     * candidate widths below to distinguish their displayed advances. */
+    int simple = runs == 1 && !projected && !block->layout_bidi &&
+        (!block->layout_context || !block->layout_context->scripts);
+    if (simple && !has_hyphen && doc_layout_line_stop(block, first, end, width, 1, NULL, first, NULL) == end)
+        return XUI_OK;
     widths = calloc(fragments, sizeof(*widths));
     next_widths = calloc(fragments, sizeof(*next_widths));
     cuts = calloc(fragments, sizeof(*cuts));
@@ -1729,8 +1750,8 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         contextual = &plan_context;
     }
     for (i = first; i < end; i++) widths[i - first] = block->fragments[i].width;
-    if (!block->layout_bidi && (!block->layout_context || !block->layout_context->scripts) && !projected && runs == 1 && doc_layout_plan_lines(block, first, end, width,
-        widths, cuts, fragments, NULL) == 1) goto done;
+    if (simple && has_hyphen && doc_layout_line_stop(block, first, end, width, 1, widths, first, NULL) == end)
+        goto done;
     /* A deleted, unselected SHY belongs to the base displayed span. Rows
      * selecting it still build their own insertion variant in shape_lines. */
     shared=calloc(fragments,sizeof(*shared));
@@ -1760,7 +1781,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             i == run->first_fragment && span_end == run->end_fragment) {
             i = span_end; spans++; continue;
         }
-        for (cached = 0; cached < block->paint_seed_count; cached++) {
+        for (cached = doc_layout_seed_start(block, i); cached < block->paint_seed_count; cached++) {
             const doc_render_paint_seed* saved = &block->paint_seeds[cached];
             if (saved->first_fragment == i && saved->end_fragment == span_end &&
                 saved->font == run->font &&
@@ -1799,6 +1820,8 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
                 block->paint_seed_count + 1, sizeof(*block->paint_seeds));
             if (result != XUI_OK) { free(saved);free(offsets);result=doc_render_work_shape_end(r,captured,result);captured=NULL;goto done; }
             memcpy(saved, widths + i - first, (span_end - i) * sizeof(*saved));
+            if (cached && block->paint_seeds[cached - 1].first_fragment > i)
+                block->paint_seeds_unsorted = 1;
             block->paint_seeds[block->paint_seed_count++] = (doc_render_paint_seed){
                 .first_fragment = i, .end_fragment = span_end, .font = run->font,
                 .vertical_marks = doc_layout_vertical_marks(run->attrs.iMarks), .widths = saved,
@@ -1825,7 +1848,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         size_t group_count = 0;
         int match = 1;
         if (plan_context.result != XUI_OK) { result = plan_context.result; goto done; }
-        if (!count || (!any_shared && !block->layout_bidi && (!block->layout_context || !block->layout_context->scripts) && !projected && count == 1 && runs == 1)) break;
+        if (!count || (!any_shared && simple && count == 1)) break;
         /* Each visual cut can also expose a differently styled discretionary
          * hyphen that was invisible in the seed span. Budget both groups. */
         if (count > (SIZE_MAX - spans) / 2 ||
