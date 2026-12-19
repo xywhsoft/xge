@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui.h"
 
 #include <math.h>
@@ -18,23 +19,34 @@
 #define XUI_TEST_FONT_MAGIC 0x4c464f4eu
 
 struct xui_surface_t {
+	xui_owned_resource_t owned;
 	uint32_t iMagic;
 	xui_surface_desc_t tDesc;
 	uint32_t iGeneration;
 };
 
+static int finishResource(xui_resource_group group, void* data)
+{
+	(void)group;
+	(void)data;
+	return XUI_OK;
+}
+
+
 struct xui_draw_context_t {
+	xui_owned_draw_t owned;
 	uint32_t iMagic;
 	xui_surface pTarget;
 };
 
 struct xui_font_t {
+	xui_owned_resource_t owned;
 	uint32_t iMagic;
 	float fSize;
 };
 
 typedef struct xui_label_test_state_t {
-	xui_proxy_t tProxy;
+	xui_test_hooks_t hooks;
 	int iDrawTextCount;
 	int iFontMetricCount;
 	int iTextDrawCount;
@@ -48,9 +60,9 @@ typedef struct xui_label_test_state_t {
 	char sLastText[128];
 } xui_label_test_state_t;
 
-static xui_label_test_state_t* __xuiLabelTestState(xui_proxy pProxy)
+static xui_label_test_state_t* __xuiLabelTestState(xui_test_hooks hooks)
 {
-	return (pProxy != NULL) ? (xui_label_test_state_t*)pProxy->pUser : NULL;
+	return (hooks != NULL) ? (xui_label_test_state_t*)hooks->pUser : NULL;
 }
 
 static int __xuiLabelTestSurfaceValid(xui_surface pSurface)
@@ -156,76 +168,55 @@ static xui_style_desc_t __xuiLabelTestStyle(const xui_style_property_t* pProps, 
 	return tStyle;
 }
 
-static int __xuiLabelTestGetCaps(xui_proxy pProxy, xui_proxy_caps_t* pCaps)
+static int __xuiLabelTestClipboardSetText(xui_test_hooks hooks, const char* sText)
 {
-	(void)pProxy;
-	if ( pCaps == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	memset(pCaps, 0, sizeof(*pCaps));
-	pCaps->iSize = sizeof(*pCaps);
-	pCaps->iCaps = XUI_PROXY_CAP_SURFACE_TARGET | XUI_PROXY_CAP_SURFACE_READ |
-	               XUI_PROXY_CAP_SURFACE_QUAD | XUI_PROXY_CAP_SURFACE_CLEAR_RECT |
-	               XUI_PROXY_CAP_SURFACE_SAMPLER | XUI_PROXY_CAP_DRAW_CONTEXT |
-	               XUI_PROXY_CAP_SHAPE | XUI_PROXY_CAP_FONT_TTF |
-	               XUI_PROXY_CAP_FONT_XRF | XUI_PROXY_CAP_TEXT |
-	               XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE |
-	               XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA;
-	pCaps->iSurfaceFormat = XUI_SURFACE_FORMAT_RGBA8;
-	pCaps->iInternalAlpha = XUI_SURFACE_ALPHA_PREMULTIPLIED;
-	pCaps->tDefaultSampler.iMinFilter = XUI_SURFACE_FILTER_NEAREST;
-	pCaps->tDefaultSampler.iMagFilter = XUI_SURFACE_FILTER_NEAREST;
-	pCaps->tDefaultSampler.iWrapS = XUI_SURFACE_WRAP_CLAMP;
-	pCaps->tDefaultSampler.iWrapT = XUI_SURFACE_WRAP_CLAMP;
-	return XUI_OK;
-}
-
-static int __xuiLabelTestClipboardSetText(xui_proxy pProxy, const char* sText)
-{
-	(void)pProxy;
+	(void)hooks;
 	(void)sText;
 	return XUI_OK;
 }
 
-static int __xuiLabelTestClipboardGetText(xui_proxy pProxy, char* sText, int iCapacity)
+static int __xuiLabelTestClipboardGetText(xui_test_hooks hooks, char* sText, int iCapacity)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( (sText != NULL) && (iCapacity > 0) ) {
 		sText[0] = '\0';
 	}
 	return 0;
 }
 
-static int __xuiLabelTestImeGetEnabled(xui_proxy pProxy)
+static int __xuiLabelTestImeGetEnabled(xui_test_hooks hooks)
 {
-	(void)pProxy;
+	(void)hooks;
 	return 0;
 }
 
-static int __xuiLabelTestImeSetEnabled(xui_proxy pProxy, int bEnabled)
+static int __xuiLabelTestImeSetEnabled(xui_test_hooks hooks, int bEnabled)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)bEnabled;
 	return XUI_OK;
 }
 
-static int __xuiLabelTestImeSetCandidateRect(xui_proxy pProxy, xui_rect_t tRect)
+static int __xuiLabelTestImeSetCandidateRect(xui_test_hooks hooks, xui_rect_t tRect)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
+static int __xuiLabelTestSurfaceCreate(xui_test_hooks hooks, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
 {
 	xui_surface pSurface;
 
-	(void)pProxy;
+	(void)hooks;
 	if ( (ppSurface == NULL) || (pDesc == NULL) || (pDesc->iWidth <= 0) || (pDesc->iHeight <= 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppSurface = NULL;
-	pSurface = (xui_surface)xrtCalloc(1, sizeof(*pSurface));
+	void* payload = NULL;
+	int status = xuiSurfaceCreateOwned(hooks->group, sizeof(*pSurface) - sizeof(pSurface->owned),
+		finishResource, &pSurface, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -236,7 +227,7 @@ static int __xuiLabelTestSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface,
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceCreateRGBA(xui_proxy pProxy, xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels, int iStride, uint32_t iFlags)
+static int __xuiLabelTestSurfaceCreateRGBA(xui_test_hooks hooks, xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels, int iStride, uint32_t iFlags)
 {
 	xui_surface_desc_t tDesc;
 
@@ -248,21 +239,21 @@ static int __xuiLabelTestSurfaceCreateRGBA(xui_proxy pProxy, xui_surface* ppSurf
 	tDesc.iWidth = iWidth;
 	tDesc.iHeight = iHeight;
 	tDesc.iFlags = iFlags;
-	return __xuiLabelTestSurfaceCreate(pProxy, ppSurface, &tDesc);
+	return __xuiLabelTestSurfaceCreate(hooks, ppSurface, &tDesc);
 }
 
-static int __xuiLabelTestSurfaceLoadFile(xui_proxy pProxy, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
+static int __xuiLabelTestSurfaceLoadFile(xui_test_hooks hooks, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)ppSurface;
 	(void)sPath;
 	(void)iFlags;
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiLabelTestSurfaceLoadMemory(xui_proxy pProxy, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
+static int __xuiLabelTestSurfaceLoadMemory(xui_test_hooks hooks, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)ppSurface;
 	(void)pData;
 	(void)iSize;
@@ -270,9 +261,9 @@ static int __xuiLabelTestSurfaceLoadMemory(xui_proxy pProxy, xui_surface* ppSurf
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiLabelTestSurfaceUpdateRGBA(xui_proxy pProxy, xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
+static int __xuiLabelTestSurfaceUpdateRGBA(xui_test_hooks hooks, xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)pPixels;
 	(void)iStride;
@@ -283,18 +274,18 @@ static int __xuiLabelTestSurfaceUpdateRGBA(xui_proxy pProxy, xui_surface pSurfac
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceReadRGBA(xui_proxy pProxy, xui_surface pSurface, void* pPixels, int iStride)
+static int __xuiLabelTestSurfaceReadRGBA(xui_test_hooks hooks, xui_surface pSurface, void* pPixels, int iStride)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestSurfaceValid(pSurface) || (pPixels == NULL) || (iStride <= 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceGetDesc(xui_proxy pProxy, xui_surface pSurface, xui_surface_desc_t* pDesc)
+static int __xuiLabelTestSurfaceGetDesc(xui_test_hooks hooks, xui_surface pSurface, xui_surface_desc_t* pDesc)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestSurfaceValid(pSurface) || (pDesc == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -302,9 +293,9 @@ static int __xuiLabelTestSurfaceGetDesc(xui_proxy pProxy, xui_surface pSurface, 
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceDraw(xui_proxy pProxy, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiLabelTestSurfaceDraw(xui_test_hooks hooks, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tSrc;
 	(void)tDst;
 	(void)iColor;
@@ -312,9 +303,9 @@ static int __xuiLabelTestSurfaceDraw(xui_proxy pProxy, xui_surface pSurface, xui
 	return __xuiLabelTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestSurfaceClear(xui_proxy pProxy, xui_surface pTarget, uint32_t iColor)
+static int __xuiLabelTestSurfaceClear(xui_test_hooks hooks, xui_surface pTarget, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)iColor;
 	if ( !__xuiLabelTestSurfaceValid(pTarget) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -323,15 +314,15 @@ static int __xuiLabelTestSurfaceClear(xui_proxy pProxy, xui_surface pTarget, uin
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceClearRect(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
+static int __xuiLabelTestSurfaceClearRect(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
 {
 	(void)tRect;
-	return __xuiLabelTestSurfaceClear(pProxy, pTarget, iColor);
+	return __xuiLabelTestSurfaceClear(hooks, pTarget, iColor);
 }
 
-static int __xuiLabelTestSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiLabelTestSurfaceDrawTo(xui_test_hooks hooks, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tSrc;
 	(void)tDst;
 	(void)iColor;
@@ -343,17 +334,17 @@ static int __xuiLabelTestSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xu
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceDrawQuad(xui_proxy pProxy, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiLabelTestSurfaceDrawQuad(xui_test_hooks hooks, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pVertices;
 	(void)iFlags;
 	return __xuiLabelTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestSurfaceDrawQuadTo(xui_proxy pProxy, xui_surface pTarget, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiLabelTestSurfaceDrawQuadTo(xui_test_hooks hooks, xui_surface pTarget, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pVertices;
 	(void)iFlags;
 	if ( !__xuiLabelTestSurfaceValid(pTarget) || !__xuiLabelTestSurfaceValid(pSurface) ) {
@@ -363,9 +354,9 @@ static int __xuiLabelTestSurfaceDrawQuadTo(xui_proxy pProxy, xui_surface pTarget
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceGetSampler(xui_proxy pProxy, xui_surface pSurface, xui_surface_sampler_t* pSampler)
+static int __xuiLabelTestSurfaceGetSampler(xui_test_hooks hooks, xui_surface pSurface, xui_surface_sampler_t* pSampler)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestSurfaceValid(pSurface) || (pSampler == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -376,16 +367,16 @@ static int __xuiLabelTestSurfaceGetSampler(xui_proxy pProxy, xui_surface pSurfac
 	return XUI_OK;
 }
 
-static int __xuiLabelTestSurfaceSetSampler(xui_proxy pProxy, xui_surface pSurface, const xui_surface_sampler_t* pSampler)
+static int __xuiLabelTestSurfaceSetSampler(xui_test_hooks hooks, xui_surface pSurface, const xui_surface_sampler_t* pSampler)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pSampler;
 	return __xuiLabelTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestSurfaceGetGeneration(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+static int __xuiLabelTestSurfaceGetGeneration(xui_test_hooks hooks, xui_surface pSurface, uint32_t* pGeneration)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestSurfaceValid(pSurface) || (pGeneration == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -393,32 +384,32 @@ static int __xuiLabelTestSurfaceGetGeneration(xui_proxy pProxy, xui_surface pSur
 	return XUI_OK;
 }
 
-static void __xuiLabelTestSurfaceDestroy(xui_proxy pProxy, xui_surface pSurface)
+static void __xuiLabelTestSurfaceDestroy(xui_test_hooks hooks, xui_surface pSurface)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestSurfaceValid(pSurface) ) {
 		return;
 	}
 	pSurface->iMagic = 0;
-	xrtFree(pSurface);
+	xuiSurfaceReleaseChecked(pSurface);
 }
 
-static int __xuiLabelTestShapeOk(xui_proxy pProxy, xui_surface pTarget)
+static int __xuiLabelTestShapeOk(xui_test_hooks hooks, xui_surface pTarget)
 {
-	(void)pProxy;
+	(void)hooks;
 	return __xuiLabelTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestShapePoint(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fSize, uint32_t iColor)
+static int __xuiLabelTestShapePoint(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fSize, uint32_t iColor)
 {
 	(void)fX;
 	(void)fY;
 	(void)fSize;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
-static int __xuiLabelTestShapeLine(xui_proxy pProxy, xui_surface pTarget, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiLabelTestShapeLine(xui_test_hooks hooks, xui_surface pTarget, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	(void)fX0;
 	(void)fY0;
@@ -426,65 +417,65 @@ static int __xuiLabelTestShapeLine(xui_proxy pProxy, xui_surface pTarget, float 
 	(void)fY1;
 	(void)fWidth;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
-static int __xuiLabelTestShapeTriangleFill(xui_proxy pProxy, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+static int __xuiLabelTestShapeTriangleFill(xui_test_hooks hooks, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
 	(void)tA;
 	(void)tB;
 	(void)tC;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
-static int __xuiLabelTestShapeTriangleStroke(xui_proxy pProxy, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+static int __xuiLabelTestShapeTriangleStroke(xui_test_hooks hooks, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
 {
 	(void)tA;
 	(void)tB;
 	(void)tC;
 	(void)fWidth;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
-static int __xuiLabelTestShapeRectFill(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
+static int __xuiLabelTestShapeRectFill(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
 {
 	(void)tRect;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
-static int __xuiLabelTestShapeRectStroke(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiLabelTestShapeRectStroke(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	(void)tRect;
 	(void)fWidth;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
-static int __xuiLabelTestShapeCircleFill(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiLabelTestShapeCircleFill(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fRadius, uint32_t iColor)
 {
 	(void)fX;
 	(void)fY;
 	(void)fRadius;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
-static int __xuiLabelTestShapeCircleStroke(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+static int __xuiLabelTestShapeCircleStroke(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
 	(void)fX;
 	(void)fY;
 	(void)fRadius;
 	(void)fWidth;
 	(void)iColor;
-	return __xuiLabelTestShapeOk(pProxy, pTarget);
+	return __xuiLabelTestShapeOk(hooks, pTarget);
 }
 
 
 
-static int __xuiLabelTestFontCreate(xui_font* ppFont, float fSize)
+static int __xuiLabelTestFontCreate(xui_test_hooks hooks, xui_font* ppFont, float fSize)
 {
 	xui_font pFont;
 
@@ -492,7 +483,10 @@ static int __xuiLabelTestFontCreate(xui_font* ppFont, float fSize)
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppFont = NULL;
-	pFont = (xui_font)xrtCalloc(1, sizeof(*pFont));
+	void* payload = NULL;
+	int status = xuiFontCreateOwned(hooks->group, sizeof(*pFont) - sizeof(pFont->owned),
+		finishResource, &pFont, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pFont == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -502,26 +496,26 @@ static int __xuiLabelTestFontCreate(xui_font* ppFont, float fSize)
 	return XUI_OK;
 }
 
-static int __xuiLabelTestFontLoadFile(xui_proxy pProxy, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags)
+static int __xuiLabelTestFontLoadFile(xui_test_hooks hooks, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)sPath;
 	(void)iFlags;
-	return __xuiLabelTestFontCreate(ppFont, fSize);
+	return __xuiLabelTestFontCreate(hooks, ppFont, fSize);
 }
 
-static int __xuiLabelTestFontLoadMemory(xui_proxy pProxy, xui_font* ppFont, const void* pData, int iSize, float fSize, uint32_t iFlags)
+static int __xuiLabelTestFontLoadMemory(xui_test_hooks hooks, xui_font* ppFont, const void* pData, int iSize, float fSize, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pData;
 	(void)iSize;
 	(void)iFlags;
-	return __xuiLabelTestFontCreate(ppFont, fSize);
+	return __xuiLabelTestFontCreate(hooks, ppFont, fSize);
 }
 
-static int __xuiLabelTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
+static int __xuiLabelTestFontGetMetrics(xui_test_hooks hooks, xui_font pFont, xui_font_metrics_t* pMetrics)
 {
-	xui_label_test_state_t* pState = __xuiLabelTestState(pProxy);
+	xui_label_test_state_t* pState = __xuiLabelTestState(hooks);
 	if ( !__xuiLabelTestFontValid(pFont) || (pMetrics == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -540,24 +534,24 @@ static int __xuiLabelTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_fo
 	return XUI_OK;
 }
 
-static void __xuiLabelTestFontDestroy(xui_proxy pProxy, xui_font pFont)
+static void __xuiLabelTestFontDestroy(xui_test_hooks hooks, xui_font pFont)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestFontValid(pFont) ) {
 		return;
 	}
 	pFont->iMagic = 0;
-	xrtFree(pFont);
+	xuiFontReleaseChecked(pFont);
 }
 
-static int __xuiLabelTestTextMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int __xuiLabelTestTextMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
 	size_t iLen;
 
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestFontValid(pFont) || (pSize == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -570,7 +564,28 @@ static int __xuiLabelTestTextMeasure(xui_proxy pProxy, const xui_text_item_t* pT
 	return XUI_OK;
 }
 
-static int __xuiLabelTestTextDraw(xui_proxy pProxy, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int shapeLabel(xui_test_hooks hooks, const xui_text_item_t* item, xui_text_shape_t* shape)
+{
+	(void)hooks;
+	const float height = item->pFont->fSize;
+	int count = item->iTextSize < 0 ? (int)strlen(item->sText) : item->iTextSize;
+	*shape = (xui_text_shape_t){.iSize = sizeof(*shape), .iTextSize = count, .iFlags = item->iFlags,
+		.fLineHeight = height, .fHeight = height, .fAscent = height * .8f, .fDescent = height * .2f};
+	if ( !count ) return XUI_OK;
+	shape->pClusters = xrtCalloc(count, sizeof(*shape->pClusters));
+	if ( !shape->pClusters ) return XUI_ERROR_OUT_OF_MEMORY;
+	for ( int i = 0; i < count; ) {
+		int start = i++;
+		while ( i < count && (item->sText[i] & 0xc0) == 0x80 ) ++i;
+		xui_text_cluster_t* cluster = &shape->pClusters[shape->iClusterCount++];
+		*cluster = (xui_text_cluster_t){.iSize = sizeof(*cluster), .iTextStart = start, .iTextEnd = i,
+			.fAdvance = height * .5f};
+		shape->fWidth += cluster->fAdvance;
+	}
+	return XUI_OK;
+}
+
+static int __xuiLabelTestTextDraw(xui_test_hooks hooks, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -583,23 +598,26 @@ static int __xuiLabelTestTextDraw(xui_proxy pProxy, xui_surface pTarget, const x
 	(void)tRect;
 	(void)iColor;
 	(void)iFlags;
-	pState = __xuiLabelTestState(pProxy);
+	pState = __xuiLabelTestState(hooks);
 	if ( pState != NULL ) {
 		pState->iTextDrawCount++;
 	}
 	return XUI_OK;
 }
 
-static int __xuiLabelTestDrawBegin(xui_proxy pProxy, xui_draw_context* ppDraw, xui_surface pTarget)
+static int __xuiLabelTestDrawBegin(xui_test_hooks hooks, xui_draw_context* ppDraw, xui_surface pTarget)
 {
 	xui_draw_context pDraw;
 
-	(void)pProxy;
+	(void)hooks;
 	if ( (ppDraw == NULL) || !__xuiLabelTestSurfaceValid(pTarget) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppDraw = NULL;
-	pDraw = (xui_draw_context)xrtCalloc(1, sizeof(*pDraw));
+	void* payload = NULL;
+	int status = xuiDrawCreateOwnedEx(hooks->group, pTarget, sizeof(*pDraw) - sizeof(pDraw->owned),
+		finishResource, NULL, &pDraw, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pDraw == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -609,28 +627,28 @@ static int __xuiLabelTestDrawBegin(xui_proxy pProxy, xui_draw_context* ppDraw, x
 	return XUI_OK;
 }
 
-static int __xuiLabelTestDrawEnd(xui_proxy pProxy, xui_draw_context pDraw)
+static int __xuiLabelTestDrawEnd(xui_test_hooks hooks, xui_draw_context pDraw)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiLabelTestDrawValid(pDraw) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pDraw->iMagic = 0;
-	xrtFree(pDraw);
+	xuiDrawReleaseChecked(pDraw);
 	return XUI_OK;
 }
 
-static int __xuiLabelTestDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiLabelTestDrawClearRect(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)iColor;
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiLabelTestDrawSurface(xui_test_hooks hooks, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tSrc;
 	(void)tDst;
 	(void)iColor;
@@ -638,17 +656,17 @@ static int __xuiLabelTestDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, x
 	return (__xuiLabelTestDrawValid(pDraw) && __xuiLabelTestSurfaceValid(pSurface)) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiLabelTestDrawSurfaceQuad(xui_test_hooks hooks, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pVertices;
 	(void)iFlags;
 	return (__xuiLabelTestDrawValid(pDraw) && __xuiLabelTestSurfaceValid(pSurface)) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawPath(xui_proxy pProxy, xui_draw_context pDraw, const xui_path_command_t* pCommands, int iCommandCount, const xui_path_style_t* pStyle, float fTolerance)
+static int __xuiLabelTestDrawPath(xui_test_hooks hooks, xui_draw_context pDraw, const xui_path_command_t* pCommands, int iCommandCount, const xui_path_style_t* pStyle, float fTolerance)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pCommands;
 	(void)iCommandCount;
 	(void)pStyle;
@@ -656,9 +674,9 @@ static int __xuiLabelTestDrawPath(xui_proxy pProxy, xui_draw_context pDraw, cons
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
+static int __xuiLabelTestDrawSvgPath(xui_test_hooks hooks, xui_draw_context pDraw, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)sPath;
 	(void)tViewBox;
 	(void)tTarget;
@@ -667,9 +685,9 @@ static int __xuiLabelTestDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, c
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
+static int __xuiLabelTestDrawPoint(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fSize;
@@ -677,9 +695,9 @@ static int __xuiLabelTestDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, flo
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiLabelTestDrawLine(xui_test_hooks hooks, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX0;
 	(void)fY0;
 	(void)fX1;
@@ -689,9 +707,9 @@ static int __xuiLabelTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw, floa
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+static int __xuiLabelTestDrawTriangleFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tA;
 	(void)tB;
 	(void)tC;
@@ -699,9 +717,9 @@ static int __xuiLabelTestDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDr
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawTriangleStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+static int __xuiLabelTestDrawTriangleStroke(xui_test_hooks hooks, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tA;
 	(void)tB;
 	(void)tC;
@@ -710,26 +728,26 @@ static int __xuiLabelTestDrawTriangleStroke(xui_proxy pProxy, xui_draw_context p
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiLabelTestDrawRectFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)iColor;
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiLabelTestDrawRectStroke(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)fWidth;
 	(void)iColor;
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiLabelTestDrawCircleFill(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fRadius;
@@ -737,9 +755,9 @@ static int __xuiLabelTestDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw
 	return __xuiLabelTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiLabelTestDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+static int __xuiLabelTestDrawCircleStroke(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fRadius;
@@ -750,7 +768,7 @@ static int __xuiLabelTestDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDr
 
 
 
-static int __xuiLabelTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiLabelTestDrawText(xui_test_hooks hooks, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -760,7 +778,7 @@ static int __xuiLabelTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, cons
 	if ( !__xuiLabelTestDrawValid(pDraw) || !__xuiLabelTestFontValid(pFont) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pState = __xuiLabelTestState(pProxy);
+	pState = __xuiLabelTestState(hooks);
 	if ( pState != NULL ) {
 		int iCopySize = 0;
 
@@ -780,9 +798,9 @@ static int __xuiLabelTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, cons
 	return XUI_OK;
 }
 
-static int __xuiLabelTestZstdDecompress(xui_proxy pProxy, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
+static int __xuiLabelTestZstdDecompress(xui_test_hooks hooks, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pInput;
 	(void)iInputSize;
 	if ( (pOutput == NULL) || (iOutputCapacity <= 0) || (pOutputSize == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -791,69 +809,70 @@ static int __xuiLabelTestZstdDecompress(xui_proxy pProxy, void* pOutput, int iOu
 	return XUI_OK;
 }
 
-static xui_proxy_t __xuiLabelTestProxy(xui_label_test_state_t* pState)
+static xui_test_hooks_t __xuiLabelTestHooks(xui_label_test_state_t* pState)
 {
-	xui_proxy_t tProxy;
+	xui_test_hooks_t hooks;
 
-	memset(&tProxy, 0, sizeof(tProxy));
-	tProxy.iSize = sizeof(tProxy);
-	tProxy.iVersion = XUI_PROXY_VERSION;
-	tProxy.pUser = pState;
-	tProxy.getCaps = __xuiLabelTestGetCaps;
-	tProxy.clipboardSetText = __xuiLabelTestClipboardSetText;
-	tProxy.clipboardGetText = __xuiLabelTestClipboardGetText;
-	tProxy.imeGetEnabled = __xuiLabelTestImeGetEnabled;
-	tProxy.imeSetEnabled = __xuiLabelTestImeSetEnabled;
-	tProxy.imeSetCandidateRect = __xuiLabelTestImeSetCandidateRect;
-	tProxy.surfaceCreate = __xuiLabelTestSurfaceCreate;
-	tProxy.surfaceCreateRGBA = __xuiLabelTestSurfaceCreateRGBA;
-	tProxy.zstdDecompress = __xuiLabelTestZstdDecompress;
-	tProxy.surfaceLoadFile = __xuiLabelTestSurfaceLoadFile;
-	tProxy.surfaceLoadMemory = __xuiLabelTestSurfaceLoadMemory;
-	tProxy.surfaceUpdateRGBA = __xuiLabelTestSurfaceUpdateRGBA;
-	tProxy.surfaceReadRGBA = __xuiLabelTestSurfaceReadRGBA;
-	tProxy.surfaceGetDesc = __xuiLabelTestSurfaceGetDesc;
-	tProxy.surfaceDraw = __xuiLabelTestSurfaceDraw;
-	tProxy.surfaceClear = __xuiLabelTestSurfaceClear;
-	tProxy.surfaceClearRect = __xuiLabelTestSurfaceClearRect;
-	tProxy.surfaceDrawTo = __xuiLabelTestSurfaceDrawTo;
-	tProxy.surfaceDrawQuad = __xuiLabelTestSurfaceDrawQuad;
-	tProxy.surfaceDrawQuadTo = __xuiLabelTestSurfaceDrawQuadTo;
-	tProxy.surfaceGetSampler = __xuiLabelTestSurfaceGetSampler;
-	tProxy.surfaceSetSampler = __xuiLabelTestSurfaceSetSampler;
-	tProxy.surfaceGetGeneration = __xuiLabelTestSurfaceGetGeneration;
-	tProxy.surfaceDestroy = __xuiLabelTestSurfaceDestroy;
-	tProxy.shapePoint = __xuiLabelTestShapePoint;
-	tProxy.shapeLine = __xuiLabelTestShapeLine;
-	tProxy.shapeTriangleFill = __xuiLabelTestShapeTriangleFill;
-	tProxy.shapeTriangleStroke = __xuiLabelTestShapeTriangleStroke;
-	tProxy.shapeRectFill = __xuiLabelTestShapeRectFill;
-	tProxy.shapeRectStroke = __xuiLabelTestShapeRectStroke;
-	tProxy.shapeCircleFill = __xuiLabelTestShapeCircleFill;
-	tProxy.shapeCircleStroke = __xuiLabelTestShapeCircleStroke;
-	tProxy.fontLoadFile = __xuiLabelTestFontLoadFile;
-	tProxy.fontLoadMemory = __xuiLabelTestFontLoadMemory;
-	tProxy.fontGetMetrics = __xuiLabelTestFontGetMetrics;
-	tProxy.fontDestroy = __xuiLabelTestFontDestroy;
-	tProxy.textMeasure = __xuiLabelTestTextMeasure;
-	tProxy.textDraw = __xuiLabelTestTextDraw;
-	tProxy.drawBegin = __xuiLabelTestDrawBegin;
-	tProxy.drawEnd = __xuiLabelTestDrawEnd;
-	tProxy.drawClearRect = __xuiLabelTestDrawClearRect;
-	tProxy.drawSurface = __xuiLabelTestDrawSurface;
-	tProxy.drawSurfaceQuad = __xuiLabelTestDrawSurfaceQuad;
-	tProxy.drawPath = __xuiLabelTestDrawPath;
-	tProxy.drawSvgPath = __xuiLabelTestDrawSvgPath;
-	tProxy.drawPoint = __xuiLabelTestDrawPoint;
-	tProxy.drawLine = __xuiLabelTestDrawLine;
-	tProxy.drawTriangleFill = __xuiLabelTestDrawTriangleFill;
-	tProxy.drawTriangleStroke = __xuiLabelTestDrawTriangleStroke;
-	tProxy.drawRectFill = __xuiLabelTestDrawRectFill;
-	tProxy.drawRectStroke = __xuiLabelTestDrawRectStroke;
-	tProxy.drawCircleFill = __xuiLabelTestDrawCircleFill;
-	tProxy.drawCircleStroke = __xuiLabelTestDrawCircleStroke;
-	tProxy.drawText = __xuiLabelTestDrawText;
-	return tProxy;
+	memset(&hooks, 0, sizeof(hooks));
+
+
+	hooks.pUser = pState;
+
+	hooks.clipboardSetText = __xuiLabelTestClipboardSetText;
+	hooks.clipboardGetText = __xuiLabelTestClipboardGetText;
+	hooks.imeGetEnabled = __xuiLabelTestImeGetEnabled;
+	hooks.imeSetEnabled = __xuiLabelTestImeSetEnabled;
+	hooks.imeSetCandidateRect = __xuiLabelTestImeSetCandidateRect;
+	hooks.surfaceCreate = __xuiLabelTestSurfaceCreate;
+	hooks.surfaceCreateRGBA = __xuiLabelTestSurfaceCreateRGBA;
+	hooks.zstdDecompress = __xuiLabelTestZstdDecompress;
+	hooks.surfaceLoadFile = __xuiLabelTestSurfaceLoadFile;
+	hooks.surfaceLoadMemory = __xuiLabelTestSurfaceLoadMemory;
+	hooks.surfaceUpdateRGBA = __xuiLabelTestSurfaceUpdateRGBA;
+	hooks.surfaceReadRGBA = __xuiLabelTestSurfaceReadRGBA;
+	hooks.surfaceGetDesc = __xuiLabelTestSurfaceGetDesc;
+	hooks.surfaceDraw = __xuiLabelTestSurfaceDraw;
+	hooks.surfaceClear = __xuiLabelTestSurfaceClear;
+	hooks.surfaceClearRect = __xuiLabelTestSurfaceClearRect;
+	hooks.surfaceDrawTo = __xuiLabelTestSurfaceDrawTo;
+	hooks.surfaceDrawQuad = __xuiLabelTestSurfaceDrawQuad;
+	hooks.surfaceDrawQuadTo = __xuiLabelTestSurfaceDrawQuadTo;
+	hooks.surfaceGetSampler = __xuiLabelTestSurfaceGetSampler;
+	hooks.surfaceSetSampler = __xuiLabelTestSurfaceSetSampler;
+	hooks.surfaceGetGeneration = __xuiLabelTestSurfaceGetGeneration;
+	hooks.surfaceDestroy = __xuiLabelTestSurfaceDestroy;
+	hooks.shapePoint = __xuiLabelTestShapePoint;
+	hooks.shapeLine = __xuiLabelTestShapeLine;
+	hooks.shapeTriangleFill = __xuiLabelTestShapeTriangleFill;
+	hooks.shapeTriangleStroke = __xuiLabelTestShapeTriangleStroke;
+	hooks.shapeRectFill = __xuiLabelTestShapeRectFill;
+	hooks.shapeRectStroke = __xuiLabelTestShapeRectStroke;
+	hooks.shapeCircleFill = __xuiLabelTestShapeCircleFill;
+	hooks.shapeCircleStroke = __xuiLabelTestShapeCircleStroke;
+	hooks.fontLoadFile = __xuiLabelTestFontLoadFile;
+	hooks.fontLoadMemory = __xuiLabelTestFontLoadMemory;
+	hooks.fontGetMetrics = __xuiLabelTestFontGetMetrics;
+	hooks.fontDestroy = __xuiLabelTestFontDestroy;
+	hooks.textMeasure = __xuiLabelTestTextMeasure;
+	hooks.textShape = shapeLabel;
+	hooks.textDraw = __xuiLabelTestTextDraw;
+	hooks.drawBegin = __xuiLabelTestDrawBegin;
+	hooks.drawEnd = __xuiLabelTestDrawEnd;
+	hooks.drawClearRect = __xuiLabelTestDrawClearRect;
+	hooks.drawSurface = __xuiLabelTestDrawSurface;
+	hooks.drawSurfaceQuad = __xuiLabelTestDrawSurfaceQuad;
+	hooks.drawPath = __xuiLabelTestDrawPath;
+	hooks.drawSvgPath = __xuiLabelTestDrawSvgPath;
+	hooks.drawPoint = __xuiLabelTestDrawPoint;
+	hooks.drawLine = __xuiLabelTestDrawLine;
+	hooks.drawTriangleFill = __xuiLabelTestDrawTriangleFill;
+	hooks.drawTriangleStroke = __xuiLabelTestDrawTriangleStroke;
+	hooks.drawRectFill = __xuiLabelTestDrawRectFill;
+	hooks.drawRectStroke = __xuiLabelTestDrawRectStroke;
+	hooks.drawCircleFill = __xuiLabelTestDrawCircleFill;
+	hooks.drawCircleStroke = __xuiLabelTestDrawCircleStroke;
+	hooks.drawText = __xuiLabelTestDrawText;
+	return hooks;
 }
 
 static int __xuiLabelTestCommand(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -956,15 +975,15 @@ int main(void)
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pContext != NULL), "context create failed");
-	tState.tProxy = __xuiLabelTestProxy(&tState);
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set failed");
+	tState.hooks = __xuiLabelTestHooks(&tState);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
+	XUI_TEST_CHECK(iRet == XUI_OK, "recorder setup failed");
 	iRet = xuiSetViewportSize(pContext, 320.0f, 180.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport set failed");
 
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pBodyFont, "body", 4, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pBodyFont, "body", 4, 16.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pBodyFont != NULL), "body font create failed");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pHeadlineFont, "headline", 8, 24.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pHeadlineFont, "headline", 8, 24.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pHeadlineFont != NULL), "headline font create failed");
 	iRet = xuiSetDefaultFont(pContext, pBodyFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font set failed");
@@ -1261,10 +1280,10 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pBodyFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pBodyFont);
+		tState.hooks.fontDestroy(&tState.hooks, pBodyFont);
 	}
 	if ( pHeadlineFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pHeadlineFont);
+		tState.hooks.fontDestroy(&tState.hooks, pHeadlineFont);
 	}
 	if ( iFailed ) {
 		return 1;

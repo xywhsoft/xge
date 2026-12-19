@@ -5,7 +5,7 @@
 
 static int overlay_stacking(void)
 {
-	xui_proxy_t proxy = __xuiTestProxy();
+	xui_test_hooks_t proxy = __xuiTestRecorder();
 	xui_context context = NULL;
 	xui_widget root = NULL, child = NULL, widgets[4] = {0};
 	xui_surface target = NULL;
@@ -14,7 +14,7 @@ static int overlay_stacking(void)
 		XUI_COLOR_RGBA(0, 255, 0, 255), XUI_COLOR_RGBA(255, 255, 0, 255)};
 	int iFailed = 0, i, layer, z;
 	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK &&
-		xuiSetProxy(context, &proxy) == XUI_OK &&
+		xuiTestRecord(context, &proxy) == XUI_OK &&
 		xuiSetViewportSize(context, 64, 64) == XUI_OK, "overlay context");
 	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiSetRootWidget(context, root) == XUI_OK, "overlay root");

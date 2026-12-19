@@ -18,12 +18,12 @@ static xui_rect_t ime_count(xui_widget widget, void* user)
 
 int main(void)
 {
-	xui_proxy_t proxy = __xuiTestProxy();
+	xui_test_hooks_t proxy = __xuiTestRecorder();
 	xui_context context = NULL;
 	xui_widget root = NULL, first = NULL, fill = NULL, overlay = NULL;
 	xui_layout_stats_t before, after;
 	int iFailed = 0, i, completes = 0, ime = 0, oldCompletes, oldIme;
-	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiTestRecord(context, &proxy) == XUI_OK &&
 		xuiSetViewportSize(context, 64, 64) == XUI_OK, "generation context");
 	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiWidgetCreate(context, &first) == XUI_OK &&

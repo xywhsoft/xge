@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui.h"
 
 #include <float.h>
@@ -19,6 +20,7 @@
 #define XUI_TEST_FONT_MAGIC 0x42464f4eu
 
 struct xui_surface_t {
+	xui_owned_resource_t owned;
 	uint32_t iMagic;
 	xui_surface_desc_t tDesc;
 	uint32_t iGeneration;
@@ -26,18 +28,28 @@ struct xui_surface_t {
 	int iFillCount;
 };
 
+static int finishResource(xui_resource_group group, void* data)
+{
+	(void)group;
+	(void)data;
+	return XUI_OK;
+}
+
+
 struct xui_draw_context_t {
+	xui_owned_draw_t owned;
 	uint32_t iMagic;
 	xui_surface pTarget;
 };
 
 struct xui_font_t {
+	xui_owned_resource_t owned;
 	uint32_t iMagic;
 	float fSize;
 };
 
 typedef struct xui_button_test_state_t {
-	xui_proxy_t tProxy;
+	xui_test_hooks_t hooks;
 	int iDrawTextCount;
 	int iTextMeasureCount;
 	uint32_t iLastTextMeasureFlags;
@@ -64,81 +76,60 @@ static int __xuiButtonTestFontValid(xui_font pFont)
 	return (pFont != NULL) && (pFont->iMagic == XUI_TEST_FONT_MAGIC);
 }
 
-static xui_button_test_state_t* __xuiButtonTestState(xui_proxy pProxy)
+static xui_button_test_state_t* __xuiButtonTestState(xui_test_hooks hooks)
 {
-	return (pProxy != NULL) ? (xui_button_test_state_t*)pProxy->pUser : NULL;
+	return (hooks != NULL) ? (xui_button_test_state_t*)hooks->pUser : NULL;
 }
 
-static int __xuiButtonTestGetCaps(xui_proxy pProxy, xui_proxy_caps_t* pCaps)
+static int __xuiButtonTestClipboardSetText(xui_test_hooks hooks, const char* sText)
 {
-	(void)pProxy;
-	if ( pCaps == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	memset(pCaps, 0, sizeof(*pCaps));
-	pCaps->iSize = sizeof(*pCaps);
-	pCaps->iCaps = XUI_PROXY_CAP_SURFACE_TARGET | XUI_PROXY_CAP_SURFACE_READ |
-	               XUI_PROXY_CAP_SURFACE_QUAD | XUI_PROXY_CAP_SURFACE_CLEAR_RECT |
-	               XUI_PROXY_CAP_SURFACE_SAMPLER | XUI_PROXY_CAP_DRAW_CONTEXT |
-	               XUI_PROXY_CAP_SHAPE | XUI_PROXY_CAP_FONT_TTF |
-	               XUI_PROXY_CAP_FONT_XRF | XUI_PROXY_CAP_TEXT |
-	               XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE |
-	               XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA;
-	pCaps->iSurfaceFormat = XUI_SURFACE_FORMAT_RGBA8;
-	pCaps->iInternalAlpha = XUI_SURFACE_ALPHA_PREMULTIPLIED;
-	pCaps->tDefaultSampler.iMinFilter = XUI_SURFACE_FILTER_NEAREST;
-	pCaps->tDefaultSampler.iMagFilter = XUI_SURFACE_FILTER_NEAREST;
-	pCaps->tDefaultSampler.iWrapS = XUI_SURFACE_WRAP_CLAMP;
-	pCaps->tDefaultSampler.iWrapT = XUI_SURFACE_WRAP_CLAMP;
-	return XUI_OK;
-}
-
-static int __xuiButtonTestClipboardSetText(xui_proxy pProxy, const char* sText)
-{
-	(void)pProxy;
+	(void)hooks;
 	(void)sText;
 	return XUI_OK;
 }
 
-static int __xuiButtonTestClipboardGetText(xui_proxy pProxy, char* sText, int iCapacity)
+static int __xuiButtonTestClipboardGetText(xui_test_hooks hooks, char* sText, int iCapacity)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( (sText != NULL) && (iCapacity > 0) ) {
 		sText[0] = '\0';
 	}
 	return 0;
 }
 
-static int __xuiButtonTestImeGetEnabled(xui_proxy pProxy)
+static int __xuiButtonTestImeGetEnabled(xui_test_hooks hooks)
 {
-	(void)pProxy;
+	(void)hooks;
 	return 0;
 }
 
-static int __xuiButtonTestImeSetEnabled(xui_proxy pProxy, int bEnabled)
+static int __xuiButtonTestImeSetEnabled(xui_test_hooks hooks, int bEnabled)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)bEnabled;
 	return XUI_OK;
 }
 
-static int __xuiButtonTestImeSetCandidateRect(xui_proxy pProxy, xui_rect_t tRect)
+static int __xuiButtonTestImeSetCandidateRect(xui_test_hooks hooks, xui_rect_t tRect)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	return XUI_OK;
 }
 
-static int __xuiButtonTestSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
+static int __xuiButtonTestSurfaceCreate(xui_test_hooks hooks, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
 {
 	xui_surface pSurface;
 
-	(void)pProxy;
+	(void)hooks;
 	if ( (ppSurface == NULL) || (pDesc == NULL) || (pDesc->iWidth <= 0) || (pDesc->iHeight <= 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppSurface = NULL;
-	pSurface = (xui_surface)xrtCalloc(1, sizeof(*pSurface));
+	void* payload = NULL;
+	int status = xuiSurfaceCreateOwned(hooks->group, sizeof(*pSurface) - sizeof(pSurface->owned),
+		finishResource, &pSurface, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -149,7 +140,7 @@ static int __xuiButtonTestSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface
 	return XUI_OK;
 }
 
-static int __xuiButtonTestSurfaceCreateRGBA(xui_proxy pProxy, xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels, int iStride, uint32_t iFlags)
+static int __xuiButtonTestSurfaceCreateRGBA(xui_test_hooks hooks, xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels, int iStride, uint32_t iFlags)
 {
 	xui_surface_desc_t tDesc;
 
@@ -161,28 +152,28 @@ static int __xuiButtonTestSurfaceCreateRGBA(xui_proxy pProxy, xui_surface* ppSur
 	tDesc.iWidth = iWidth;
 	tDesc.iHeight = iHeight;
 	tDesc.iFlags = iFlags;
-	return __xuiButtonTestSurfaceCreate(pProxy, ppSurface, &tDesc);
+	return __xuiButtonTestSurfaceCreate(hooks, ppSurface, &tDesc);
 }
 
-static int __xuiButtonTestSurfaceUnsupported(xui_proxy pProxy, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
+static int __xuiButtonTestSurfaceUnsupported(xui_test_hooks hooks, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)ppSurface;
 	(void)sPath;
 	(void)iFlags;
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiButtonTestSurfaceLoadMemory(xui_proxy pProxy, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
+static int __xuiButtonTestSurfaceLoadMemory(xui_test_hooks hooks, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
 {
 	(void)pData;
 	(void)iSize;
-	return __xuiButtonTestSurfaceCreateRGBA(pProxy, ppSurface, 8, 8, NULL, 0, iFlags);
+	return __xuiButtonTestSurfaceCreateRGBA(hooks, ppSurface, 8, 8, NULL, 0, iFlags);
 }
 
-static int __xuiButtonTestSurfaceUpdateRGBA(xui_proxy pProxy, xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
+static int __xuiButtonTestSurfaceUpdateRGBA(xui_test_hooks hooks, xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)pPixels;
 	(void)iStride;
@@ -193,17 +184,17 @@ static int __xuiButtonTestSurfaceUpdateRGBA(xui_proxy pProxy, xui_surface pSurfa
 	return XUI_OK;
 }
 
-static int __xuiButtonTestSurfaceReadRGBA(xui_proxy pProxy, xui_surface pSurface, void* pPixels, int iStride)
+static int __xuiButtonTestSurfaceReadRGBA(xui_test_hooks hooks, xui_surface pSurface, void* pPixels, int iStride)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pPixels;
 	(void)iStride;
 	return __xuiButtonTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestSurfaceGetDesc(xui_proxy pProxy, xui_surface pSurface, xui_surface_desc_t* pDesc)
+static int __xuiButtonTestSurfaceGetDesc(xui_test_hooks hooks, xui_surface pSurface, xui_surface_desc_t* pDesc)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiButtonTestSurfaceValid(pSurface) || (pDesc == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -211,7 +202,7 @@ static int __xuiButtonTestSurfaceGetDesc(xui_proxy pProxy, xui_surface pSurface,
 	return XUI_OK;
 }
 
-static int __xuiButtonTestSurfaceDraw(xui_proxy pProxy, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiButtonTestSurfaceDraw(xui_test_hooks hooks, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
 	xui_button_test_state_t* pState;
 
@@ -221,7 +212,7 @@ static int __xuiButtonTestSurfaceDraw(xui_proxy pProxy, xui_surface pSurface, xu
 	if ( !__xuiButtonTestSurfaceValid(pSurface) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pState = __xuiButtonTestState(pProxy);
+	pState = __xuiButtonTestState(hooks);
 	if ( pState != NULL ) {
 		pState->iDrawSurfaceCount++;
 		if ( (tSrc.fX < 0.0f) || (tSrc.fY < 0.0f) ||
@@ -233,9 +224,9 @@ static int __xuiButtonTestSurfaceDraw(xui_proxy pProxy, xui_surface pSurface, xu
 	return XUI_OK;
 }
 
-static int __xuiButtonTestSurfaceClear(xui_proxy pProxy, xui_surface pTarget, uint32_t iColor)
+static int __xuiButtonTestSurfaceClear(xui_test_hooks hooks, xui_surface pTarget, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)iColor;
 	if ( !__xuiButtonTestSurfaceValid(pTarget) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -244,35 +235,35 @@ static int __xuiButtonTestSurfaceClear(xui_proxy pProxy, xui_surface pTarget, ui
 	return XUI_OK;
 }
 
-static int __xuiButtonTestSurfaceClearRect(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
+static int __xuiButtonTestSurfaceClearRect(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
 {
 	(void)tRect;
-	return __xuiButtonTestSurfaceClear(pProxy, pTarget, iColor);
+	return __xuiButtonTestSurfaceClear(hooks, pTarget, iColor);
 }
 
-static int __xuiButtonTestSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiButtonTestSurfaceDrawTo(xui_test_hooks hooks, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
 	if ( !__xuiButtonTestSurfaceValid(pTarget) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return __xuiButtonTestSurfaceDraw(pProxy, pSurface, tSrc, tDst, iColor, iFlags);
+	return __xuiButtonTestSurfaceDraw(hooks, pSurface, tSrc, tDst, iColor, iFlags);
 }
 
-static int __xuiButtonTestSurfaceDrawQuad(xui_proxy pProxy, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiButtonTestSurfaceDrawQuad(xui_test_hooks hooks, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
 	(void)pVertices;
-	return __xuiButtonTestSurfaceDraw(pProxy, pSurface, (xui_rect_t){0, 0, 1, 1}, (xui_rect_t){0, 0, 1, 1}, XUI_COLOR_WHITE, iFlags);
+	return __xuiButtonTestSurfaceDraw(hooks, pSurface, (xui_rect_t){0, 0, 1, 1}, (xui_rect_t){0, 0, 1, 1}, XUI_COLOR_WHITE, iFlags);
 }
 
-static int __xuiButtonTestSurfaceDrawQuadTo(xui_proxy pProxy, xui_surface pTarget, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiButtonTestSurfaceDrawQuadTo(xui_test_hooks hooks, xui_surface pTarget, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
 	(void)pTarget;
-	return __xuiButtonTestSurfaceDrawQuad(pProxy, pSurface, pVertices, iFlags);
+	return __xuiButtonTestSurfaceDrawQuad(hooks, pSurface, pVertices, iFlags);
 }
 
-static int __xuiButtonTestSurfaceGetSampler(xui_proxy pProxy, xui_surface pSurface, xui_surface_sampler_t* pSampler)
+static int __xuiButtonTestSurfaceGetSampler(xui_test_hooks hooks, xui_surface pSurface, xui_surface_sampler_t* pSampler)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiButtonTestSurfaceValid(pSurface) || (pSampler == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -283,16 +274,16 @@ static int __xuiButtonTestSurfaceGetSampler(xui_proxy pProxy, xui_surface pSurfa
 	return XUI_OK;
 }
 
-static int __xuiButtonTestSurfaceSetSampler(xui_proxy pProxy, xui_surface pSurface, const xui_surface_sampler_t* pSampler)
+static int __xuiButtonTestSurfaceSetSampler(xui_test_hooks hooks, xui_surface pSurface, const xui_surface_sampler_t* pSampler)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pSampler;
 	return __xuiButtonTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestSurfaceGetGeneration(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+static int __xuiButtonTestSurfaceGetGeneration(xui_test_hooks hooks, xui_surface pSurface, uint32_t* pGeneration)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiButtonTestSurfaceValid(pSurface) || (pGeneration == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -300,25 +291,28 @@ static int __xuiButtonTestSurfaceGetGeneration(xui_proxy pProxy, xui_surface pSu
 	return XUI_OK;
 }
 
-static void __xuiButtonTestSurfaceDestroy(xui_proxy pProxy, xui_surface pSurface)
+static void __xuiButtonTestSurfaceDestroy(xui_test_hooks hooks, xui_surface pSurface)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( __xuiButtonTestSurfaceValid(pSurface) ) {
 		pSurface->iMagic = 0;
-		xrtFree(pSurface);
+		xuiSurfaceReleaseChecked(pSurface);
 	}
 }
 
-static int __xuiButtonTestDrawBegin(xui_proxy pProxy, xui_draw_context* ppDraw, xui_surface pTarget)
+static int __xuiButtonTestDrawBegin(xui_test_hooks hooks, xui_draw_context* ppDraw, xui_surface pTarget)
 {
 	xui_draw_context pDraw;
 
-	(void)pProxy;
+	(void)hooks;
 	if ( (ppDraw == NULL) || !__xuiButtonTestSurfaceValid(pTarget) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppDraw = NULL;
-	pDraw = (xui_draw_context)xrtCalloc(1, sizeof(*pDraw));
+	void* payload = NULL;
+	int status = xuiDrawCreateOwnedEx(hooks->group, pTarget, sizeof(*pDraw) - sizeof(pDraw->owned),
+		finishResource, NULL, &pDraw, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pDraw == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -328,45 +322,45 @@ static int __xuiButtonTestDrawBegin(xui_proxy pProxy, xui_draw_context* ppDraw, 
 	return XUI_OK;
 }
 
-static int __xuiButtonTestDrawEnd(xui_proxy pProxy, xui_draw_context pDraw)
+static int __xuiButtonTestDrawEnd(xui_test_hooks hooks, xui_draw_context pDraw)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiButtonTestDrawValid(pDraw) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pDraw->pTarget->iGeneration++;
 	pDraw->iMagic = 0;
-	xrtFree(pDraw);
+	xuiDrawReleaseChecked(pDraw);
 	return XUI_OK;
 }
 
-static int __xuiButtonTestDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiButtonTestDrawClearRect(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)iColor;
 	return __xuiButtonTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiButtonTestDrawSurface(xui_test_hooks hooks, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
 	if ( !__xuiButtonTestDrawValid(pDraw) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return __xuiButtonTestSurfaceDraw(pProxy, pSurface, tSrc, tDst, iColor, iFlags);
+	return __xuiButtonTestSurfaceDraw(hooks, pSurface, tSrc, tDst, iColor, iFlags);
 }
 
-static int __xuiButtonTestDrawSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiButtonTestDrawSurfaceQuad(xui_test_hooks hooks, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
 	if ( !__xuiButtonTestDrawValid(pDraw) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return __xuiButtonTestSurfaceDrawQuad(pProxy, pSurface, pVertices, iFlags);
+	return __xuiButtonTestSurfaceDrawQuad(hooks, pSurface, pVertices, iFlags);
 }
 
-static int __xuiButtonTestDrawPath(xui_proxy pProxy, xui_draw_context pDraw, const xui_path_command_t* pCommands, int iCommandCount, const xui_path_style_t* pStyle, float fTolerance)
+static int __xuiButtonTestDrawPath(xui_test_hooks hooks, xui_draw_context pDraw, const xui_path_command_t* pCommands, int iCommandCount, const xui_path_style_t* pStyle, float fTolerance)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pCommands;
 	(void)iCommandCount;
 	(void)pStyle;
@@ -374,9 +368,9 @@ static int __xuiButtonTestDrawPath(xui_proxy pProxy, xui_draw_context pDraw, con
 	return __xuiButtonTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
+static int __xuiButtonTestDrawSvgPath(xui_test_hooks hooks, xui_draw_context pDraw, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)sPath;
 	(void)tViewBox;
 	(void)tTarget;
@@ -385,9 +379,9 @@ static int __xuiButtonTestDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, 
 	return __xuiButtonTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapePointTarget(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fSize, uint32_t iColor)
+static int __xuiButtonTestShapePointTarget(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fSize, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fSize;
@@ -395,9 +389,9 @@ static int __xuiButtonTestShapePointTarget(xui_proxy pProxy, xui_surface pTarget
 	return __xuiButtonTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeLineTarget(xui_proxy pProxy, xui_surface pTarget, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiButtonTestShapeLineTarget(xui_test_hooks hooks, xui_surface pTarget, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX0;
 	(void)fY0;
 	(void)fX1;
@@ -407,9 +401,9 @@ static int __xuiButtonTestShapeLineTarget(xui_proxy pProxy, xui_surface pTarget,
 	return __xuiButtonTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeTriangleFillTarget(xui_proxy pProxy, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+static int __xuiButtonTestShapeTriangleFillTarget(xui_test_hooks hooks, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tA;
 	(void)tB;
 	(void)tC;
@@ -417,9 +411,9 @@ static int __xuiButtonTestShapeTriangleFillTarget(xui_proxy pProxy, xui_surface 
 	return __xuiButtonTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeTriangleStrokeTarget(xui_proxy pProxy, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+static int __xuiButtonTestShapeTriangleStrokeTarget(xui_test_hooks hooks, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tA;
 	(void)tB;
 	(void)tC;
@@ -428,26 +422,26 @@ static int __xuiButtonTestShapeTriangleStrokeTarget(xui_proxy pProxy, xui_surfac
 	return __xuiButtonTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeRectFillTarget(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
+static int __xuiButtonTestShapeRectFillTarget(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)iColor;
 	return __xuiButtonTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeRectStrokeTarget(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiButtonTestShapeRectStrokeTarget(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)fWidth;
 	(void)iColor;
 	return __xuiButtonTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeCircleFillTarget(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiButtonTestShapeCircleFillTarget(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fRadius, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fRadius;
@@ -455,9 +449,9 @@ static int __xuiButtonTestShapeCircleFillTarget(xui_proxy pProxy, xui_surface pT
 	return __xuiButtonTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeCircleStrokeTarget(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+static int __xuiButtonTestShapeCircleStrokeTarget(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fRadius;
@@ -468,9 +462,9 @@ static int __xuiButtonTestShapeCircleStrokeTarget(xui_proxy pProxy, xui_surface 
 
 
 
-static int __xuiButtonTestDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
+static int __xuiButtonTestDrawPoint(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fSize;
@@ -478,9 +472,9 @@ static int __xuiButtonTestDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, fl
 	return __xuiButtonTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiButtonTestDrawLine(xui_test_hooks hooks, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX0;
 	(void)fY0;
 	(void)fX1;
@@ -490,9 +484,9 @@ static int __xuiButtonTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw, flo
 	return __xuiButtonTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+static int __xuiButtonTestDrawTriangleFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tA;
 	(void)tB;
 	(void)tC;
@@ -500,9 +494,9 @@ static int __xuiButtonTestDrawTriangleFill(xui_proxy pProxy, xui_draw_context pD
 	return __xuiButtonTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestDrawTriangleStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+static int __xuiButtonTestDrawTriangleStroke(xui_test_hooks hooks, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tA;
 	(void)tB;
 	(void)tC;
@@ -511,7 +505,7 @@ static int __xuiButtonTestDrawTriangleStroke(xui_proxy pProxy, xui_draw_context 
 	return __xuiButtonTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiButtonTestShapeRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiButtonTestShapeRectFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	xui_button_test_state_t* pState;
 
@@ -521,14 +515,14 @@ static int __xuiButtonTestShapeRectFill(xui_proxy pProxy, xui_draw_context pDraw
 	}
 	pDraw->pTarget->iLastFillColor = iColor;
 	pDraw->pTarget->iFillCount++;
-	pState = __xuiButtonTestState(pProxy);
+	pState = __xuiButtonTestState(hooks);
 	if ( pState != NULL ) {
 		pState->iFillCount++;
 	}
 	return XUI_OK;
 }
 
-static int __xuiButtonTestShapeRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiButtonTestShapeRectStroke(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	xui_button_test_state_t* pState;
 
@@ -538,14 +532,14 @@ static int __xuiButtonTestShapeRectStroke(xui_proxy pProxy, xui_draw_context pDr
 	if ( !__xuiButtonTestDrawValid(pDraw) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pState = __xuiButtonTestState(pProxy);
+	pState = __xuiButtonTestState(hooks);
 	if ( pState != NULL ) {
 		pState->iStrokeCount++;
 	}
 	return XUI_OK;
 }
 
-static int __xuiButtonTestShapeCircleFill(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiButtonTestShapeCircleFill(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
 {
 	xui_button_test_state_t* pState;
 
@@ -556,26 +550,26 @@ static int __xuiButtonTestShapeCircleFill(xui_proxy pProxy, xui_draw_context pDr
 	if ( !__xuiButtonTestDrawValid(pDraw) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pState = __xuiButtonTestState(pProxy);
+	pState = __xuiButtonTestState(hooks);
 	if ( pState != NULL ) {
 		pState->iCircleCount++;
 	}
 	return XUI_OK;
 }
 
-static int __xuiButtonTestShapeCircleStroke(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+static int __xuiButtonTestShapeCircleStroke(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
 	(void)fX;
 	(void)fY;
 	(void)fRadius;
 	(void)fWidth;
 	(void)iColor;
-	return __xuiButtonTestShapeCircleFill(pProxy, pDraw, 0.0f, 0.0f, 1.0f, XUI_COLOR_WHITE);
+	return __xuiButtonTestShapeCircleFill(hooks, pDraw, 0.0f, 0.0f, 1.0f, XUI_COLOR_WHITE);
 }
 
 
 
-static int __xuiButtonTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiButtonTestDrawText(xui_test_hooks hooks, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -588,7 +582,7 @@ static int __xuiButtonTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, con
 	if ( !__xuiButtonTestDrawValid(pDraw) || !__xuiButtonTestFontValid(pFont) || (sText == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pState = __xuiButtonTestState(pProxy);
+	pState = __xuiButtonTestState(hooks);
 	if ( pState != NULL ) {
 		pState->iDrawTextCount++;
 		strncpy(pState->sLastText, sText, sizeof(pState->sLastText) - 1);
@@ -597,7 +591,7 @@ static int __xuiButtonTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, con
 	return XUI_OK;
 }
 
-static int __xuiButtonTestTextMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int __xuiButtonTestTextMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -605,27 +599,30 @@ static int __xuiButtonTestTextMeasure(xui_proxy pProxy, const xui_text_item_t* p
 	if ( !__xuiButtonTestFontValid(pFont) || (sText == NULL) || (pSize == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	if ( __xuiButtonTestState(pProxy) != NULL ) {
-		__xuiButtonTestState(pProxy)->iTextMeasureCount++;
-		__xuiButtonTestState(pProxy)->iLastTextMeasureFlags = pTextItem->iFlags;
+	if ( __xuiButtonTestState(hooks) != NULL ) {
+		__xuiButtonTestState(hooks)->iTextMeasureCount++;
+		__xuiButtonTestState(hooks)->iLastTextMeasureFlags = pTextItem->iFlags;
 	}
 	pSize->fX = (float)strlen(sText) * 8.0f;
 	pSize->fY = pFont->fSize;
 	return XUI_OK;
 }
 
-static int __xuiButtonTestFontLoadFile(xui_proxy pProxy, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags)
+static int __xuiButtonTestFontLoadFile(xui_test_hooks hooks, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags)
 {
 	xui_font pFont;
 
-	(void)pProxy;
+	(void)hooks;
 	(void)sPath;
 	(void)iFlags;
 	if ( (ppFont == NULL) || (fSize <= 0.0f) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppFont = NULL;
-	pFont = (xui_font)xrtCalloc(1, sizeof(*pFont));
+	void* payload = NULL;
+	int status = xuiFontCreateOwned(hooks->group, sizeof(*pFont) - sizeof(pFont->owned),
+		finishResource, &pFont, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pFont == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -635,16 +632,16 @@ static int __xuiButtonTestFontLoadFile(xui_proxy pProxy, xui_font* ppFont, const
 	return XUI_OK;
 }
 
-static int __xuiButtonTestFontLoadMemory(xui_proxy pProxy, xui_font* ppFont, const void* pData, int iSize, float fSize, uint32_t iFlags)
+static int __xuiButtonTestFontLoadMemory(xui_test_hooks hooks, xui_font* ppFont, const void* pData, int iSize, float fSize, uint32_t iFlags)
 {
 	(void)pData;
 	(void)iSize;
-	return __xuiButtonTestFontLoadFile(pProxy, ppFont, "", fSize, iFlags);
+	return __xuiButtonTestFontLoadFile(hooks, ppFont, "", fSize, iFlags);
 }
 
-static int __xuiButtonTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
+static int __xuiButtonTestFontGetMetrics(xui_test_hooks hooks, xui_font pFont, xui_font_metrics_t* pMetrics)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiButtonTestFontValid(pFont) || (pMetrics == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -656,21 +653,21 @@ static int __xuiButtonTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_f
 	return XUI_OK;
 }
 
-static void __xuiButtonTestFontDestroy(xui_proxy pProxy, xui_font pFont)
+static void __xuiButtonTestFontDestroy(xui_test_hooks hooks, xui_font pFont)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( __xuiButtonTestFontValid(pFont) ) {
 		pFont->iMagic = 0;
-		xrtFree(pFont);
+		xuiFontReleaseChecked(pFont);
 	}
 }
 
-static int __xuiButtonTestTextDraw(xui_proxy pProxy, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiButtonTestTextDraw(xui_test_hooks hooks, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	(void)pProxy;
+	(void)hooks;
 	(void)sText;
 	(void)tRect;
 	(void)iColor;
@@ -681,9 +678,9 @@ static int __xuiButtonTestTextDraw(xui_proxy pProxy, xui_surface pTarget, const 
 	return XUI_OK;
 }
 
-static int __xuiButtonTestZstdDecompress(xui_proxy pProxy, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
+static int __xuiButtonTestZstdDecompress(xui_test_hooks hooks, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pInput;
 	(void)iInputSize;
 	if ( (pOutput == NULL) || (iOutputCapacity <= 0) || (pOutputSize == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -692,69 +689,69 @@ static int __xuiButtonTestZstdDecompress(xui_proxy pProxy, void* pOutput, int iO
 	return XUI_OK;
 }
 
-static void __xuiButtonTestInitProxy(xui_button_test_state_t* pState)
+static void __xuiButtonTestInitHooks(xui_button_test_state_t* pState)
 {
-	xui_proxy_t* pProxy;
+	xui_test_hooks_t* hooks;
 
 	memset(pState, 0, sizeof(*pState));
-	pProxy = &pState->tProxy;
-	pProxy->iSize = sizeof(*pProxy);
-	pProxy->iVersion = XUI_PROXY_VERSION;
-	pProxy->pUser = pState;
-	pProxy->getCaps = __xuiButtonTestGetCaps;
-	pProxy->clipboardSetText = __xuiButtonTestClipboardSetText;
-	pProxy->clipboardGetText = __xuiButtonTestClipboardGetText;
-	pProxy->imeGetEnabled = __xuiButtonTestImeGetEnabled;
-	pProxy->imeSetEnabled = __xuiButtonTestImeSetEnabled;
-	pProxy->imeSetCandidateRect = __xuiButtonTestImeSetCandidateRect;
-	pProxy->surfaceCreate = __xuiButtonTestSurfaceCreate;
-	pProxy->surfaceCreateRGBA = __xuiButtonTestSurfaceCreateRGBA;
-	pProxy->zstdDecompress = __xuiButtonTestZstdDecompress;
-	pProxy->surfaceLoadFile = __xuiButtonTestSurfaceUnsupported;
-	pProxy->surfaceLoadMemory = __xuiButtonTestSurfaceLoadMemory;
-	pProxy->surfaceUpdateRGBA = __xuiButtonTestSurfaceUpdateRGBA;
-	pProxy->surfaceReadRGBA = __xuiButtonTestSurfaceReadRGBA;
-	pProxy->surfaceGetDesc = __xuiButtonTestSurfaceGetDesc;
-	pProxy->surfaceDraw = __xuiButtonTestSurfaceDraw;
-	pProxy->surfaceClear = __xuiButtonTestSurfaceClear;
-	pProxy->surfaceClearRect = __xuiButtonTestSurfaceClearRect;
-	pProxy->surfaceDrawTo = __xuiButtonTestSurfaceDrawTo;
-	pProxy->surfaceDrawQuad = __xuiButtonTestSurfaceDrawQuad;
-	pProxy->surfaceDrawQuadTo = __xuiButtonTestSurfaceDrawQuadTo;
-	pProxy->surfaceGetSampler = __xuiButtonTestSurfaceGetSampler;
-	pProxy->surfaceSetSampler = __xuiButtonTestSurfaceSetSampler;
-	pProxy->surfaceGetGeneration = __xuiButtonTestSurfaceGetGeneration;
-	pProxy->surfaceDestroy = __xuiButtonTestSurfaceDestroy;
-	pProxy->shapePoint = __xuiButtonTestShapePointTarget;
-	pProxy->shapeLine = __xuiButtonTestShapeLineTarget;
-	pProxy->shapeTriangleFill = __xuiButtonTestShapeTriangleFillTarget;
-	pProxy->shapeTriangleStroke = __xuiButtonTestShapeTriangleStrokeTarget;
-	pProxy->shapeRectFill = __xuiButtonTestShapeRectFillTarget;
-	pProxy->shapeRectStroke = __xuiButtonTestShapeRectStrokeTarget;
-	pProxy->shapeCircleFill = __xuiButtonTestShapeCircleFillTarget;
-	pProxy->shapeCircleStroke = __xuiButtonTestShapeCircleStrokeTarget;
-	pProxy->fontLoadFile = __xuiButtonTestFontLoadFile;
-	pProxy->fontLoadMemory = __xuiButtonTestFontLoadMemory;
-	pProxy->fontGetMetrics = __xuiButtonTestFontGetMetrics;
-	pProxy->fontDestroy = __xuiButtonTestFontDestroy;
-	pProxy->textMeasure = __xuiButtonTestTextMeasure;
-	pProxy->textDraw = __xuiButtonTestTextDraw;
-	pProxy->drawBegin = __xuiButtonTestDrawBegin;
-	pProxy->drawEnd = __xuiButtonTestDrawEnd;
-	pProxy->drawClearRect = __xuiButtonTestDrawClearRect;
-	pProxy->drawSurface = __xuiButtonTestDrawSurface;
-	pProxy->drawSurfaceQuad = __xuiButtonTestDrawSurfaceQuad;
-	pProxy->drawPath = __xuiButtonTestDrawPath;
-	pProxy->drawSvgPath = __xuiButtonTestDrawSvgPath;
-	pProxy->drawPoint = __xuiButtonTestDrawPoint;
-	pProxy->drawLine = __xuiButtonTestDrawLine;
-	pProxy->drawTriangleFill = __xuiButtonTestDrawTriangleFill;
-	pProxy->drawTriangleStroke = __xuiButtonTestDrawTriangleStroke;
-	pProxy->drawRectFill = __xuiButtonTestShapeRectFill;
-	pProxy->drawRectStroke = __xuiButtonTestShapeRectStroke;
-	pProxy->drawCircleFill = __xuiButtonTestShapeCircleFill;
-	pProxy->drawCircleStroke = __xuiButtonTestShapeCircleStroke;
-	pProxy->drawText = __xuiButtonTestDrawText;
+	hooks = &pState->hooks;
+
+
+	hooks->pUser = pState;
+
+	hooks->clipboardSetText = __xuiButtonTestClipboardSetText;
+	hooks->clipboardGetText = __xuiButtonTestClipboardGetText;
+	hooks->imeGetEnabled = __xuiButtonTestImeGetEnabled;
+	hooks->imeSetEnabled = __xuiButtonTestImeSetEnabled;
+	hooks->imeSetCandidateRect = __xuiButtonTestImeSetCandidateRect;
+	hooks->surfaceCreate = __xuiButtonTestSurfaceCreate;
+	hooks->surfaceCreateRGBA = __xuiButtonTestSurfaceCreateRGBA;
+	hooks->zstdDecompress = __xuiButtonTestZstdDecompress;
+	hooks->surfaceLoadFile = __xuiButtonTestSurfaceUnsupported;
+	hooks->surfaceLoadMemory = __xuiButtonTestSurfaceLoadMemory;
+	hooks->surfaceUpdateRGBA = __xuiButtonTestSurfaceUpdateRGBA;
+	hooks->surfaceReadRGBA = __xuiButtonTestSurfaceReadRGBA;
+	hooks->surfaceGetDesc = __xuiButtonTestSurfaceGetDesc;
+	hooks->surfaceDraw = __xuiButtonTestSurfaceDraw;
+	hooks->surfaceClear = __xuiButtonTestSurfaceClear;
+	hooks->surfaceClearRect = __xuiButtonTestSurfaceClearRect;
+	hooks->surfaceDrawTo = __xuiButtonTestSurfaceDrawTo;
+	hooks->surfaceDrawQuad = __xuiButtonTestSurfaceDrawQuad;
+	hooks->surfaceDrawQuadTo = __xuiButtonTestSurfaceDrawQuadTo;
+	hooks->surfaceGetSampler = __xuiButtonTestSurfaceGetSampler;
+	hooks->surfaceSetSampler = __xuiButtonTestSurfaceSetSampler;
+	hooks->surfaceGetGeneration = __xuiButtonTestSurfaceGetGeneration;
+	hooks->surfaceDestroy = __xuiButtonTestSurfaceDestroy;
+	hooks->shapePoint = __xuiButtonTestShapePointTarget;
+	hooks->shapeLine = __xuiButtonTestShapeLineTarget;
+	hooks->shapeTriangleFill = __xuiButtonTestShapeTriangleFillTarget;
+	hooks->shapeTriangleStroke = __xuiButtonTestShapeTriangleStrokeTarget;
+	hooks->shapeRectFill = __xuiButtonTestShapeRectFillTarget;
+	hooks->shapeRectStroke = __xuiButtonTestShapeRectStrokeTarget;
+	hooks->shapeCircleFill = __xuiButtonTestShapeCircleFillTarget;
+	hooks->shapeCircleStroke = __xuiButtonTestShapeCircleStrokeTarget;
+	hooks->fontLoadFile = __xuiButtonTestFontLoadFile;
+	hooks->fontLoadMemory = __xuiButtonTestFontLoadMemory;
+	hooks->fontGetMetrics = __xuiButtonTestFontGetMetrics;
+	hooks->fontDestroy = __xuiButtonTestFontDestroy;
+	hooks->textMeasure = __xuiButtonTestTextMeasure;
+	hooks->textDraw = __xuiButtonTestTextDraw;
+	hooks->drawBegin = __xuiButtonTestDrawBegin;
+	hooks->drawEnd = __xuiButtonTestDrawEnd;
+	hooks->drawClearRect = __xuiButtonTestDrawClearRect;
+	hooks->drawSurface = __xuiButtonTestDrawSurface;
+	hooks->drawSurfaceQuad = __xuiButtonTestDrawSurfaceQuad;
+	hooks->drawPath = __xuiButtonTestDrawPath;
+	hooks->drawSvgPath = __xuiButtonTestDrawSvgPath;
+	hooks->drawPoint = __xuiButtonTestDrawPoint;
+	hooks->drawLine = __xuiButtonTestDrawLine;
+	hooks->drawTriangleFill = __xuiButtonTestDrawTriangleFill;
+	hooks->drawTriangleStroke = __xuiButtonTestDrawTriangleStroke;
+	hooks->drawRectFill = __xuiButtonTestShapeRectFill;
+	hooks->drawRectStroke = __xuiButtonTestShapeRectStroke;
+	hooks->drawCircleFill = __xuiButtonTestShapeCircleFill;
+	hooks->drawCircleStroke = __xuiButtonTestShapeCircleStroke;
+	hooks->drawText = __xuiButtonTestDrawText;
 }
 
 static void __xuiButtonTestClick(xui_widget pWidget, void* pUser)
@@ -822,7 +819,7 @@ int main(void)
 	xui_rect_t tRect;
 	xui_rect_t tContentChildWorld;
 	uint32_t iPropertyId;
-	struct xui_font_t tFont;
+	xui_font pFont = NULL;
 	char sLongText[192];
 	int iFailed;
 	int iRet;
@@ -844,15 +841,15 @@ int main(void)
 	iClickCount = 0;
 	iContentClickCount = 0;
 	iDestroyClickCount = 0;
-	__xuiButtonTestInitProxy(&tState);
-	tFont.iMagic = XUI_TEST_FONT_MAGIC;
-	tFont.fSize = 16.0f;
+	__xuiButtonTestInitHooks(&tState);
+
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	(void)xuiSetDefaultFont(pContext, &tFont);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
+	XUI_TEST_CHECK(iRet == XUI_OK, "recorder setup");
+	XUI_TEST_CHECK(tState.hooks.fontLoadFile(&tState.hooks, &pFont, "mock.ttf", 16, 0) == XUI_OK, "font");
+	(void)xuiSetDefaultFont(pContext, pFont);
 	iRet = xuiInputViewport(pContext, 240.0f, 120.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
 
@@ -874,7 +871,7 @@ int main(void)
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sText = "Press";
-	tDesc.pFont = &tFont;
+	tDesc.pFont = pFont;
 	tDesc.iTextColor = XUI_COLOR_RGBA(12, 24, 40, 255);
 	iRet = xuiButtonCreate(pContext, &pButton, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_OK && pButton != NULL, "button create");
@@ -944,7 +941,7 @@ int main(void)
 	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	tSurfaceDesc.iWidth = 32;
 	tSurfaceDesc.iHeight = 32;
-	iRet = tState.tProxy.surfaceCreate(&tState.tProxy, &pIcon, &tSurfaceDesc);
+	iRet = tState.hooks.surfaceCreate(&tState.hooks, &pIcon, &tSurfaceDesc);
 	XUI_TEST_CHECK(iRet == XUI_OK && pIcon != NULL, "icon surface create");
 	iRet = xuiButtonSetIcon(pButton, pIcon, (xui_rect_t){NAN, 0.0f, 32.0f, 32.0f});
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT, "reject nan icon source position");
@@ -995,7 +992,7 @@ int main(void)
 	iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && tState.iDrawSurfaceCount == 0,
 		"unchanged borrowed surface reuses button caches");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pIcon,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pIcon,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && tState.iDrawSurfaceCount > 0,
@@ -1230,8 +1227,9 @@ int main(void)
 	XUI_TEST_CHECK(tRect.fX == 20.0f && tRect.fY == 20.0f && tRect.fW == 120.0f && tRect.fH == 38.0f, "button rect stable");
 
 cleanup:
+	if (pFont) xuiFontReleaseChecked(pFont);
 	if ( pIcon != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pIcon);
+		tState.hooks.surfaceDestroy(&tState.hooks, pIcon);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #include "xui.h"
 
 #include <float.h>
@@ -18,6 +19,7 @@
 #define XUI_TEST_DRAW_MAGIC 0x49445257u
 
 struct xui_surface_t {
+	xui_owned_resource_t owned;
 	uint32_t iMagic;
 	xui_surface_desc_t tDesc;
 	uint32_t iGeneration;
@@ -29,16 +31,34 @@ struct xui_surface_t {
 	uint32_t iLastFlags;
 };
 
+static int g_iSurfaceDrops;
+static int finishSurface(xui_resource_group group, void* data)
+{
+	(void)group;
+	(void)data;
+	++g_iSurfaceDrops;
+	return XUI_OK;
+}
+
+static int finishResource(xui_resource_group group, void* data)
+{
+	(void)group;
+	(void)data;
+	return XUI_OK;
+}
+
+
 struct xui_draw_context_t {
+	xui_owned_draw_t owned;
 	uint32_t iMagic;
 	xui_surface pTarget;
 };
 
 typedef struct xui_image_test_state_t {
-	xui_proxy_t tProxy;
+	xui_test_hooks_t hooks;
 } xui_image_test_state_t;
 
-static int g_iSurfaceDrops;
+
 
 static int __xuiImageTestSurfaceValid(xui_surface pSurface)
 {
@@ -50,76 +70,55 @@ static int __xuiImageTestDrawValid(xui_draw_context pDraw)
 	return (pDraw != NULL) && (pDraw->iMagic == XUI_TEST_DRAW_MAGIC) && __xuiImageTestSurfaceValid(pDraw->pTarget);
 }
 
-static int __xuiImageTestClipboardSetText(xui_proxy pProxy, const char* sText)
+static int __xuiImageTestClipboardSetText(xui_test_hooks hooks, const char* sText)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)sText;
 	return XUI_OK;
 }
 
-static int __xuiImageTestClipboardGetText(xui_proxy pProxy, char* sText, int iCapacity)
+static int __xuiImageTestClipboardGetText(xui_test_hooks hooks, char* sText, int iCapacity)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( (sText != NULL) && (iCapacity > 0) ) {
 		sText[0] = '\0';
 	}
 	return 0;
 }
 
-static int __xuiImageTestImeGetEnabled(xui_proxy pProxy)
+static int __xuiImageTestImeGetEnabled(xui_test_hooks hooks)
 {
-	(void)pProxy;
+	(void)hooks;
 	return 0;
 }
 
-static int __xuiImageTestImeSetEnabled(xui_proxy pProxy, int bEnabled)
+static int __xuiImageTestImeSetEnabled(xui_test_hooks hooks, int bEnabled)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)bEnabled;
 	return XUI_OK;
 }
 
-static int __xuiImageTestImeSetCandidateRect(xui_proxy pProxy, xui_rect_t tRect)
+static int __xuiImageTestImeSetCandidateRect(xui_test_hooks hooks, xui_rect_t tRect)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	return XUI_OK;
 }
 
-static int __xuiImageTestGetCaps(xui_proxy pProxy, xui_proxy_caps_t* pCaps)
-{
-	(void)pProxy;
-	if ( pCaps == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	memset(pCaps, 0, sizeof(*pCaps));
-	pCaps->iSize = sizeof(*pCaps);
-	pCaps->iCaps = XUI_PROXY_CAP_SURFACE_TARGET | XUI_PROXY_CAP_SURFACE_READ |
-	               XUI_PROXY_CAP_SURFACE_QUAD | XUI_PROXY_CAP_SURFACE_CLEAR_RECT |
-	               XUI_PROXY_CAP_SURFACE_SAMPLER | XUI_PROXY_CAP_DRAW_CONTEXT |
-	               XUI_PROXY_CAP_SHAPE | XUI_PROXY_CAP_FONT_TTF |
-	               XUI_PROXY_CAP_FONT_XRF | XUI_PROXY_CAP_TEXT |
-	               XUI_PROXY_CAP_PATH_FILL | XUI_PROXY_CAP_PATH_STROKE |
-	               XUI_PROXY_CAP_PATH_DASH | XUI_PROXY_CAP_PATH_AA;
-	pCaps->iSurfaceFormat = XUI_SURFACE_FORMAT_RGBA8;
-	pCaps->iInternalAlpha = XUI_SURFACE_ALPHA_PREMULTIPLIED;
-	pCaps->tDefaultSampler.iMinFilter = XUI_SURFACE_FILTER_NEAREST;
-	pCaps->tDefaultSampler.iMagFilter = XUI_SURFACE_FILTER_NEAREST;
-	pCaps->tDefaultSampler.iWrapS = XUI_SURFACE_WRAP_CLAMP;
-	pCaps->tDefaultSampler.iWrapT = XUI_SURFACE_WRAP_CLAMP;
-	return XUI_OK;
-}
-
-static int __xuiImageTestSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
+static int __xuiImageTestSurfaceCreate(xui_test_hooks hooks, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
 {
 	xui_surface pSurface;
 
-	(void)pProxy;
+	(void)hooks;
 	if ( (ppSurface == NULL) || (pDesc == NULL) || (pDesc->iWidth <= 0) || (pDesc->iHeight <= 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppSurface = NULL;
-	pSurface = (xui_surface)xrtCalloc(1, sizeof(*pSurface));
+	void* payload = NULL;
+	int status = xuiSurfaceCreateOwned(hooks->group, sizeof(*pSurface) - sizeof(pSurface->owned),
+		finishSurface, &pSurface, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pSurface == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -130,7 +129,7 @@ static int __xuiImageTestSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface,
 	return XUI_OK;
 }
 
-static int __xuiImageTestSurfaceCreateRGBA(xui_proxy pProxy, xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels, int iStride, uint32_t iFlags)
+static int __xuiImageTestSurfaceCreateRGBA(xui_test_hooks hooks, xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels, int iStride, uint32_t iFlags)
 {
 	xui_surface_desc_t tDesc;
 
@@ -142,25 +141,25 @@ static int __xuiImageTestSurfaceCreateRGBA(xui_proxy pProxy, xui_surface* ppSurf
 	tDesc.iWidth = iWidth;
 	tDesc.iHeight = iHeight;
 	tDesc.iFlags = iFlags;
-	return __xuiImageTestSurfaceCreate(pProxy, ppSurface, &tDesc);
+	return __xuiImageTestSurfaceCreate(hooks, ppSurface, &tDesc);
 }
 
-static int __xuiImageTestSurfaceLoadFile(xui_proxy pProxy, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
+static int __xuiImageTestSurfaceLoadFile(xui_test_hooks hooks, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
 {
 	(void)sPath;
-	return __xuiImageTestSurfaceCreateRGBA(pProxy, ppSurface, 8, 8, NULL, 0, iFlags);
+	return __xuiImageTestSurfaceCreateRGBA(hooks, ppSurface, 8, 8, NULL, 0, iFlags);
 }
 
-static int __xuiImageTestSurfaceLoadMemory(xui_proxy pProxy, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
+static int __xuiImageTestSurfaceLoadMemory(xui_test_hooks hooks, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
 {
 	(void)pData;
 	(void)iSize;
-	return __xuiImageTestSurfaceCreateRGBA(pProxy, ppSurface, 8, 8, NULL, 0, iFlags);
+	return __xuiImageTestSurfaceCreateRGBA(hooks, ppSurface, 8, 8, NULL, 0, iFlags);
 }
 
-static int __xuiImageTestSurfaceUpdateRGBA(xui_proxy pProxy, xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
+static int __xuiImageTestSurfaceUpdateRGBA(xui_test_hooks hooks, xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)pPixels;
 	(void)iStride;
@@ -171,17 +170,17 @@ static int __xuiImageTestSurfaceUpdateRGBA(xui_proxy pProxy, xui_surface pSurfac
 	return XUI_OK;
 }
 
-static int __xuiImageTestSurfaceReadRGBA(xui_proxy pProxy, xui_surface pSurface, void* pPixels, int iStride)
+static int __xuiImageTestSurfaceReadRGBA(xui_test_hooks hooks, xui_surface pSurface, void* pPixels, int iStride)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pPixels;
 	(void)iStride;
 	return __xuiImageTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestSurfaceGetDesc(xui_proxy pProxy, xui_surface pSurface, xui_surface_desc_t* pDesc)
+static int __xuiImageTestSurfaceGetDesc(xui_test_hooks hooks, xui_surface pSurface, xui_surface_desc_t* pDesc)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiImageTestSurfaceValid(pSurface) || (pDesc == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -189,9 +188,9 @@ static int __xuiImageTestSurfaceGetDesc(xui_proxy pProxy, xui_surface pSurface, 
 	return XUI_OK;
 }
 
-static int __xuiImageTestSurfaceDraw(xui_proxy pProxy, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiImageTestSurfaceDraw(xui_test_hooks hooks, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tSrc;
 	if ( !__xuiImageTestSurfaceValid(pSurface) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -203,22 +202,22 @@ static int __xuiImageTestSurfaceDraw(xui_proxy pProxy, xui_surface pSurface, xui
 	return XUI_OK;
 }
 
-static int __xuiImageTestSurfaceClear(xui_proxy pProxy, xui_surface pTarget, uint32_t iColor)
+static int __xuiImageTestSurfaceClear(xui_test_hooks hooks, xui_surface pTarget, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)iColor;
 	return __xuiImageTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestSurfaceClearRect(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
+static int __xuiImageTestSurfaceClearRect(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
 {
 	(void)tRect;
-	return __xuiImageTestSurfaceClear(pProxy, pTarget, iColor);
+	return __xuiImageTestSurfaceClear(hooks, pTarget, iColor);
 }
 
-static int __xuiImageTestSurfaceGetGeneration(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+static int __xuiImageTestSurfaceGetGeneration(xui_test_hooks hooks, xui_surface pSurface, uint32_t* pGeneration)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiImageTestSurfaceValid(pSurface) || (pGeneration == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -226,26 +225,27 @@ static int __xuiImageTestSurfaceGetGeneration(xui_proxy pProxy, xui_surface pSur
 	return XUI_OK;
 }
 
-static void __xuiImageTestSurfaceDestroy(xui_proxy pProxy, xui_surface pSurface)
+static void __xuiImageTestSurfaceDestroy(xui_test_hooks hooks, xui_surface pSurface)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( __xuiImageTestSurfaceValid(pSurface) ) {
-		++g_iSurfaceDrops;
-		pSurface->iMagic = 0;
-		xrtFree(pSurface);
+		xuiSurfaceReleaseChecked(pSurface);
 	}
 }
 
-static int __xuiImageTestDrawBegin(xui_proxy pProxy, xui_draw_context* ppDraw, xui_surface pTarget)
+static int __xuiImageTestDrawBegin(xui_test_hooks hooks, xui_draw_context* ppDraw, xui_surface pTarget)
 {
 	xui_draw_context pDraw;
 
-	(void)pProxy;
+	(void)hooks;
 	if ( (ppDraw == NULL) || !__xuiImageTestSurfaceValid(pTarget) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*ppDraw = NULL;
-	pDraw = (xui_draw_context)xrtCalloc(1, sizeof(*pDraw));
+	void* payload = NULL;
+	int status = xuiDrawCreateOwnedEx(hooks->group, pTarget, sizeof(*pDraw) - sizeof(pDraw->owned),
+		finishResource, NULL, &pDraw, &payload);
+	if ( status != XUI_OK ) return status;
 	if ( pDraw == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -255,28 +255,28 @@ static int __xuiImageTestDrawBegin(xui_proxy pProxy, xui_draw_context* ppDraw, x
 	return XUI_OK;
 }
 
-static int __xuiImageTestDrawEnd(xui_proxy pProxy, xui_draw_context pDraw)
+static int __xuiImageTestDrawEnd(xui_test_hooks hooks, xui_draw_context pDraw)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiImageTestDrawValid(pDraw) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pDraw->iMagic = 0;
-	xrtFree(pDraw);
+	xuiDrawReleaseChecked(pDraw);
 	return XUI_OK;
 }
 
-static int __xuiImageTestDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiImageTestDrawClearRect(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tRect;
 	(void)iColor;
 	return __xuiImageTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiImageTestDrawSurface(xui_test_hooks hooks, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiImageTestDrawValid(pDraw) || !__xuiImageTestSurfaceValid(pSurface) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -289,17 +289,17 @@ static int __xuiImageTestDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, x
 	return XUI_OK;
 }
 
-static int __xuiImageTestDrawSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiImageTestDrawSurfaceQuad(xui_test_hooks hooks, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pVertices;
 	(void)iFlags;
 	return (__xuiImageTestDrawValid(pDraw) && __xuiImageTestSurfaceValid(pSurface)) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestDrawPath(xui_proxy pProxy, xui_draw_context pDraw, const xui_path_command_t* pCommands, int iCommandCount, const xui_path_style_t* pStyle, float fTolerance)
+static int __xuiImageTestDrawPath(xui_test_hooks hooks, xui_draw_context pDraw, const xui_path_command_t* pCommands, int iCommandCount, const xui_path_style_t* pStyle, float fTolerance)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiImageTestDrawValid(pDraw) || (pCommands == NULL) ||
 	     (iCommandCount <= 0) || (pStyle == NULL) ||
 	     (pStyle->iSize < sizeof(*pStyle)) || (fTolerance <= 0.0f) ) {
@@ -308,9 +308,9 @@ static int __xuiImageTestDrawPath(xui_proxy pProxy, xui_draw_context pDraw, cons
 	return XUI_OK;
 }
 
-static int __xuiImageTestDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
+static int __xuiImageTestDrawSvgPath(xui_test_hooks hooks, xui_draw_context pDraw, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiImageTestDrawValid(pDraw) || (sPath == NULL) || (sPath[0] == '\0') ||
 	     (tViewBox.fW <= 0.0f) || (tViewBox.fH <= 0.0f) ||
 	     (tTarget.fW <= 0.0f) || (tTarget.fH <= 0.0f) ||
@@ -321,9 +321,9 @@ static int __xuiImageTestDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, c
 	return XUI_OK;
 }
 
-static int __xuiImageTestDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
+static int __xuiImageTestDrawPoint(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fSize;
@@ -331,62 +331,62 @@ static int __xuiImageTestDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, flo
 	return __xuiImageTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiImageTestDrawLine(xui_test_hooks hooks, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	(void)fX0;
 	(void)fY0;
 	(void)fX1;
 	(void)fY1;
 	(void)fWidth;
-	return __xuiImageTestDrawPoint(pProxy, pDraw, 0.0f, 0.0f, 1.0f, iColor);
+	return __xuiImageTestDrawPoint(hooks, pDraw, 0.0f, 0.0f, 1.0f, iColor);
 }
 
-static int __xuiImageTestDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+static int __xuiImageTestDrawTriangleFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
 	(void)tA;
 	(void)tB;
 	(void)tC;
-	return __xuiImageTestDrawPoint(pProxy, pDraw, 0.0f, 0.0f, 1.0f, iColor);
+	return __xuiImageTestDrawPoint(hooks, pDraw, 0.0f, 0.0f, 1.0f, iColor);
 }
 
-static int __xuiImageTestDrawTriangleStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+static int __xuiImageTestDrawTriangleStroke(xui_test_hooks hooks, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
 {
 	(void)fWidth;
-	return __xuiImageTestDrawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor);
+	return __xuiImageTestDrawTriangleFill(hooks, pDraw, tA, tB, tC, iColor);
 }
 
-static int __xuiImageTestDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+static int __xuiImageTestDrawRectFill(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	(void)tRect;
-	return __xuiImageTestDrawPoint(pProxy, pDraw, 0.0f, 0.0f, 1.0f, iColor);
+	return __xuiImageTestDrawPoint(hooks, pDraw, 0.0f, 0.0f, 1.0f, iColor);
 }
 
-static int __xuiImageTestDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiImageTestDrawRectStroke(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	(void)fWidth;
-	return __xuiImageTestDrawRectFill(pProxy, pDraw, tRect, iColor);
+	return __xuiImageTestDrawRectFill(hooks, pDraw, tRect, iColor);
 }
 
-static int __xuiImageTestDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiImageTestDrawCircleFill(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
 {
 	(void)fRadius;
-	return __xuiImageTestDrawPoint(pProxy, pDraw, fX, fY, 1.0f, iColor);
+	return __xuiImageTestDrawPoint(hooks, pDraw, fX, fY, 1.0f, iColor);
 }
 
-static int __xuiImageTestDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+static int __xuiImageTestDrawCircleStroke(xui_test_hooks hooks, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
 	(void)fWidth;
-	return __xuiImageTestDrawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor);
+	return __xuiImageTestDrawCircleFill(hooks, pDraw, fX, fY, fRadius, iColor);
 }
 
 
 
-static int __xuiImageTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiImageTestDrawText(xui_test_hooks hooks, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	(void)pProxy;
+	(void)hooks;
 	(void)pFont;
 	(void)sText;
 	(void)tRect;
@@ -395,9 +395,9 @@ static int __xuiImageTestDrawText(xui_proxy pProxy, xui_draw_context pDraw, cons
 	return __xuiImageTestDrawValid(pDraw) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+static int __xuiImageTestSurfaceDrawTo(xui_test_hooks hooks, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)tSrc;
 	if ( !__xuiImageTestSurfaceValid(pTarget) || !__xuiImageTestSurfaceValid(pSurface) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -410,25 +410,25 @@ static int __xuiImageTestSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xu
 	return XUI_OK;
 }
 
-static int __xuiImageTestSurfaceDrawQuad(xui_proxy pProxy, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiImageTestSurfaceDrawQuad(xui_test_hooks hooks, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pVertices;
 	(void)iFlags;
 	return __xuiImageTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestSurfaceDrawQuadTo(xui_proxy pProxy, xui_surface pTarget, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiImageTestSurfaceDrawQuadTo(xui_test_hooks hooks, xui_surface pTarget, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pVertices;
 	(void)iFlags;
 	return (__xuiImageTestSurfaceValid(pTarget) && __xuiImageTestSurfaceValid(pSurface)) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestSurfaceGetSampler(xui_proxy pProxy, xui_surface pSurface, xui_surface_sampler_t* pSampler)
+static int __xuiImageTestSurfaceGetSampler(xui_test_hooks hooks, xui_surface pSurface, xui_surface_sampler_t* pSampler)
 {
-	(void)pProxy;
+	(void)hooks;
 	if ( !__xuiImageTestSurfaceValid(pSurface) || (pSampler == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -439,16 +439,16 @@ static int __xuiImageTestSurfaceGetSampler(xui_proxy pProxy, xui_surface pSurfac
 	return XUI_OK;
 }
 
-static int __xuiImageTestSurfaceSetSampler(xui_proxy pProxy, xui_surface pSurface, const xui_surface_sampler_t* pSampler)
+static int __xuiImageTestSurfaceSetSampler(xui_test_hooks hooks, xui_surface pSurface, const xui_surface_sampler_t* pSampler)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pSampler;
 	return __xuiImageTestSurfaceValid(pSurface) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestShapePoint(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fSize, uint32_t iColor)
+static int __xuiImageTestShapePoint(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fSize, uint32_t iColor)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)fX;
 	(void)fY;
 	(void)fSize;
@@ -456,59 +456,59 @@ static int __xuiImageTestShapePoint(xui_proxy pProxy, xui_surface pTarget, float
 	return __xuiImageTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestShapeLine(xui_proxy pProxy, xui_surface pTarget, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+static int __xuiImageTestShapeLine(xui_test_hooks hooks, xui_surface pTarget, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
 	(void)fX0;
 	(void)fY0;
 	(void)fX1;
 	(void)fY1;
 	(void)fWidth;
-	return __xuiImageTestShapePoint(pProxy, pTarget, 0.0f, 0.0f, 1.0f, iColor);
+	return __xuiImageTestShapePoint(hooks, pTarget, 0.0f, 0.0f, 1.0f, iColor);
 }
 
-static int __xuiImageTestShapeTriangleFill(xui_proxy pProxy, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+static int __xuiImageTestShapeTriangleFill(xui_test_hooks hooks, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
 	(void)tA;
 	(void)tB;
 	(void)tC;
-	return __xuiImageTestShapePoint(pProxy, pTarget, 0.0f, 0.0f, 1.0f, iColor);
+	return __xuiImageTestShapePoint(hooks, pTarget, 0.0f, 0.0f, 1.0f, iColor);
 }
 
-static int __xuiImageTestShapeTriangleStroke(xui_proxy pProxy, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+static int __xuiImageTestShapeTriangleStroke(xui_test_hooks hooks, xui_surface pTarget, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
 {
 	(void)fWidth;
-	return __xuiImageTestShapeTriangleFill(pProxy, pTarget, tA, tB, tC, iColor);
+	return __xuiImageTestShapeTriangleFill(hooks, pTarget, tA, tB, tC, iColor);
 }
 
-static int __xuiImageTestShapeRectFill(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
+static int __xuiImageTestShapeRectFill(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
 {
 	(void)tRect;
-	return __xuiImageTestShapePoint(pProxy, pTarget, 0.0f, 0.0f, 1.0f, iColor);
+	return __xuiImageTestShapePoint(hooks, pTarget, 0.0f, 0.0f, 1.0f, iColor);
 }
 
-static int __xuiImageTestShapeRectStroke(xui_proxy pProxy, xui_surface pTarget, xui_rect_t tRect, float fWidth, uint32_t iColor)
+static int __xuiImageTestShapeRectStroke(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
 	(void)fWidth;
-	return __xuiImageTestShapeRectFill(pProxy, pTarget, tRect, iColor);
+	return __xuiImageTestShapeRectFill(hooks, pTarget, tRect, iColor);
 }
 
-static int __xuiImageTestShapeCircleFill(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fRadius, uint32_t iColor)
+static int __xuiImageTestShapeCircleFill(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fRadius, uint32_t iColor)
 {
 	(void)fRadius;
-	return __xuiImageTestShapePoint(pProxy, pTarget, fX, fY, 1.0f, iColor);
+	return __xuiImageTestShapePoint(hooks, pTarget, fX, fY, 1.0f, iColor);
 }
 
-static int __xuiImageTestShapeCircleStroke(xui_proxy pProxy, xui_surface pTarget, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+static int __xuiImageTestShapeCircleStroke(xui_test_hooks hooks, xui_surface pTarget, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
 	(void)fWidth;
-	return __xuiImageTestShapeCircleFill(pProxy, pTarget, fX, fY, fRadius, iColor);
+	return __xuiImageTestShapeCircleFill(hooks, pTarget, fX, fY, fRadius, iColor);
 }
 
 
 
-static int __xuiImageTestFontLoadFile(xui_proxy pProxy, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags)
+static int __xuiImageTestFontLoadFile(xui_test_hooks hooks, xui_font* ppFont, const char* sPath, float fSize, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)ppFont;
 	(void)sPath;
 	(void)fSize;
@@ -516,9 +516,9 @@ static int __xuiImageTestFontLoadFile(xui_proxy pProxy, xui_font* ppFont, const 
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiImageTestFontLoadMemory(xui_proxy pProxy, xui_font* ppFont, const void* pData, int iSize, float fSize, uint32_t iFlags)
+static int __xuiImageTestFontLoadMemory(xui_test_hooks hooks, xui_font* ppFont, const void* pData, int iSize, float fSize, uint32_t iFlags)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)ppFont;
 	(void)pData;
 	(void)iSize;
@@ -527,9 +527,9 @@ static int __xuiImageTestFontLoadMemory(xui_proxy pProxy, xui_font* ppFont, cons
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiImageTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
+static int __xuiImageTestFontGetMetrics(xui_test_hooks hooks, xui_font pFont, xui_font_metrics_t* pMetrics)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pFont;
 	if ( pMetrics == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -538,18 +538,18 @@ static int __xuiImageTestFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_fo
 	return XUI_OK;
 }
 
-static void __xuiImageTestFontDestroy(xui_proxy pProxy, xui_font pFont)
+static void __xuiImageTestFontDestroy(xui_test_hooks hooks, xui_font pFont)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pFont;
 }
 
-static int __xuiImageTestTextMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+static int __xuiImageTestTextMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	(void)pProxy;
+	(void)hooks;
 	(void)pFont;
 	(void)sText;
 	if ( pSize == NULL ) {
@@ -560,12 +560,12 @@ static int __xuiImageTestTextMeasure(xui_proxy pProxy, const xui_text_item_t* pT
 	return XUI_OK;
 }
 
-static int __xuiImageTestTextDraw(xui_proxy pProxy, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiImageTestTextDraw(xui_test_hooks hooks, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	(void)pProxy;
+	(void)hooks;
 	(void)pFont;
 	(void)sText;
 	(void)tRect;
@@ -574,9 +574,9 @@ static int __xuiImageTestTextDraw(xui_proxy pProxy, xui_surface pTarget, const x
 	return __xuiImageTestSurfaceValid(pTarget) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 }
 
-static int __xuiImageTestZstdDecompress(xui_proxy pProxy, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
+static int __xuiImageTestZstdDecompress(xui_test_hooks hooks, void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
 {
-	(void)pProxy;
+	(void)hooks;
 	(void)pInput;
 	(void)iInputSize;
 	if ( (pOutput == NULL) || (iOutputCapacity <= 0) || (pOutputSize == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -585,66 +585,66 @@ static int __xuiImageTestZstdDecompress(xui_proxy pProxy, void* pOutput, int iOu
 	return XUI_OK;
 }
 
-static void __xuiImageTestInitProxy(xui_image_test_state_t* pState)
+static void __xuiImageTestInitHooks(xui_image_test_state_t* pState)
 {
 	memset(pState, 0, sizeof(*pState));
-	pState->tProxy.iSize = sizeof(pState->tProxy);
-	pState->tProxy.iVersion = XUI_PROXY_VERSION;
-	pState->tProxy.pUser = pState;
-	pState->tProxy.getCaps = __xuiImageTestGetCaps;
-	pState->tProxy.clipboardSetText = __xuiImageTestClipboardSetText;
-	pState->tProxy.clipboardGetText = __xuiImageTestClipboardGetText;
-	pState->tProxy.imeGetEnabled = __xuiImageTestImeGetEnabled;
-	pState->tProxy.imeSetEnabled = __xuiImageTestImeSetEnabled;
-	pState->tProxy.imeSetCandidateRect = __xuiImageTestImeSetCandidateRect;
-	pState->tProxy.surfaceCreate = __xuiImageTestSurfaceCreate;
-	pState->tProxy.surfaceCreateRGBA = __xuiImageTestSurfaceCreateRGBA;
-	pState->tProxy.zstdDecompress = __xuiImageTestZstdDecompress;
-	pState->tProxy.surfaceLoadFile = __xuiImageTestSurfaceLoadFile;
-	pState->tProxy.surfaceLoadMemory = __xuiImageTestSurfaceLoadMemory;
-	pState->tProxy.surfaceUpdateRGBA = __xuiImageTestSurfaceUpdateRGBA;
-	pState->tProxy.surfaceReadRGBA = __xuiImageTestSurfaceReadRGBA;
-	pState->tProxy.surfaceGetDesc = __xuiImageTestSurfaceGetDesc;
-	pState->tProxy.surfaceDraw = __xuiImageTestSurfaceDraw;
-	pState->tProxy.surfaceClear = __xuiImageTestSurfaceClear;
-	pState->tProxy.surfaceClearRect = __xuiImageTestSurfaceClearRect;
-	pState->tProxy.surfaceDrawTo = __xuiImageTestSurfaceDrawTo;
-	pState->tProxy.surfaceDrawQuad = __xuiImageTestSurfaceDrawQuad;
-	pState->tProxy.surfaceDrawQuadTo = __xuiImageTestSurfaceDrawQuadTo;
-	pState->tProxy.surfaceGetSampler = __xuiImageTestSurfaceGetSampler;
-	pState->tProxy.surfaceSetSampler = __xuiImageTestSurfaceSetSampler;
-	pState->tProxy.surfaceGetGeneration = __xuiImageTestSurfaceGetGeneration;
-	pState->tProxy.surfaceDestroy = __xuiImageTestSurfaceDestroy;
-	pState->tProxy.shapePoint = __xuiImageTestShapePoint;
-	pState->tProxy.shapeLine = __xuiImageTestShapeLine;
-	pState->tProxy.shapeTriangleFill = __xuiImageTestShapeTriangleFill;
-	pState->tProxy.shapeTriangleStroke = __xuiImageTestShapeTriangleStroke;
-	pState->tProxy.shapeRectFill = __xuiImageTestShapeRectFill;
-	pState->tProxy.shapeRectStroke = __xuiImageTestShapeRectStroke;
-	pState->tProxy.shapeCircleFill = __xuiImageTestShapeCircleFill;
-	pState->tProxy.shapeCircleStroke = __xuiImageTestShapeCircleStroke;
-	pState->tProxy.fontLoadFile = __xuiImageTestFontLoadFile;
-	pState->tProxy.fontLoadMemory = __xuiImageTestFontLoadMemory;
-	pState->tProxy.fontGetMetrics = __xuiImageTestFontGetMetrics;
-	pState->tProxy.fontDestroy = __xuiImageTestFontDestroy;
-	pState->tProxy.textMeasure = __xuiImageTestTextMeasure;
-	pState->tProxy.textDraw = __xuiImageTestTextDraw;
-	pState->tProxy.drawBegin = __xuiImageTestDrawBegin;
-	pState->tProxy.drawEnd = __xuiImageTestDrawEnd;
-	pState->tProxy.drawClearRect = __xuiImageTestDrawClearRect;
-	pState->tProxy.drawSurface = __xuiImageTestDrawSurface;
-	pState->tProxy.drawSurfaceQuad = __xuiImageTestDrawSurfaceQuad;
-	pState->tProxy.drawPath = __xuiImageTestDrawPath;
-	pState->tProxy.drawSvgPath = __xuiImageTestDrawSvgPath;
-	pState->tProxy.drawPoint = __xuiImageTestDrawPoint;
-	pState->tProxy.drawLine = __xuiImageTestDrawLine;
-	pState->tProxy.drawTriangleFill = __xuiImageTestDrawTriangleFill;
-	pState->tProxy.drawTriangleStroke = __xuiImageTestDrawTriangleStroke;
-	pState->tProxy.drawRectFill = __xuiImageTestDrawRectFill;
-	pState->tProxy.drawRectStroke = __xuiImageTestDrawRectStroke;
-	pState->tProxy.drawCircleFill = __xuiImageTestDrawCircleFill;
-	pState->tProxy.drawCircleStroke = __xuiImageTestDrawCircleStroke;
-	pState->tProxy.drawText = __xuiImageTestDrawText;
+
+
+	pState->hooks.pUser = pState;
+
+	pState->hooks.clipboardSetText = __xuiImageTestClipboardSetText;
+	pState->hooks.clipboardGetText = __xuiImageTestClipboardGetText;
+	pState->hooks.imeGetEnabled = __xuiImageTestImeGetEnabled;
+	pState->hooks.imeSetEnabled = __xuiImageTestImeSetEnabled;
+	pState->hooks.imeSetCandidateRect = __xuiImageTestImeSetCandidateRect;
+	pState->hooks.surfaceCreate = __xuiImageTestSurfaceCreate;
+	pState->hooks.surfaceCreateRGBA = __xuiImageTestSurfaceCreateRGBA;
+	pState->hooks.zstdDecompress = __xuiImageTestZstdDecompress;
+	pState->hooks.surfaceLoadFile = __xuiImageTestSurfaceLoadFile;
+	pState->hooks.surfaceLoadMemory = __xuiImageTestSurfaceLoadMemory;
+	pState->hooks.surfaceUpdateRGBA = __xuiImageTestSurfaceUpdateRGBA;
+	pState->hooks.surfaceReadRGBA = __xuiImageTestSurfaceReadRGBA;
+	pState->hooks.surfaceGetDesc = __xuiImageTestSurfaceGetDesc;
+	pState->hooks.surfaceDraw = __xuiImageTestSurfaceDraw;
+	pState->hooks.surfaceClear = __xuiImageTestSurfaceClear;
+	pState->hooks.surfaceClearRect = __xuiImageTestSurfaceClearRect;
+	pState->hooks.surfaceDrawTo = __xuiImageTestSurfaceDrawTo;
+	pState->hooks.surfaceDrawQuad = __xuiImageTestSurfaceDrawQuad;
+	pState->hooks.surfaceDrawQuadTo = __xuiImageTestSurfaceDrawQuadTo;
+	pState->hooks.surfaceGetSampler = __xuiImageTestSurfaceGetSampler;
+	pState->hooks.surfaceSetSampler = __xuiImageTestSurfaceSetSampler;
+	pState->hooks.surfaceGetGeneration = __xuiImageTestSurfaceGetGeneration;
+	pState->hooks.surfaceDestroy = __xuiImageTestSurfaceDestroy;
+	pState->hooks.shapePoint = __xuiImageTestShapePoint;
+	pState->hooks.shapeLine = __xuiImageTestShapeLine;
+	pState->hooks.shapeTriangleFill = __xuiImageTestShapeTriangleFill;
+	pState->hooks.shapeTriangleStroke = __xuiImageTestShapeTriangleStroke;
+	pState->hooks.shapeRectFill = __xuiImageTestShapeRectFill;
+	pState->hooks.shapeRectStroke = __xuiImageTestShapeRectStroke;
+	pState->hooks.shapeCircleFill = __xuiImageTestShapeCircleFill;
+	pState->hooks.shapeCircleStroke = __xuiImageTestShapeCircleStroke;
+	pState->hooks.fontLoadFile = __xuiImageTestFontLoadFile;
+	pState->hooks.fontLoadMemory = __xuiImageTestFontLoadMemory;
+	pState->hooks.fontGetMetrics = __xuiImageTestFontGetMetrics;
+	pState->hooks.fontDestroy = __xuiImageTestFontDestroy;
+	pState->hooks.textMeasure = __xuiImageTestTextMeasure;
+	pState->hooks.textDraw = __xuiImageTestTextDraw;
+	pState->hooks.drawBegin = __xuiImageTestDrawBegin;
+	pState->hooks.drawEnd = __xuiImageTestDrawEnd;
+	pState->hooks.drawClearRect = __xuiImageTestDrawClearRect;
+	pState->hooks.drawSurface = __xuiImageTestDrawSurface;
+	pState->hooks.drawSurfaceQuad = __xuiImageTestDrawSurfaceQuad;
+	pState->hooks.drawPath = __xuiImageTestDrawPath;
+	pState->hooks.drawSvgPath = __xuiImageTestDrawSvgPath;
+	pState->hooks.drawPoint = __xuiImageTestDrawPoint;
+	pState->hooks.drawLine = __xuiImageTestDrawLine;
+	pState->hooks.drawTriangleFill = __xuiImageTestDrawTriangleFill;
+	pState->hooks.drawTriangleStroke = __xuiImageTestDrawTriangleStroke;
+	pState->hooks.drawRectFill = __xuiImageTestDrawRectFill;
+	pState->hooks.drawRectStroke = __xuiImageTestDrawRectStroke;
+	pState->hooks.drawCircleFill = __xuiImageTestDrawCircleFill;
+	pState->hooks.drawCircleStroke = __xuiImageTestDrawCircleStroke;
+	pState->hooks.drawText = __xuiImageTestDrawText;
 }
 
 static int __xuiImageRectEq(xui_rect_t tRect, float fX, float fY, float fW, float fH)
@@ -682,16 +682,16 @@ int main(void)
 	pCache = NULL;
 	pTopLeftCache = NULL;
 	iFailed = 0;
-	__xuiImageTestInitProxy(&tState);
+	__xuiImageTestInitHooks(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
+	iRet = xuiTestRecord(pContext, &tState.hooks);
+	XUI_TEST_CHECK(iRet == XUI_OK, "recorder setup");
 	iRet = xuiInputViewport(pContext, 240.0f, 160.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
 
-	iRet = tState.tProxy.surfaceCreateRGBA(&tState.tProxy, &pSource, 64, 32, NULL, 0, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	iRet = tState.hooks.surfaceCreateRGBA(&tState.hooks, &pSource, 64, 32, NULL, 0, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	XUI_TEST_CHECK(iRet == XUI_OK && pSource != NULL, "source create");
 
 	iRet = xuiWidgetCreate(pContext, &pRoot);
@@ -787,7 +787,7 @@ int main(void)
 	XUI_TEST_CHECK(__xuiImageRectEq(pTopLeftCache->tLastDst, 0.0f, 0.0f, 64.0f, 32.0f), "desc start dst");
 	{
 		int iDrawCount = pCache->iDrawCount;
-		iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pSource,
+		iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pSource,
 			(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 		XUI_TEST_CHECK(iRet == XUI_OK, "source surface update");
 		iRet = xuiUpdate(pContext, 0.016f);
@@ -944,7 +944,7 @@ int main(void)
 		tTargetDesc.iFlags = XUI_SURFACE_USAGE_TARGET;
 		tTargetDesc.iWidth = 240;
 		tTargetDesc.iHeight = 160;
-		XUI_TEST_CHECK(tState.tProxy.surfaceCreate(&tState.tProxy, &pTarget, &tTargetDesc) == XUI_OK,
+		XUI_TEST_CHECK(tState.hooks.surfaceCreate(&tState.hooks, &pTarget, &tTargetDesc) == XUI_OK,
 			"create padding regression target");
 		XUI_TEST_CHECK(xuiWidgetSetPadding(pTopLeft, tInitial) == XUI_OK &&
 			xuiImageSetSourceRect(pTopLeft, 8, 4, 32, 20) == XUI_OK &&
@@ -996,10 +996,10 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pSource != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pSource);
+		tState.hooks.surfaceDestroy(&tState.hooks, pSource);
 	}
 	if ( iFailed ) {
 		return 1;

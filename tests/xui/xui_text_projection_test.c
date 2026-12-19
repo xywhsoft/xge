@@ -3,8 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static struct xui_context_t g_tContext;
-static xui_proxy_t g_tProxy;
+static xui_context context;
+static xui_font font;
+
 static int g_iShapes, g_iShapeBytes, g_iShapedFormats;
 static int g_bScalarOnly;
 static int g_iFailAfter = -1, g_iAllocations, g_iLive;
@@ -44,18 +45,20 @@ static void projectionFree(void* p)
     xrtFree(p);
 }
 
-int xuiInternalContextIsValid(xui_context pContext) { return pContext == &g_tContext; }
-xui_proxy xuiInternalContextGetProxy(xui_context pContext) { return &g_tProxy; }
-
-/* The isolated context is deliberately not a DLL-owned Context. Keep its
- * basic-only capability query local, like its validation/proxy callbacks. */
-static int projectionCaps(xui_context context, xui_proxy_caps_t* caps)
+/* Inject deterministic glyph widths and allocation failures while
+ * using an ordinary context, font owner and layout lifetime. */
+#include "xui_native_draw.h"
+static int measureHyphen(const xui_text_item_t* item, xui_vec2_t* size)
 {
-    if (context != &g_tContext || !caps) return XUI_ERROR_INVALID_ARGUMENT;
-    memset(caps, 0, sizeof(*caps)); caps->iSize = sizeof(*caps);
+    if (item->iTextSize != 1 || item->sText[0] != '-') return XUI_ERROR_INVALID_ARGUMENT;
+    *size = (xui_vec2_t){8, 16};
     return XUI_OK;
 }
-#define xuiGetProxyCaps projectionCaps
+#define xuiInternalXgeTextMeasure measureHyphen
+static int projectionMetrics(xui_font font, xui_font_metrics_t* metrics);
+static int projectionShape(const xui_text_item_t* item, xui_text_shape_t* shape);
+#define xuiInternalXgeTextShape projectionShape
+#define xuiInternalXgeFontGetMetrics projectionMetrics
 #define xrtMalloc projectionMalloc
 #define xrtCalloc projectionCalloc
 #define xrtRealloc projectionRealloc
@@ -63,7 +66,9 @@ static int projectionCaps(xui_context context, xui_proxy_caps_t* caps)
 #define XUI_TEXT_TEST_COUNT(field, count) (g_tWork.field += (unsigned long long)(count))
 #define XUI_TEXT_BREAK_TEST_COUNT(field, count) (g_tWork.field += (unsigned long long)(count))
 #include "../src/xui/core/xui_text.c"
-#undef xuiGetProxyCaps
+#undef xuiInternalXgeFontGetMetrics
+#undef xuiInternalXgeTextShape
+#undef xuiInternalXgeTextMeasure
 #undef xrtMalloc
 #undef xrtCalloc
 #undef xrtRealloc
@@ -71,7 +76,7 @@ static int projectionCaps(xui_context context, xui_proxy_caps_t* caps)
 
 #define CHECK(expr) do { if (!(expr)) { printf("projection failed at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
 
-static int projectionMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
+static int projectionMetrics(xui_font pFont, xui_font_metrics_t* pMetrics)
 {
     memset(pMetrics, 0, sizeof(*pMetrics));
     pMetrics->fAscent = 12;
@@ -80,7 +85,7 @@ static int projectionMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_
     return XUI_OK;
 }
 
-static int projectionShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
+static int projectionShape(const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
 {
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int iSize = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -130,13 +135,13 @@ static int projectionCases(void)
         tDesc.iSize = sizeof(tDesc);
         tDesc.sText = arrRaw[i];
         tDesc.iTextSize = -1;
-        tDesc.pFont = (xui_font)&g_tContext;
+        tDesc.pFont = font;
         tDesc.iWrapMode = XUI_TEXT_WRAP_WORD;
         tDesc.fMaxWidth = 500;
-        if (xuiTextLayoutCreate(&g_tContext, &pLayout, &tDesc) != XUI_OK ||
+        if (xuiTextLayoutCreate(context, &pLayout, &tDesc) != XUI_OK ||
             xuiTextLayoutGetLine(pLayout, 0, &tLine) != XUI_OK ||
             xuiInternalTextLayoutGetDisplayLine(pLayout, 0, &sDisplay, &iSize) != XUI_OK ||
-            xuiTextShape(&g_tContext, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tDesc.pFont, .sText=sDisplay, .iTextSize=iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tShape) != XUI_OK) return 1;
+            xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tDesc.pFont, .sText=sDisplay, .iTextSize=iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tShape) != XUI_OK) return 1;
         printf("projection fixture=%d line=%g display=%g\n", i, tLine.fW, tShape.fWidth);
         if (tLine.fW != tShape.fWidth || xuiTextLayoutGetSize(pLayout).fX != tShape.fWidth) iFailed = 1;
         tDesc.fMaxWidth = tShape.fWidth;
@@ -171,12 +176,12 @@ static int projectionScale(void)
         tDesc.iSize = sizeof(tDesc);
         tDesc.sText = sText;
         tDesc.iTextSize = iBytes;
-        tDesc.pFont = (xui_font)&g_tContext;
+        tDesc.pFont = font;
         tDesc.fMaxWidth = i == 0 || i == 2 ? 30 : 24;
         tDesc.iWrapMode = XUI_TEXT_WRAP_WORD;
         memset(&g_tWork, 0, sizeof(g_tWork));
         g_iShapes = g_iShapeBytes = g_iShapedFormats = 0;
-        CHECK(xuiTextLayoutCreate(&g_tContext, &pLayout, &tDesc) == XUI_OK);
+        CHECK(xuiTextLayoutCreate(context, &pLayout, &tDesc) == XUI_OK);
         iBuildBytes = (unsigned long long)g_iShapeBytes;
         iVisits = g_tWork.iDecode + g_tWork.iMap + g_tWork.iIndexBuildSteps;
         iProbes = g_tWork.iRangeProbes + g_tWork.iNextProbes;
@@ -194,7 +199,7 @@ static int projectionScale(void)
             CHECK(tLine.iTextOffset >= iPrevious && tLine.iTextOffset + tLine.iTextSize <= iBytes);
             iPrevious = tLine.iTextOffset + tLine.iTextSize;
             CHECK(xuiInternalTextLayoutGetDisplayLine(pLayout, j, &sDisplay, &iSize) == XUI_OK);
-            CHECK(xuiTextShape(&g_tContext, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tDesc.pFont, .sText=sDisplay, .iTextSize=iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tShape) == XUI_OK);
+            CHECK(xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tDesc.pFont, .sText=sDisplay, .iTextSize=iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tShape) == XUI_OK);
             CHECK(tLine.fW == tShape.fWidth);
             xuiTextShapeFree(&tShape);
         }
@@ -224,10 +229,10 @@ static int projectionScalarGraphemes(void)
         tDesc.iSize = sizeof(tDesc);
         tDesc.sText = arrText[i];
         tDesc.iTextSize = -1;
-        tDesc.pFont = (xui_font)&g_tContext;
+        tDesc.pFont = font;
         tDesc.fMaxWidth = 1;
         tDesc.iWrapMode = XUI_TEXT_WRAP_CHAR;
-        CHECK(xuiTextLayoutCreate(&g_tContext, &pLayout, &tDesc) == XUI_OK);
+        CHECK(xuiTextLayoutCreate(context, &pLayout, &tDesc) == XUI_OK);
         CHECK(xuiTextLayoutGetLine(pLayout, 0, &tLine) == XUI_OK);
         CHECK(tLine.iTextSize == (int)strlen(arrText[i]));
         CHECK(tLine.fW == (i ? 24 : 16));
@@ -249,28 +254,28 @@ static int projectionFailures(void)
     tDesc.iSize = sizeof(tDesc);
     tDesc.sText = "Af\xC2\xAD" "fiB Ae\xE2\x81\xA0\xCC\x81" "B";
     tDesc.iTextSize = -1;
-    tDesc.pFont = (xui_font)&g_tContext;
+    tDesc.pFont = font;
     tDesc.fMaxWidth = 30;
     tDesc.iWrapMode = XUI_TEXT_WRAP_WORD;
     g_iAllocations = 0;
-    CHECK(xuiTextLayoutCreate(&g_tContext, &pLayout, &tDesc) == XUI_OK);
+    CHECK(xuiTextLayoutCreate(context, &pLayout, &tDesc) == XUI_OK);
     iCount = g_iAllocations;
     xuiTextLayoutDestroy(pLayout);
     for (i = 0; i < iCount; i++) {
         g_iFailAfter = i;
-        CHECK(xuiTextLayoutCreate(&g_tContext, &pLayout, &tDesc) == XUI_ERROR_OUT_OF_MEMORY && pLayout == NULL);
+        CHECK(xuiTextLayoutCreate(context, &pLayout, &tDesc) == XUI_ERROR_OUT_OF_MEMORY && pLayout == NULL);
         g_iFailAfter = -1;
         CHECK(g_iLive == 0);
-        CHECK(xuiTextLayoutCreate(&g_tContext, &pLayout, &tDesc) == XUI_OK);
+        CHECK(xuiTextLayoutCreate(context, &pLayout, &tDesc) == XUI_OK);
         xuiTextLayoutDestroy(pLayout);
         CHECK(g_iLive == 0);
     }
     printf("projection construction: %d allocation failures retried\n", iCount);
-    CHECK(xuiTextLayoutCreate(&g_tContext, &pLayout, &tDesc) == XUI_OK);
+    CHECK(xuiTextLayoutCreate(context, &pLayout, &tDesc) == XUI_OK);
     for (i = 0; i < iCount - 2; i++) {
         xui_text_line_t tLine, *pSaved = pLayout->pLines;
         const char* sSaved = xuiTextLayoutGetText(pLayout);
-        g_tContext.iDpiGeneration++;
+        context->iDpiGeneration++;
         g_iFailAfter = i;
         CHECK(xuiTextLayoutGetLine(pLayout, 0, &tLine) == XUI_ERROR_OUT_OF_MEMORY);
         g_iFailAfter = -1;
@@ -283,12 +288,17 @@ static int projectionFailures(void)
     return 0;
 }
 
+static int finishFont(xui_resource_group group, void* data) { (void)group; (void)data; return XUI_OK; }
+
 int main(void)
 {
-    g_tContext.iDpiGeneration = 1;
-    g_tProxy.fontGetMetrics = projectionMetrics;
-    g_tProxy.textShape = projectionShape;
-    if (projectionCases() || projectionScalarGraphemes() || projectionScale() || projectionFailures()) return 1;
+    void* payload = NULL;
+    CHECK(xuiCreate(&context) == XUI_OK);
+    CHECK(xuiFontCreateOwned(xuiInternalContextGroup(context), 1, finishFont, &font, &payload) == XUI_OK);
+    int failed = projectionCases() || projectionScalarGraphemes() || projectionScale() || projectionFailures();
+    CHECK(xuiFontReleaseChecked(font) == XUI_OK);
+    xuiDestroy(context);
+    if (failed) return 1;
     puts("xui_text_projection_test passed");
     return 0;
 }

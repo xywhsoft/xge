@@ -4,7 +4,7 @@
 
 static int cache_transitions(void)
 {
-	xui_proxy_t proxy = __xuiTestProxy();
+	xui_test_hooks_t proxy = __xuiTestRecorder();
 	xui_context context = NULL;
 	xui_widget root = NULL, branch = NULL, leaf = NULL;
 	xui_surface target = NULL;
@@ -20,7 +20,7 @@ static int cache_transitions(void)
 	int iFailed = 0;
 	int i, state;
 	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK &&
-		xuiSetProxy(context, &proxy) == XUI_OK &&
+		xuiTestRecord(context, &proxy) == XUI_OK &&
 		xuiSetViewportSize(context, 64, 64) == XUI_OK, "transition context");
 	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiWidgetCreate(context, &branch) == XUI_OK &&
@@ -103,7 +103,7 @@ static int paint_content_box(xui_widget widget, xui_draw_context draw, uint32_t 
 
 static int content_box_cache_states(int branch_policy, int use_layout)
 {
-	xui_proxy_t proxy = __xuiTestProxy();
+	xui_test_hooks_t proxy = __xuiTestRecorder();
 	xui_context context = NULL;
 	xui_widget root = NULL, branch = NULL, leaf = NULL, sibling = NULL;
 	xui_surface target = NULL;
@@ -121,7 +121,7 @@ static int content_box_cache_states(int branch_policy, int use_layout)
 	int initial0, initial1;
 	xui_rect_t before, after;
 
-	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiTestRecord(context, &proxy) == XUI_OK &&
 		xuiSetViewportSize(context, 64, 64) == XUI_OK, "content box context");
 	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
 		xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL) == XUI_OK &&
@@ -217,7 +217,7 @@ cleanup:
 	return !iFailed;
 }
 
-static int empty_edit_font_metrics(xui_proxy proxy, xui_font font, xui_font_metrics_t* metrics)
+static int empty_edit_font_metrics(xui_test_hooks proxy, xui_font font, xui_font_metrics_t* metrics)
 {
 	(void)proxy;
 	(void)font;
@@ -230,8 +230,8 @@ static int empty_edit_font_metrics(xui_proxy proxy, xui_font font, xui_font_metr
 
 static int closed_window_empty_text_edit_first_paint(void)
 {
-	xui_proxy_t proxy = __xuiTestProxy();
-	struct xui_font_t font = {0};
+	xui_test_hooks_t proxy = __xuiTestRecorder();
+	xui_font font = NULL;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_widget window = NULL;
@@ -249,7 +249,7 @@ static int closed_window_empty_text_edit_first_paint(void)
 
 	proxy.fontGetMetrics = empty_edit_font_metrics;
 	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK &&
-		xuiSetProxy(context, &proxy) == XUI_OK &&
+		xuiTestRecord(context, &proxy) == XUI_OK &&
 		xuiSetViewportSize(context, 320, 200) == XUI_OK,
 		"closed window context");
 	XUI_TEST_CHECK(xuiWidgetCreate(context, &root) == XUI_OK &&
@@ -272,7 +272,10 @@ static int closed_window_empty_text_edit_first_paint(void)
 	(void)xuiWidgetSetSizeMode(toolbar, XUI_SIZE_FILL, XUI_SIZE_FIXED);
 	(void)xuiWidgetSetPreferredSize(toolbar, (xui_vec2_t){0, 36});
 	edit_desc.iSize = sizeof(edit_desc);
-	edit_desc.pFont = &font;
+	void* payload = NULL;
+	XUI_TEST_CHECK(xuiFontCreateOwned(proxy.group, sizeof(*font)-sizeof(font->owned),
+		finishResource, &font, &payload) == XUI_OK, "edit font");
+	edit_desc.pFont = font;
 	edit_desc.sPlaceholder = "Empty input";
 	XUI_TEST_CHECK(xuiTextEditCreate(context, &edit, &edit_desc) == XUI_OK,
 		"closed window text edit");
@@ -305,6 +308,7 @@ static int closed_window_empty_text_edit_first_paint(void)
 		"empty text edit missing on first visible frame");
 
 cleanup:
+	if (font) xuiFontReleaseChecked(font);
 	if (target != NULL) proxy.surfaceDestroy(&proxy, target);
 	if (context != NULL) xuiDestroy(context);
 	return !iFailed;
@@ -330,7 +334,7 @@ static int paint_transient(xui_widget widget, xui_draw_context draw, uint32_t st
 
 static int transient_paint(void)
 {
-	xui_proxy_t proxy = __xuiTestProxy();
+	xui_test_hooks_t proxy = __xuiTestRecorder();
 	xui_context context = NULL;
 	xui_widget root = NULL, branch = NULL, leaf = NULL, sibling = NULL;
 	xui_surface target = NULL;
@@ -344,7 +348,7 @@ static int transient_paint(void)
 		{XUI_COLOR_RGBA(255, 0, 0, 128), XUI_COLOR_RGBA(0, 255, 0, 128)}};
 	content_paint_probe stationary = {{0, 0}, {XUI_COLOR_RGBA(0, 0, 255, 255), 0}};
 	int iFailed = 0;
-	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiTestRecord(context, &proxy) == XUI_OK &&
 		xuiSetViewportSize(context, 64, 64) == XUI_OK &&
 		xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
 		xuiWidgetSetCachePolicy(root, &policy) == XUI_OK &&
@@ -439,7 +443,7 @@ static int cache_budget(void)
 {
 	const size_t root_bytes = 64u * 64u * 4u;
 	const size_t state_bytes = 16u * 16u * 4u;
-	xui_proxy_t proxy = __xuiTestProxy();
+	xui_test_hooks_t proxy = __xuiTestRecorder();
 	xui_context context = NULL;
 	xui_widget root = NULL, card = NULL;
 	xui_surface target = NULL;
@@ -455,7 +459,7 @@ static int cache_budget(void)
 		XUI_COLOR_RGBA(0, 255, 0, 128), XUI_COLOR_RGBA(0, 0, 255, 128)}};
 	int iFailed = 0;
 
-	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiTestRecord(context, &proxy) == XUI_OK &&
 		xuiSetViewportSize(context, 64, 64) == XUI_OK &&
 		xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
 		xuiWidgetSetLayoutType(root, XUI_LAYOUT_COLUMN) == XUI_OK &&
