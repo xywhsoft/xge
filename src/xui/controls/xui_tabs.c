@@ -1872,7 +1872,20 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		iRet = __xuiTabsDrawFill(pDraw, tRect, iFill);
 		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawTabBorder(pDraw, tRect, pData->iPlacement, tColors.iBorderColor);
 	} else {
-		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iFill, 1, tColors.iBorderColor);
+		/* Resolve capsules against the visible button. Extend only the painted
+		 * box so the cache clips the two inner corners and the client-side
+		 * stroke. The client draws the shared edge except under the active tab. */
+		fRadius = xuiInternalBoxRadius(tRect, fRadius);
+		float fExtend = fRadius + 1.0f;
+		xui_rect_t tOutline = tRect;
+		if ( __xuiTabsVertical(pData->iPlacement) ) {
+			if ( pData->iPlacement == XUI_TABS_PLACEMENT_RIGHT ) tOutline.fX -= fExtend;
+			tOutline.fW += fExtend;
+		} else {
+			if ( pData->iPlacement == XUI_TABS_PLACEMENT_BOTTOM ) tOutline.fY -= fExtend;
+			tOutline.fH += fExtend;
+		}
+		iRet = xuiInternalDrawBox(pDraw, tOutline, fRadius, iFill, 1, tColors.iBorderColor);
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bSelected ) {
@@ -2209,9 +2222,10 @@ static int __xuiTabsLayoutButtons(xui_widget pTabBar, xui_rect_t tContentRect, v
 			}
 			continue;
 		}
+		/* Inactive tabs are shorter on the outside of the strip only. */
 		if ( __xuiTabsVertical(pData->iPlacement) ) {
 			tTab = (xui_rect_t){
-				pData->tTabBarRect.fX + ((i == pData->iSelected) ? 0.0f : 2.0f),
+				pData->tTabBarRect.fX + ((i != pData->iSelected && pData->iPlacement == XUI_TABS_PLACEMENT_LEFT) ? 2.0f : 0.0f),
 				pData->tTabBarRect.fY + fAxis,
 				(i == pData->iSelected) ? fStrip : pData->fResolvedTabHeight,
 				__xuiTabsMinFloat(pData->fResolvedTabWidth, fTrailingAxis - fAxis)
@@ -2219,7 +2233,7 @@ static int __xuiTabsLayoutButtons(xui_widget pTabBar, xui_rect_t tContentRect, v
 		} else {
 			tTab = (xui_rect_t){
 				pData->tTabBarRect.fX + fAxis,
-				pData->tTabBarRect.fY + ((i == pData->iSelected) ? 0.0f : 2.0f),
+				pData->tTabBarRect.fY + ((i != pData->iSelected && pData->iPlacement == XUI_TABS_PLACEMENT_TOP) ? 2.0f : 0.0f),
 				__xuiTabsMinFloat(pData->fResolvedTabWidth, fTrailingAxis - fAxis),
 				(i == pData->iSelected) ? fStrip : pData->fResolvedTabHeight
 			};
