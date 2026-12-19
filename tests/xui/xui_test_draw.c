@@ -382,14 +382,6 @@ int __wrap_xuiInternalXgeSurfaceDrawTo(xui_resource_group group, xui_surface pTa
 	return hooks->surfaceDrawTo ? hooks->surfaceDrawTo(hooks, pTarget, pSurface, tSrc, tDst, iColor, iFlags) : XUI_ERROR_UNSUPPORTED;
 }
 
-extern __typeof__(xuiInternalXgeSurfaceDestroy) __real_xuiInternalXgeSurfaceDestroy;
-extern __typeof__(xuiInternalXgeSurfaceDestroy) __wrap_xuiInternalXgeSurfaceDestroy;
-void __wrap_xuiInternalXgeSurfaceDestroy(xui_resource_group group, xui_surface pSurface)
-{
-	xui_test_hooks hooks = xuiTestGroupHooks(group);
-	if ( !hooks ) { __real_xuiInternalXgeSurfaceDestroy(group, pSurface); return; }
-	if ( hooks->surfaceDestroy ) hooks->surfaceDestroy(hooks, pSurface);
-}
 
 extern __typeof__(xuiInternalXgeSurfaceClear) __real_xuiInternalXgeSurfaceClear;
 extern __typeof__(xuiInternalXgeSurfaceClear) __wrap_xuiInternalXgeSurfaceClear;
@@ -427,14 +419,6 @@ int __wrap_xuiInternalXgeFontLoadSystem(xui_resource_group group, xui_font* ppFo
 	return hooks->fontLoadSystem ? hooks->fontLoadSystem(hooks, ppFont, pDesc) : XUI_ERROR_UNSUPPORTED;
 }
 
-extern __typeof__(xuiInternalXgeFontDestroy) __real_xuiInternalXgeFontDestroy;
-extern __typeof__(xuiInternalXgeFontDestroy) __wrap_xuiInternalXgeFontDestroy;
-void __wrap_xuiInternalXgeFontDestroy(xui_resource_group group, xui_font pFont)
-{
-	xui_test_hooks hooks = xuiTestGroupHooks(group);
-	if ( !hooks ) { __real_xuiInternalXgeFontDestroy(group, pFont); return; }
-	if ( hooks->fontDestroy ) hooks->fontDestroy(hooks, pFont);
-}
 
 extern __typeof__(xuiInternalXgeTextShape) __real_xuiInternalXgeTextShape;
 extern __typeof__(xuiInternalXgeTextShape) __wrap_xuiInternalXgeTextShape;

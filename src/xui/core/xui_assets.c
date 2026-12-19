@@ -31,20 +31,6 @@ static xui_rect_t __xuiBuiltinAssetRect(const xui_builtin_asset_t* pAsset)
 	return (xui_rect_t){(float)pAsset->iX, (float)pAsset->iY, (float)pAsset->iW, (float)pAsset->iH};
 }
 
-static void __xuiBuiltinAssetAtlasDestroy(xui_context pContext, void* pHandle, void* pUser)
-{
-	xui_resource_group pGroup;
-
-	(void)pUser;
-	if ( (pHandle == NULL) || !xuiInternalContextIsValid(pContext) ) {
-		return;
-	}
-	pGroup = xuiInternalContextGroup(pContext);
-	if ((pGroup != NULL)) {
-		xuiInternalXgeSurfaceDestroy(pGroup, (xui_surface)pHandle);
-	}
-}
-
 XUI_API int xuiBuiltinAssetGetCount(void)
 {
 	return XUI_BUILTIN_ASSET_COUNT;
@@ -144,10 +130,7 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
     if(iRet!=XUI_OK || !pSurface){
         if(iRet==XUI_OK)iRet=XUI_ERROR_BACKEND_FAILED;
         xerror* first=xrtTakeError();
-        if(pSurface){
-            if(pContext->pGroup)xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
-            else xuiInternalXgeSurfaceDestroy(pGroup,pSurface);
-        }
+        if(pSurface)xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
         xrtSetErrorTake(first);return iRet;
     }
 	memset(&tDesc, 0, sizeof(tDesc));
@@ -155,14 +138,10 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
 	tDesc.sName = XUI_BUILTIN_ATLAS_RESOURCE_NAME;
 	tDesc.iKind = XUI_RESOURCE_SURFACE;
 	tDesc.pHandle = pSurface;
-    tDesc.onDestroy=pContext->pGroup ? NULL:__xuiBuiltinAssetAtlasDestroy;
     iRet=xuiResourceSet(pContext,&pResource,&tDesc);
     xerror* first=iRet!=XUI_OK ? xrtTakeError():NULL;
-    if(pContext->pGroup){
-        /* The registry retained its own real Surface reference. Consume this
-         * synchronous, creator-affine producer owner on success or failure. */
-        xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
-    }else if(iRet!=XUI_OK && pSurface)xuiInternalXgeSurfaceDestroy(pGroup,pSurface);
+    /* The registry retains its own reference on success. */
+    xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
     if(iRet==XUI_OK)*ppSurface=pSurface;
     xrtSetErrorTake(first);return iRet;
 }

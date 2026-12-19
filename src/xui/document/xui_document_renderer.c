@@ -1878,13 +1878,10 @@ XUI_API int xuiDocumentRendererReleaseOwnerChecked(xui_document_renderer r,bool*
         xuiInternalCleanupAdd(&receipt,doc_render_clear(r));
         for(size_t i=0;i<r->font_count;++i){
             if(!r->fonts[i].font)continue;
-            if(r->group){
-                bool released=false;status=xuiFontReleaseOwnerChecked(r->fonts[i].font,&released);
-                if(!released && (status==XUI_ERROR_BUSY || status==XUI_STATUS_DEFERRED)){complete=false;continue;}
-                xuiInternalContextCleanupOutcome(context,status,&receipt.status,&receipt.error);
-                if(released)r->fonts[i].font=NULL;else complete=false;
-            }else {xuiInternalXgeFontDestroy(r->group,r->fonts[i].font);r->fonts[i].font=NULL;
-                xuiInternalContextCleanupOutcome(context,XUI_OK,&receipt.status,&receipt.error);}
+            bool released=false;status=xuiFontReleaseOwnerChecked(r->fonts[i].font,&released);
+            if(!released && (status==XUI_ERROR_BUSY || status==XUI_STATUS_DEFERRED)){complete=false;continue;}
+            xuiInternalContextCleanupOutcome(context,status,&receipt.status,&receipt.error);
+            if(released)r->fonts[i].font=NULL;else complete=false;
         }
         for(unsigned i=5;i>0;--i)if(r->owned_font_mask&(1u<<(i-1))){
             bool released=false;status=xuiFontReleaseOwnerChecked(*doc_renderer_font_slot(r,i-1),&released);
@@ -2213,9 +2210,7 @@ static int doc_render_invalidate_fonts(xui_document_renderer r, float dpi_scale,
      * this commit; no transient default-font key can outlive its owner. */
     xuiInternalCleanupStart(&receipt,XUI_OK);
     for(size_t i=0;i<old_font_count;++i){
-        int cleanup=XUI_OK;
-        if(r->group)cleanup=xuiFontReleaseChecked(r->fonts[i].font);
-        else xuiInternalXgeFontDestroy(r->group,r->fonts[i].font);
+        int cleanup=xuiFontReleaseChecked(r->fonts[i].font);
         xuiInternalContextCleanupOutcome(r->context,cleanup,&receipt.status,&receipt.error);
     }
     if(r->font_count>old_font_count)memmove(r->fonts,r->fonts+old_font_count,(r->font_count-old_font_count)*sizeof(*r->fonts));
@@ -2235,9 +2230,7 @@ rollback:
     xuiInternalContextCleanupOutcome(r->context,doc_render_clear(&next),&receipt.status,&receipt.error);
     xrtMapUnit(&next.block_index);
     while(r->font_count>old_font_count){
-        xui_font font=r->fonts[--r->font_count].font;int cleanup=XUI_OK;
-        if(r->group)cleanup=xuiFontReleaseChecked(font);
-        else xuiInternalXgeFontDestroy(r->group,font);
+        xui_font font=r->fonts[--r->font_count].font;int cleanup=xuiFontReleaseChecked(font);
         xuiInternalContextCleanupOutcome(r->context,cleanup,&receipt.status,&receipt.error);
     }
     if(held)xuiInternalContextCleanupOutcome(r->context,xuiFontReleaseChecked(default_font),&receipt.status,&receipt.error);

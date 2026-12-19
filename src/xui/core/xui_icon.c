@@ -278,21 +278,8 @@ static int __xuiIconCacheCapacity(xui_icon pIcon)
 
 static void __xuiIconDestroySurface(xui_icon pIcon, xui_surface pSurface)
 {
-	xui_resource_group pGroup;
-
-	if ( (pIcon == NULL) || (pSurface == NULL) ||
-	     !__xuiIconContextValid(pIcon->pContext) ||
-	     !pIcon->pContext->pGroup ) {
-		return;
-	}
-    if(pIcon->pContext->pGroup){
-        /* The bound backend's synchronous Surface producer owns one creator-
-         * affine reference; finalizer status and owner consumption are separate.
-         * Normal slots receiving an external Surface acquire their own AddRef. */
-        (void)xuiInternalSurfaceRelease(pIcon->pContext,pSurface);return;
-    }
-	pGroup = xuiInternalContextGroup(pIcon->pContext);
-	xuiInternalXgeSurfaceDestroy(pGroup, pSurface);
+	if ( !pIcon || !pSurface || !__xuiIconContextValid(pIcon->pContext) ) return;
+	(void)xuiInternalSurfaceRelease(pIcon->pContext,pSurface);
 }
 
 static void __xuiIconClearCache(xui_icon pIcon)

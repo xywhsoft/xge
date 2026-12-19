@@ -1506,12 +1506,6 @@ int xuiFontGetPixelMetrics(xui_font font, xui_font_metrics_t* metrics)
 	return __xuiFontMetricsAtScale(font, font->tOwned.pGroup->fRenderScale, metrics);
 }
 
-void xuiInternalXgeFontDestroy(xui_resource_group pGroup, xui_font pFont)
-{
-	if(!pGroup || xuiInternalFontGroup(pFont)!=pGroup)return;
-	if(xuiFontReleaseChecked(pFont)!=XUI_OK && !xrtGetError())xrtSetErrorKind(XERR_STATE);
-}
-
 int xuiInternalXgeZstdDecompress(void* pOutput, int iOutputCapacity, const void* pInput, int iInputSize, int* pOutputSize)
 {
 
@@ -2316,12 +2310,6 @@ int xuiInternalDrawClipClear(xui_draw_context pDraw)
 	(void)xgeFlush();
 	xgeClipClear();
 	return XGE_OK;
-}
-
-void xuiInternalXgeSurfaceDestroy(xui_resource_group pGroup, xui_surface pSurface)
-{
-	if(!pGroup || xuiInternalSurfaceGroup(pSurface)!=pGroup)return;
-	if(xuiSurfaceReleaseChecked(pSurface)!=XUI_OK && !xrtGetError())xrtSetErrorKind(XERR_STATE);
 }
 
 static uint32_t __xuiXgeInputModifiers(void)

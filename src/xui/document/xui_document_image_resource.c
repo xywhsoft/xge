@@ -9,25 +9,6 @@
 #define DOC_IMAGE_DEFAULT_PIXELS UINT64_C(16000000)
 static void doc_image_watch_gone(void* raw){*(bool*)raw=false;}
 
-static xui_resource_group doc_image_group(xui_context context)
-{
-    if(!xuiInternalContextIsValid(context))return NULL;
-    return context->pGroup ? context->pGroup:xuiInternalContextGroup(context);
-}
-static int doc_image_surface_release(xui_context context,xui_surface surface)
-{
-    if(!surface)return XUI_OK;
-    if(context->pGroup){
-        bool consumed=false;
-        /* Same-cap creator outputs, outside Ownership Freeze, are valid
-         * Surface owners. Kind3 release consumes that owner even with pins or
-         * other owners; negative semantic cleanup remains a checked result. */
-        return xuiSurfaceReleaseOwnerChecked(surface,&consumed);
-    }
-    xui_resource_group group=doc_image_group(context);xuiInternalXgeSurfaceDestroy(group,surface);
-    return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
-}
-
 int doc_image_limits(const xui_doc_image_load_limits_t* limits,
     uint64_t* max_encoded, uint64_t* max_pixels)
 {
@@ -38,17 +19,10 @@ int doc_image_limits(const xui_doc_image_load_limits_t* limits,
     return XUI_OK;
 }
 
-static void doc_image_surface_destroy(xui_context context, void* handle, void* user)
-{
-    xui_resource_group group = doc_image_group(context);
-    (void)user;
-    if (group && handle) xuiInternalXgeSurfaceDestroy(group, (xui_surface)handle);
-}
-
 int doc_image_resource_register_surface(xui_context context, const char* name,
     xui_surface surface, xui_resource* out)
 {
-    xui_resource_group group = doc_image_group(context);
+    xui_resource_group group = xuiInternalContextGroup(context);
     xui_resource_desc_t resource_desc = {0}; int result;
     if (out) *out = NULL;
     if (!(group) || !(surface) || !(name) || !(*name) || context->iOperationDepth<=0)
@@ -57,17 +31,14 @@ int doc_image_resource_register_surface(xui_context context, const char* name,
     resource_desc.sName = name;
     resource_desc.iKind = XUI_RESOURCE_SURFACE;
     resource_desc.pHandle = surface;
-    bool managed=context->pGroup!=NULL;
     /* Invalid caller inputs retain their original owner. */
-    if(managed && (!xuiInternalGroupCreator(group) || xuiInternalSurfaceGroup(surface)!=group))return XUI_ERROR_INVALID_ARGUMENT;
-    resource_desc.onDestroy=managed ? NULL:doc_image_surface_destroy;
+    if(!xuiInternalGroupCreator(group) || xuiInternalSurfaceGroup(surface)!=group)return XUI_ERROR_INVALID_ARGUMENT;
     result=xuiResourceSet(context,out,&resource_desc);
     xerror* first=xrtTakeError();if(result==XUI_OK && first)result=XUI_ERROR_CALLBACK_FAILED;
     xui_cleanup_prefix_t prefix={0};xuiInternalCleanupPrefixBegin(context,&prefix,result,first);
     /* Managed registry retains its own reference. The producer's original
      * owner is consumed on both success and rollback, exactly once. */
-    if(managed)xuiInternalContextCleanupOutcome(context,doc_image_surface_release(context,surface),&result,&first);
-    else if(result!=XUI_OK){xuiInternalXgeSurfaceDestroy(group,surface);xuiInternalContextCleanupOutcome(context,XUI_OK,&result,&first);}
+    xuiInternalContextCleanupOutcome(context,xuiSurfaceReleaseChecked(surface),&result,&first);
     xuiInternalCleanupPrefixEnd(&prefix);xrtSetErrorTake(first);return result;
 }
 
@@ -76,14 +47,14 @@ int doc_image_resource_export_png(xui_context context,const char* name,void** ou
     if(!out || !bytes)return XUI_ERROR_INVALID_ARGUMENT;
     *out=NULL;*bytes=0;
     xui_call_scope_t scope={0};int result=xuiCallScopeBegin(context,&scope);if(result!=XUI_OK)return result;
-    xui_resource_group group=doc_image_group(context);xui_surface surface=NULL;bool held=false;
+    xui_resource_group group=xuiInternalContextGroup(context);xui_surface surface=NULL;bool held=false;
     unsigned char* pixels=NULL;xui_surface_desc_t desc={0};size_t stride,pixel_bytes;
     if(!(name) || !(*name) || !(group)){result=XUI_ERROR_NOT_FOUND;goto end;}
     xui_resource resource=xuiResourceFind(context,name);
     if(!resource || xuiResourceGetKind(resource)!=XUI_RESOURCE_SURFACE){result=XUI_ERROR_NOT_FOUND;goto end;}
     surface=(xui_surface)xuiResourceGetHandle(resource);
     if(!surface){result=XUI_ERROR_NOT_FOUND;goto end;}
-    if(context->pGroup){result=xuiSurfaceAddRef(surface);if(result!=XUI_OK)goto end;held=true;}
+    result=xuiSurfaceAddRef(surface);if(result!=XUI_OK)goto end;held=true;
     result=xuiInternalXgeSurfaceGetDesc(surface,&desc);if(result!=XUI_OK)goto end;
     if(desc.iWidth<=0 || desc.iHeight<=0){result=XUI_ERROR_NOT_FOUND;goto end;}
     if((uint64_t)desc.iWidth>DOC_IMAGE_DEFAULT_PIXELS/(uint64_t)desc.iHeight || desc.iWidth>(INT_MAX-1)/4){result=XUI_DOC_ERROR_LIMIT;goto end;}
@@ -100,7 +71,7 @@ end: ;
     xerror* first=xrtTakeError();if(result==XUI_OK && first)result=XUI_ERROR_CALLBACK_FAILED;
     xui_cleanup_prefix_t prefix={0};xuiInternalCleanupPrefixBegin(context,&prefix,result,first);
     xrtFree(pixels);
-    if(held)xuiInternalContextCleanupOutcome(context,doc_image_surface_release(context,surface),&result,&first);
+    if(held)xuiInternalContextCleanupOutcome(context,xuiSurfaceReleaseChecked(surface),&result,&first);
     xuiInternalCleanupPrefixEnd(&prefix);
     result=xuiInternalCallScopeEndOutcome(&scope,result,&first);
     if(result!=XUI_OK){xrtFree(*out);*out=NULL;*bytes=0;}
@@ -118,13 +89,13 @@ static int doc_image_load_memory(xui_context context, const char* resource_name,
     result = doc_image_limits(limits, &max_encoded, &max_pixels);
     if (result != XUI_OK) return result;
     if (encoded_bytes > max_encoded) return XUI_DOC_ERROR_LIMIT;
-    group = doc_image_group(context);
+    group = xuiInternalContextGroup(context);
     if (!(group))
         return XUI_ERROR_NOT_INITIALIZED;
     result = xuiInternalXgeSurfaceLoadMemory(group, &surface, encoded, (int)encoded_bytes, 0);
     if (result != XUI_OK) goto failed;
     if(!surface){result=XUI_ERROR_BACKEND_FAILED;goto failed;}
-    if(context->pGroup && xuiInternalSurfaceGroup(surface)!=group){result=XUI_ERROR_INVALID_ARGUMENT;goto failed;}
+    if(xuiInternalSurfaceGroup(surface)!=group){result=XUI_ERROR_INVALID_ARGUMENT;goto failed;}
     result=xuiInternalXgeSurfaceGetDesc(surface,&surface_desc);if(result!=XUI_OK)goto failed;
     if(surface_desc.iWidth<=0 || surface_desc.iHeight<=0){result=XUI_ERROR_BACKEND_FAILED;goto failed;}
     if ((uint64_t)surface_desc.iWidth > max_pixels / (uint64_t)surface_desc.iHeight) {
@@ -136,8 +107,7 @@ failed:
         xerror* first=xrtTakeError();
         xui_cleanup_prefix_t prefix={0};xuiInternalCleanupPrefixBegin(context,&prefix,result,first);
         if(surface){
-            if(context->pGroup)xuiInternalContextCleanupOutcome(context,doc_image_surface_release(context,surface),&result,&first);
-            else {xuiInternalXgeSurfaceDestroy(group,surface);xuiInternalContextCleanupOutcome(context,XUI_OK,&result,&first);}
+            xuiInternalContextCleanupOutcome(context,xuiSurfaceReleaseChecked(surface),&result,&first);
         }
         xuiInternalCleanupPrefixEnd(&prefix);xrtSetErrorTake(first);return result;
     }

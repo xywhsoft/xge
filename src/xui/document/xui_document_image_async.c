@@ -41,7 +41,7 @@ static void doc_image_start_queued(xui_context);
 static bool doc_image_context_alive(xui_context context)
 {return xuiInternalContextIsValid(context) && !context->bCloseRequested && !context->bDestroyPending && !context->bDestroying;}
 static xui_resource_group doc_image_job_group(xui_context context)
-{return context->pGroup ? context->pGroup:xuiInternalContextGroup(context);}
+{return xuiInternalContextGroup(context);}
 static bool doc_image_is_pumping(xui_context context)
 {
     bool active=false;doc_image_index_enter();
@@ -166,19 +166,16 @@ static int doc_image_request_launch(xui_doc_image_request job)
 static int doc_image_job_surface_release(xui_doc_image_request job)
 {
     if(!job->surface)return XUI_OK;
-    if(job->context->pGroup){
-        bool consumed=false;int status=xuiSurfaceReleaseOwnerChecked(job->surface,&consumed);
-        if(consumed)job->surface=NULL;
-        return status;
-    }
-    xui_resource_group group=doc_image_job_group(job->context);xuiInternalXgeSurfaceDestroy(group,job->surface);job->surface=NULL;
-    return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
+    bool consumed=false;
+    int status=xuiSurfaceReleaseOwnerChecked(job->surface,&consumed);
+    if(consumed)job->surface=NULL;
+    return status;
 }
 static bool doc_image_job_trace(const void* raw,xrtownershipvisitor visit,void* user)
 {
     const struct xui_doc_image_request_t* job=raw;
     if(job->busy)return false;
-    return !job->surface || !job->context->pGroup || visit(xuiSurfaceOwnership(job->surface),user);
+    return !job->surface || visit(xuiSurfaceOwnership(job->surface),user);
 }
 static int doc_image_job_ready(const void* raw)
 {
@@ -282,7 +279,7 @@ static bool doc_image_finish(xui_doc_image_request job)
         else result=xuiInternalXgeSurfaceCreateRGBA(group,&job->surface,job->image.iWidth,job->image.iHeight,
             job->image.pPixels,job->image.iStride,XUI_SURFACE_ALPHA_PREMULTIPLIED);
         if(result==XUI_OK && (!xuiInternalManagerAlive(&job->owned) || !doc_image_context_alive(job->context)))result=XUI_ERROR_INVALID_STATE;
-        if(result==XUI_OK && (!job->surface || (job->context->pGroup && xuiInternalSurfaceGroup(job->surface)!=group)))result=XUI_ERROR_INVALID_ARGUMENT;
+        if(result==XUI_OK && (!job->surface || xuiInternalSurfaceGroup(job->surface)!=group))result=XUI_ERROR_INVALID_ARGUMENT;
         if(result==XUI_OK){
             result=doc_image_resource_register_surface(job->context,job->name,job->surface,NULL);job->surface=NULL;
             if(result==XUI_OK && xuiInternalManagerAlive(&job->owned) && doc_image_context_alive(job->context)){
@@ -389,7 +386,7 @@ XUI_API int xuiDocumentImageResourceGetAsyncStats(xui_context context,xui_doc_im
 {
     if(!stats || stats->iSize<sizeof(*stats) || !doc_image_context_alive(context))return XUI_ERROR_INVALID_ARGUMENT;
     xui_resource_group group=doc_image_job_group(context);
-    if(!group || (context->pGroup && !xuiInternalGroupCreator(group)))return XUI_ERROR_BUSY;
+    if(!xuiInternalGroupCreator(group))return XUI_ERROR_BUSY;
     xui_doc_image_async_stats_t value={.iSize=sizeof(value)};
     doc_image_index_enter();
     for(xui_doc_image_request job=doc_image_requests;job;job=job->next){

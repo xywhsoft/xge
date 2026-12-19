@@ -1833,15 +1833,9 @@ static int __xuiWidgetReleaseCacheSlot(xui_widget widget,xui_widget_cache_slot_t
     *complete=true;
     if(!slot->pSurface){memset(slot,0,sizeof(*slot));return XUI_OK;}
     xui_surface surface=slot->pSurface;slot->pSurface=NULL;
-    int result=XUI_OK;
-    if(widget->pContext->pGroup){
-        bool consumed=false;result=xuiSurfaceReleaseOwnerChecked(surface,&consumed);
-        if(!consumed){slot->pSurface=surface;*complete=false;}
-    }else{
-        xui_resource_group group=xuiInternalContextGroup(widget->pContext);
-        if(group)xuiInternalXgeSurfaceDestroy(group,surface);
-        else {slot->pSurface=surface;*complete=false;result=XUI_ERROR_NOT_INITIALIZED;}
-    }
+    bool consumed=false;
+    int result=xuiSurfaceReleaseOwnerChecked(surface,&consumed);
+    if(!consumed){slot->pSurface=surface;*complete=false;}
     if(*complete)memset(slot,0,sizeof(*slot));
     if(result<0 || xrtGetError())xuiInternalContextRecordOutcome(widget->pContext,result<0 ? result:XUI_ERROR_CALLBACK_FAILED,xrtGetError());
     return result;

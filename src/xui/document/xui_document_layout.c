@@ -319,9 +319,7 @@ int doc_layout_text_font(xui_document_renderer r,const xui_doc_attributes_t* a,u
     status=doc_render_reserve((void**)&root->fonts,&root->font_capacity,root->font_count+1,sizeof(*root->fonts));
     if(status!=XUI_OK){
         xerror* first=xrtTakeError();
-        int cleanup=XUI_OK;
-        if(root->group)cleanup=xuiFontReleaseChecked(font);
-        else xuiInternalXgeFontDestroy(r->group,font);
+        int cleanup=xuiFontReleaseChecked(font);
         xuiInternalContextCleanupOutcome(r->context,cleanup,&status,&first);xrtSetErrorTake(first);return status;
     }
     root->fonts[root->font_count++]=(doc_sized_font){source,font,size};*output=font;return XUI_OK;

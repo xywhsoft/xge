@@ -31,12 +31,10 @@ int xuiInternalXgeSurfaceGetDesc(xui_surface pSurface, xui_surface_desc_t* pDesc
 int xuiInternalXgeSurfaceReadRGBA(xui_resource_group pGroup, xui_surface pSurface, void* pPixels, int iStride);
 int xuiInternalXgeSurfaceGetGeneration(xui_surface pSurface, uint32_t* pGeneration);
 int xuiInternalXgeSurfaceDrawTo(xui_resource_group pGroup, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
-void xuiInternalXgeSurfaceDestroy(xui_resource_group pGroup, xui_surface pSurface);
 int xuiInternalXgeSurfaceClear(xui_resource_group pGroup, xui_surface pTarget, uint32_t iColor);
 int xuiInternalXgeFontGetMetrics(xui_font pFont, xui_font_metrics_t* pMetrics);
 int xuiInternalXgeFontCreateSized(xui_resource_group pGroup, xui_font* ppFont, xui_font pSource, float fSize);
 int xuiInternalXgeFontLoadSystem(xui_resource_group pGroup,xui_font* ppFont,const xui_system_font_desc_t* pDesc);
-void xuiInternalXgeFontDestroy(xui_resource_group pGroup, xui_font pFont);
 int xuiInternalXgeTextShape(const xui_text_item_t* pTextItem, xui_text_shape_t* pShape);
 int xuiInternalXgeTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize);
 int xuiInternalXgeTextDraw(xui_resource_group pGroup, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags);
