@@ -102,9 +102,12 @@ static int hitKey(curve_editor_data_t* d, xui_rect_t r, xui_vec2_t pos, float di
 static float constrained(double value, float step, float min, float max, float fallback)
 {
 	if (step > 0) {
-		double low = ceil((double)min / step), high = floor((double)max / step);
-		if (low > high) return fallback;
-		value = fmax(low, fmin(high, round(value / step))) * step;
+		/* Test representable floats, not the quotient alone. For example
+		 * 20 * 0.05f rounds to 1 even though floor(1.0 / 0.05f) is 19. */
+		float snapped = finiteFloat(round(fmax(min, fmin(max, value)) / step) * step);
+		if (snapped < min) snapped = finiteFloat(ceil((double)min / step) * step);
+		if (snapped > max) snapped = finiteFloat(floor((double)max / step) * step);
+		return snapped >= min && snapped <= max ? snapped : fallback;
 	}
 	return (float)fmax(min, fmin(max, value));
 }

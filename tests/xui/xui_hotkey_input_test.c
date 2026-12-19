@@ -65,6 +65,8 @@ int main(void)
 	press('S', XUI_MOD_CTRL);
 	CHECK(!saved && !changed && xuiHotKeyInputIsCapturing(w));
 	CHECK(!strcmp(xuiHotKeyInputGetError(w), "Save") && xuiHotKeyInputGetValue(w).iKey == 'P');
+	draw(0);
+	CHECK(pixels[0][75][0] > pixels[0][75][1]);
 	press(XUI_KEY_ESCAPE, 0);
 	CHECK(!xuiHotKeyInputIsCapturing(w) && !xuiHotKeyInputGetError(w));
 	OK(xuiInputKeyDown(ui, 'S', XUI_MOD_CTRL));

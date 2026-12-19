@@ -298,6 +298,7 @@ static int drawCaps(xui_draw_context draw, hotkey_input_data_t* d, xui_font font
 	float right = area.fX + area.fW;
 	/* Lay out from the main key backwards so narrow fields retain the main key. */
 	float widths[5], total = 0;
+	int height = 0;
 	int first = count;
 	for (int i = count - 1; i >= 0; --i) {
 		xui_text_item_t item = xuiLeafText(font, tokens[i]);
@@ -305,9 +306,14 @@ static int drawCaps(xui_draw_context draw, hotkey_input_data_t* d, xui_font font
 		int rc = xuiTextMeasure(&item, &size);
 		if (rc != XUI_OK) return rc;
 		widths[i] = fmaxf(20, ceilf(size.fX) + 12);
+		height = (int)fmaxf(height, ceilf(size.fY) + 8);
 		if (total + widths[i] > area.fW && first < count) break;
-		total += widths[i] + 5;
+		total += widths[i] + 15;
 		first = i;
+	}
+	if (height && height < area.fH) {
+		area.fY += (area.fH - height) / 2;
+		area.fH = height;
 	}
 	for (int i = first; i < count; ++i) {
 		area.fW = fminf(widths[i], right - area.fX);
@@ -316,7 +322,13 @@ static int drawCaps(xui_draw_context draw, hotkey_input_data_t* d, xui_font font
 		xui_text_item_t item = xuiLeafText(font, tokens[i]);
 		rc = xuiInternalDrawText(draw, &item, area, ink, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if (rc != XUI_OK) return rc;
-		area.fX += area.fW + 5;
+		if (i + 1 < count) {
+			int x = area.fX + area.fW + 7, y = area.fY + area.fH/2;
+			rc = xuiInternalDrawRectFill(draw, (xui_rect_t){x-3, y, 7, 1}, ink);
+			if (rc == XUI_OK) rc = xuiInternalDrawRectFill(draw, (xui_rect_t){x, y-3, 1, 7}, ink);
+			if (rc != XUI_OK) return rc;
+		}
+		area.fX += area.fW + 15;
 	}
 	return XUI_OK;
 }
@@ -337,8 +349,9 @@ static int paint(xui_widget w, xui_draw_context draw, uint32_t state, void* user
 	float clear = clearWidth(d, area);
 	if (clear > 0) {
 		float x = area.fX + area.fW - clear * 0.5f, y = area.fY + area.fH * 0.5f;
-		rc = xuiInternalDrawLine(draw, x-3, y-3, x+3, y+3, 1.4f, ink);
-		if (rc == XUI_OK) rc = xuiInternalDrawLine(draw, x-3, y+3, x+3, y-3, 1.4f, ink);
+		uint32_t clearInk = (ink & ~255u) | ((ink & 255u) * 2 / 3);
+		rc = xuiInternalDrawLine(draw, x-3.5f, y-3.5f, x+3.5f, y+3.5f, 1, clearInk);
+		if (rc == XUI_OK) rc = xuiInternalDrawLine(draw, x-3.5f, y+3.5f, x+3.5f, y-3.5f, 1, clearInk);
 		if (rc != XUI_OK) return rc;
 	}
 	area.fX += 7;

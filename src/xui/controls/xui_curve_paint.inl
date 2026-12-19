@@ -92,7 +92,10 @@ static int grid(xui_draw_context draw, curve_editor_data_t* d, xui_font font)
 			if (!font || (axis ? r.fW < 106 : r.fH < 56)) continue;
 			xui_rect_t label = axis ? (xui_rect_t){x-43, y-10, 36, 20}
 				: (xui_rect_t){x-24, y+r.fH+4, 48, 20};
-			if (!axis && x > r.fX + r.fW - 10) label.fX -= 10;
+			if (!axis && x > r.fX + r.fW - 10) {
+				label.fX = x - 16;
+				label.fW = 32;
+			}
 			xui_text_item_t item = xuiLeafText(font, list->label[i]);
 			rc = xuiInternalDrawText(draw, &item, label, d->colors.iText, XUI_TEXT_CLIP |
 				XUI_TEXT_ALIGN_MIDDLE | (axis ? XUI_TEXT_ALIGN_RIGHT : XUI_TEXT_ALIGN_CENTER));

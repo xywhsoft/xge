@@ -137,6 +137,52 @@ static void interactions(void)
 	CHECK(xuiCurveEditorGetKeyCount(w) == 4 && !last.after.iId);
 }
 
+static void edgeCases(void)
+{
+	xui_rect_t r = xuiCurveEditorGetPlotRect(w);
+	OK(xuiCurveEditorSetSelectedKey(w, 9));
+	OK(xuiCurveEditorSetLimits(w, (xui_curve_limits_t){{0, 1, 0, 1}, 8}));
+	OK(xuiInputKeyDown(ui, XUI_KEY_UP, XUI_MOD_SHIFT));
+	CHECK(xuiCurveEditorEvaluate(w, 1, -1) == 1);
+	int x = r.fX + r.fW, y = r.fY;
+	pointer(0, x, y, 1);
+	pointer(1, x-10, y+40, 1);
+	CHECK(xuiCurveEditorEvaluate(w, 1, -1) < 1);
+	OK(xuiReleasePointerCapture(ui, w));
+	OK(xuiDispatchPendingEvents(ui));
+	CHECK(last.iPhase == XUI_CURVE_EDIT_CANCEL && xuiCurveEditorEvaluate(w, 1, -1) == 1);
+	pointer(2, x-10, y+40, 1);
+	OK(xuiCurveEditorSetReadOnly(w, 1));
+	OK(xuiInputKeyDown(ui, XUI_KEY_DELETE, 0));
+	CHECK(xuiCurveEditorGetKeyCount(w) == 4);
+	OK(xuiCurveEditorSetReadOnly(w, 0));
+
+	/* A narrow view inside a long curve must match its two boundary spans. */
+	enum { N = 16384 };
+	xui_curve_key_t* keys = calloc(N, sizeof(*keys));
+	CHECK(keys);
+	for (int i = 0; i < N; ++i) {
+		keys[i].fTime = (float)i;
+		keys[i].fValue = (i % 2) ? .8f : .2f;
+	}
+	OK(xuiCurveEditorSetLimits(w, (xui_curve_limits_t){{0, N, 0, 1}, 0}));
+	OK(xuiCurveEditorSetKeys(w, keys, N));
+	OK(xuiCurveEditorSetView(w, (xui_curve_view_t){8000.25f, 8001.75f, 0, 1}));
+	OK(xuiCurveEditorSetSelectedKey(w, 0));
+	OK(xuiCurveEditorSetCursorTime(w, 8001.25f));
+	draw(0);
+	static unsigned char reference[sizeof(pixels)];
+	memcpy(reference, pixels, sizeof(pixels));
+	OK(xuiCurveEditorSetKeys(w, keys + 8000, 3));
+	free(keys);
+	draw(0);
+	CHECK(!memcmp(reference, pixels, sizeof(pixels)));
+	OK(xuiCurveEditorSetCursorVisible(w, 0));
+	draw(0);
+	CHECK(memcmp(reference, pixels, sizeof(pixels)));
+	OK(xuiCurveEditorSetKeys(w, sample, 4));
+}
+
 int main(void)
 {
 	start();
@@ -145,6 +191,7 @@ int main(void)
 	OK(xuiCurveEditorSetOnEdit(w, edit, NULL));
 	sampling();
 	interactions();
+	edgeCases();
 	OK(xuiCurveEditorSetRadius(w, 8));
 	OK(xuiCurveEditorSetSelectedKey(w, 7));
 	destroyOnCommit = 1;
