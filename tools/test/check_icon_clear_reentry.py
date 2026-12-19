@@ -4,6 +4,7 @@ GCC O0/O2 clients use the explicit O2 host engine and one supplied XRT runtime.
 No window, device, network or full IconPicker ownership qualification.
 """
 from pathlib import Path
+from xui_test_link import host_objects, host_wrapper, object_inputs, uses_recorder
 import argparse,hashlib,json,os,shutil,subprocess,time
 
 def main():
@@ -15,7 +16,7 @@ def main():
     assert metadata['linked']and metadata['xrt_mode']=='host'
     native=engine/('xge3_host.dll'if win else'libxge3_host.so');library=engine/'xge3_host.lib'if win else native
     sources=[root/'tests/xui'/n for n in('xui_icon_context_release_test.c','xui_icon_test.c','xui_icon_picker_test.c','xui_icon_context_error_test.c','xui_icon_watch_test.c','xui_icon_clear_reentry_test.c')]
-    files=[Path(__file__),cc,native,library,runtime,engine/'build-report.json',engine/'xge_build_config.h',*sources,root/'src/xui/core/xui_icon.c',root/'extlibs/xrt/xrt.h',root/'extlibs/xrt/xrt_config.h',root/'tests/xui/xui_test_proxy.c',root/'tests/xui/xui_test_proxy.h']
+    files=[Path(__file__),cc,native,library,runtime,engine/'build-report.json',engine/'xge_build_config.h',*sources,root/'src/xui/core/xui_icon.c',root/'extlibs/xrt/xrt.h',root/'extlibs/xrt/xrt_config.h',*object_inputs(root,engine)]
     files.extend(p for p in(engine/'host-xrt').rglob('*')if p.is_file())
     files.extend(p for p in(root/'include').rglob('*.h')if p.is_file())
     inputs={str(p):sha(p)for p in files};out.mkdir(parents=True,exist_ok=False)
@@ -33,20 +34,15 @@ def main():
         save();print(name,z.returncode,flush=True);assert not z.returncode,log
     flags=['-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-parameter','-Wno-cast-function-type','-DXGE_XRT_HOST=1','-include',engine/'xge_build_config.h']
     flags+=['-I'+str(p)for p in(root,root/'include',root/'tests/xui',engine/'host-xrt')]
-    if win:flags+=['-DXGE_DLL=1','-DXUI_DLL=1']
+    if win:flags+=['-DXGE_DLL=1','-DXUI_DLL=1','-DXRT_USE_SHARED=']
     systems=[]if win else['-Wl,-rpath,'+str(runtime.parent),'-Wl,-rpath,'+str(engine),'-pthread','-ldl','-lm']
     try:
         for case in sources:
-            wrapper=out/(case.stem+'-host.c')
-            invoke='icon_test_body(0,NULL)' if case==sources[5] else 'icon_test_body()'
-            wrapper.write_text('#define XRT_MODULE_ALL\n#include "extlibs/xrt/xrt.h"\n#include "xge_host_xrt.h"\n#include <xge_host_xrt_contract.h>\n#include <assert.h>\n'
-                'extern xge_host_xrt_proc xl6HostXrtResolveV1(const char*);\n'
-                'static xge_host_xrt_proc resolve(void*u,const char*n){(void)u;return xl6HostXrtResolveV1(n);}\n'
-                '#define main icon_test_body\n#include "'+case.as_posix()+'"\n#undef main\n'
-                'int main(void){const xge_host_xrt_contract_t c=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;assert(xgeHostXrtBind(&c,resolve,NULL,NULL)==XGE_HOST_XRT_OK);return '+invoke+';}\n',encoding='utf-8')
+            wrapper=host_wrapper(case,out)
+            link=host_objects(root,engine,out) if uses_recorder(root,case) else [library]
             for opt in('O0','O2'):
-                name=case.stem+'-'+opt;exe=out/(name+('.exe'if win else''));extra=[]if case in(sources[0],sources[3],sources[4],sources[5])else[root/'tests/xui/xui_test_proxy.c']
-                run(name+'-build',[cc,*flags,'-'+opt,wrapper,*extra,library,runtime,*systems,'-o',exe]);run(name+'-run',[exe])
+                name=case.stem+'-'+opt;exe=out/(name+('.exe'if win else''))
+                run(name+'-build',[cc,*flags,'-'+opt,wrapper,*link,runtime,*systems,'-o',exe]);run(name+'-run',[exe])
         report.update(complete=True,inputsUnchanged=all(sha(Path(p))==h for p,h in inputs.items()))
         report['passed']=report['inputsUnchanged'];assert report['passed']
     except Exception as error:report.update(complete=True,passed=False,error=str(error));raise
