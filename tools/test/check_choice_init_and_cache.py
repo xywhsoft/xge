@@ -1,9 +1,10 @@
 """Choice constructor failure cleanup and isolated external-image cache refresh.
 Matched O2 hosted/static SDKs; O0/O2 independent C, no language/network or
 shipping-delivery certification. Unchanged Checkbox/Toggle/Radio suites are
-included; Button's older proxy-geometry fixture is not silently substituted.
+included; Button's earlier geometry fixture is not silently substituted.
 """
 from pathlib import Path
+from xui_test_link import host_objects, host_recording, object_inputs
 import argparse,hashlib,json,os,shutil,subprocess,time
 
 
@@ -28,9 +29,9 @@ def main():
         *sorted((engine/'host-xrt').glob('*')),*sorted((root/'include').glob('*.h'))]
     files.extend(root/n for n in('src/xui/controls/xui_button.c','src/xui/controls/xui_checkbox.c',
         'src/xui/controls/xui_toggle.c','src/xui/controls/xui_radio.c','src/xui/core/xui_widget.c',
-        'src/xui/core/xui_internal.h','tests/xui/xui_test_proxy.c','tests/xui/xui_test_proxy.h',
+        'src/xui/core/xui_internal.h',
         'extlibs/xrt/xrt.h','extlibs/xrt/xrt_config.h'))
-    inputs={str(v):sha(v)for v in files};out.mkdir(parents=True,exist_ok=False)
+    files.extend(object_inputs(root,engine));inputs={str(v):sha(v)for v in files};out.mkdir(parents=True,exist_ok=False)
     for v in(source,probe):shutil.copy2(v,out/v.name)
     r=dict(complete=False,passed=False,scope=__doc__,shippingDelivery=False,
         languageBindingsQualified=False,networkTests=False,inputs=inputs,rows=[])
@@ -71,11 +72,12 @@ int main(void){
                 *['-I'+str(v)for v in(root,root/'include',folder,engine/'host-xrt')]]
             flags+=['-DXGE_TEST_STATIC=1']if kind=='static'else['-DXGE_DLL=1','-DXUI_DLL=1']if win else[]
             systems=['-l'+v for v in s['system_libraries']]if kind=='static'else[]
+            link=[*host_recording(root),archive] if kind=='static' else host_objects(root,engine,out)
             if not win:systems+=['-Wl,-rpath,'+str(engine),'-Wl,-rpath,'+str(runtime.parent),'-ldl','-lm','-pthread']
             for opt in('O0','O2'):
                 for label,case in [('initializers',source),*[(v.stem,v)for v in wrappers],('isolated-cache',probe)]:
                     name=kind+'-'+opt+'-'+label;binary=out/(name+('.exe'if win else''))
-                    run(name+'-build',[cc,*flags,'-'+opt,case,library,runtime,*systems,'-o',binary])
+                    run(name+'-build',[cc,*flags,'-'+opt,case,*link,runtime,*systems,'-o',binary])
                     if case==probe:
                         for i in range(4):
                             data=run(name+'-'+str(i),[binary,str(i)])

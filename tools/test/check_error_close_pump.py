@@ -2,6 +2,7 @@
 No language/window/network/final delivery.
 """
 from pathlib import Path
+from xui_test_link import host_objects, host_recording, object_inputs
 import argparse,hashlib,json,os,shutil,subprocess,time
 
 def main():
@@ -16,8 +17,8 @@ def main():
  image=engine/h['runtime_image'];library=engine/h['import_library']if win else image;archive=static/s['archive']
  source=tests/'tests/xui/xui_error_close_pump_test.c';legacy=root/'tests/xui/xui_input_test.c'
  files=[Path(__file__),cc,source,legacy,image,library,archive,runtime,engine/'build-report.json',static/'build-report.json',engine/'xge_build_config.h',static/'xge_build_config.h',static/'xge_static_xrt_contract.h',*sorted((engine/'host-xrt').glob('*'))]
- files.extend(root/n for n in ('src/xui/core/xui_input.c','src/xui/core/xui_core.c','src/xui/core/xui_callback_owned.c','src/xui/core/xui_internal.h','src/xui/core/xui_widget.c','tests/xui/xui_test_proxy.c','tests/xui/xui_test_proxy.h','extlibs/xrt/xrt.h','extlibs/xrt/xrt_config.h'))
- files.extend(sorted((root/'include').glob('*.h')));inputs={str(f):sha(f)for f in files};out.mkdir(parents=True,exist_ok=False);shutil.copy2(source,out/'testcase.c')
+ files.extend(root/n for n in ('src/xui/core/xui_input.c','src/xui/core/xui_core.c','src/xui/core/xui_callback_owned.c','src/xui/core/xui_internal.h','src/xui/core/xui_widget.c','extlibs/xrt/xrt.h','extlibs/xrt/xrt_config.h'))
+ files.extend(sorted((root/'include').glob('*.h')));files.extend(object_inputs(root,engine));inputs={str(f):sha(f)for f in files};out.mkdir(parents=True,exist_ok=False);shutil.copy2(source,out/'testcase.c')
  report=dict(complete=False,passed=False,scope=__doc__,shippingDelivery=False,languageBindingsQualified=False,baseline=a.baseline,networkTests=False,inputs=inputs,rows=[])
  def save():(out/'results.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
  env=dict(os.environ);key='PATH'if win else'LD_LIBRARY_PATH';env[key]=os.pathsep.join((str(engine),str(runtime.parent),env.get(key,'')))
@@ -33,9 +34,10 @@ def main():
    flags=['-std=c11','-Wall','-Wextra','-Werror','-Wno-cast-function-type','-Wno-unused-function','-DXGE_XRT_HOST=1','-include',folder/'xge_build_config.h',*['-I'+str(v)for v in(root,root/'include',folder,engine/'host-xrt')]]
    flags+=['-DXGE_TEST_STATIC=1']if kind=='static'else['-DXGE_DLL=1','-DXUI_DLL=1']if win else[]
    systems=['-l'+n for n in s['system_libraries']]if kind=='static'else[]
+   link=[*host_recording(root),archive] if kind=='static' else host_objects(root,engine,out)
    if not win:systems+=['-Wl,-rpath,'+str(engine),'-Wl,-rpath,'+str(runtime.parent),'-ldl','-lm','-pthread']
    for opt in('O0','O2'):
-    name=kind+'-'+opt;binary=out/(name+('.exe'if win else''));run(name+'-build',[cc,*flags,'-'+opt,source,lib,runtime,*systems,'-o',binary]);data=run(name,[binary],76 if a.baseline else 0)
+    name=kind+'-'+opt;binary=out/(name+('.exe'if win else''));run(name+'-build',[cc,*flags,'-'+opt,source,*link,runtime,*systems,'-o',binary]);data=run(name,[binary],76 if a.baseline else 0)
     assert (b'queued=1 errors=1'in data)if a.baseline else(b'Error-close pump stopped queued dispatch'in data)
   report.update(complete=True,inputsUnchanged=all(sha(f)==v for f,v in inputs.items()));report['passed']=report['inputsUnchanged'];assert report['passed']
  except Exception as e:report.update(complete=True,passed=False,error=str(e));raise
