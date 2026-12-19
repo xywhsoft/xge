@@ -1,5 +1,5 @@
 #include "xui_config.h"
-#if XUI_ENABLE_PROGRESS
+#if XUI_ENABLE_PROGRESS || XUI_ENABLE_CIRCULAR_PROGRESS
 #include "xui_progress_value.h"
 
 #include <math.h>

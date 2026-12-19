@@ -1,0 +1,124 @@
+#ifndef XUI_LEAF_H
+#define XUI_LEAF_H
+
+#include "xui_internal.h"
+#include <math.h>
+#include <stddef.h>
+#include <string.h>
+
+/* Common defaults for content-sized controls with one paint state. */
+static inline xui_widget_type xuiLeafType(xui_context ctx, xui_widget_type_desc_t desc,
+	const xui_internal_accessibility_adapter_t* adapter, const size_t* font)
+{
+	if (!xuiInternalContextIsValid(ctx)) return NULL;
+	xui_widget_type type = xuiWidgetFindType(ctx, desc.sName);
+	if (type) return type->onInit == desc.onInit ? type : NULL;
+	desc.iSize = sizeof(desc);
+	desc.pParent = xuiWidgetGetBaseType();
+	desc.iFlags = XUI_WIDGET_TYPE_DEFAULT_LAYOUT | XUI_WIDGET_TYPE_DEFAULT_CACHE_POLICY;
+	desc.tLayout = (xui_layout_t){
+		.iLayoutType = XUI_LAYOUT_MANUAL, .iFlowMode = XUI_FLOW_BLOCK, .iDock = XUI_DOCK_FILL,
+		.iWidthMode = XUI_SIZE_CONTENT, .iHeightMode = XUI_SIZE_CONTENT,
+		.iAlignX = XUI_ALIGN_START, .iAlignY = XUI_ALIGN_START, .iOverflow = XUI_OVERFLOW_VISIBLE,
+		.iTableRowSpan = 1, .iTableColumnSpan = 1, .iGridColumnCount = 1,
+		.fMaxWidth = XUI_LAYOUT_UNBOUNDED, .fMaxHeight = XUI_LAYOUT_UNBOUNDED, .fShrink = 1
+	};
+	desc.tCachePolicy = (xui_cache_policy_t){.iSize = sizeof(xui_cache_policy_t),
+		.iPolicy = XUI_CACHE_POLICY_SELF, .iFlags = XUI_CACHE_CLEAR_ON_UPDATE};
+	if (xuiWidgetRegisterType(ctx, &type, &desc) != XUI_OK) return NULL;
+	type->pAccessibleAdapter = adapter;
+	if (font) {
+		type->pFontOffsets = font;
+		type->iFontSlotCount = type->iDefaultFontSlot = 1;
+	}
+	return type;
+}
+
+static inline void* xuiLeafData(xui_widget widget, xui_widget_type_init_proc init)
+{
+	if (!xuiInternalWidgetIsValid(widget)) return NULL;
+	xui_widget_type type = xuiWidgetGetType(widget);
+	while (type && !type->onInit) type = type->pParent;
+	return type && type->onInit == init ? xuiWidgetGetTypeData(widget) : NULL;
+}
+
+static inline int xuiLeafDirty(xui_widget widget)
+{
+	return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static inline int xuiLeafPassive(xui_widget widget)
+{
+	int rc = xuiWidgetSetFocusable(widget, 0);
+	if (rc == XUI_OK) rc = xuiWidgetSetTabStop(widget, 0);
+	if (rc == XUI_OK) rc = xuiWidgetSetHitTestVisible(widget, 0);
+	return rc;
+}
+
+static inline int xuiLeafInteractive(xui_widget widget, xui_widget_event_proc handler,
+	const int* events, size_t count)
+{
+	int rc = xuiWidgetSetFocusable(widget, 1);
+	if (rc == XUI_OK) rc = xuiWidgetSetTabStop(widget, 1);
+	for (size_t i = 0; rc == XUI_OK && i < count; ++i)
+		rc = xuiWidgetSetEventHandler(widget, events[i], handler, NULL);
+	return rc;
+}
+
+static inline int xuiLeafSetFont(xui_widget widget, xui_font* slot, xui_font font)
+{
+	if (!slot) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_font_slot_update_t update = {0};
+	int rc = xuiInternalFontSlotPrepare(widget->pContext, slot, font, widget->bTypeInitialized != 0, false, &update);
+	if (rc != XUI_OK) return rc;
+	update.widget = widget;
+	if (*slot != font) {
+		rc = xuiLeafDirty(widget);
+		if (rc == XUI_OK) rc = xuiInternalFontSlotPublish(&update);
+	}
+	return xuiInternalFontSlotEnd(&update, true, rc);
+}
+
+static inline xui_font xuiLeafFont(xui_widget widget, xui_font font)
+{
+	xui_style_property_t prop = {.iSize = sizeof(prop)};
+	if (widget->iResolvedStyleCount &&
+		xuiWidgetGetResolvedStyleProperty(widget, "font.name", &prop) == XUI_OK &&
+		prop.tValue.iType == XUI_STYLE_VALUE_STRING && prop.tValue.sText) {
+		xui_font styled = xuiFindFont(widget->pContext, prop.tValue.sText);
+		if (styled) return styled;
+	}
+	return font ? font : xuiGetDefaultFont(widget->pContext);
+}
+
+static inline xui_text_item_t xuiLeafText(xui_font font, const char* text)
+{
+	return (xui_text_item_t){.iSize = sizeof(xui_text_item_t), .pFont = font,
+		.sText = text, .iTextSize = -1, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
+}
+
+static inline uint32_t xuiLeafColor(xui_widget widget, const char* name, uint32_t fallback)
+{
+	xui_style_property_t prop = {.iSize = sizeof(prop)};
+	if (widget->iResolvedStyleCount && xuiWidgetGetResolvedStyleProperty(widget, name, &prop) == XUI_OK &&
+		prop.tValue.iType == XUI_STYLE_VALUE_COLOR) return prop.tValue.iColor;
+	return fallback;
+}
+
+static inline int xuiLeafMeasure(xui_vec2_t limit, xui_vec2_t* size, float width, float height)
+{
+	if (!size) return XUI_ERROR_INVALID_ARGUMENT;
+	size->fX = limit.fX >= 0 ? fminf(limit.fX, width) : width;
+	size->fY = limit.fY >= 0 ? fminf(limit.fY, height) : height;
+	return XUI_OK;
+}
+
+static inline void xuiLeafRegisterColor(xui_context ctx, xui_widget_type type, const char* name)
+{
+	xui_style_property_info_t info = {.iSize = sizeof(info), .pWidgetType = type,
+		.sName = name, .iValueType = XUI_STYLE_VALUE_COLOR,
+		.iDirtyFlags = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER};
+	if (!xuiStyleFindProperty(ctx, name)) (void)xuiStyleRegisterProperty(ctx, &info, NULL);
+}
+
+#endif

@@ -2176,6 +2176,59 @@ int xuiInternalDrawCircleStroke(xui_draw_context pDraw, float fX, float fY, floa
 	return XGE_OK;
 }
 
+#if XUI_ENABLE_CIRCULAR_PROGRESS || XUI_ENABLE_LOADING
+int xuiInternalDrawArc(xui_draw_context draw, float x, float y, float radius, float start, float sweep, float width, uint32_t color)
+{
+	if ( !__xuiXgeDrawValid(draw) ) return XGE_ERROR_INVALID_ARGUMENT;
+	if ( radius <= 0 || width <= 0 || !sweep || !XGE_COLOR_GET_A(color) ) return XGE_OK;
+	float scale = draw->fScale;
+	xgeShapeArcPx(x * scale, y * scale, radius * scale, start, start + sweep, width * scale, color);
+	__xuiXgeDrawMarkDirty(draw);
+	return XGE_OK;
+}
+#endif
+
+#if XUI_ENABLE_CIRCULAR_PROGRESS || XUI_ENABLE_LOADING
+int xuiInternalDrawPie(xui_draw_context draw, float x, float y, float radius, float start, float sweep, uint32_t color)
+{
+	if ( !__xuiXgeDrawValid(draw) ) return XGE_ERROR_INVALID_ARGUMENT;
+	if ( radius <= 0 || !sweep || !XGE_COLOR_GET_A(color) ) return XGE_OK;
+	float scale = draw->fScale;
+	x *= scale;
+	y *= scale;
+	radius *= scale;
+	if (sweep < 3.14159265f) {
+		xgeShapePieFillPx(x, y, radius, radius, start, start + sweep, color);
+	} else {
+		/* The convex pie helper feathers both radii. A semicircle joining a
+		 * stroke needs a hard diameter. Reflex sectors also need a fan whose
+		 * origin is the actual centre, not the mean of the boundary vertices. */
+		enum { chunk = 32 };
+		xge_shape_vertex_t vertices[3 + 2 * chunk];
+		uint32_t indices[9 * chunk];
+		int count = (int)fminf(1024, ceilf(sweep * sqrtf(fmaxf(4, radius))));
+		vertices[0] = (xge_shape_vertex_t){x, y, color};
+		for (int base = 0; base < count; base += chunk) {
+			int n = count - base > chunk ? chunk : count - base;
+			for (int i = 0; i <= n; ++i) {
+				float a = start + sweep * ((float)(base + i) / count);
+				float dx = cosf(a), dy = sinf(a);
+				uint32_t k = 1 + i * 2;
+				vertices[k] = (xge_shape_vertex_t){x + radius * dx, y + radius * dy, color};
+				vertices[k+1] = (xge_shape_vertex_t){x + (radius+1) * dx, y + (radius+1) * dy, 0};
+				if (i == n) break;
+				uint32_t tri[] = {0,k,k+2, k,k+1,k+2, k+1,k+3,k+2};
+				memcpy(indices + i * 9, tri, sizeof(tri));
+			}
+			int rc = xgeShapeMeshFillPx(vertices, 3 + 2 * n, indices, 9 * n);
+			if (rc != XGE_OK) return rc;
+		}
+	}
+	__xuiXgeDrawMarkDirty(draw);
+	return XGE_OK;
+}
+#endif
+
 int xuiInternalDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     return xuiInternalDrawTextSpans(pDraw,pTextItem,tRect,iColor,iFlags,NULL,0);

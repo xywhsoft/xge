@@ -7858,6 +7858,54 @@ XUI_API int xuiSeparatorGetLineStyle(xui_widget pWidget);
 XUI_API xui_rect_t xuiSeparatorGetLineRect(xui_widget pWidget);
 #endif
 
+#if XUI_ENABLE_CIRCULAR_PROGRESS
+/* 圆形进度。角度使用弧度，0 表示十二点，正角度沿顺时针旋转。
+ * 描述符全零时范围为 0..100、环宽 6、顺时针、平头。sText 按 Progress 模板复制。
+ * 颜色为 0 采用默认值，创建后可通过 SetColors 显式设置全透明。 */
+#define XUI_CIRCULAR_PROGRESS_RING 0
+#define XUI_CIRCULAR_PROGRESS_PIE 1
+#define XUI_CIRCULAR_PROGRESS_CAP_FLAT 0
+#define XUI_CIRCULAR_PROGRESS_CAP_ROUND 1
+
+typedef struct xui_circular_progress_desc_t {
+	uint32_t iSize;
+	float fMin, fMax, fValue;
+	float fThickness, fStartAngle;
+	int iMode, iCap, bCounterClockwise;
+	uint32_t iTrackColor, iFillColor, iTextColor;
+	xui_font pFont;
+	const char* sText;
+} xui_circular_progress_desc_t;
+
+XUI_API xui_widget_type xuiCircularProgressGetType(xui_context ctx);
+XUI_API int xuiCircularProgressCreate(xui_context ctx, xui_widget* out, const xui_circular_progress_desc_t* desc);
+XUI_API int xuiCircularProgressSetRange(xui_widget w, float min, float max);
+XUI_API int xuiCircularProgressGetRange(xui_widget w, float* min, float* max);
+XUI_API int xuiCircularProgressSetValue(xui_widget w, float value);
+XUI_API float xuiCircularProgressGetValue(xui_widget w);
+XUI_API float xuiCircularProgressGetRate(xui_widget w);
+XUI_API int xuiCircularProgressSetTextTemplate(xui_widget w, const char* text);
+XUI_API const char* xuiCircularProgressGetTextTemplate(xui_widget w);
+XUI_API const char* xuiCircularProgressGetDisplayText(xui_widget w);
+XUI_API int xuiCircularProgressSetFont(xui_widget w, xui_font font);
+XUI_API xui_font xuiCircularProgressGetFont(xui_widget w);
+XUI_API int xuiCircularProgressSetColors(xui_widget w, uint32_t track, uint32_t fill);
+XUI_API uint32_t xuiCircularProgressGetTrackColor(xui_widget w);
+XUI_API uint32_t xuiCircularProgressGetFillColor(xui_widget w);
+XUI_API int xuiCircularProgressSetTextColor(xui_widget widget, uint32_t value);
+XUI_API uint32_t xuiCircularProgressGetTextColor(xui_widget widget);
+XUI_API int xuiCircularProgressSetMode(xui_widget widget, int value);
+XUI_API int xuiCircularProgressGetMode(xui_widget widget);
+XUI_API int xuiCircularProgressSetCap(xui_widget widget, int value);
+XUI_API int xuiCircularProgressGetCap(xui_widget widget);
+XUI_API int xuiCircularProgressSetThickness(xui_widget widget, float value);
+XUI_API float xuiCircularProgressGetThickness(xui_widget widget);
+XUI_API int xuiCircularProgressSetStartAngle(xui_widget widget, float value);
+XUI_API float xuiCircularProgressGetStartAngle(xui_widget widget);
+XUI_API int xuiCircularProgressSetClockwise(xui_widget widget, int value);
+XUI_API int xuiCircularProgressGetClockwise(xui_widget widget);
+#endif
+
 /* 取进度条控件类型。 */
 #if XUI_ENABLE_PROGRESS
 XUI_API xui_widget_type xuiProgressGetType(xui_context pContext);

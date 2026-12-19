@@ -13,6 +13,12 @@ int xuiInternalDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t i
 int xuiInternalDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor);
 int xuiInternalDrawCircleFill(xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor);
 int xuiInternalDrawCircleStroke(xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor);
+#if XUI_ENABLE_CIRCULAR_PROGRESS || XUI_ENABLE_LOADING
+int xuiInternalDrawArc(xui_draw_context draw, float x, float y, float radius, float start, float sweep, float width, uint32_t color);
+#endif
+#if XUI_ENABLE_CIRCULAR_PROGRESS || XUI_ENABLE_LOADING
+int xuiInternalDrawPie(xui_draw_context draw, float x, float y, float radius, float start, float sweep, uint32_t color);
+#endif
 int xuiInternalDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
 int xuiInternalDrawMeshTriangles(xui_draw_context pDraw, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags);
 int xuiInternalDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
