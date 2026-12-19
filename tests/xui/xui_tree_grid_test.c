@@ -165,10 +165,42 @@ static void verifyScale(void)
 	xui_tree_node_state_t state;
 	OK(xuiTreeGridGetNodeState(w, COUNT - 1, &state));
 	CHECK(state.iDepth == COUNT - 1);
+	/* A deep branch still has a reachable expander in a narrow column. */
+	xui_rect_t cell;
+	int id, col, glyph;
+	OK(xuiTreeGridGetCellRect(w, COUNT - 2, 0, &cell));
+	OK(xuiTreeGridHitTest(w, cell.fX + cell.fW - 50, cell.fY + 12, &id, &col, &glyph));
+	CHECK(id == COUNT - 2 && col == 0 && glyph);
 	OK(xuiTreeGridSetExpanded(w, 0, 0));
 	CHECK(xuiTreeGridGetSelected(w, NULL) == 0 && xuiTreeGridGetVisibleCount(w) == 1);
 	OK(xuiTreeGridSetNodes(w, NULL, 0));
 	CHECK(xuiTreeGridGetNodeCount(w) == 0 && xuiTreeGridGetSelected(w, NULL) == -1);
+}
+
+static void verifyColumn(void)
+{
+	xui_table_view_column_t setup[] = {
+		{.sTitle = "Ref", .fWidth = 236}, {.sTitle = "Tree", .fWidth = 186}
+	};
+	const xui_tree_grid_node_t records[] = {
+		{.iId = 4, .iParent = -1, .bExpanded = 1}, {.iId = 5, .iParent = 4}
+	};
+	OK(xuiTreeGridSetColumns(w, setup, 2, 1));
+	OK(xuiTreeGridSetNodes(w, records, 2));
+	CHECK(xuiTreeGridSetColumns(w, columns, 3, 0) == XUI_ERROR_INVALID_STATE);
+	OK(xuiTableViewSetSelectionMode(view, XUI_TABLE_VIEW_SELECTION_CELL));
+	draw(0);
+	OK(xuiTreeGridSetSelected(w, 5, 1));
+	draw(0);
+	xui_rect_t cell;
+	int id, col, glyph;
+	OK(xuiTreeGridGetCellRect(w, 4, 1, &cell));
+	CHECK(cell.fX < 200 && cell.fX > 0);
+	OK(xuiTreeGridHitTest(w, cell.fX + 12, cell.fY + 12, &id, &col, &glyph));
+	CHECK(id == 4 && col == 1 && glyph);
+	xui_rect_t world = xuiWidgetGetWorldRect(w);
+	click(world.fX + cell.fX + 12, world.fY + cell.fY + 12);
+	CHECK(xuiTreeGridGetSelected(w, &col) == 4 && col == 1 && xuiTreeGridGetVisibleCount(w) == 1);
 }
 
 static void verifyEditor(void)
@@ -194,8 +226,26 @@ static void verifyEditor(void)
 	CHECK(xuiTreeGridRemoveNode(w, 22) == XUI_ERROR_BUSY);
 	CHECK(xuiTreeGridEndEdit(w, 0));
 	CHECK(!strcmp(xuiTreeGridGetCellText(w, 22, 0), "Child"));
+	view = xuiTreeGridGetTableView(w);
+	OK(xuiTableViewSetSelectionMode(view, XUI_TABLE_VIEW_SELECTION_ROW));
+	OK(xuiTreeGridSetSelected(w, 22, 0));
+	OK(xuiSetFocusWidget(ui, view));
+	key(XUI_KEY_F2);
+	CHECK(xuiTableGridIsEditing(xuiTreeGridGetTableGrid(w)));
+	OK(xuiInputSetText(xuiGetFocusWidget(ui), "Renamed"));
+	key(XUI_KEY_ENTER);
+	CHECK(!strcmp(xuiTreeGridGetCellText(w, 22, 0), "Renamed"));
+	CHECK(lastId == 22 && lastColumn == 0 && events[XUI_TREE_GRID_EVENT_EDIT] == 2);
 	OK(xuiTreeGridSetExpanded(w, 11, 0));
 	CHECK(xuiTreeGridGetVisibleCount(w) == 1);
+	xui_tree_grid_node_t added = NODE(23, 11, "Zebra", "6");
+	OK(xuiTreeGridAddNode(w, &added));
+	OK(xuiTreeGridSetSort(w, 0, 0));
+	CHECK(xuiTreeGridBeginEdit(w, 23, 0));
+	OK(xuiInputSetText(xuiGetFocusWidget(ui), "Alpha"));
+	CHECK(xuiTreeGridEndEdit(w, 1));
+	draw(0);
+	CHECK(xuiTreeGridGetVisibleIndex(w, 23) == 1 && xuiTreeGridGetSelected(w, NULL) == 23);
 #else
 	CHECK(xuiTreeGridCreate(ui, &edit, &d) == XUI_ERROR_UNSUPPORTED && !edit);
 #endif
@@ -225,6 +275,7 @@ int main(void)
 	verifyModel();
 	verifyInteraction();
 	verifyScale();
+	verifyColumn();
 	xuiWidgetDestroy(w);
 	verifyEditor();
 	finish();

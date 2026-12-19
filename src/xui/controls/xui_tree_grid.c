@@ -416,9 +416,12 @@ XUI_API int xuiTreeGridSetIndent(xui_widget w, float indent)
 
 static xui_rect_t treeGridGlyph(tree_grid* g, tree_grid_node* n, xui_rect_t cell)
 {
-	float size = fminf(14, cell.fH - 2);
-	float offset = 6 + n->depth * g->indent;
-	if (size < 8 || offset + size + 2 > cell.fW) return (xui_rect_t){0};
+	float size = fminf(14, fminf(cell.fH - 2, cell.fW - 8));
+	if (size < 8) return (xui_rect_t){0};
+	/* Cap indentation before a deep branch consumes its disclosure target
+	 * and the last two characters of its label. Hit testing uses this too. */
+	float limit = fmaxf(6, cell.fW - size - 5 - 32 - 6);
+	float offset = fminf(limit, 6 + n->depth * g->indent);
 	return xuiInternalSnapRect((xui_rect_t){cell.fX + offset, cell.fY + (cell.fH - size) * .5f, size, size});
 }
 
@@ -430,7 +433,7 @@ static int treeGridDraw(void* user, int row, xui_draw_context draw, xui_rect_t c
 	if (!n) return XUI_OK;
 	xui_rect_t glyph = treeGridGlyph(g, n, cell);
 	if (!glyph.fW) {
-		text->fW = 0;
+		text->fW = fmaxf(0, cell.fW - 16);
 		return XUI_OK;
 	}
 	text->fX = glyph.fX + glyph.fW + 5;
@@ -531,6 +534,11 @@ static int treeGridKey(tree_grid* g, const xui_event_t* e)
 	if (!n || n->disabled) return XUI_OK;
 	int next = -1;
 	switch (e->iKey) {
+	case XUI_KEY_F2:
+		if (!g->editor || col >= 0) return XUI_OK;
+		if (!(e->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT))
+			(void)xuiTreeGridBeginEdit(g->widget, n->id, g->column);
+		break;
 	case XUI_KEY_LEFT:
 		if (n->first >= 0 && n->expanded) (void)treeGridExpand(g, row, 0);
 		else {
@@ -551,7 +559,7 @@ static int treeGridKey(tree_grid* g, const xui_event_t* e)
 	case XUI_KEY_SPACE:
 		if (e->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) return XUI_EVENT_DISPATCH_STOP;
 		if (n->first >= 0) (void)treeGridExpand(g, row, !n->expanded);
-		else if (g->editor) return XUI_OK;
+		else if (g->editor && !n->readOnly) (void)xuiTreeGridBeginEdit(g->widget, n->id, g->column);
 		else treeGridNotify(g, XUI_TREE_GRID_EVENT_ACTIVATE, n->id, g->column, 0);
 		break;
 	default:
@@ -651,7 +659,7 @@ static void treeGridCommit(xui_widget editor, int row, int col, const char* text
 	xrtFree(n->cells[col]);
 	n->cells[col] = g->pending;
 	g->pending = NULL;
-	g->resort = col == g->sort;
+	if (col == g->sort) g->resort = true;
 	treeGridNotify(g, XUI_TREE_GRID_EVENT_EDIT, n->id, col, 0);
 }
 
