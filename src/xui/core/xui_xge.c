@@ -3558,8 +3558,8 @@ int xuiContextXgeDrawSurface(xui_context context,xui_surface surface,xui_rect_t 
         if(context && !xrtGetError()){
             xrtSetErrorInfo(XERR_ARGUMENT,"xui.surface",XUI_ERROR_INVALID_ARGUMENT,
                 !group
-                ? "xuiContextXgeDrawSurface failed with status -2: Context.drawSurface requires xui.create(). For xui.create(group), use group.drawSurface()."
-                : "xuiContextXgeDrawSurface failed with status -2: the surface must belong to this context's default XGE group.");
+                ? "xuiContextXgeDrawSurface failed with status -2: a live context is required."
+                : "xuiContextXgeDrawSurface failed with status -2: the surface and context must share an XGE resource group.");
         }
         return XUI_ERROR_INVALID_ARGUMENT;
     }

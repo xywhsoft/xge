@@ -2110,7 +2110,7 @@ static int __xuiContextDestroyOwner(xui_context context,bool* consumed)
     int result=xuiRequestClose(context);if(result!=XUI_OK)return result;
     /* Deep graph readiness and idle destruction are different questions.
      * Independent cache owners can become ready only after another widget is
-     * actually prepared (for example a custom backend's LIFO Draw stack).
+     * actually prepared (for example the active XGE draw stack).
      * Active native C stacks still block every destructive preparation. */
     if(context->iOperationDepth || context->iWidgetCallbackDepth || context->iDestroyFlushDepth)
         return XUI_STATUS_DEFERRED;
