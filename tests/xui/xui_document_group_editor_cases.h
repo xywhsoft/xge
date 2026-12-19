@@ -120,6 +120,20 @@ static void group_editor_cases(void)
         group_content(d, mode == 3 ? "base ce\xcc\x81\\/end" : "base ce\xcc\x81/end");
         CHECK(xuiEditUndo(editor) == XUI_OK); group_selection(editor, 8, 6);
 
+        if (!mode) {
+            /* A combining mark straddles a reader page and the word continues past the bold run. */
+            char text[1040];
+            memset(text, 'a', 1026); text[3] = ' '; strcpy(text + 1026, "e\xcc\x81xy end");
+            CHECK(xuiEditSetText(editor, text) == XUI_OK && xuiEditSetSelection(editor, 4, 1029) == XUI_OK);
+            CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_BOLD) == XUI_OK);
+            CHECK(xuiEditSetSelection(editor, 1026, 1026) == XUI_OK);
+            ordered_key(context, editor, XUI_KEY_RIGHT, 0); group_selection(editor, 1029, 1029);
+            ordered_key(context, editor, XUI_KEY_LEFT, 0); group_selection(editor, 1026, 1026);
+            ordered_key(context, editor, XUI_KEY_RIGHT, XUI_MOD_CTRL); group_selection(editor, 1032, 1032);
+            ordered_key(context, editor, XUI_KEY_BACKSPACE, XUI_MOD_CTRL); async_editor_flush(context, editor);
+            group_content(d, "aaa end"); CHECK(xuiEditUndo(editor) == XUI_OK); group_selection(editor, 1032, 1032);
+        }
+
         /* A saved state stays reachable inside the coalescing interval. */
         group_reset(context, editor, d); group_typed(context, editor, "a");
         CHECK(xuiDocumentAcquireSnapshot(d, &saved) == XUI_OK && xuiDocumentMarkSaved(d, saved) == XUI_OK);
