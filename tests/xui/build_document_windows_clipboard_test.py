@@ -35,12 +35,11 @@ def main():
     out.mkdir(parents=True)
     sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
     sources = [Path(__file__).resolve(), root/'tests/xui/xui_document_windows_clipboard_test.c',
-               root/'tests/xui/xui_test_proxy.c', root/'tests/xui/xui_test_proxy.h',
                root / 'include/xge.h', root / 'include/xui.h', root / 'include/xui_document.h', root / 'include/xui_document_ui.h']
     files = sources + required
     report = dict(status='running', input_sha256={str(p): sha(p) for p in files}, checks=[],
                   native_success_verified=False, interactive_clipboard_payload_accessed=False,
-                  physical_ime_verified=False, rendering_uses_deterministic_proxy=True,
+                  physical_ime_verified=False, rendering_uses_xge=True,
                   overall_goal_complete=False)
 
     def save():
@@ -54,7 +53,7 @@ def main():
         executable = out/'document-windows-clipboard.exe'
         build = [os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror',
                  '-DXGE_DLL', '-DXUI_DLL', '@config/includes.rsp', 'tests/xui/xui_document_windows_clipboard_test.c',
-                 'tests/xui/xui_test_proxy.c', str(runtime/'xge.lib'), '-lm', '-luser32', '-ladvapi32',
+                 str(runtime/'xge.lib'), '-lm', '-luser32', '-ladvapi32',
                  '-o', str(executable)]
         commands = [('build', build),
                     ('reject-interactive-read', [str(executable), '--peer-read', 'WinSta0']),

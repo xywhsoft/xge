@@ -2,7 +2,6 @@
 #include "xui_document_ui.h"
 #include "xge.h"
 #include "xrt.h"
-#include "tests/xui/xui_test_proxy.h"
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <sys/socket.h>
@@ -94,7 +93,7 @@ static int peer(int fd)
     free(payload);free(expected);XDestroyWindow(display,window);XCloseDisplay(display);close(fd);return 0;
 }
 static int socket_fd;static unsigned checks,failures,test_case;static int waiting;static unsigned expected_peer_bytes;
-static xui_context context;static xui_widget editor;static xui_document document;static xui_test_proxy_state_t proxy;
+static xui_context context;static xui_widget editor;static xui_document document;
 static const char initial[]="before keep 中文 😀 tail\n",selected[]="keep 中文 😀",paste[]="pasted 中文 😀";
 #define CHECK(e) do {checks++;if(!(e)){failures++;fprintf(stderr,"X11 clipboard case %u line %d: %s\n",test_case,__LINE__,#e);}}while(0)
 static void send_command(unsigned op,const char* text,unsigned length,int ack)
@@ -121,10 +120,8 @@ static void dispose_document(void)
 static int setup(unsigned mode,const char* text,unsigned length,int whole_source)
 {
     xui_doc_desc_t desc={.iSize=sizeof(desc),.iProfile=mode?XUI_DOCUMENT_MARKDOWN:XUI_DOCUMENT_RICH,.iMarkdownDialect=XUI_MD_GFM};
-    xui_doc_editor_desc_t edit={0};xui_proxy_t native=xuiProxyXge();xui_doc_range_t range={0};xui_document_snapshot snapshot=NULL;uint64_t matches;int result;
-    xuiTestProxyInit(&proxy);proxy.tProxy.clipboardSetText=native.clipboardSetText;proxy.tProxy.clipboardSetItems=native.clipboardSetItems;
-    proxy.tProxy.clipboardGetText=native.clipboardGetText;proxy.tProxy.clipboardGetData=native.clipboardGetData;
-    result=xuiCreate(&context);if(result==XUI_OK)result=xuiSetProxy(context,&proxy.tProxy);
+    xui_doc_editor_desc_t edit={0};xui_doc_range_t range={0};xui_document_snapshot snapshot=NULL;uint64_t matches;int result;
+    result=xuiCreate(&context);
     if(result==XUI_OK)result=xuiDocumentCreate(&desc,&document);
     if(result==XUI_OK && mode)result=xuiDocumentLoadMarkdown(document,text,length);
     edit.iSize=sizeof(edit);edit.tView.iSize=sizeof(edit.tView);edit.tView.pDocument=document;edit.iMode=mode==2?XUI_DOC_SOURCE_TEXT:mode==3?XUI_DOC_LIVE_MARKDOWN:XUI_DOC_VISUAL;
@@ -172,8 +169,10 @@ static int owned_frame(void* user)
         CHECK(xgeClipboardGetData(XGE_CLIPBOARD_FORMAT_TEXT_UTF8,copy,sizeof(copy))==(int)length &&
             !memcmp(copy,paste,length));
         CHECK(xgeClipboardGetData(XGE_CLIPBOARD_FORMAT_HTML,NULL,0)==XGE_ERROR_NOT_FOUND);
-        xui_proxy_t native=xuiProxyXge();
-        CHECK(native.clipboardGetData(&native,XUI_CLIPBOARD_FORMAT_HTML,NULL,0)==XUI_ERROR_NOT_FOUND);
+        xui_context reader=NULL;
+        CHECK(xuiCreate(&reader)==XUI_OK);
+        CHECK(xuiClipboardGetData(reader,XUI_CLIPBOARD_FORMAT_HTML,NULL,0)==XUI_ERROR_NOT_FOUND);
+        xuiDestroy(reader);
         send_command(CLEAR,"",0,1);
         CHECK(snapshot && !memcmp(snapshot,paste,(size_t)length+1));
     } else if(test_case==7) {

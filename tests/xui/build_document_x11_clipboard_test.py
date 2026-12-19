@@ -88,7 +88,7 @@ def main():
         check('runtime-dependencies', ['ldd', library])
         exe = out / 'xui_document_x11_clipboard_test'
         check('compile', ['gcc', '-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '@config/includes.rsp', '-DXGE_DLL', '-DXUI_DLL',
-                          '-o', exe, 'tests/xui/xui_document_x11_clipboard_test.c', 'tests/xui/xui_test_proxy.c',
+                          '-o', exe, 'tests/xui/xui_document_x11_clipboard_test.c',
                           '-L'+str(runtime), '-Wl,-rpath,'+str(runtime), '-lxge', '-lX11', '-lm'])
         dependencies = check('test-dependencies', ['ldd', exe]).read_text()
         if str(library) not in dependencies or 'not found' in dependencies:

@@ -1,9 +1,9 @@
 /* Real XGE adapters while the Windows clipboard is held open; no native
  * clipboard writes or payload reads. Successful/empty operations use the
- * deterministic proxy. This does not verify physical input. */
+ * test recorder. This does not verify physical input. */
 #include "xui_document_ui.h"
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,12 +53,25 @@ static int find_text(xui_document document,const char* text,xui_doc_range_t* ran
 }
 enum { LOCKED_COPY,LOCKED_CUT,LOCKED_PASTE,EMPTY_PASTE,COPY,CUT,PASTE,CHANGED_EMPTY_PASTE };
 static xui_clipboard_get_text_proc original_get_text;
-static xui_clipboard_set_items_proc original_set_items;
-static xui_clipboard_set_text_proc original_set_text;
+static xui_context active;
+extern __typeof__(xuiClipboardGetText) __real_xuiClipboardGetText;
+extern __typeof__(xuiClipboardGetData) __real_xuiClipboardGetData;
+extern __typeof__(xuiClipboardSetItems) __real_xuiClipboardSetItems;
+extern __typeof__(xuiClipboardSetText) __real_xuiClipboardSetText;
+static int lockedText(xui_test_hooks hooks, char* text, int capacity)
+{
+    (void)hooks;
+    return __real_xuiClipboardGetText(active,text,capacity);
+}
+static int lockedData(xui_test_hooks hooks, const char* format, void* output, size_t capacity)
+{
+    (void)hooks;
+    return __real_xuiClipboardGetData(active,format,output,capacity);
+}
 static unsigned text_reads;
 static unsigned native_rich_writes,native_text_writes;
 static int native_rich_formats;
-static int observed_native_set_items(xui_proxy proxy,const xui_clipboard_item_t* items,int count)
+static int observed_native_set_items(xui_test_hooks proxy,const xui_clipboard_item_t* items,int count)
 {
     native_rich_writes++;
     native_rich_formats=count==3 &&
@@ -66,36 +79,38 @@ static int observed_native_set_items(xui_proxy proxy,const xui_clipboard_item_t*
         !strcmp(items[1].sFormat,XUI_CLIPBOARD_FORMAT_DOCUMENT_FRAGMENT) &&
         !strcmp(items[2].sFormat,XUI_CLIPBOARD_FORMAT_HTML) &&
         items[0].iDataSize && items[1].iDataSize && items[2].iDataSize;
-    return original_set_items(proxy,items,count);
+    (void)proxy;
+    return __real_xuiClipboardSetItems(active,items,count);
 }
-static int observed_native_set_text(xui_proxy proxy,const char* text)
+static int observed_native_set_text(xui_test_hooks proxy,const char* text)
 {
     native_text_writes++;
-    return original_set_text(proxy,text);
+    (void)proxy;
+    return __real_xuiClipboardSetText(active,text);
 }
-static int changed_empty_text(xui_proxy proxy,char* text,int capacity)
+static int changed_empty_text(xui_test_hooks proxy,char* text,int capacity)
 {
     if (++text_reads==2) { if (capacity>0) text[0]=0; return 0; }
     return original_get_text(proxy,text,capacity);
 }
-static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop,unsigned mode,unsigned operation,int reverse)
+static int exercise(xui_test_recorder_t* proxy,HDESK desktop,unsigned mode,unsigned operation,int reverse)
 {
     const char* initial="before keep 中文 😀 tail\n"; const char* selected="keep 中文 😀";
     const char* pasted="外部 中文 😀";
     xui_document document=NULL; xui_document_snapshot saved=NULL; xui_widget editor=NULL; xui_context context=NULL;
     xui_doc_desc_t document_desc={.iSize=sizeof(document_desc),.iProfile=mode ? XUI_DOCUMENT_MARKDOWN : XUI_DOCUMENT_RICH,.iMarkdownDialect=XUI_MD_GFM};
     xui_doc_editor_desc_t desc={0}; xui_doc_range_t selection,after; uint64_t revision;
-    clipboard_lock lock={0}; xui_proxy_t effective=proxy->tProxy;
+    clipboard_lock lock={0}; xui_test_hooks_t effective=proxy->hooks;
     char seed[96],text[128],expected[256]; int result,failed=0,has_native_text=0; DWORD sequence=0;
     if (operation<=LOCKED_PASTE) {
-        original_set_items=native->clipboardSetItems;original_set_text=native->clipboardSetText;
         native_rich_writes=native_text_writes=0;native_rich_formats=0;
-        effective.clipboardSetText=observed_native_set_text;effective.clipboardGetText=native->clipboardGetText;
-        effective.clipboardSetItems=observed_native_set_items;effective.clipboardGetData=native->clipboardGetData;
+        effective.clipboardSetText=observed_native_set_text;effective.clipboardGetText=lockedText;
+        effective.clipboardSetItems=observed_native_set_items;effective.clipboardGetData=lockedData;
     } else if (operation==CHANGED_EMPTY_PASTE) {
         original_get_text=effective.clipboardGetText;text_reads=0;effective.clipboardGetText=changed_empty_text;
     }
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&effective)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK && xuiTestRecord(context,&effective)==XUI_OK);
+    active=context;
     CHECK(xuiDocumentCreate(&document_desc,&document)==XUI_OK);
     if (mode) CHECK(xuiDocumentLoadMarkdown(document,initial,strlen(initial))==XUI_OK);
     desc.iSize=sizeof(desc);desc.tView.iSize=sizeof(desc.tView);desc.tView.pDocument=document;
@@ -113,7 +128,7 @@ static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop
     CHECK(xuiDocumentViewSetSelection(editor,&selection)==XUI_OK);
     revision=xuiDocumentGetRevision(document);
     snprintf(seed,sizeof(seed),"external-%u-%u 中文 😀\r\nsecond",mode,operation);
-    CHECK(xuiTestProxySetClipboardText(proxy,operation==EMPTY_PASTE ? "" : operation==PASTE ? pasted : seed)==XUI_OK);
+    CHECK(xuiTestRecorderSetClipboardText(proxy,operation==EMPTY_PASTE ? "" : operation==PASTE ? pasted : seed)==XUI_OK);
     if (operation<=LOCKED_PASTE) {
         CHECK(lock_clipboard(&lock,desktop));
         CHECK(GetOpenClipboardWindow()!=NULL);
@@ -128,7 +143,7 @@ static int exercise(xui_test_proxy_state_t* proxy,xui_proxy native,HDESK desktop
             CHECK(native_rich_writes==0 && native_text_writes==(operation!=LOCKED_PASTE));
         }
         if (operation==LOCKED_PASTE && has_native_text) {
-            int read=native->clipboardGetText(native,text,sizeof(text));
+            int read=__real_xuiClipboardGetText(context,text,sizeof(text));
             if (read!=XUI_ERROR_BACKEND_FAILED) fprintf(stderr,"native clipboard read returned %d while held open\n",read);
             CHECK(read==XUI_ERROR_BACKEND_FAILED);
         }
@@ -174,21 +189,21 @@ done:
     if (failed) { failures++; fprintf(stderr,"Document clipboard case mode=%u operation=%u reverse=%d failed.\n",mode,operation,reverse); }
     return !failed;
 }
-static void exercise_plain_cut(xui_test_proxy_state_t* proxy, xui_proxy native, HDESK desktop, int multiline)
+static void exercise_plain_cut(xui_test_recorder_t* proxy,  HDESK desktop, int multiline)
 {
     static const char message[]="before keep after";
     const xui_input_desc_t input={.iSize=sizeof(input),.sText=message};
     const xui_text_edit_desc_t text={.iSize=sizeof(text),.sText=message};
-    xui_proxy_t effective=proxy->tProxy;
+    xui_test_hooks_t effective=proxy->hooks;
     xui_context context=NULL;
     xui_widget editor=NULL;
     clipboard_lock lock={0};
     int first=-1,last=-1,failed=0;
 
-    original_set_text=native->clipboardSetText;
     effective.clipboardSetText=observed_native_set_text;
     native_text_writes=0;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&effective)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK && xuiTestRecord(context,&effective)==XUI_OK);
+    active=context;
     CHECK((multiline ? xuiTextEditCreate(context,&editor,&text) : xuiInputCreate(context,&editor,&input))==XUI_OK);
     CHECK(xuiEditSetSelection(editor,7,11)==XUI_OK && !xuiEditCanUndo(editor));
     CHECK(lock_clipboard(&lock,desktop) && GetOpenClipboardWindow()!=NULL);
@@ -210,29 +225,33 @@ done:
 
 int main(int argc,char** argv)
 {
-    HDESK desktop=GetThreadDesktop(GetCurrentThreadId());
-    xui_test_proxy_state_t proxy; xui_proxy_t native;
+    /* Keep every probe, including a failed lock attempt, off the user desktop. */
+    HWINSTA station=CreateWindowStationW(NULL,0,WINSTA_ALL_ACCESS,NULL);
+    if(!station || !SetProcessWindowStation(station)) return 2;
+    HDESK desktop=CreateDesktopW(L"Default",NULL,NULL,0,GENERIC_ALL,NULL);
+    if(!desktop || !SetThreadDesktop(desktop)) return 2;
+    xui_test_recorder_t proxy;
     xge_desc_t desc={.iRunMode=XGE_RUN_MANUAL}; DWORD original_sequence=GetClipboardSequenceNumber(),final_sequence;
-    HMODULE module=GetModuleHandleW(L"xge.dll"); char runtime[4096];
+    HMODULE module=GetModuleHandleW(NULL); char runtime[4096];
     int failed=0,xge_ready=0; unsigned modes=0;
     int plain_only=argc==2 && !strcmp(argv[1],"--plain-cut");
     if (argc!=1 && !plain_only) return 2;
     CHECK(module && GetModuleFileNameA(module,runtime,sizeof(runtime))>0);
     printf("Document native clipboard runtime: %s\n",runtime);
-    CHECK(xgeInit(&desc)==XGE_OK); xge_ready=1;native=xuiProxyXge();
-    xuiTestProxyInit(&proxy);
-    exercise_plain_cut(&proxy,&native,desktop,0);
-    exercise_plain_cut(&proxy,&native,desktop,1);
+    CHECK(xgeInit(&desc)==XGE_OK); xge_ready=1;
+    xuiTestRecorderInit(&proxy);
+    exercise_plain_cut(&proxy,desktop,0);
+    exercise_plain_cut(&proxy,desktop,1);
     for (unsigned mode=0;!plain_only && mode<4;mode++) {
         for (unsigned operation=0;operation<=CHANGED_EMPTY_PASTE;operation++) {
-            exercise(&proxy,&native,desktop,mode,operation,operation%2);
-            if (operation<=LOCKED_CUT) exercise(&proxy,&native,desktop,mode,operation,!(operation%2));
+            exercise(&proxy,desktop,mode,operation,operation%2);
+            if (operation<=LOCKED_CUT) exercise(&proxy,desktop,mode,operation,!(operation%2));
         }
         modes++;
     }
 done:
     if (xge_ready) xgeUnit();
     final_sequence=GetClipboardSequenceNumber();
-    printf("Document native clipboard: %u modes, %u failed cases, %u checks; native failures while locked, proxy successful/empty paths; clipboard sequence %lu -> %lu.\n",modes,failures,checks,(unsigned long)original_sequence,(unsigned long)final_sequence);
+    printf("Document native clipboard: %u modes, %u failed cases, %u checks; native failures while locked, recorded successful/empty paths; clipboard sequence %lu -> %lu.\n",modes,failures,checks,(unsigned long)original_sequence,(unsigned long)final_sequence);
     return failed || failures ? 1 : 0;
 }

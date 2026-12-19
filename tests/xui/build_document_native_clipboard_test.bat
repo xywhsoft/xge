@@ -12,9 +12,9 @@ if not defined runtime (
     set "output=%runtime%"
 )
 if not exist "%runtime%\xge.dll" exit /b 1
-if not exist "%runtime%\xge.lib" exit /b 1
+if not exist "%runtime%\link.rsp" exit /b 1
 if not exist "%output%" mkdir "%output%" || exit /b 1
-gcc -std=c11 -O2 -g -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL @config/includes.rsp -o "%output%\xui_document_native_clipboard_test.exe" tests\xui\xui_document_native_clipboard_test.c tests\xui\xui_test_proxy.c "%runtime%\xge.lib" -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lole32 -lwinmm -lavrt
+python tests\xui\run_internal.py --sdk "%runtime%" --link gcc -std=c11 -O2 -g -Wall -Wextra -Werror -o "%output%\xui_document_native_clipboard_test.exe" tests\xui\xui_document_native_clipboard_test.c -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lole32 -lwinmm -lavrt
 if errorlevel 1 exit /b 1
 set "PATH=%runtime%;%PATH%"
 "%output%\xui_document_native_clipboard_test.exe"

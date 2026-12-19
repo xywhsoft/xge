@@ -3,7 +3,6 @@
  * means that isolation is unavailable, not that the product passed. */
 #include "xui_document_ui.h"
 #include "xge.h"
-#include "xui_test_proxy.h"
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,17 +108,14 @@ done:
     }
     return !failed;
 }
-static int exercise(xui_proxy native,const WCHAR* station,int mode,int operation)
+static int exercise(const WCHAR* station,int mode,int operation)
 {
-    const char* initial="before keep 中文 😀 tail\n";xui_test_proxy_state_t proxy;
+    const char* initial="before keep 中文 😀 tail\n";
     xui_context context=NULL;xui_widget editor=NULL;xui_document document=NULL;
     xui_document_snapshot saved=NULL;xui_doc_editor_desc_t desc={0};xui_doc_desc_t document_desc={0};
-    xui_proxy_t effective;char *before=NULL,*expected=NULL;int first,last,a,b,failed=0;uint64_t revision;
+    char *before=NULL,*expected=NULL;int first,last,a,b,failed=0;uint64_t revision;
     CHECK(private_station_is(station));
-    xuiTestProxyInit(&proxy);effective=proxy.tProxy;
-    effective.clipboardSetText=native->clipboardSetText;effective.clipboardGetText=native->clipboardGetText;
-    effective.clipboardSetItems=native->clipboardSetItems;effective.clipboardGetData=native->clipboardGetData;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&effective)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK);
     document_desc.iSize=sizeof(document_desc);document_desc.iProfile=mode?XUI_DOCUMENT_MARKDOWN:XUI_DOCUMENT_RICH;
     document_desc.iMarkdownDialect=XUI_MD_GFM;
     CHECK(xuiDocumentCreate(&document_desc,&document)==XUI_OK);
@@ -170,7 +166,7 @@ int main(int argc,char** argv)
     HDESK original_desktop=GetThreadDesktop(GetCurrentThreadId()),desktop=NULL;
     WCHAR name[128];DWORD before=GetClipboardSequenceNumber(),after=before;
     int failed=0,enabled=0,unavailable=0,created=0,verified=0,station_changed=0,desktop_changed=0,initialized=0,restored=1;
-    xge_desc_t desc={.iRunMode=XGE_RUN_MANUAL};xui_proxy_t native;
+    xge_desc_t desc={.iRunMode=XGE_RUN_MANUAL};
     SECURITY_ATTRIBUTES security={0};SECURITY_DESCRIPTOR descriptor;TOKEN_USER* security_user=NULL;PACL acl=NULL;
     if (argc==3 && (!strcmp(argv[1],"--peer-read") || !strcmp(argv[1],"--peer-write"))) {
         if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,argv[2],-1,name,128)) return 2;
@@ -187,8 +183,8 @@ int main(int argc,char** argv)
     desktop=CreateDesktopW(L"Default",NULL,NULL,0,GENERIC_ALL,&security);CHECK(desktop);
     CHECK(SetThreadDesktop(desktop));desktop_changed=1;
     CHECK(private_station_is(name));verified=1;
-    CHECK(xgeInit(&desc)==XGE_OK);initialized=1;native=xuiProxyXge();
-    for (int mode=0;mode<4;mode++) for (int operation=0;operation<3;operation++) CHECK(exercise(&native,name,mode,operation));
+    CHECK(xgeInit(&desc)==XGE_OK);initialized=1;
+    for (int mode=0;mode<4;mode++) for (int operation=0;operation<3;operation++) CHECK(exercise(name,mode,operation));
 done:
     if (initialized) xgeUnit();
     if (desktop_changed && !SetThreadDesktop(original_desktop)) { failed=1;restored=0; }
