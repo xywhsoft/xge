@@ -62,10 +62,10 @@ typedef struct xui_xge_input_transform_t {
 	int bValid;
 } xui_xge_input_transform_t;
 
-static xui_xge_input_transform_t g_xuiInternalGroupXgeInputTransform;
-static xui_context g_xuiInternalGroupXgeDragContext;
-static xui_data_object g_xuiInternalGroupXgeDragData;
-static uint64_t g_xuiInternalGroupXgeDragRevision;
+static xui_xge_input_transform_t g_xuiXgeInputTransform;
+static xui_context g_xuiXgeDragContext;
+static xui_data_object g_xuiXgeDragData;
+static uint64_t g_xuiXgeDragRevision;
 static uint32_t __xuiXgeMapModifiers(uint32_t iModifiers);
 
 static int __xuiXgeResult(int iRet)
@@ -151,9 +151,9 @@ static int __xuiXgeDragDataWrap(xge_data_object pSource,
 
 static int __xuiXgeDragDataClear(xui_context context,int status)
 {
-    xui_data_object previous=g_xuiInternalGroupXgeDragData;g_xuiInternalGroupXgeDragData=NULL;
+    xui_data_object previous=g_xuiXgeDragData;g_xuiXgeDragData=NULL;
     if(!previous)return status;
-    if(g_xuiInternalGroupXgeDragRevision!=UINT64_MAX)++g_xuiInternalGroupXgeDragRevision;
+    if(g_xuiXgeDragRevision!=UINT64_MAX)++g_xuiXgeDragRevision;
     xerror* first=xrtTakeError();if(status==XUI_OK && first)status=XUI_ERROR_CALLBACK_FAILED;
     int dropped=XUI_OK;bool consumed=true;
     if(xuiDataObjectIsOwned(previous))dropped=xuiDataObjectReleaseOwnerChecked(previous,&consumed);
@@ -161,12 +161,12 @@ static int __xuiXgeDragDataClear(xui_context context,int status)
     xuiInternalContextCleanupOutcome(context,dropped,&status,&first);xrtSetErrorTake(first);
     /* Only caller-managed raw C misuse can violate creator/owner preflight.
      * Keep that actual owner visible instead of silently losing its carrier. */
-    if(!consumed && !g_xuiInternalGroupXgeDragData)g_xuiInternalGroupXgeDragData=previous;
+    if(!consumed && !g_xuiXgeDragData)g_xuiXgeDragData=previous;
     return status;
 }
 static int __xuiXgeDragEvent(const xge_drag_event_t* event,uint32_t* effect,void* user)
 {
-    xui_context context=user;xui_xge_input_transform_t* transform=&g_xuiInternalGroupXgeInputTransform;
+    xui_context context=user;xui_xge_input_transform_t* transform=&g_xuiXgeInputTransform;
     if(!effect || !event)return XGE_ERROR_INVALID_ARGUMENT;
     *effect=XGE_DRAG_EFFECT_NONE;
     uint64_t uiThread=xgeInternalTransferThreadId();
@@ -184,11 +184,11 @@ static int __xuiXgeDragEvent(const xge_drag_event_t* event,uint32_t* effect,void
     if(entering){
         status=__xuiXgeDragDataClear(context,XUI_OK);
         if(status!=XUI_OK)goto finish;
-        if(g_xuiInternalGroupXgeDragContext!=context)goto finish;
-        if(g_xuiInternalGroupXgeDragRevision==UINT64_MAX){status=XUI_ERROR_INVALID_STATE;goto finish;}
+        if(g_xuiXgeDragContext!=context)goto finish;
+        if(g_xuiXgeDragRevision==UINT64_MAX){status=XUI_ERROR_INVALID_STATE;goto finish;}
         xui_data_object incoming=NULL;status=__xuiXgeDragDataWrap(event->pData,&incoming);
         if(status!=XUI_OK)goto finish;
-        g_xuiInternalGroupXgeDragData=incoming;++g_xuiInternalGroupXgeDragRevision;type=XUI_DRAG_EXTERNAL_ENTER;
+        g_xuiXgeDragData=incoming;++g_xuiXgeDragRevision;type=XUI_DRAG_EXTERNAL_ENTER;
     }else if(event->iType==XGE_DRAG_EVENT_OVER)type=XUI_DRAG_EXTERNAL_OVER;
     else if(event->iType==XGE_DRAG_EVENT_LEAVE)type=XUI_DRAG_EXTERNAL_LEAVE;
     else if(event->iType==XGE_DRAG_EVENT_DROP)type=XUI_DRAG_EXTERNAL_DROP;
@@ -198,11 +198,11 @@ static int __xuiXgeDragEvent(const xge_drag_event_t* event,uint32_t* effect,void
        (!context->bTransferActive || !context->bTransferExternal)){
         status=__xuiXgeDragDataClear(context,XUI_OK);goto finish;
     }
-    uint64_t revision=g_xuiInternalGroupXgeDragRevision;
+    uint64_t revision=g_xuiXgeDragRevision;
     status=xuiDragExternalEvent(context,type,x,y,__xuiXgeMapModifiers(event->iModifiers),
-        type==XUI_DRAG_EXTERNAL_ENTER ? g_xuiInternalGroupXgeDragData:NULL,event->iAllowedEffects,event->iSuggestedEffect,&negotiated);
+        type==XUI_DRAG_EXTERNAL_ENTER ? g_xuiXgeDragData:NULL,event->iAllowedEffects,event->iSuggestedEffect,&negotiated);
     if((type==XUI_DRAG_EXTERNAL_LEAVE || type==XUI_DRAG_EXTERNAL_DROP || type==XUI_DRAG_EXTERNAL_CANCEL) &&
-       g_xuiInternalGroupXgeDragContext==context && g_xuiInternalGroupXgeDragRevision==revision)status=__xuiXgeDragDataClear(context,status);
+       g_xuiXgeDragContext==context && g_xuiXgeDragRevision==revision)status=__xuiXgeDragDataClear(context,status);
 finish:
     {xerror* first=xrtTakeError();status=xuiInternalCallScopeEndOutcome(&scope,status,&first);xrtSetErrorTake(first);}
     if(status==XUI_OK)*effect=negotiated;
@@ -876,7 +876,7 @@ static int __xuiXgeImeSetCandidateRect(xui_resource_group pGroup, xui_rect_t tRe
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 	(void)pGroup;
-	pTransform = &g_xuiInternalGroupXgeInputTransform;
+	pTransform = &g_xuiXgeInputTransform;
 	if ( pTransform->bValid && pTransform->tViewport.iW > 0 &&
 	     pTransform->tViewport.iH > 0 ) {
 		tXgeRect.fX = pTransform->tWindowRect.fX +
@@ -2396,10 +2396,10 @@ typedef struct xui_xge_ime_ui_t {
 
 #define XUI_XGE_IME_TEXT_WINDOW_BYTES (64 * 1024)
 
-static xui_context g_xuiInternalGroupXgeImeTextContext;
-static xui_xge_ime_ui_t g_xuiInternalGroupXgeImeUi;
-static char* g_xuiInternalGroupXgeImeSnapshotText;
-static int g_xuiInternalGroupXgeImeSnapshotCapacity;
+static xui_context g_xuiXgeImeTextContext;
+static xui_xge_ime_ui_t g_xuiXgeImeUi;
+static char* g_xuiXgeImeSnapshotText;
+static int g_xuiXgeImeSnapshotCapacity;
 
 #ifdef _WIN32
 /* XGE has one native input queue. The route belongs to its bound XUI context. */
@@ -2410,11 +2410,11 @@ typedef struct xui_xge_space_route_t {
 	uint32_t arrPending[2];
 } xui_xge_space_route_t;
 
-static xui_xge_space_route_t g_xuiInternalGroupXgeSpaceRoute;
+static xui_xge_space_route_t g_xuiXgeSpaceRoute;
 
 static void __xuiXgeResetSpaceRoute(void)
 {
-	g_xuiInternalGroupXgeSpaceRoute = (xui_xge_space_route_t){0};
+	g_xuiXgeSpaceRoute = (xui_xge_space_route_t){0};
 }
 
 static bool __xuiXgeHasNativeScan(const xge_input_event_t* pEvent)
@@ -2429,11 +2429,11 @@ static struct {
 	uint8_t arrDown[0x200 / 8];
 	unsigned int iDownCount;
 	int iAltScan;
-} g_xuiInternalGroupXgeBareAlt;
+} g_xuiXgeBareAlt;
 
 static void __xuiXgeResetBareAlt(void)
 {
-	memset(&g_xuiInternalGroupXgeBareAlt, 0, sizeof(g_xuiInternalGroupXgeBareAlt));
+	memset(&g_xuiXgeBareAlt, 0, sizeof(g_xuiXgeBareAlt));
 }
 
 static bool __xuiXgeBareAlt(const xge_input_event_t* pEvent, uint32_t iModifiers)
@@ -2449,7 +2449,7 @@ static bool __xuiXgeBareAlt(const xge_input_event_t* pEvent, uint32_t iModifiers
 	case XGE_EVENT_MOUSE_CANCEL:
 	case XGE_EVENT_TOUCH_BEGIN:
 	case XGE_EVENT_TOUCH_END:
-		g_xuiInternalGroupXgeBareAlt.iAltScan = 0;
+		g_xuiXgeBareAlt.iAltScan = 0;
 		return false;
 	case XGE_EVENT_KEY_DOWN:
 	case XGE_EVENT_KEY_UP:
@@ -2460,32 +2460,32 @@ static bool __xuiXgeBareAlt(const xge_input_event_t* pEvent, uint32_t iModifiers
 
 	int iScan = pEvent->iScanCode;
 	if ( !__xuiXgeHasNativeScan(pEvent) || iScan >= 0x200 ) {
-		g_xuiInternalGroupXgeBareAlt.iAltScan = 0;
+		g_xuiXgeBareAlt.iAltScan = 0;
 		return false;
 	}
 	bool bAlt = pEvent->iKey == XGE_KEY_LEFT_ALT || pEvent->iKey == XGE_KEY_RIGHT_ALT;
-	bool bArmed = bAlt && g_xuiInternalGroupXgeBareAlt.iAltScan == iScan;
+	bool bArmed = bAlt && g_xuiXgeBareAlt.iAltScan == iScan;
 	bool bDown = pEvent->iType == XGE_EVENT_KEY_DOWN;
-	uint8_t* pByte = &g_xuiInternalGroupXgeBareAlt.arrDown[iScan / 8];
+	uint8_t* pByte = &g_xuiXgeBareAlt.arrDown[iScan / 8];
 	uint8_t iBit = (uint8_t)(1u << (iScan % 8));
 	if ( bDown ) {
 		bool bRepeat = (pEvent->iFlags & XGE_INPUT_EVENT_FLAG_REPEAT) != 0u;
 		if ( bAlt && iModifiers == XUI_MOD_ALT &&
-		     (bRepeat ? bArmed : g_xuiInternalGroupXgeBareAlt.iDownCount == 0) ) {
-			g_xuiInternalGroupXgeBareAlt.iAltScan = iScan;
+		     (bRepeat ? bArmed : g_xuiXgeBareAlt.iDownCount == 0) ) {
+			g_xuiXgeBareAlt.iAltScan = iScan;
 		} else {
-			g_xuiInternalGroupXgeBareAlt.iAltScan = 0;
+			g_xuiXgeBareAlt.iAltScan = 0;
 		}
 		if ( !(*pByte & iBit) ) {
 			*pByte |= iBit;
-			++g_xuiInternalGroupXgeBareAlt.iDownCount;
+			++g_xuiXgeBareAlt.iDownCount;
 		}
 		return false;
 	}
-	g_xuiInternalGroupXgeBareAlt.iAltScan = 0;
+	g_xuiXgeBareAlt.iAltScan = 0;
 	if ( *pByte & iBit ) {
 		*pByte &= (uint8_t)~iBit;
-		--g_xuiInternalGroupXgeBareAlt.iDownCount;
+		--g_xuiXgeBareAlt.iDownCount;
 	}
 	return bArmed && iModifiers == 0u;
 }
@@ -2498,29 +2498,29 @@ static bool __xuiXgeSpaceRepeat(const xge_input_event_t* pEvent)
 
 static void __xuiXgeRememberSpace(const xge_input_event_t* pEvent, uint64_t iFocusOwner)
 {
-	uint32_t* pPending = &g_xuiInternalGroupXgeSpaceRoute.arrPending[__xuiXgeSpaceRepeat(pEvent)];
-	g_xuiInternalGroupXgeSpaceRoute.iFocusOwner = iFocusOwner;
-	g_xuiInternalGroupXgeSpaceRoute.iScanCode = pEvent->iScanCode;
-	g_xuiInternalGroupXgeSpaceRoute.bHeld = true;
+	uint32_t* pPending = &g_xuiXgeSpaceRoute.arrPending[__xuiXgeSpaceRepeat(pEvent)];
+	g_xuiXgeSpaceRoute.iFocusOwner = iFocusOwner;
+	g_xuiXgeSpaceRoute.iScanCode = pEvent->iScanCode;
+	g_xuiXgeSpaceRoute.bHeld = true;
 	if ( *pPending != UINT32_MAX ) ++*pPending;
 }
 
 static bool __xuiXgeConsumeSpaceText(const xge_input_event_t* pEvent, uint64_t iFocusOwner)
 {
 	if ( !__xuiXgeHasNativeScan(pEvent) ||
-	     pEvent->iScanCode != g_xuiInternalGroupXgeSpaceRoute.iScanCode ) return false;
-	uint32_t* pPending = &g_xuiInternalGroupXgeSpaceRoute.arrPending[__xuiXgeSpaceRepeat(pEvent)];
+	     pEvent->iScanCode != g_xuiXgeSpaceRoute.iScanCode ) return false;
+	uint32_t* pPending = &g_xuiXgeSpaceRoute.arrPending[__xuiXgeSpaceRepeat(pEvent)];
 	if ( *pPending == 0 ) return false;
 	--*pPending;
 	/* Button activation may transfer focus on key-up, after key-down
 	 * was consumed but before TranslateMessage's WM_CHAR is dispatched. */
-	return pEvent->iCodepoint == ' ' && g_xuiInternalGroupXgeSpaceRoute.iFocusOwner != iFocusOwner;
+	return pEvent->iCodepoint == ' ' && g_xuiXgeSpaceRoute.iFocusOwner != iFocusOwner;
 }
 #endif
 
 static void __xuiXgeImeFocusChanged(xui_context context)
 {
-	if (g_xuiInternalGroupXgeImeTextContext == context)
+	if (g_xuiXgeImeTextContext == context)
 		xgeInternalImeSetFocusOwner(context->iImeOwner);
 }
 
@@ -2529,14 +2529,14 @@ static int __xuiXgeImeSnapshotReserve(int iCapacity)
 	char* sNew;
 	int iNewCapacity;
 
-	if ( iCapacity <= g_xuiInternalGroupXgeImeSnapshotCapacity ) return XUI_OK;
-	iNewCapacity = (g_xuiInternalGroupXgeImeSnapshotCapacity > 0) ?
-		g_xuiInternalGroupXgeImeSnapshotCapacity : 4096;
+	if ( iCapacity <= g_xuiXgeImeSnapshotCapacity ) return XUI_OK;
+	iNewCapacity = (g_xuiXgeImeSnapshotCapacity > 0) ?
+		g_xuiXgeImeSnapshotCapacity : 4096;
 	while ( iNewCapacity < iCapacity ) iNewCapacity *= 2;
-	sNew = (char*)xrtRealloc(g_xuiInternalGroupXgeImeSnapshotText, (size_t)iNewCapacity);
+	sNew = (char*)xrtRealloc(g_xuiXgeImeSnapshotText, (size_t)iNewCapacity);
 	if ( sNew == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	g_xuiInternalGroupXgeImeSnapshotText = sNew;
-	g_xuiInternalGroupXgeImeSnapshotCapacity = iNewCapacity;
+	g_xuiXgeImeSnapshotText = sNew;
+	g_xuiXgeImeSnapshotCapacity = iNewCapacity;
 	return XUI_OK;
 }
 
@@ -2673,9 +2673,9 @@ static void __xuiXgeImeCandidateSelected(xui_widget pWidget, int iIndex, void* p
 
 static void __xuiXgeImeCandidateClose(xui_context pContext)
 {
-	if ( g_xuiInternalGroupXgeImeUi.pContext != pContext ) return;
-	if ( g_xuiInternalGroupXgeImeUi.pPopup != NULL ) {
-		(void)xuiPopupSetOpen(g_xuiInternalGroupXgeImeUi.pPopup, 0);
+	if ( g_xuiXgeImeUi.pContext != pContext ) return;
+	if ( g_xuiXgeImeUi.pPopup != NULL ) {
+		(void)xuiPopupSetOpen(g_xuiXgeImeUi.pPopup, 0);
 	}
 }
 
@@ -2690,15 +2690,15 @@ static int __xuiXgeImeCandidateEnsure(xui_context pContext)
 	if ( pContext == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pFocus = xuiGetFocusWidget(pContext);
 	if ( pFocus == NULL ) return XUI_ERROR_NOT_INITIALIZED;
-	if ( g_xuiInternalGroupXgeImeUi.pContext == pContext &&
-	     g_xuiInternalGroupXgeImeUi.pPopup != NULL && g_xuiInternalGroupXgeImeUi.pList != NULL ) return XUI_OK;
-	if ( g_xuiInternalGroupXgeImeUi.pContext != NULL &&
-	     g_xuiInternalGroupXgeImeUi.pContext != pContext &&
-	     g_xuiInternalGroupXgeImeUi.pPopup != NULL ) {
-		xuiWidgetDestroy(g_xuiInternalGroupXgeImeUi.pPopup);
+	if ( g_xuiXgeImeUi.pContext == pContext &&
+	     g_xuiXgeImeUi.pPopup != NULL && g_xuiXgeImeUi.pList != NULL ) return XUI_OK;
+	if ( g_xuiXgeImeUi.pContext != NULL &&
+	     g_xuiXgeImeUi.pContext != pContext &&
+	     g_xuiXgeImeUi.pPopup != NULL ) {
+		xuiWidgetDestroy(g_xuiXgeImeUi.pPopup);
 	}
-	memset(&g_xuiInternalGroupXgeImeUi, 0, sizeof(g_xuiInternalGroupXgeImeUi));
-	g_xuiInternalGroupXgeImeUi.pContext = pContext;
+	memset(&g_xuiXgeImeUi, 0, sizeof(g_xuiXgeImeUi));
+	g_xuiXgeImeUi.pContext = pContext;
 	memset(&tPopup, 0, sizeof(tPopup));
 	tPopup.iSize = sizeof(tPopup);
 	tPopup.pOwner = pFocus;
@@ -2719,9 +2719,9 @@ static int __xuiXgeImeCandidateEnsure(xui_context pContext)
 	tPopup.iPanelColor = XUI_COLOR_RGBA(248, 250, 252, 255);
 	tPopup.iBorderColor = XUI_COLOR_RGBA(148, 163, 184, 255);
 	tPopup.iShadowColor = XUI_COLOR_RGBA(15, 23, 42, 70);
-	iRet = xuiPopupCreate(pContext, &g_xuiInternalGroupXgeImeUi.pPopup, &tPopup);
+	iRet = xuiPopupCreate(pContext, &g_xuiXgeImeUi.pPopup, &tPopup);
 	if ( iRet != XUI_OK ) goto fail;
-	pContent = xuiPopupGetContentWidget(g_xuiInternalGroupXgeImeUi.pPopup);
+	pContent = xuiPopupGetContentWidget(g_xuiXgeImeUi.pPopup);
 	if ( pContent == NULL ) {
 		iRet = XUI_ERROR_NOT_INITIALIZED;
 		goto fail;
@@ -2739,22 +2739,22 @@ static int __xuiXgeImeCandidateEnsure(xui_context pContext)
 	tList.iHoverColor = XUI_COLOR_RGBA(226, 232, 240, 255);
 	tList.iSelectedColor = XUI_COLOR_RGBA(47, 128, 237, 255);
 	tList.iTextColor = XUI_COLOR_RGBA(30, 41, 59, 255);
-	iRet = xuiListViewCreate(pContext, &g_xuiInternalGroupXgeImeUi.pList, &tList);
+	iRet = xuiListViewCreate(pContext, &g_xuiXgeImeUi.pList, &tList);
 	if ( iRet != XUI_OK ) goto fail;
-	iRet = xuiWidgetAddChild(pContent, g_xuiInternalGroupXgeImeUi.pList);
+	iRet = xuiWidgetAddChild(pContent, g_xuiXgeImeUi.pList);
 	if ( iRet != XUI_OK ) goto fail;
-	(void)xuiWidgetSetFocusable(g_xuiInternalGroupXgeImeUi.pList, 0);
-	(void)xuiWidgetSetTabStop(g_xuiInternalGroupXgeImeUi.pList, 0);
-	iRet = xuiListViewSetSelect(g_xuiInternalGroupXgeImeUi.pList,
-		__xuiXgeImeCandidateSelected, &g_xuiInternalGroupXgeImeUi);
+	(void)xuiWidgetSetFocusable(g_xuiXgeImeUi.pList, 0);
+	(void)xuiWidgetSetTabStop(g_xuiXgeImeUi.pList, 0);
+	iRet = xuiListViewSetSelect(g_xuiXgeImeUi.pList,
+		__xuiXgeImeCandidateSelected, &g_xuiXgeImeUi);
 	if ( iRet != XUI_OK ) goto fail;
 	return XUI_OK;
 
 fail:
-	if ( g_xuiInternalGroupXgeImeUi.pPopup != NULL ) {
-		xuiWidgetDestroy(g_xuiInternalGroupXgeImeUi.pPopup);
+	if ( g_xuiXgeImeUi.pPopup != NULL ) {
+		xuiWidgetDestroy(g_xuiXgeImeUi.pPopup);
 	}
-	memset(&g_xuiInternalGroupXgeImeUi, 0, sizeof(g_xuiInternalGroupXgeImeUi));
+	memset(&g_xuiXgeImeUi, 0, sizeof(g_xuiXgeImeUi));
 	return iRet;
 }
 
@@ -2831,25 +2831,25 @@ static int __xuiXgeImeCandidateSync(xui_context pContext)
 	}
 	if ( fWidth > 480.0f ) fWidth = 480.0f;
 	iRows = (iCount < 10) ? iCount : 10;
-	g_xuiInternalGroupXgeImeUi.bSyncing = 1;
-	g_xuiInternalGroupXgeImeUi.iPageStart = iFirst;
-	g_xuiInternalGroupXgeImeUi.bCanSelect = tInfo.bCanSelect;
-	iRet = xuiListViewSetItems(g_xuiInternalGroupXgeImeUi.pList, arrItems, iCount);
+	g_xuiXgeImeUi.bSyncing = 1;
+	g_xuiXgeImeUi.iPageStart = iFirst;
+	g_xuiXgeImeUi.bCanSelect = tInfo.bCanSelect;
+	iRet = xuiListViewSetItems(g_xuiXgeImeUi.pList, arrItems, iCount);
 	if ( iRet == XUI_OK ) {
-		(void)xuiWidgetSetEnabled(g_xuiInternalGroupXgeImeUi.pList, tInfo.bCanSelect);
-		(void)xuiListViewSetSelected(g_xuiInternalGroupXgeImeUi.pList,
+		(void)xuiWidgetSetEnabled(g_xuiXgeImeUi.pList, tInfo.bCanSelect);
+		(void)xuiListViewSetSelected(g_xuiXgeImeUi.pList,
 			(tInfo.iSelection >= iFirst && tInfo.iSelection < iFirst + iCount) ?
 			tInfo.iSelection - iFirst : -1);
-		(void)xuiWidgetSetRect(g_xuiInternalGroupXgeImeUi.pList,
+		(void)xuiWidgetSetRect(g_xuiXgeImeUi.pList,
 			(xui_rect_t){0.0f, 0.0f, fWidth, (float)iRows * 28.0f});
-		(void)xuiPopupSetOwner(g_xuiInternalGroupXgeImeUi.pPopup, pFocus);
-		(void)xuiPopupSetContentSize(g_xuiInternalGroupXgeImeUi.pPopup, fWidth, (float)iRows * 28.0f);
+		(void)xuiPopupSetOwner(g_xuiXgeImeUi.pPopup, pFocus);
+		(void)xuiPopupSetContentSize(g_xuiXgeImeUi.pPopup, fWidth, (float)iRows * 28.0f);
 		tAnchor = xuiHasImeCandidateRect(pContext) ?
 			xuiGetImeCandidateRect(pContext) : xuiWidgetGetWorldRect(pFocus);
-		(void)xuiPopupSetAnchorRect(g_xuiInternalGroupXgeImeUi.pPopup, tAnchor);
-		(void)xuiPopupSetOpen(g_xuiInternalGroupXgeImeUi.pPopup, 1);
+		(void)xuiPopupSetAnchorRect(g_xuiXgeImeUi.pPopup, tAnchor);
+		(void)xuiPopupSetOpen(g_xuiXgeImeUi.pPopup, 1);
 	}
-	g_xuiInternalGroupXgeImeUi.bSyncing = 0;
+	g_xuiXgeImeUi.bSyncing = 0;
 
 cleanup:
 	for ( i = 0; i < iCount; i++ ) {
@@ -2864,7 +2864,7 @@ cleanup:
 #endif
 static void __xuiXgeDetachIme(xui_context pContext)
 {
-	if ( g_xuiInternalGroupXgeImeTextContext == pContext ) {
+	if ( g_xuiXgeImeTextContext == pContext ) {
 #ifdef _WIN32
 		__xuiXgeResetSpaceRoute();
 #if XUI_ENABLE_MENUBAR
@@ -2875,23 +2875,23 @@ static void __xuiXgeDetachIme(xui_context pContext)
 		(void)xgeImeSetTextClient(NULL);
 		pContext->onImeFocusChanged = NULL;
 		xgeInternalImeSetFocusOwner(0);
-		g_xuiInternalGroupXgeImeTextContext = NULL;
+		g_xuiXgeImeTextContext = NULL;
 	}
-	if ( g_xuiInternalGroupXgeImeUi.pContext == pContext ) {
-		memset(&g_xuiInternalGroupXgeImeUi, 0, sizeof(g_xuiInternalGroupXgeImeUi));
+	if ( g_xuiXgeImeUi.pContext == pContext ) {
+		memset(&g_xuiXgeImeUi, 0, sizeof(g_xuiXgeImeUi));
 	}
-	if ( g_xuiInternalGroupXgeInputTransform.pContext == pContext ) {
-		memset(&g_xuiInternalGroupXgeInputTransform, 0, sizeof(g_xuiInternalGroupXgeInputTransform));
+	if ( g_xuiXgeInputTransform.pContext == pContext ) {
+		memset(&g_xuiXgeInputTransform, 0, sizeof(g_xuiXgeInputTransform));
 	}
-	if ( g_xuiInternalGroupXgeDragContext == pContext ) {
+	if ( g_xuiXgeDragContext == pContext ) {
 		(void)xgeDragEventCallbackSet(NULL, NULL);
-		g_xuiInternalGroupXgeDragContext = NULL;
+		g_xuiXgeDragContext = NULL;
         (void)__xuiXgeDragDataClear(pContext,XUI_OK);
 	}
-	if ( g_xuiInternalGroupXgeImeSnapshotText != NULL ) {
-		xrtFree(g_xuiInternalGroupXgeImeSnapshotText);
-		g_xuiInternalGroupXgeImeSnapshotText = NULL;
-		g_xuiInternalGroupXgeImeSnapshotCapacity = 0;
+	if ( g_xuiXgeImeSnapshotText != NULL ) {
+		xrtFree(g_xuiXgeImeSnapshotText);
+		g_xuiXgeImeSnapshotText = NULL;
+		g_xuiXgeImeSnapshotCapacity = 0;
 	}
 }
 
@@ -2917,7 +2917,7 @@ static int __xuiXgeImeTextSnapshot(void* pUser, xge_ime_text_snapshot_t* pSnapsh
 	uint64_t iOwner;
 
 	(void)pUser;
-	pContext = g_xuiInternalGroupXgeImeTextContext;
+	pContext = g_xuiXgeImeTextContext;
 	if ( pContext == NULL || pSnapshot == NULL ) return XGE_ERROR_NOT_INITIALIZED;
 	pDocument = NULL;
 #if XUI_ENABLE_CODE_EDIT
@@ -2972,9 +2972,9 @@ static int __xuiXgeImeTextSnapshot(void* pUser, xge_ime_text_snapshot_t* pSnapsh
 		iRet = __xuiXgeImeSnapshotReserve(iCopyLength + 1);
 		if ( iRet != XUI_OK ) return XGE_ERROR_OUT_OF_MEMORY;
 		iRet = xuiCodeDocumentCopyRange(pDocument, iWindowStart, iWindowEnd,
-			g_xuiInternalGroupXgeImeSnapshotText, g_xuiInternalGroupXgeImeSnapshotCapacity, NULL);
+			g_xuiXgeImeSnapshotText, g_xuiXgeImeSnapshotCapacity, NULL);
 		if ( iRet != XUI_OK ) return XGE_ERROR;
-		sText = g_xuiInternalGroupXgeImeSnapshotText;
+		sText = g_xuiXgeImeSnapshotText;
 	}
 #endif
 	#if XUI_ENABLE_DOCUMENT_EDITOR
@@ -3002,10 +3002,10 @@ static int __xuiXgeImeTextSnapshot(void* pUser, xge_ime_text_snapshot_t* pSnapsh
 			iCopyLength = iWindowEnd - iWindowStart;
 			iRet = __xuiXgeImeSnapshotReserve(iCopyLength + 1);
 			if ( iRet != XUI_OK ) return XGE_ERROR_OUT_OF_MEMORY;
-			if ( iCopyLength > 0 ) memcpy(g_xuiInternalGroupXgeImeSnapshotText,
+			if ( iCopyLength > 0 ) memcpy(g_xuiXgeImeSnapshotText,
 				sText + iWindowStart, (size_t)iCopyLength);
-			g_xuiInternalGroupXgeImeSnapshotText[iCopyLength] = '\0';
-			sText = g_xuiInternalGroupXgeImeSnapshotText;
+			g_xuiXgeImeSnapshotText[iCopyLength] = '\0';
+			sText = g_xuiXgeImeSnapshotText;
 		}
 	}
 	memset(pSnapshot, 0, sizeof(*pSnapshot));
@@ -3128,10 +3128,10 @@ static int __xuiXgeBindImeTextClient(xui_context pContext)
 	int iRet;
 
 	if ( pContext == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( g_xuiInternalGroupXgeImeTextContext != pContext ) {
-		if ( g_xuiInternalGroupXgeImeTextContext != NULL ) {
+	if ( g_xuiXgeImeTextContext != pContext ) {
+		if ( g_xuiXgeImeTextContext != NULL ) {
 			xui_ime_composition_t cancel = {0};
-			previous = g_xuiInternalGroupXgeImeTextContext;
+			previous = g_xuiXgeImeTextContext;
 			xuiInternalOperationEnter(previous);
 			cancel.iSize = sizeof(cancel); cancel.sText = "";
 			(void)xuiInputImeCompositionEx(previous, &cancel);
@@ -3146,7 +3146,7 @@ static int __xuiXgeBindImeTextClient(xui_context pContext)
 		__xuiXgeResetBareAlt();
 #endif
 #endif
-		g_xuiInternalGroupXgeImeTextContext = pContext;
+		g_xuiXgeImeTextContext = pContext;
 		pContext->onImeFocusChanged = __xuiXgeImeFocusChanged;
 		xuiInternalInputInvalidateImeOwner(pContext);
 		__xuiXgeImeFocusChanged(pContext);
@@ -3224,7 +3224,7 @@ static int __xuiXgePumpQueuedInput(xui_context pContext,
 		iY = xuiInternalPixelFloor((tInput.fY - (float)tWindowRect.fY) *
 			(float)tViewport.iH / (float)tWindowRect.fH);
 #if defined(_WIN32) && XUI_ENABLE_MENUBAR
-		if ( g_xuiInternalGroupXgeImeTextContext == pContext && __xuiXgeBareAlt(&tInput, iModifiers) ) {
+		if ( g_xuiXgeImeTextContext == pContext && __xuiXgeBareAlt(&tInput, iModifiers) ) {
 			/* Route the gesture directly; do not synthesize a public Alt or F10 key. */
 			iRet = xuiInternalMenuBarWin32BareAlt(pContext);
 			if ( iRet != XUI_OK ) return iRet;
@@ -3256,7 +3256,7 @@ static int __xuiXgePumpQueuedInput(xui_context pContext,
 			break;
 		case XGE_EVENT_WINDOW_BLUR:
 #ifdef _WIN32
-			if ( g_xuiInternalGroupXgeImeTextContext == pContext ) __xuiXgeResetSpaceRoute();
+			if ( g_xuiXgeImeTextContext == pContext ) __xuiXgeResetSpaceRoute();
 #endif
 			memset(&tComposition, 0, sizeof(tComposition));
 			tComposition.iSize = sizeof(tComposition);
@@ -3288,16 +3288,16 @@ static int __xuiXgePumpQueuedInput(xui_context pContext,
 			iMapped = __xuiXgeMapKey(tInput.iKey);
 			if ( iMapped == 0 ) break;
 #ifdef _WIN32
-			const bool bNativeSpace = g_xuiInternalGroupXgeImeTextContext == pContext &&
+			const bool bNativeSpace = g_xuiXgeImeTextContext == pContext &&
 				iMapped == XUI_KEY_SPACE && __xuiXgeHasNativeScan(&tInput);
 			const uint64_t iFocusOwner = pContext->iImeOwner;
 			if ( bNativeSpace ) {
 				if ( !__xuiXgeSpaceRepeat(&tInput) ) {
 					__xuiXgeResetSpaceRoute();
-				} else if ( g_xuiInternalGroupXgeSpaceRoute.bHeld &&
-				            g_xuiInternalGroupXgeSpaceRoute.iFocusOwner != iFocusOwner &&
-				            g_xuiInternalGroupXgeSpaceRoute.iScanCode == tInput.iScanCode ) {
-					__xuiXgeRememberSpace(&tInput, g_xuiInternalGroupXgeSpaceRoute.iFocusOwner);
+				} else if ( g_xuiXgeSpaceRoute.bHeld &&
+				            g_xuiXgeSpaceRoute.iFocusOwner != iFocusOwner &&
+				            g_xuiXgeSpaceRoute.iScanCode == tInput.iScanCode ) {
+					__xuiXgeRememberSpace(&tInput, g_xuiXgeSpaceRoute.iFocusOwner);
 					xgeInputConsumeKey(tInput.iKey);
 					break;
 				}
@@ -3311,7 +3311,7 @@ static int __xuiXgePumpQueuedInput(xui_context pContext,
 				xgeInputConsumeKey(tInput.iKey);
 #ifdef _WIN32
 				if ( bNativeSpace && (iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER)) == 0u &&
-				     g_xuiInternalGroupXgeImeTextContext == pContext )
+				     g_xuiXgeImeTextContext == pContext )
 					__xuiXgeRememberSpace(&tInput, iFocusOwner);
 #endif
 			}
@@ -3322,10 +3322,10 @@ static int __xuiXgePumpQueuedInput(xui_context pContext,
 			if ( iMapped == 0 ) break;
 #ifdef _WIN32
 			/* Key-up may already have been queued when TranslateMessage posts the character. */
-			if ( g_xuiInternalGroupXgeImeTextContext == pContext &&
+			if ( g_xuiXgeImeTextContext == pContext &&
 			     iMapped == XUI_KEY_SPACE && __xuiXgeHasNativeScan(&tInput) &&
-			     g_xuiInternalGroupXgeSpaceRoute.iScanCode == tInput.iScanCode )
-				g_xuiInternalGroupXgeSpaceRoute.bHeld = false;
+			     g_xuiXgeSpaceRoute.iScanCode == tInput.iScanCode )
+				g_xuiXgeSpaceRoute.bHeld = false;
 #endif
 			iResult = 0u;
 			iRet = xuiInputKeyUpEx(pContext, iMapped, iModifiers, &iResult);
@@ -3334,7 +3334,7 @@ static int __xuiXgePumpQueuedInput(xui_context pContext,
 			break;
 		case XGE_EVENT_TEXT:
 #ifdef _WIN32
-			if ( g_xuiInternalGroupXgeImeTextContext == pContext &&
+			if ( g_xuiXgeImeTextContext == pContext &&
 			     __xuiXgeConsumeSpaceText(&tInput, pContext->iImeOwner) ) break;
 #endif
 			if ( (iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT)) != 0u ) break;
@@ -3420,8 +3420,8 @@ static int __xuiXgePumpQueuedInput(xui_context pContext,
 #if XUI_ENABLE_POPUP && XUI_ENABLE_LIST_VIEW
 	/* TSF can publish the list before the corresponding preedit. Use the
 	 * final local caret without refreshing the list or reopening the popup. */
-	xui_widget popup = g_xuiInternalGroupXgeImeUi.pPopup;
-	if ( g_xuiInternalGroupXgeImeUi.pContext == pContext && popup && !g_xuiInternalGroupXgeImeUi.bSyncing &&
+	xui_widget popup = g_xuiXgeImeUi.pPopup;
+	if ( g_xuiXgeImeUi.pContext == pContext && popup && !g_xuiXgeImeUi.bSyncing &&
 	     xuiHasImeCandidateRect(pContext) && xuiPopupIsOpen(popup) &&
 	     xuiPopupGetOwner(popup) == xuiGetFocusWidget(pContext) ) {
 		iRet = xuiPopupSetAnchorRect(popup, xuiGetImeCandidateRect(pContext));
@@ -3443,22 +3443,20 @@ XUI_API int xuiPumpInputRect(xui_context context,xui_rect_t window)
     if(window.fW<=0 || window.fH<=0)return XUI_ERROR_INVALID_ARGUMENT;
     xui_call_scope_t scope={0};int status=xuiCallScopeBegin(context,&scope);if(status!=XUI_OK)return status;
     uint64_t uiThread=xgeInternalTransferThreadId(),current=xrtThreadCurrentId();
-    /* Owned CPU contexts may measure/shape before a window exists, but must
-     * not install a raw GUI back-link before its dispatch thread is known.
-     * Legacy raw manual/offscreen callers keep their explicit same-thread C
-     * registration contract; they are not a safe cross-thread weak handle. */
+    /* Measuring text does not require a dispatch thread. Installing the
+     * input back-link requires a native or initialized manual host. */
     if(uiThread && uiThread!=current){status=XUI_ERROR_BUSY;goto finish;}
-    if(context->pGroup && !uiThread){status=XUI_ERROR_NOT_INITIALIZED;goto finish;}
+    if(!uiThread){status=XUI_ERROR_NOT_INITIALIZED;goto finish;}
     xui_size_t viewport=xuiGetViewportSize(context);
-    if(g_xuiInternalGroupXgeDragContext!=context){
-        if(g_xuiInternalGroupXgeDragRevision==UINT64_MAX){status=XUI_ERROR_INVALID_STATE;goto finish;}
+    if(g_xuiXgeDragContext!=context){
+        if(g_xuiXgeDragRevision==UINT64_MAX){status=XUI_ERROR_INVALID_STATE;goto finish;}
         status=__xuiXgeDragDataClear(context,XUI_OK);if(status!=XUI_OK)goto finish;
         if(context->bCloseRequested || context->bDestroyPending || context->bDestroying){status=XUI_ERROR_INVALID_STATE;goto finish;}
         status=xgeDragEventCallbackSetCheckedOwned(__xuiXgeDragEvent,context,NULL);if(status!=XGE_OK)goto finish;
-        g_xuiInternalGroupXgeDragContext=context;++g_xuiInternalGroupXgeDragRevision;
+        g_xuiXgeDragContext=context;++g_xuiXgeDragRevision;
     }
-    g_xuiInternalGroupXgeInputTransform.pContext=context;g_xuiInternalGroupXgeInputTransform.tWindowRect=window;
-    g_xuiInternalGroupXgeInputTransform.tViewport=viewport;g_xuiInternalGroupXgeInputTransform.bValid=1;
+    g_xuiXgeInputTransform.pContext=context;g_xuiXgeInputTransform.tWindowRect=window;
+    g_xuiXgeInputTransform.tViewport=viewport;g_xuiXgeInputTransform.bValid=1;
 #if defined(_WIN32)
     /* A missing provider must not disable keyboard/mouse input. Diagnose
      * transitions only: this path also runs on every steady-state frame. */

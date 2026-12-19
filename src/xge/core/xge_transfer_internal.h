@@ -13,8 +13,6 @@ typedef struct xge_transfer_run_scope_t {
 static xspinlock g_xgeTransferSpin=XRT_SPIN_INIT;
 static xge_transfer_run_scope_t* g_xgeTransferRun;
 static xatomic64 g_xgeTransferUiThread;
-uint64_t xgeInternalTransferThreadId(void)
-{return xrtAtomic64Load(&g_xgeTransferUiThread,XMEMORY_ACQUIRE);}
 static int __xgeTransferValidate(const xn_transfer_services_v1* services)
 {
     if(!services || services->iSize!=sizeof(*services) || services->iAbiTag!=XN_TRANSFER_SERVICES_V1_TAG ||

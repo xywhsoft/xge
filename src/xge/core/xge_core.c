@@ -70,6 +70,20 @@ static void __xgeUnitBackendEnded(void)
     __xgeFrameRunFailure(result);
 }
 
+uint64_t xgeInternalTransferThreadId(void)
+{
+    uint64_t thread=xrtAtomic64Load(&g_xgeTransferUiThread,XMEMORY_ACQUIRE);
+    if(thread)return thread;
+    /* Manual hosts can pump queued input before the native backend starts.
+     * Only the thread that completed Init may install the XUI back-link. */
+    (void)xrtSpinLock(&g_xgeGraphicsLifetime.lock);
+    if(g_xgeGraphicsLifetime.phase==XGE_GRAPHICS_READY && !g_xgeGraphicsLifetime.closing &&
+       g_xge.objDesc.iRunMode==XGE_RUN_MANUAL)
+        thread=g_xgeGraphicsLifetime.creatorThread;
+    (void)xrtSpinUnlock(&g_xgeGraphicsLifetime.lock);
+    return thread;
+}
+
 int xgeInit(const xge_desc_t* pDesc)
 {return xgeInitWithCode(pDesc,NULL);}
 
