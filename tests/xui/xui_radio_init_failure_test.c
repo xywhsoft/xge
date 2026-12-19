@@ -8,7 +8,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #if defined(XGE_TEST_STATIC)
 #include <xge_static_xrt_contract.h>
 #else
@@ -43,11 +43,11 @@ int main(void)
  assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
 #endif
  assert(xrtMemDebugEnable(true));xmemdebugsnapshot initial;xrtMemDebugSnapshot(&initial);
- static xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);
+ static xui_test_recorder_t backend;xuiTestRecorderInit(&backend);
  const xui_callback_owner_t owner={{&backendReferences,&ownerOps},hold,drop};
- xui_proxy proxy=NULL;xui_context ui=NULL;xui_widget group=NULL,warm=NULL;
+ xui_resource_group resourceGroup=NULL;xui_context ui=NULL;xui_widget group=NULL,warm=NULL;
  const xui_context_desc_t options={sizeof(options),XUI_SYSTEM_FONT_DISABLED,0,0};
- assert(xuiProxyCreateOwned(&backend.tProxy,&owner,&proxy)==XUI_OK&&xuiCreateOwnedEx(proxy,&options,&ui)==XUI_OK);
+ assert(xuiTestGroupCreate(&backend.hooks,&owner,&resourceGroup)==XUI_OK&&xuiTestGroupContext(resourceGroup,&options,&ui)==XUI_OK);
  assert(xuiRadioGroupCreate(ui,&group,NULL)==XUI_OK);
  const xui_radio_desc_t desc={.iSize=sizeof(desc),.sText="partial radio text",.bChecked=1};
  assert(xuiRadioGroupAddOption(group,&warm,&desc)==XUI_OK&&xuiWidgetDestroyChecked(warm)==XUI_OK);
@@ -61,6 +61,6 @@ int main(void)
   }
   assert(failures&&successes);
  }
- assert(xuiDestroyChecked(ui)==XUI_OK&&xuiProxyReleaseChecked(proxy)==XUI_OK&&backendReferences==1);xrtClearError();same_heap(&initial);
+ assert(xuiDestroyChecked(ui)==XUI_OK&&xuiInternalGroupReleaseChecked(resourceGroup)==XUI_OK&&backendReferences==1);xrtClearError();same_heap(&initial);
  puts("Radio init failure: 192 allocation prefixes, cleared outputs, parent state and exact heap cleanup passed");return 0;
 }

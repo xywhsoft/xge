@@ -2,7 +2,7 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,8 +11,8 @@
 #endif
 
 typedef struct panel_fixture_t {
-	xui_test_proxy_state_t tBackend;
-	xui_proxy pProxy;
+	xui_test_recorder_t tBackend;
+	xui_resource_group pGroup;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pPanel;
@@ -64,10 +64,10 @@ static bool traceOwner(const void* pRaw, xrtownershipvisitor onVisit, void* pUse
 
 static const xrtownershipops tOwnerOps = {countOwner, traceOwner};
 
-static int finalizeFont(xui_proxy pProxy, void* pRaw)
+static int finalizeFont(xui_resource_group pGroup, void* pRaw)
 {
 	font_probe_t* pProbe = *(font_probe_t**)pRaw;
-	(void)pProxy;
+	(void)pGroup;
 	++pProbe->iCalls;
 	if ( pProbe->pPanel != NULL ) {
 		pProbe->iNestedStatus = xuiPanelSetFont(pProbe->pPanel, pProbe->pReplacement);
@@ -80,11 +80,11 @@ static int finalizeFont(xui_proxy pProxy, void* pRaw)
 	return pProbe->iStatus;
 }
 
-static xui_font createFont(xui_proxy pProxy, font_probe_t* pProbe)
+static xui_font createFont(xui_resource_group pGroup, font_probe_t* pProbe)
 {
 	xui_font pFont = NULL;
 	void* pPayload = NULL;
-	assert(xuiFontCreateOwned(pProxy, sizeof(pProbe), finalizeFont, &pFont, &pPayload) == XUI_OK);
+	assert(xuiFontCreateOwned(pGroup, sizeof(pProbe), finalizeFont, &pFont, &pPayload) == XUI_OK);
 	*(font_probe_t**)pPayload = pProbe;
 	return pFont;
 }
@@ -102,12 +102,12 @@ static size_t fontRefs(xui_font pFont)
 
 static void setup(panel_fixture_t* pFixture)
 {
-	xuiTestProxyInit(&pFixture->tBackend);
+	xuiTestRecorderInit(&pFixture->tBackend);
 	pFixture->iOwnerRefs = 1;
 	const xui_callback_owner_t tOwner = {{&pFixture->iOwnerRefs, &tOwnerOps}, holdOwner, dropOwner};
 	const xui_context_desc_t tContextDesc = {.iSize = sizeof(tContextDesc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	assert(xuiProxyCreateOwned(&pFixture->tBackend.tProxy, &tOwner, &pFixture->pProxy) == XUI_OK);
-	assert(xuiCreateOwnedEx(pFixture->pProxy, &tContextDesc, &pFixture->pContext) == XUI_OK);
+	assert(xuiTestGroupCreate(&pFixture->tBackend.hooks, &tOwner, &pFixture->pGroup) == XUI_OK);
+	assert(xuiTestGroupContext(pFixture->pGroup, &tContextDesc, &pFixture->pContext) == XUI_OK);
 	assert(xuiPanelCreate(pFixture->pContext, &pFixture->pPanel, NULL) == XUI_OK);
 	pFixture->pTitle = xuiPanelGetTitleWidget(pFixture->pPanel);
 	assert(pFixture->pTitle != NULL);
@@ -116,7 +116,7 @@ static void setup(panel_fixture_t* pFixture)
 static void teardown(panel_fixture_t* pFixture)
 {
 	if ( pFixture->pContext != NULL ) assert(xuiDestroyChecked(pFixture->pContext) == XUI_OK);
-	assert(xuiProxyReleaseChecked(pFixture->pProxy) == XUI_OK);
+	assert(xuiInternalGroupReleaseChecked(pFixture->pGroup) == XUI_OK);
 	assert(pFixture->iOwnerRefs == 1);
 	assert(!xrtGetError());
 }
@@ -141,11 +141,11 @@ static void rejectedAndNested(void)
 	font_probe_t tBase = {0}, tCandidate = {0}, tOldTitle = {0}, tNewTitle = {0}, tForeignFont = {0};
 	setup(&tFixture);
 	setup(&tForeign);
-	xui_font pBase = createFont(tFixture.pProxy, &tBase);
-	xui_font pCandidate = createFont(tFixture.pProxy, &tCandidate);
-	xui_font pOldTitle = createFont(tFixture.pProxy, &tOldTitle);
-	xui_font pNewTitle = createFont(tFixture.pProxy, &tNewTitle);
-	xui_font pForeign = createFont(tForeign.pProxy, &tForeignFont);
+	xui_font pBase = createFont(tFixture.pGroup, &tBase);
+	xui_font pCandidate = createFont(tFixture.pGroup, &tCandidate);
+	xui_font pOldTitle = createFont(tFixture.pGroup, &tOldTitle);
+	xui_font pNewTitle = createFont(tFixture.pGroup, &tNewTitle);
+	xui_font pForeign = createFont(tForeign.pGroup, &tForeignFont);
 	assert(xuiPanelSetFont(tFixture.pPanel, pBase) == XUI_OK);
 	assert(xuiPanelSetFont(tFixture.pPanel, pForeign) == XUI_ERROR_INVALID_ARGUMENT);
 	assert(!xrtGetError() && xuiPanelGetFont(tFixture.pPanel) == pBase && xuiLabelGetFont(tFixture.pTitle) == pBase);
@@ -183,9 +183,9 @@ static bool cleanupFailure(bool bDiagnostic, bool bClear)
 	font_probe_t tTitle = {.iStatus = XUI_ERROR_BACKEND_FAILED};
 	font_probe_t tCandidate = {0};
 	setup(&tFixture);
-	xui_font pBase = createFont(tFixture.pProxy, &tBase);
-	xui_font pTitleFont = createFont(tFixture.pProxy, &tTitle);
-	xui_font pCandidate = bClear ? NULL : createFont(tFixture.pProxy, &tCandidate);
+	xui_font pBase = createFont(tFixture.pGroup, &tBase);
+	xui_font pTitleFont = createFont(tFixture.pGroup, &tTitle);
+	xui_font pCandidate = bClear ? NULL : createFont(tFixture.pGroup, &tCandidate);
 	assert(xuiPanelSetFont(tFixture.pPanel, pBase) == XUI_OK);
 	assert(xuiLabelSetFont(tFixture.pTitle, pTitleFont) == XUI_OK);
 	assert(xuiFontReleaseChecked(pBase) == XUI_OK && tBase.iCalls == 0);
@@ -231,9 +231,9 @@ static bool destroyDuringCleanup(bool bTitle, bool bContext, bool bDiagnostic)
 	assert(xuiWidgetLifetimeWatch(tFixture.pPanel, &tPanelWatch, countDestroyed, &iPanelDestroyed) == XUI_OK);
 	assert(xuiWidgetLifetimeWatch(tFixture.pTitle, &tTitleWatch, countDestroyed, &iTitleDestroyed) == XUI_OK);
 	assert(xuiWidgetLifetimeWatch(tFixture.pRoot, &tRootWatch, countDestroyed, &iRootDestroyed) == XUI_OK);
-	xui_font pPanelFont = createFont(tFixture.pProxy, &tPanel);
-	xui_font pTitleFont = createFont(tFixture.pProxy, &tTitle);
-	xui_font pCandidate = createFont(tFixture.pProxy, &tCandidate);
+	xui_font pPanelFont = createFont(tFixture.pGroup, &tPanel);
+	xui_font pTitleFont = createFont(tFixture.pGroup, &tTitle);
+	xui_font pCandidate = createFont(tFixture.pGroup, &tCandidate);
 	assert(xuiPanelSetFont(tFixture.pPanel, pPanelFont) == XUI_OK);
 	assert(xuiLabelSetFont(tFixture.pTitle, pTitleFont) == XUI_OK);
 	assert(xuiFontReleaseChecked(pPanelFont) == XUI_OK && xuiFontReleaseChecked(pTitleFont) == XUI_OK);
@@ -319,8 +319,8 @@ static bool sharedSlotFailure(slot_fault_proc onSlotFault, damage_fault_proc onD
 	/* The CPU fixture's mock surfaces are borrowed, not owned cache resources. */
 	assert(xuiWidgetSetCachePolicy(tFixture.pPanel, &tCache) == XUI_OK);
 	assert(xuiWidgetSetCachePolicy(tFixture.pTitle, &tCache) == XUI_OK);
-	xui_font pOld = createFont(tFixture.pProxy, &tOld);
-	xui_font pDefault = createFont(tFixture.pProxy, &tDefault);
+	xui_font pOld = createFont(tFixture.pGroup, &tOld);
+	xui_font pDefault = createFont(tFixture.pGroup, &tDefault);
 	assert(xuiSetDefaultFont(tFixture.pContext, pDefault) == XUI_OK);
 	assert(xuiPanelSetFont(tFixture.pPanel, pOld) == XUI_OK);
 	assert(xuiRenderPrepare(tFixture.pContext) == XUI_OK);
@@ -380,11 +380,11 @@ static bool damageAllocationFailure(damage_fault_proc onFault, bool bTitle, bool
 		tTitle = xuiWidgetGetWorldRect(tFixture.pTitle);
 		assert(tTitle.fW == 0 && tTitle.fH == 0);
 	}
-	xui_font pOld = createFont(tFixture.pProxy, &tOld);
-	xui_font pCandidate = bClear ? NULL : createFont(tFixture.pProxy, &tCandidate);
+	xui_font pOld = createFont(tFixture.pGroup, &tOld);
+	xui_font pCandidate = bClear ? NULL : createFont(tFixture.pGroup, &tCandidate);
 	assert(xuiPanelSetFont(tFixture.pPanel, pOld) == XUI_OK);
 	if ( bCleanupFailure ) {
-		xui_font pOldTitle = createFont(tFixture.pProxy, &tOldTitle);
+		xui_font pOldTitle = createFont(tFixture.pGroup, &tOldTitle);
 		assert(xuiLabelSetFont(tFixture.pTitle, pOldTitle) == XUI_OK);
 		assert(xuiFontReleaseChecked(pOldTitle) == XUI_OK && tOldTitle.iCalls == 0);
 		tOldTitle.iStatus = XUI_ERROR_BACKEND_FAILED;
@@ -419,7 +419,7 @@ static bool damageAllocationFailure(damage_fault_proc onFault, bool bTitle, bool
 }
 
 typedef struct title_render_probe_t {
-	xui_test_proxy_state_t tBackend;
+	xui_test_recorder_t tBackend;
 	xui_draw_text_proc onDraw;
 	xui_surface_draw_to_proc onCompose;
 	xui_font pDrawFont;
@@ -431,11 +431,11 @@ typedef struct title_render_probe_t {
 
 static const char sFaultTitle[] = "Fault title";
 
-static int trackTitleDraw(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pItem,
+static int trackTitleDraw(xui_test_hooks pGroup, xui_draw_context pDraw, const xui_text_item_t* pItem,
 	xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-	title_render_probe_t* pProbe = pProxy->pUser;
-	int iRet = pProbe->onDraw(pProxy, pDraw, pItem, tRect, iColor, iFlags);
+	title_render_probe_t* pProbe = pGroup->pUser;
+	int iRet = pProbe->onDraw(pGroup, pDraw, pItem, tRect, iColor, iFlags);
 	if ( iRet == XUI_OK && pItem->iTextSize == sizeof(sFaultTitle) - 1 &&
 		 memcmp(pItem->sText, sFaultTitle, sizeof(sFaultTitle) - 1) == 0 ) {
 		pProbe->pDrawFont = pItem->pFont;
@@ -444,11 +444,11 @@ static int trackTitleDraw(xui_proxy pProxy, xui_draw_context pDraw, const xui_te
 	return iRet;
 }
 
-static int trackTitleCompose(xui_proxy pProxy, xui_surface pTarget, xui_surface pSource,
+static int trackTitleCompose(xui_test_hooks pGroup, xui_surface pTarget, xui_surface pSource,
 	xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
-	title_render_probe_t* pProbe = pProxy->pUser;
-	int iRet = pProbe->onCompose(pProxy, pTarget, pSource, tSrc, tDst, iColor, iFlags);
+	title_render_probe_t* pProbe = pGroup->pUser;
+	int iRet = pProbe->onCompose(pGroup, pTarget, pSource, tSrc, tDst, iColor, iFlags);
 	if ( iRet == XUI_OK && pTarget == pProbe->pTarget ) {
 		assert(pProbe->iComposed < sizeof(pProbe->pComposed) / sizeof(pProbe->pComposed[0]));
 		pProbe->pComposed[pProbe->iComposed++] = pSource;
@@ -471,19 +471,19 @@ static bool renderAfterDamageFailure(damage_fault_proc onFault, bool bClear)
 	panel_fixture_t tFixture = {0};
 	title_render_probe_t tRender = {0};
 	xui_font pOld = NULL, pNew = NULL;
-	xuiTestProxyInit(&tRender.tBackend);
-	xui_proxy pProxy = &tRender.tBackend.tProxy;
-	tRender.onDraw = pProxy->drawText;
-	tRender.onCompose = pProxy->surfaceDrawTo;
-	pProxy->drawText = trackTitleDraw;
-	pProxy->surfaceDrawTo = trackTitleCompose;
-	assert(xuiCreate(&tFixture.pContext) == XUI_OK && xuiSetProxy(tFixture.pContext, pProxy) == XUI_OK);
+	xuiTestRecorderInit(&tRender.tBackend);
+	xui_test_hooks pGroup = &tRender.tBackend.hooks;
+	tRender.onDraw = pGroup->drawText;
+	tRender.onCompose = pGroup->surfaceDrawTo;
+	pGroup->drawText = trackTitleDraw;
+	pGroup->surfaceDrawTo = trackTitleCompose;
+	assert(xuiCreate(&tFixture.pContext) == XUI_OK && xuiTestRecord(tFixture.pContext, pGroup) == XUI_OK);
 	assert(xuiPanelCreate(tFixture.pContext, &tFixture.pPanel, NULL) == XUI_OK);
 	tFixture.pTitle = xuiPanelGetTitleWidget(tFixture.pPanel);
 	attachPanel(&tFixture);
 	assert(xuiPanelSetTitle(tFixture.pPanel, sFaultTitle) == XUI_OK);
-	assert(pProxy->fontLoadMemory(pProxy, &pOld, "old", 3, 12, XUI_FONT_FORMAT_TTF) == XUI_OK);
-	assert(pProxy->fontLoadMemory(pProxy, &pNew, "new", 3, 20, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	assert(pGroup->fontLoadMemory(pGroup, &pOld, "old", 3, 12, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	assert(pGroup->fontLoadMemory(pGroup, &pNew, "new", 3, 20, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	if ( bClear ) assert(xuiSetDefaultFont(tFixture.pContext, pNew) == XUI_OK);
 	assert(xuiPanelSetFont(tFixture.pPanel, pOld) == XUI_OK);
 	assert(xuiTestSurfaceCreate(&tRender.tBackend, &tRender.pTarget, 360, 250, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
@@ -507,9 +507,9 @@ static bool renderAfterDamageFailure(damage_fault_proc onFault, bool bClear)
 		bCompose ? "PASS" : "FAIL", bClear, bCompose, tRender.iComposed);
 
 	assert(xuiDestroyChecked(tFixture.pContext) == XUI_OK);
-	pProxy->surfaceDestroy(pProxy, tRender.pTarget);
-	pProxy->fontDestroy(pProxy, pNew);
-	pProxy->fontDestroy(pProxy, pOld);
+	pGroup->surfaceDestroy(pGroup, tRender.pTarget);
+	pGroup->fontDestroy(pGroup, pNew);
+	pGroup->fontDestroy(pGroup, pOld);
 	return bDraw && bCompose;
 }
 #endif
@@ -550,6 +550,6 @@ int main(int argc, char** argv)
 		if ( !sharedSlotFailure(onSlotFault, onFault, true, true, true) ) bPass = false;
 #endif
 	}
-	puts("PASS owned font and proxy teardown balances");
+	puts("PASS owned font and group teardown balances");
 	return bPass ? 0 : 1;
 }

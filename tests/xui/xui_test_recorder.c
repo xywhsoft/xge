@@ -32,6 +32,10 @@ static int finishRecording(xui_resource_group parent, void* payload)
 			*slot = hooks->next;
 			hooks->next = NULL;
 			hooks->group = NULL;
+			xui_callback_owner_t lifetime = hooks->lifetime;
+			hooks->lifetime = (xui_callback_owner_t){0};
+			if ( lifetime.onDrop && !lifetime.onDrop(lifetime.tReference.Data) )
+				return XUI_ERROR_CALLBACK_FAILED;
 			return XUI_OK;
 		}
 		slot = &hooks->next;
@@ -69,6 +73,32 @@ int xuiTestCreate(xui_test_hooks hooks, const xui_context_desc_t* desc, xui_cont
 		*output = NULL;
 	}
 	return status;
+}
+
+/* Fault tests retain their recorder payload until the last real owner
+ * drops. The lifetime hook belongs to the test and is never published. */
+int xuiTestGroupCreate(xui_test_hooks hooks, const xui_callback_owner_t* lifetime, xui_resource_group* output)
+{
+	if ( !hooks || !output || !lifetime || !lifetime->onHold || !lifetime->onDrop )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	*output = NULL;
+	xui_context seed = NULL;
+	int status = xuiTestCreate(hooks, NULL, &seed);
+	if ( status != XUI_OK ) return status;
+	if ( hooks->lifetime.onDrop || !lifetime->onHold(lifetime->tReference.Data) ) {
+		xuiDestroy(seed);
+		return XUI_ERROR_BUSY;
+	}
+	hooks->lifetime = *lifetime;
+	status = xuiInternalGroupAddRef(hooks->group);
+	if ( status == XUI_OK ) *output = hooks->group;
+	xuiDestroy(seed);
+	return status;
+}
+
+int xuiTestGroupContext(xui_resource_group group, const xui_context_desc_t* desc, xui_context* output)
+{
+	return xuiInternalCreateXgeContext(group, desc, output);
 }
 
 /* Tests can construct a retained font or target before the first window.

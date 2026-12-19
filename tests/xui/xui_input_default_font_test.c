@@ -1,6 +1,6 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -31,7 +31,7 @@ static struct {
 	xui_rect_t selection, caret;
 } seen;
 
-static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t *item,
+static int track_text(xui_test_hooks group, xui_draw_context draw, const xui_text_item_t *item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (strcmp(item->sText, placeholder) == 0) seen.placeholder = item->pFont;
@@ -40,34 +40,34 @@ static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 		seen.menu = item->pFont;
 		seen.menu_color = color;
 	}
-	return base_draw_text(proxy, draw, item, rect, color, flags);
+	return base_draw_text(group, draw, item, rect, color, flags);
 }
 
-static int track_shape(xui_proxy proxy, const xui_text_item_t *item, xui_text_shape_t *shape)
+static int track_shape(xui_test_hooks group, const xui_text_item_t *item, xui_text_shape_t *shape)
 {
 	if (item->iTextSize == sizeof(text) - 1 && memcmp(item->sText, text, sizeof(text) - 1) == 0)
 		seen.shaped = item->pFont;
-	return base_shape(proxy, item, shape);
+	return base_shape(group, item, shape);
 }
 
-static int track_fill(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
+static int track_fill(xui_test_hooks group, xui_draw_context draw, xui_rect_t rect, uint32_t color)
 {
 	if (color == selection_color) seen.selection = rect;
 	if (color == caret_color) seen.caret = rect;
-	return base_fill(proxy, draw, rect, color);
+	return base_fill(group, draw, rect, color);
 }
 
-static int track_draw_shape(xui_proxy proxy, xui_draw_context draw, const xui_text_shape_t *shape,
+static int track_draw_shape(xui_test_hooks group, xui_draw_context draw, const xui_text_shape_t *shape,
 	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	seen.shape_height = shape->fHeight;
-	return base_draw_shape(proxy, draw, shape, start, end, rect, color, flags);
+	return base_draw_shape(group, draw, shape, start, end, rect, color, flags);
 }
 
-static int prepare(xui_context context, xui_test_proxy_state_t *backend)
+static int prepare(xui_context context, xui_test_recorder_t *backend)
 {
 	memset(&seen, 0, sizeof(seen));
-	xuiTestProxyResetTextCounters(backend);
+	xuiTestRecorderResetTextCounters(backend);
 	return xuiLayout(context) == XUI_OK && xuiRenderPrepare(context) == XUI_OK;
 }
 
@@ -81,8 +81,8 @@ static void input_inheritance(bool late)
 		.iKind = XUI_INPUT_DECORATION_TEXT, .fPadding = 2, .sText = decoration};
 	const xui_style_property_t menu_style = {.iSize = sizeof(menu_style), .sName = "menu.text.color",
 		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = menu_color}};
-	xui_test_proxy_state_t backend;
-	xui_proxy proxy = &backend.tProxy;
+	xui_test_recorder_t backend;
+	xui_test_hooks group = &backend.hooks;
 	xui_context context = NULL;
 	xui_font a = NULL, b = NULL;
 	xui_widget root, input, empty, menu;
@@ -91,20 +91,20 @@ static void input_inheritance(bool late)
 	float selection_a, caret_a, decoration_a;
 
 	phase = late ? "Input created without a default" : "Input created with default A";
-	xuiTestProxyInit(&backend);
-	xuiTestProxyEnableFrameClock(&backend, 0);
-	xuiTestProxyEnableRetainedText(&backend);
-	base_draw_text = proxy->drawText;
-	base_shape = proxy->textShape;
-	base_draw_shape = proxy->drawTextShapeRange;
-	base_fill = proxy->drawRectFill;
-	proxy->drawText = track_text;
-	proxy->textShape = track_shape;
-	proxy->drawTextShapeRange = track_draw_shape;
-	proxy->drawRectFill = track_fill;
-	REQUIRE(xuiCreateEx(&context_desc, &context) == XUI_OK && xuiSetProxy(context, proxy) == XUI_OK);
-	REQUIRE(proxy->fontLoadMemory(proxy, &a, "a", 1, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		proxy->fontLoadMemory(proxy, &b, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	xuiTestRecorderInit(&backend);
+	xuiTestRecorderEnableFrameClock(&backend, 0);
+	xuiTestRecorderEnableRetainedText(&backend);
+	base_draw_text = group->drawText;
+	base_shape = group->textShape;
+	base_draw_shape = group->drawTextShapeRange;
+	base_fill = group->drawRectFill;
+	group->drawText = track_text;
+	group->textShape = track_shape;
+	group->drawTextShapeRange = track_draw_shape;
+	group->drawRectFill = track_fill;
+	REQUIRE(xuiCreateEx(&context_desc, &context) == XUI_OK && xuiTestRecord(context, group) == XUI_OK);
+	REQUIRE(group->fontLoadMemory(group, &a, "a", 1, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		group->fontLoadMemory(group, &b, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	REQUIRE(late || xuiSetDefaultFont(context, a) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(context, 640, 360) == XUI_OK &&
 		xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK &&
@@ -138,12 +138,12 @@ static void input_inheritance(bool late)
 	phase = "Reapplying default B does not redraw";
 	REQUIRE(xuiSetDefaultFont(context, b) == XUI_OK && prepare(context, &backend));
 	CHECK(!seen.shaped && !seen.placeholder && !seen.decoration && !seen.caret.fH &&
-		xuiTestProxyGetTextShapeRangeDrawCount(&backend) == 0);
+		xuiTestRecorderGetTextShapeRangeDrawCount(&backend) == 0);
 	if (late) goto done;
 
 	phase = "Explicit B pins an Input already displaying B";
 	REQUIRE(xuiInputSetFont(input, b) == XUI_OK && prepare(context, &backend));
-	CHECK(xuiTestProxyGetTextShapeRangeDrawCount(&backend) == 0);
+	CHECK(xuiTestRecorderGetTextShapeRangeDrawCount(&backend) == 0);
 	REQUIRE(xuiSetDefaultFont(context, a) == XUI_OK && prepare(context, &backend));
 	CHECK(xuiInputGetFont(input) == b && !seen.shaped && seen.placeholder == a);
 
@@ -165,8 +165,8 @@ static void input_inheritance(bool late)
 		xuiMenuGetItemRect(menu, 8).fW < wide);
 done:
 	if (context) xuiDestroy(context);
-	if (b) proxy->fontDestroy(proxy, b);
-	if (a) proxy->fontDestroy(proxy, a);
+	if (b) group->fontDestroy(group, b);
+	if (a) group->fontDestroy(group, a);
 }
 
 typedef struct {
@@ -185,10 +185,10 @@ static bool owner_trace(const void *raw, xrtownershipvisitor visit, void *user)
 	return true;
 }
 
-static int finalize_font(xui_proxy proxy, void *payload)
+static int finalize_font(xui_resource_group group, void *payload)
 {
 	font_probe *probe = *(font_probe **)payload;
-	(void)proxy;
+	(void)group;
 	++probe->calls;
 	if (probe->input) {
 		probe->observed = xuiInputGetFont(probe->input);
@@ -198,24 +198,24 @@ static int finalize_font(xui_proxy proxy, void *payload)
 	return probe->status;
 }
 
-static xui_font make_font(xui_proxy proxy, font_probe *probe)
+static xui_font make_font(xui_resource_group group, font_probe *probe)
 {
 	xui_font font = NULL;
 	void *payload = NULL;
-	if (xuiFontCreateOwned(proxy, sizeof(probe), finalize_font, &font, &payload) == XUI_OK)
+	if (xuiFontCreateOwned(group, sizeof(probe), finalize_font, &font, &payload) == XUI_OK)
 		*(font_probe **)payload = probe;
 	return font;
 }
 
-static int no_metrics(xui_proxy proxy, xui_font font, xui_font_metrics_t *metrics)
+static int no_metrics(xui_test_hooks group, xui_font font, xui_font_metrics_t *metrics)
 {
-	(void)proxy; (void)font; (void)metrics;
+	(void)group; (void)font; (void)metrics;
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int no_measure(xui_proxy proxy, const xui_text_item_t *item, xui_vec2_t *size)
+static int no_measure(xui_test_hooks group, const xui_text_item_t *item, xui_vec2_t *size)
 {
-	(void)proxy; (void)item; (void)size;
+	(void)group; (void)item; (void)size;
 	return XUI_ERROR_UNSUPPORTED;
 }
 
@@ -225,8 +225,10 @@ static void font_slot_failures(void)
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 	size_t refs = 1;
 	const xui_callback_owner_t owner = {{&refs, &owner_ops}, owner_hold, owner_drop};
-	xui_test_proxy_state_t backend;
-	xui_proxy proxy = NULL, foreign_proxy = NULL;
+	xui_test_recorder_t backend;
+	xui_resource_group group = NULL, foreign_group = NULL;
+	xui_test_recorder_t other;
+	xuiTestRecorderInit(&other);
 	xui_context context = NULL;
 	xui_widget input, menu;
 	xui_font a = NULL, b = NULL, busy = NULL, retiring = NULL, foreign = NULL;
@@ -234,18 +236,18 @@ static void font_slot_failures(void)
 	font_probe retiring_probe = {.status = XUI_ERROR_BACKEND_FAILED};
 
 	phase = "Input rejects foreign font before publication";
-	xuiTestProxyInit(&backend);
+	xuiTestRecorderInit(&backend);
 	/* These owned fonts need no backend payload for a closed Menu. */
-	backend.tProxy.fontGetMetrics = no_metrics;
-	backend.tProxy.textMeasure = no_measure;
-	REQUIRE(xuiProxyCreateOwned(&backend.tProxy, &owner, &proxy) == XUI_OK &&
-		xuiProxyCreateOwned(&backend.tProxy, &owner, &foreign_proxy) == XUI_OK &&
-		xuiCreateOwnedEx(proxy, &desc, &context) == XUI_OK &&
+	backend.hooks.fontGetMetrics = no_metrics;
+	backend.hooks.textMeasure = no_measure;
+	REQUIRE(xuiTestGroupCreate(&backend.hooks, &owner, &group) == XUI_OK &&
+		xuiTestGroupCreate(&other.hooks, &owner, &foreign_group) == XUI_OK &&
+		xuiTestGroupContext(group, &desc, &context) == XUI_OK &&
 		xuiInputCreate(context, &input, NULL) == XUI_OK);
 	menu = xuiInputGetMenuWidget(input);
-	REQUIRE(menu && (a = make_font(proxy, &a_probe)) && (b = make_font(proxy, &b_probe)) &&
-		(busy = make_font(proxy, &busy_probe)) && (retiring = make_font(proxy, &retiring_probe)) &&
-		(foreign = make_font(foreign_proxy, &foreign_probe)));
+	REQUIRE(menu && (a = make_font(group, &a_probe)) && (b = make_font(group, &b_probe)) &&
+		(busy = make_font(group, &busy_probe)) && (retiring = make_font(group, &retiring_probe)) &&
+		(foreign = make_font(foreign_group, &foreign_probe)));
 	REQUIRE(xuiInputSetFont(input, a) == XUI_OK);
 	CHECK(xuiInputSetFont(input, foreign) == XUI_ERROR_INVALID_ARGUMENT && !xrtGetError());
 	CHECK(xuiInputGetFont(input) == a && xuiMenuGetFont(menu) == a);
@@ -282,8 +284,8 @@ done:
 	if (retiring) CHECK(xuiFontReleaseChecked(retiring) == XUI_OK && retiring_probe.calls == 1);
 	xrtErrorFree(retiring_probe.error);
 	if (foreign) CHECK(xuiFontReleaseChecked(foreign) == XUI_OK && foreign_probe.calls == 1);
-	if (foreign_proxy) CHECK(xuiProxyReleaseChecked(foreign_proxy) == XUI_OK);
-	if (proxy) CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK);
+	if (foreign_group) CHECK(xuiInternalGroupReleaseChecked(foreign_group) == XUI_OK);
+	if (group) CHECK(xuiInternalGroupReleaseChecked(group) == XUI_OK);
 	CHECK(refs == 1 && !xrtGetError());
 }
 

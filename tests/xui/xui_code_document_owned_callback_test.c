@@ -107,9 +107,9 @@ static void saveDuringChange(void)
 }
 static void editorOwnedGraph(void)
 {
-    xui_test_proxy_state_t state;Owner backendOwner={.refs=1};xui_proxy proxy=proxyCreate(&state,&backendOwner);
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK);
-    unsigned finalized=0;xui_font font=fontCreate(proxy,&finalized,XUI_OK);assert(xuiSetDefaultFont(context,font)==XUI_OK);
+    xui_test_recorder_t state;Owner backendOwner={.refs=1};xui_resource_group group=groupCreate(&state,&backendOwner);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
+    unsigned finalized=0;xui_font font=fontCreate(group,&finalized,XUI_OK);assert(xuiSetDefaultFont(context,font)==XUI_OK);
     xui_widget editor=NULL;assert(xuiWidgetCreateTyped(context,xuiCodeEditGetType(context),&editor,NULL)==XUI_OK);
     xui_code_document document=xuiCodeEditGetDocument(editor);assert(document);
     ChangeOwner owner={.refs=1};ChangeEvent event={.owner=&owner};xui_callback_owner_t binding=changeRef(&owner);
@@ -118,7 +118,7 @@ static void editorOwnedGraph(void)
     assert(xuiContextTraceOwnership(context,ownedDocumentEdge,&owner) && matchingEdges==1);assert(xrtOwnershipScopeEnd(&freeze));
     bool consumed=true;assert(xuiCodeDocumentDestroyOwnerChecked(document,&consumed)==XUI_ERROR_INVALID_STATE && !consumed);
     assert(xuiDestroyChecked(context)==XUI_OK && owner.refs==1);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && finalized==1 && xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&backendOwner));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && finalized==1 && xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&backendOwner));
 }
 int main(void)
 {

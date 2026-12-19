@@ -42,7 +42,7 @@ static void workerSetup(DocUiTest* test)
 static void workerFinish(DocUiTest* test)
 {
     assert(xuiDocumentReleaseChecked(test->document)==XUI_OK);
-    assert(xuiFontReleaseChecked(test->font)==XUI_OK && xuiProxyReleaseChecked(test->base.proxy)==XUI_OK && drop(&test->base.owner));
+    assert(xuiFontReleaseChecked(test->font)==XUI_OK && xuiInternalGroupReleaseChecked(test->base.group)==XUI_OK && drop(&test->base.owner));
 }
 static void checkedNonblocking(void)
 {
@@ -126,8 +126,8 @@ static void exactModeScopes(void)
     assert(!xuiInternalDestroyWaitAllowed(outer.context) && !xuiInternalDestroyWaitAllowed(peer.context));
     xuiDestroy(outer.context);assert(visits>=2 && !xuiInternalDestroyWaitAllowed(peer.context));
     peerReady=true;assert(xuiDestroyChecked(peer.context)==XUI_OK);
-    assert(xuiFontReleaseChecked(outerFont)==XUI_OK && xuiProxyReleaseChecked(outer.proxy)==XUI_OK && drop(&outer.owner));
-    assert(xuiFontReleaseChecked(peerFont)==XUI_OK && xuiProxyReleaseChecked(peer.proxy)==XUI_OK && drop(&peer.owner));
+    assert(xuiFontReleaseChecked(outerFont)==XUI_OK && xuiInternalGroupReleaseChecked(outer.group)==XUI_OK && drop(&outer.owner));
+    assert(xuiFontReleaseChecked(peerFont)==XUI_OK && xuiInternalGroupReleaseChecked(peer.group)==XUI_OK && drop(&peer.owner));
 }
 int main(void)
 {

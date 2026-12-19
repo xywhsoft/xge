@@ -8,7 +8,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #if defined(XGE_TEST_STATIC)
 #include <xge_static_xrt_contract.h>
 #else
@@ -166,16 +166,16 @@ static const struct Case cases[]={
  {"fullHyperlink",fullHyperlink},{"fullInput",fullInput},{"fullTagInput",fullTagInput},
  {"fullTextEdit",fullTextEdit},{"fullTerminal",fullTerminal}
 };
-static xui_test_proxy_state_t backend;
-static void setup(Creator create,xui_proxy* proxy,xui_context* ui)
+static xui_test_recorder_t backend;
+static void setup(Creator create,xui_resource_group* group,xui_context* ui)
 {
  const xui_callback_owner_t owner={{&backendReferences,&ownerOps},hold,drop};
  const xui_context_desc_t options={sizeof(options),XUI_SYSTEM_FONT_DISABLED,0,0};xui_widget warm=NULL;
- assert(xuiProxyCreateOwned(&backend.tProxy,&owner,proxy)==XUI_OK&&xuiCreateOwnedEx(*proxy,&options,ui)==XUI_OK);
+ assert(xuiTestGroupCreate(&backend.hooks,&owner,group)==XUI_OK&&xuiTestGroupContext(*group,&options,ui)==XUI_OK);
  assert(create(*ui,&warm)==XUI_OK&&warm&&!xrtGetError());assert(xuiWidgetDestroyChecked(warm)==XUI_OK);
 }
-static void dispose(xui_proxy proxy,xui_context ui,const xmemdebugsnapshot* initial)
-{assert(xuiDestroyChecked(ui)==XUI_OK&&xuiProxyReleaseChecked(proxy)==XUI_OK&&backendReferences==1);xrtClearError();same_heap(initial);}
+static void dispose(xui_resource_group group,xui_context ui,const xmemdebugsnapshot* initial)
+{assert(xuiDestroyChecked(ui)==XUI_OK&&xuiInternalGroupReleaseChecked(group)==XUI_OK&&backendReferences==1);xrtClearError();same_heap(initial);}
 int main(int argc,char**argv)
 {
 #if defined(XGE_TEST_STATIC)
@@ -184,18 +184,18 @@ int main(int argc,char**argv)
  const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
 #endif
  assert(argc==2);int kind=atoi(argv[1]);assert(kind>=0&&kind<(int)(sizeof(cases)/sizeof(*cases)));
- assert(xrtMemDebugEnable(true));xmemdebugsnapshot initial;xrtMemDebugSnapshot(&initial);xuiTestProxyInit(&backend);
- Creator create=cases[kind].create;xui_proxy proxy=NULL;xui_context ui=NULL;xui_widget child=NULL;
- setup(create,&proxy,&ui);xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);assert(create(ui,&child)==XUI_OK&&child&&!xrtGetError());xrtMemDebugSnapshot(&after);
+ assert(xrtMemDebugEnable(true));xmemdebugsnapshot initial;xrtMemDebugSnapshot(&initial);xuiTestRecorderInit(&backend);
+ Creator create=cases[kind].create;xui_resource_group group=NULL;xui_context ui=NULL;xui_widget child=NULL;
+ setup(create,&group,&ui);xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);assert(create(ui,&child)==XUI_OK&&child&&!xrtGetError());xrtMemDebugSnapshot(&after);
  uint64 bound=(after.AllocCount-before.AllocCount)+(after.ReallocCount-before.ReallocCount)+8;assert(bound>=8&&bound<=8192);
- assert(xuiWidgetDestroyChecked(child)==XUI_OK);dispose(proxy,ui,&initial);
+ assert(xuiWidgetDestroyChecked(child)==XUI_OK);dispose(group,ui,&initial);
  unsigned failures=0,successes=0,triggered=0,untriggered=0;
  for(uint64 allowance=0;allowance<bound;++allowance){
-  proxy=NULL;ui=NULL;setup(create,&proxy,&ui);child=(xui_widget)(void*)&backend;
+  group=NULL;ui=NULL;setup(create,&group,&ui);child=(xui_widget)(void*)&backend;
   assert(xrtMemDebugFailAfter(allowance));int status=create(ui,&child);bool injected=xrtMemDebugFailTriggered();xrtMemDebugFailClear();
   if(injected)++triggered;else ++untriggered;
   if(status==XUI_OK){++successes;assert(child&&!xrtGetError());assert(xuiWidgetDestroyChecked(child)==XUI_OK);}else{++failures;assert(child==NULL);}
-  xrtClearError();assert(xuiDestroyChecked(ui)==XUI_OK&&xuiProxyReleaseChecked(proxy)==XUI_OK&&backendReferences==1);xrtClearError();
+  xrtClearError();assert(xuiDestroyChecked(ui)==XUI_OK&&xuiInternalGroupReleaseChecked(group)==XUI_OK&&backendReferences==1);xrtClearError();
   xrtMemDebugSnapshot(&after);
   if(after.LiveCount!=initial.LiveCount||after.LiveBytes!=initial.LiveBytes||after.InvalidFreeCount!=initial.InvalidFreeCount||after.DoubleFreeCount!=initial.DoubleFreeCount){
    printf("RETIREMENT %s budget=%llu live=%llu/%llu bytes=%llu/%llu invalid=%llu/%llu double=%llu/%llu\n",cases[kind].name,(unsigned long long)allowance,(unsigned long long)initial.LiveCount,(unsigned long long)after.LiveCount,(unsigned long long)initial.LiveBytes,(unsigned long long)after.LiveBytes,(unsigned long long)initial.InvalidFreeCount,(unsigned long long)after.InvalidFreeCount,(unsigned long long)initial.DoubleFreeCount,(unsigned long long)after.DoubleFreeCount);fflush(stdout);

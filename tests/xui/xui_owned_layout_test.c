@@ -4,9 +4,9 @@
 #undef main
 
 typedef struct LayoutProvider {
-    xui_test_proxy_state_t state;
+    xui_test_recorder_t state;
     Owner owner;
-    xui_proxy proxy;
+    xui_resource_group group;
     xui_context context;
     xui_text_layout layout;
     unsigned fontDrops,paintDrops,shapes,draws,invalidations;
@@ -27,9 +27,9 @@ static int layoutPaintDrop(void* raw)
     return p->paintStatus;
 }
 static const xui_text_paint_ownership_v1_t layoutPaintOps={sizeof(layoutPaintOps),XUI_TEXT_PAINT_OWNERSHIP_V1_TAG,layoutPaintReady,layoutPaintTrace,layoutPaintDrop};
-static int layoutShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_t* shape)
+static int layoutShape(xui_test_hooks group,const xui_text_item_t* item,xui_text_shape_t* shape)
 {
-    LayoutProvider* p=proxy->pUser;int n=item->iTextSize<0 ? (int)strlen(item->sText):item->iTextSize;
+    LayoutProvider* p=group->pUser;int n=item->iTextSize<0 ? (int)strlen(item->sText):item->iTextSize;
     *shape=(xui_text_shape_t){.iSize=sizeof(*shape),.iTextSize=n,.iFlags=item->iFlags,.fAscent=12,.fDescent=4,.fLineHeight=16,.fHeight=16,.fWidth=n*8};
     if(n){shape->pClusters=xrtCalloc(n,sizeof(*shape->pClusters));if(!shape->pClusters)return XUI_ERROR_OUT_OF_MEMORY;}
     shape->iClusterCount=n;
@@ -41,10 +41,10 @@ static int layoutShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shap
     if(p->oomAfterShape){p->oomAfterShape=false;assert(xrtMemDebugFailAfter(0));}
     return XUI_OK;
 }
-static int layoutDraw(xui_proxy proxy,xui_surface target,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
+static int layoutDraw(xui_test_hooks group,xui_surface target,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
 {
-    (void)rect;(void)color;(void)flags;LayoutProvider* p=proxy->pUser;
-    assert(xuiSurfaceGetProxy(target) && item->sText && item->pFont);++p->draws;
+    (void)rect;(void)color;(void)flags;LayoutProvider* p=group->pUser;
+    assert(xuiInternalSurfaceGroup(target) && item->sText && item->pFont);++p->draws;
     assert(!strcmp(xuiTextLayoutGetText(p->layout),"abc") && xuiTextLayoutGetSize(p->layout).fX==24);
     if(p->closeDuringDraw){
         bool consumed=true;assert(xuiTextLayoutDestroyOwnerChecked(p->layout,&consumed)==XUI_STATUS_DEFERRED && !consumed);
@@ -60,13 +60,13 @@ static void layoutInvalidated(void* raw)
 }
 static void layoutSetup(LayoutProvider* p,xui_font* font)
 {
-    p->ready=true;p->owner.refs=1;xuiTestProxyInit(&p->state);
-    p->state.tProxy.pUser=p;p->state.tProxy.fontGetMetrics=metrics;p->state.tProxy.textMeasure=measure;
-    p->state.tProxy.textShape=layoutShape;p->state.tProxy.textDraw=layoutDraw;
+    p->ready=true;p->owner.refs=1;xuiTestRecorderInit(&p->state);
+    p->state.hooks.pUser=p;p->state.hooks.fontGetMetrics=metrics;p->state.hooks.textMeasure=measure;
+    p->state.hooks.textShape=layoutShape;p->state.hooks.textDraw=layoutDraw;
     xui_callback_owner_t binding=ownerRef(&p->owner);
-    assert(xuiProxyCreateOwned(&p->state.tProxy,&binding,&p->proxy)==XUI_OK);
-    assert(xuiCreate(&p->context)==XUI_OK && xuiSetProxyOwned(p->context,p->proxy)==XUI_OK);
-    *font=fontCreate(p->proxy,&p->fontDrops,XUI_OK);
+    assert(xuiTestGroupCreate(&p->state.hooks,&binding,&p->group)==XUI_OK);
+    assert(xuiTestGroupContext(p->group,NULL,&p->context)==XUI_OK);
+    *font=fontCreate(p->group,&p->fontDrops,XUI_OK);
 }
 static xui_text_layout_desc_t layoutDesc(xui_font font,const char* text)
 {return (xui_text_layout_desc_t){.iSize=sizeof(xui_text_layout_desc_t),.pFont=font,.sText=text,.iTextSize=-1,.iWrapMode=XUI_TEXT_WRAP_NONE,.fMaxWidth=1000,.fMaxHeight=1000};}
@@ -95,19 +95,19 @@ static void layoutBasicAndReset(void)
     assert(xuiTextLayoutGetText(p.layout)==NULL && xuiTextLayoutReset(p.layout,&desc)==XUI_ERROR_INVALID_STATE);
     assert(xuiTextLayoutDestroyChecked(p.layout)==XUI_OK && p.invalidations==1 && !watch.ppPrevious);
     assert(refs(xuiFontOwnership(font))==1 && p.paintDrops==p.shapes);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner) && !p.owner.refs);
+    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner) && !p.owner.refs);
 }
-static int layoutSurfaceFinalize(xui_proxy proxy,void* raw){(void)proxy;(void)raw;return XUI_OK;}
+static int layoutSurfaceFinalize(xui_resource_group group,void* raw){(void)group;(void)raw;return XUI_OK;}
 static void layoutDrawReentry(void)
 {
     LayoutProvider p={0};xui_font font;layoutSetup(&p,&font);xui_text_layout_desc_t desc=layoutDesc(font,"abc");
     assert(xuiTextLayoutCreate(p.context,&p.layout,&desc)==XUI_OK);
-    xui_surface target=NULL;void* payload=NULL;assert(xuiSurfaceCreateOwned(p.proxy,0,layoutSurfaceFinalize,&target,&payload)==XUI_OK);
+    xui_surface target=NULL;void* payload=NULL;assert(xuiSurfaceCreateOwned(p.group,0,layoutSurfaceFinalize,&target,&payload)==XUI_OK);
     assert(xuiTextLayoutDraw(p.layout,target,(xui_rect_t){0,0,200,40},0,0)==XUI_OK && p.draws==1);
     p.closeDuringDraw=true;assert(xuiTextLayoutDraw(p.layout,target,(xui_rect_t){0,0,200,40},0,0)==XUI_ERROR_INVALID_STATE && p.draws==2);
     xrtClearError();assert(xuiDestroyChecked(p.context)==XUI_OK && xuiTextLayoutGetContext(p.layout)==NULL);
     assert(xuiTextLayoutDestroyChecked(p.layout)==XUI_OK);
-    assert(xuiSurfaceReleaseChecked(target)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiSurfaceReleaseChecked(target)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 #ifndef XUI_OWNED_LAYOUT_HELPERS
 int main(void)

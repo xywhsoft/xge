@@ -106,13 +106,13 @@ int main(void)
     xmemdebugsnapshot before,after;
     xrtMemDebugSnapshot(&before);
     Owner proxyOwner={.refs=1};
-    xui_test_proxy_state_t proxyState;
-    xui_proxy proxy=proxyCreate(&proxyState,&proxyOwner);
+    xui_test_recorder_t proxyState;
+    xui_resource_group resourceGroup=groupCreate(&proxyState,&proxyOwner);
     xui_context_desc_t contextDesc;
     xuiContextDescDefault(&contextDesc);
     contextDesc.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED;
     xui_context context=NULL;
-    assert(xuiCreateOwnedEx(proxy,&contextDesc,&context)==XUI_OK);
+    assert(xuiTestGroupContext(resourceGroup,&contextDesc,&context)==XUI_OK);
 
     xui_widget_type parent=NULL,owned=NULL,derived=NULL;
     xui_widget_type_desc_t parentDesc={.iSize=sizeof(parentDesc),.sName="test.parent"};
@@ -180,7 +180,7 @@ int main(void)
     group.failDrop=false;
     assert(xuiWidgetRegisterTypeOwned(context,&owned,&typeDesc,&binding)==XUI_OK);
     assert(xuiDestroyChecked(context)==XUI_OK && group.refs==1 && group.holds==group.drops);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && proxyOwner.refs==1 && drop(&proxyOwner));
+    assert(xuiInternalGroupReleaseChecked(resourceGroup)==XUI_OK && proxyOwner.refs==1 && drop(&proxyOwner));
     xrtMemDebugSnapshot(&after);
     assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
     assert(before.InvalidFreeCount==after.InvalidFreeCount && before.DoubleFreeCount==after.DoubleFreeCount);

@@ -3,7 +3,7 @@
 #define main xui_unused_image_fonts_main
 #include "xui_owned_fonts_test.c"
 #undef main
-#include "xui_proxy_resource.h"
+#include "xui_resource_group.h"
 #include "../../include/xui_document_ui.h"
 #include "../../src/xui/document/xui_document_image_resource.c"
 static int imageDecodeGate(xge_image,const void*,int,uint32_t);
@@ -12,9 +12,9 @@ static int imageDecodeGate(xge_image,const void*,int,uint32_t);
 #undef xgeImageLoadMemoryEx
 
 typedef struct ImageTest {
-    xui_test_proxy_state_t state;
+    xui_test_recorder_t state;
     Owner owner;
-    xui_proxy proxy;
+    xui_resource_group group;
     xui_context context;
     unsigned created,dropped;
     int loadResult,dropResult;
@@ -28,12 +28,12 @@ typedef struct ImageSurface {ImageTest* test;xui_surface_desc_t desc;int result;
 static const unsigned char rgba[16]={1,2,3,255,4,5,6,255,7,8,9,255,10,11,12,255};
 static void* pngData;static size_t pngBytes;
 static char* imagePath;
-static int imageSurfaceDrop(xui_proxy proxy,void* raw)
-{(void)proxy;ImageSurface* surface=raw;++surface->test->dropped;return surface->result;}
-static int imageCreate(xui_proxy proxy,xui_surface* output,int width,int height)
+static int imageSurfaceDrop(xui_resource_group group,void* raw)
+{(void)group;ImageSurface* surface=raw;++surface->test->dropped;return surface->result;}
+static int imageCreate(xui_test_hooks group,xui_surface* output,int width,int height)
 {
-    ImageTest* test=proxy->pUser;void* raw=NULL;
-    int status=xuiSurfaceCreateOwned(proxy,sizeof(ImageSurface),imageSurfaceDrop,output,&raw);
+    ImageTest* test=group->pUser;void* raw=NULL;
+    int status=xuiSurfaceCreateOwned(group->group,sizeof(ImageSurface),imageSurfaceDrop,output,&raw);
     if(status==XUI_OK){
         *(ImageSurface*)raw=(ImageSurface){test,{.iKind=XUI_SURFACE_KIND_TEXTURE,.iFormat=XUI_SURFACE_FORMAT_RGBA8,.iWidth=width,.iHeight=height},test->dropResult};
         ++test->created;
@@ -47,18 +47,18 @@ static void queueRemoval(ImageTest* test)
         assert(xuiWidgetDestroyChecked(widget)==XUI_OK);
     }
 }
-static int imageLoad(xui_proxy proxy,xui_surface* output,const void* data,int bytes,uint32_t flags)
+static int imageLoad(xui_test_hooks group,xui_surface* output,const void* data,int bytes,uint32_t flags)
 {
-    (void)flags;assert(data && bytes>0);ImageTest* test=proxy->pUser;
-    int status=imageCreate(proxy,output,2,2);
+    (void)flags;assert(data && bytes>0);ImageTest* test=group->pUser;
+    int status=imageCreate(group,output,2,2);
     queueRemoval(test);
     if(test->closeOnLoad){test->closeOnLoad=false;xuiDestroy(test->context);}
     return status==XUI_OK ? test->loadResult:status;
 }
-static int imageUpload(xui_proxy proxy,xui_surface* output,int width,int height,const void* pixels,int stride,uint32_t flags)
+static int imageUpload(xui_test_hooks group,xui_surface* output,int width,int height,const void* pixels,int stride,uint32_t flags)
 {
-    (void)flags;assert(pixels && stride>=width*4);ImageTest* test=proxy->pUser;
-    int status=imageCreate(proxy,output,width,height);
+    (void)flags;assert(pixels && stride>=width*4);ImageTest* test=group->pUser;
+    int status=imageCreate(group,output,width,height);
     if(test->uploadReentry){
         test->uploadReentry=false;xui_resource none=NULL;
         assert(xuiDocumentImageResourcePoll(test->target,&none)==XUI_DOC_ERROR_BUSY && !none);
@@ -68,34 +68,38 @@ static int imageUpload(xui_proxy proxy,xui_surface* output,int width,int height,
     queueRemoval(test);
     return status==XUI_OK && (!test->failPixel || *(const unsigned char*)pixels==test->failPixel) ? test->loadResult:status;
 }
-static int imageDesc(xui_proxy proxy,xui_surface surface,xui_surface_desc_t* output)
-{assert(xuiSurfaceGetProxy(surface)==proxy);*output=((ImageSurface*)xuiInternalProxyResourcePayload(surface))->desc;return XUI_OK;}
-static int imageRead(xui_proxy proxy,xui_surface surface,void* pixels,int stride)
+static int imageDesc(xui_test_hooks group,xui_surface surface,xui_surface_desc_t* output)
+{assert(xuiInternalSurfaceGroup(surface)==group->group);*output=((ImageSurface*)xuiInternalResourcePayload(surface))->desc;return XUI_OK;}
+static int imageRead(xui_test_hooks group,xui_surface surface,void* pixels,int stride)
 {
-    ImageTest* test=proxy->pUser;assert(xuiSurfaceGetProxy(surface)==proxy && stride==8);
+    ImageTest* test=group->pUser;assert(xuiInternalSurfaceGroup(surface)==group->group && stride==8);
     if(test->removeOnRead){
         test->removeOnRead=false;assert(xuiResourceRemove(xuiResourceFind(test->context,"image"))==XUI_OK);
         assert(test->dropped==0 && refs(xuiSurfaceOwnership(surface))==1);
     }
     memcpy(pixels,rgba,sizeof(rgba));return XUI_OK;
 }
+/* The decode worker cannot see creator-thread recorder state. Async cases
+ * run one fixture at a time and join the jobs before releasing the group. */
+static _Atomic(ImageTest*) decodeFixture;
 static void imageSetup(ImageTest* test)
 {
     memset(test,0,sizeof(*test));atomic_init(&test->block,0);atomic_init(&test->entered,0);atomic_init(&test->allow,1);
-    xuiTestProxyInit(&test->state);test->owner.refs=1;test->state.tProxy.pUser=test;
-    test->state.tProxy.surfaceLoadMemory=imageLoad;test->state.tProxy.surfaceCreateRGBA=imageUpload;
-    test->state.tProxy.surfaceGetDesc=imageDesc;test->state.tProxy.surfaceReadRGBA=imageRead;
+    xuiTestRecorderInit(&test->state);test->owner.refs=1;test->state.hooks.pUser=test;
+    atomic_store(&decodeFixture,test);
+    test->state.hooks.surfaceLoadMemory=imageLoad;test->state.hooks.surfaceCreateRGBA=imageUpload;
+    test->state.hooks.surfaceGetDesc=imageDesc;test->state.hooks.surfaceReadRGBA=imageRead;
     xui_callback_owner_t owner=ownerRef(&test->owner);
-    assert(xuiProxyCreateOwned(&test->state.tProxy,&owner,&test->proxy)==XUI_OK && xuiCreateOwned(test->proxy,&test->context)==XUI_OK);
+    assert(xuiTestGroupCreate(&test->state.hooks,&owner,&test->group)==XUI_OK && xuiTestGroupContext(test->group,NULL,&test->context)==XUI_OK);
 }
 static void imageProxyFinish(ImageTest* test)
-{assert(xuiProxyReleaseChecked(test->proxy)==XUI_OK && drop(&test->owner));}
+{assert(xuiInternalGroupReleaseChecked(test->group)==XUI_OK && drop(&test->owner));}
 static void imageFinish(ImageTest* test)
 {assert(xuiDestroyChecked(test->context)==XUI_OK && test->created==test->dropped);imageProxyFinish(test);}
 static int imageDecodeGate(xge_image image,const void* encoded,int bytes,uint32_t flags)
 {
     xui_doc_image_request job=(void*)((unsigned char*)image - offsetof(struct xui_doc_image_request_t,image));
-    ImageTest* test=doc_image_job_proxy(job->context)->pUser;
+    ImageTest* test=atomic_load(&decodeFixture);assert(test && test->context==job->context);
     if(atomic_load_explicit(&test->block,memory_order_acquire)){
         atomic_fetch_add_explicit(&test->entered,1,memory_order_release);
         while(!atomic_load_explicit(&test->allow,memory_order_acquire))xrtSleep(1);
@@ -136,7 +140,7 @@ static void syncFailures(void)
     xui_resource resource=(void*)(uintptr_t)1;xui_call_scope_t outer={0};assert(xuiCallScopeBegin(test.context,&outer)==XUI_OK);
     assert(xuiDocumentImageResourceLoadMemory(test.context,"image",pngData,pngBytes,NULL,&resource)==XUI_ERROR_OUT_OF_MEMORY && !resource && !xrtGetError());
     assert(test.created==1 && test.dropped==1 && xuiCallScopeEnd(&outer)==XUI_ERROR_OUT_OF_MEMORY && !xrtGetError());imageFinish(&test);
-    ImageTest other;imageSetup(&test);imageSetup(&other);xui_surface foreign=NULL;assert(imageCreate(other.proxy,&foreign,2,2)==XUI_OK);
+    ImageTest other;imageSetup(&test);imageSetup(&other);xui_surface foreign=NULL;assert(imageCreate(&other.state.hooks,&foreign,2,2)==XUI_OK);
     assert(xuiCallScopeBegin(test.context,&outer)==XUI_OK);
     assert(doc_image_resource_register_surface(test.context,"bad",foreign,&resource)==XUI_ERROR_INVALID_ARGUMENT && !resource && refs(xuiSurfaceOwnership(foreign))==1 && !other.dropped);
     assert(xuiCallScopeEnd(&outer)==XUI_OK);bool consumed=false;assert(xuiSurfaceReleaseOwnerChecked(foreign,&consumed)==XUI_OK && consumed);

@@ -71,13 +71,13 @@ int main(void)
     xmemdebugsnapshot before,after;
     xrtMemDebugSnapshot(&before);
     Owner owner={.refs=1};
-    xui_test_proxy_state_t backend;
-    xui_proxy proxy=proxyCreate(&backend,&owner);
+    xui_test_recorder_t backend;
+    xui_resource_group group=groupCreate(&backend,&owner);
     xui_context_desc_t config;
     xuiContextDescDefault(&config);
     config.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED;
     xui_context context=NULL;
-    assert(xuiCreateOwnedEx(proxy,&config,&context)==XUI_OK);
+    assert(xuiTestGroupContext(group,&config,&context)==XUI_OK);
     xui_widget ordinary=NULL;
     assert(xuiWidgetCreate(context,&ordinary)==XUI_OK);
     xvalue* output=NULL;
@@ -140,7 +140,7 @@ int main(void)
 
     assert(xuiWidgetUnregisterType(derived)==XUI_OK);
     assert(xuiWidgetUnregisterType(type)==XUI_OK);
-    assert(xuiDestroyChecked(context)==XUI_OK && xuiProxyReleaseChecked(proxy)==XUI_OK);
+    assert(xuiDestroyChecked(context)==XUI_OK && xuiInternalGroupReleaseChecked(group)==XUI_OK);
     assert(owner.refs==1 && drop(&owner));
     xrtMemDebugSnapshot(&after);
     assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);

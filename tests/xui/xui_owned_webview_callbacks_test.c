@@ -90,9 +90,9 @@ static int32 wrongThreadDispatch(ptr raw)
 }
 static void creatorAdmission(void)
 {
-    xui_test_proxy_state_t state;xuiTestProxyInit(&state);Owner backend={.refs=1};xui_proxy proxy=NULL;
-    xui_callback_owner_t backendRef=ownerRef(&backend);assert(xuiProxyCreateOwned(&state.tProxy,&backendRef,&proxy)==XUI_OK);
-    xui_context context=NULL;assert(xuiCreateOwned(proxy,&context)==XUI_OK);
+    xui_test_recorder_t state;xuiTestRecorderInit(&state);Owner backend={.refs=1};xui_resource_group group=NULL;
+    xui_callback_owner_t backendRef=ownerRef(&backend);assert(xuiTestGroupCreate(&state.hooks,&backendRef,&group)==XUI_OK);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     xui_widget widget=NULL;xui_webview_desc_t desc={.iSize=sizeof(desc)};assert(xuiWebViewCreate(context,&widget,&desc)==XUI_OK);
     WebOwner owner={.refs=1,.widget=widget};xui_callback_owner_t ref=webOwnerRef(&owner);
     assert(xuiWebViewSetEventOwned(widget,webEvent,&owner,&ref)==XUI_OK);
@@ -102,7 +102,7 @@ static void creatorAdmission(void)
     assert(xrtThreadWaitFor(thread,10000)==XWAIT_OK && xrtThreadExitCode(thread)==0);xrtThreadDestroy(thread);
     assert(!owner.calls && !messages && owner.refs==2 && owner.holds==1);
     assert(xuiDestroyChecked(context)==XUI_OK && webDrop(&owner));
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&backend));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&backend));
 }
 static void contextGone(void* raw){++*(unsigned*)raw;}
 static void delegateKeepsContextCarrier(void)

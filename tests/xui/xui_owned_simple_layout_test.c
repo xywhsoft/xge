@@ -24,7 +24,7 @@ static void actualSimpleWidgets(void)
     p.ready=false;bool consumed=true;
     assert(xuiDestroyOwnerChecked(p.context,&consumed)==XUI_STATUS_DEFERRED && !consumed && !p.paintDrops && !invalidations && !xrtGetError());
     p.ready=true;assert(xuiDestroyChecked(p.context)==XUI_OK && invalidations==2 && p.paintDrops==2);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 static void actualPartialSlot(void)
 {
@@ -37,7 +37,7 @@ static void actualPartialSlot(void)
     assert(p.shapes==1 && !p.paintDrops);
     assert(xuiDestroyChecked(p.context)==XUI_STATUS_DEFERRED && !p.paintDrops);
     p.ready=true;assert(xuiDestroyChecked(p.context)==XUI_OK && p.paintDrops==1);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 int main(void)
 {

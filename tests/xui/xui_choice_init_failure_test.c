@@ -8,7 +8,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #if defined(XGE_TEST_STATIC)
 #include <xge_static_xrt_contract.h>
 #else
@@ -42,11 +42,11 @@ int main(void)
  const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
 #endif
  assert(xrtMemDebugEnable(true));xmemdebugsnapshot initial;xrtMemDebugSnapshot(&initial);
- static xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);
+ static xui_test_recorder_t backend;xuiTestRecorderInit(&backend);
  const xui_callback_owner_t owner={{&backendReferences,&ownerOps},hold,drop};
  const xui_context_desc_t options={sizeof(options),XUI_SYSTEM_FONT_DISABLED,0,0};
- xui_proxy proxy=NULL;xui_context ui=NULL;
- assert(xuiProxyCreateOwned(&backend.tProxy,&owner,&proxy)==XUI_OK&&xuiCreateOwnedEx(proxy,&options,&ui)==XUI_OK);
+ xui_resource_group group=NULL;xui_context ui=NULL;
+ assert(xuiTestGroupCreate(&backend.hooks,&owner,&group)==XUI_OK&&xuiTestGroupContext(group,&options,&ui)==XUI_OK);
  const xui_button_desc_t button={.iSize=sizeof(button),.sText="partial button"};
  const xui_checkbox_desc_t checkbox={.iSize=sizeof(checkbox),.sText="partial checkbox"};
  const xui_toggle_desc_t toggle={.iSize=sizeof(toggle),.sText="partial toggle",.sUncheckedText="off",.sCheckedText="on"};
@@ -65,6 +65,6 @@ int main(void)
   }
   assert(passed&&failed);
  }
- assert(xuiDestroyChecked(ui)==XUI_OK&&xuiProxyReleaseChecked(proxy)==XUI_OK&&backendReferences==1);xrtClearError();same_heap(&initial);
+ assert(xuiDestroyChecked(ui)==XUI_OK&&xuiInternalGroupReleaseChecked(group)==XUI_OK&&backendReferences==1);xrtClearError();same_heap(&initial);
  puts("Choice init failure: 512 allocation prefixes, NULL outputs and exact heap cleanup passed");return 0;
 }

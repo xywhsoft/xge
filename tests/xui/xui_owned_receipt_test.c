@@ -1,5 +1,5 @@
 /* CPU-only native cleanup receipt regression. Uses the real Context, shared
- * Font/Proxy owners, nested scopes and checked logical-close entry points. */
+ * Font/pGroup owners, nested scopes and checked logical-close entry points. */
 #define main xui_unused_owned_fonts_main
 #include "xui_owned_fonts_test.c"
 #undef main
@@ -13,7 +13,7 @@ typedef struct ReceiptProbe {
     xerror* secondary;
     xui_context context;
     xui_call_scope_t* ending;
-    xui_test_proxy_state_t state;
+    xui_test_recorder_t state;
 } ReceiptProbe;
 static bool receiptHold(const void* raw){++((ReceiptProbe*)raw)->references;return true;}
 static bool receiptDrop(const void* raw)
@@ -26,9 +26,9 @@ static bool receiptDrop(const void* raw)
 }
 static bool receiptCount(const void* raw,size_t* output){*output=((const ReceiptProbe*)raw)->references;return *output!=0;}
 static const xrtownershipops receiptOps={receiptCount,trace};
-static int receiptFontFinalize(xui_proxy proxy,void* payload)
+static int receiptFontFinalize(xui_resource_group group,void* payload)
 {
-    (void)proxy;ReceiptProbe* p=*(ReceiptProbe**)payload;++p->fontDrops;
+    (void)group;ReceiptProbe* p=*(ReceiptProbe**)payload;++p->fontDrops;
     if(p->reenter){
         bool consumed=true;assert(xuiDestroyOwnerChecked(p->context,&consumed)==XUI_ERROR_INVALID_STATE && !consumed);
         if(p->ending)assert(xuiCallScopeEnd(p->ending)==XUI_ERROR_INVALID_STATE);
@@ -41,15 +41,15 @@ static xerror* receiptError(xerrkind kind)
 {xrtSetErrorInfo(kind,"receipt",41,"retained receipt diagnostic");xerror* result=xrtTakeError();assert(result);return result;}
 static xui_context receiptCreate(ReceiptProbe* p)
 {
-    p->references=1;xuiTestProxyInit(&p->state);
+    p->references=1;xuiTestRecorderInit(&p->state);
     xui_callback_owner_t owner={{p,&receiptOps},receiptHold,receiptDrop};
-    xui_proxy proxy=NULL;assert(xuiProxyCreateOwned(&p->state.tProxy,&owner,&proxy)==XUI_OK);
+    xui_resource_group group=NULL;assert(xuiTestGroupCreate(&p->state.hooks,&owner,&group)==XUI_OK);
     xui_font font=NULL;void* payload=NULL;
-    assert(xuiFontCreateOwned(proxy,sizeof(ReceiptProbe*),receiptFontFinalize,&font,&payload)==XUI_OK);
+    assert(xuiFontCreateOwned(group,sizeof(ReceiptProbe*),receiptFontFinalize,&font,&payload)==XUI_OK);
     *(ReceiptProbe**)payload=p;xui_context context=NULL;
-    assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
     p->context=context;
-    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(proxy)==XUI_OK && receiptDrop(p));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(group)==XUI_OK && receiptDrop(p));
     return context;
 }
 static void receiptScopeEmpty(const xui_call_scope_t* scope)

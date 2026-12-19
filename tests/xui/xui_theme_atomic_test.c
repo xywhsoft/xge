@@ -23,17 +23,17 @@ int main(void)
     xmemdebugsnapshot before,after;
     xrtMemDebugSnapshot(&before);
 
-    xui_test_proxy_state_t state;
+    xui_test_recorder_t state;
     Owner owner={.refs=1};
-    xui_proxy proxy=proxyCreate(&state,&owner);
+    xui_resource_group group=groupCreate(&state,&owner);
     xui_context context=NULL;
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED;
-    assert(xuiCreateOwnedEx(proxy,&desc,&context)==XUI_OK);
+    assert(xuiTestGroupContext(group,&desc,&context)==XUI_OK);
     unsigned finalized=0;
-    xui_font first=fontCreate(proxy,&finalized,XUI_OK);
-    xui_font second=fontCreate(proxy,&finalized,XUI_OK);
+    xui_font first=fontCreate(group,&finalized,XUI_OK);
+    xui_font second=fontCreate(group,&finalized,XUI_OK);
     assert(xuiSetDefaultFont(context,first)==XUI_OK);
 
     const xui_style_value_t old={.iSize=sizeof(old),.iType=XUI_STYLE_VALUE_STRING,.sText="old token"};
@@ -105,7 +105,7 @@ int main(void)
     assert(warmBefore.AllocCount==warmAfter.AllocCount && warmBefore.FreeCount==warmAfter.FreeCount &&
         warmBefore.ReallocCount==warmAfter.ReallocCount);
 
-    xui_font retiring=fontCreate(proxy,&finalized,XUI_ERROR_CALLBACK_FAILED);
+    xui_font retiring=fontCreate(group,&finalized,XUI_ERROR_CALLBACK_FAILED);
     theme.pFont=retiring;
     assert(xuiSetTheme(context,&theme)==XUI_OK && xuiFontReleaseChecked(retiring)==XUI_OK);
     theme.pFont=second;
@@ -116,7 +116,7 @@ int main(void)
     assertTokenColor(context,"theme.text",theme.iTextColor);
 
     assert(xuiDestroyChecked(context)==XUI_OK && xuiFontReleaseChecked(first)==XUI_OK && xuiFontReleaseChecked(second)==XUI_OK);
-    assert(finalized==3 && xuiProxyReleaseChecked(proxy)==XUI_OK && owner.refs==1 && drop(&owner));
+    assert(finalized==3 && xuiInternalGroupReleaseChecked(group)==XUI_OK && owner.refs==1 && drop(&owner));
     xrtMemDebugSnapshot(&after);
     assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes &&
         before.InvalidFreeCount==after.InvalidFreeCount && before.DoubleFreeCount==after.DoubleFreeCount);

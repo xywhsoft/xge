@@ -18,8 +18,8 @@ static xge_host_xrt_proc resolve(void* user,const char* name)
 {(void)user;size_t first=0,last=sizeof(entries)/sizeof(*entries);while(first<last){size_t middle=first+(last-first)/2;int order=strcmp(name,entries[middle].name);if(order<0)last=middle;else if(order>0)first=middle+1;else return entries[middle].address;}return NULL;}
 
 #include "src/xui/core/xui_internal.h"
-#include "src/xui/core/xui_proxy_resource.h"
-#include "xui_test_proxy.h"
+#include "src/xui/core/xui_resource_group.h"
+#include "xui_test_recorder.h"
 
 typedef struct Owner {size_t refs;bool failDrop;} Owner;
 static bool hold(const void* raw){++((Owner*)raw)->refs;return true;}
@@ -32,9 +32,9 @@ typedef struct Payload {
     unsigned* finalized;int status;
     xui_widget widget,other; xui_font replacement;int* sameStatus;int* otherStatus;
 } Payload;
-static int finalize(xui_proxy proxy,void* raw)
+static int finalize(xui_resource_group group,void* raw)
 {
-    (void)proxy;Payload* p=raw;++*p->finalized;
+    (void)group;Payload* p=raw;++*p->finalized;
     if(p->sameStatus){
         xui_context context=p->widget->pContext;assert(context->pActiveResourceUpdates);
         *p->sameStatus=xuiButtonSetFont(p->widget,p->replacement);
@@ -47,9 +47,9 @@ static int finalize(xui_proxy proxy,void* raw)
     }
     return p->status;
 }
-static xui_font fontCreate(xui_proxy proxy,unsigned* finalized,int status)
+static xui_font fontCreate(xui_resource_group group,unsigned* finalized,int status)
 {
-    xui_font font=NULL;void* raw=NULL;assert(xuiFontCreateOwned(proxy,sizeof(Payload),finalize,&font,&raw)==XUI_OK);
+    xui_font font=NULL;void* raw=NULL;assert(xuiFontCreateOwned(group,sizeof(Payload),finalize,&font,&raw)==XUI_OK);
     *(Payload*)raw=(Payload){.finalized=finalized,.status=status};return font;
 }
 static size_t refs(xrtownershipref ref)
@@ -57,24 +57,24 @@ static size_t refs(xrtownershipref ref)
     size_t value=0;xrtownershipscope freeze={0};assert(xrtOwnershipFreezeTryBegin(&freeze));
     assert(ref.Data && ref.Ops && ref.Ops->Count(ref.Data,&value));assert(xrtOwnershipScopeEnd(&freeze));return value;
 }
-static int metrics(xui_proxy proxy,xui_font font,xui_font_metrics_t* out)
+static int metrics(xui_test_hooks group,xui_font font,xui_font_metrics_t* out)
 {
-    (void)proxy;if(!font || !out)return XUI_ERROR_INVALID_ARGUMENT;
+    (void)group;if(!font || !out)return XUI_ERROR_INVALID_ARGUMENT;
     *out=(xui_font_metrics_t){.fSize=16,.fAscent=12,.fDescent=4,.fLineHeight=16};return XUI_OK;
 }
-static int measure(xui_proxy proxy,const xui_text_item_t* item,xui_vec2_t* out)
+static int measure(xui_test_hooks group,const xui_text_item_t* item,xui_vec2_t* out)
 {
-    (void)proxy;if(!item || !item->pFont || !out)return XUI_ERROR_INVALID_ARGUMENT;
+    (void)group;if(!item || !item->pFont || !out)return XUI_ERROR_INVALID_ARGUMENT;
     int bytes=item->iTextSize<0 ? (int)strlen(item->sText):item->iTextSize;
     *out=(xui_vec2_t){bytes*8,16};return XUI_OK;
 }
-static xui_proxy proxyCreate(xui_test_proxy_state_t* state,Owner* owner)
+static xui_resource_group groupCreate(xui_test_recorder_t* state,Owner* owner)
 {
-    xuiTestProxyInit(state);state->tProxy.fontGetMetrics=metrics;state->tProxy.textMeasure=measure;
-    /* The generic test loader returns raw fonts, not owned-proxy resources. */
-    state->tProxy.fontLoadSystem=NULL;
-    xui_callback_owner_t binding=ownerRef(owner);xui_proxy proxy=NULL;
-    assert(xuiProxyCreateOwned(&state->tProxy,&binding,&proxy)==XUI_OK);return proxy;
+    xuiTestRecorderInit(state);state->hooks.fontGetMetrics=metrics;state->hooks.textMeasure=measure;
+    /* The generic test loader returns raw fonts, not owned-group resources. */
+    state->hooks.fontLoadSystem=NULL;
+    xui_callback_owner_t binding=ownerRef(owner);xui_resource_group group=NULL;
+    assert(xuiTestGroupCreate(&state->hooks,&binding,&group)==XUI_OK);return group;
 }
 typedef struct FontFamily {
     const char* name;xui_widget_type(*getType)(xui_context);
@@ -124,9 +124,9 @@ static const FontFamily families[]={
 };
 static void all_families(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);
-    unsigned finalized=0;xui_font a=fontCreate(proxy,&finalized,0),b=fontCreate(proxy,&finalized,0);
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);
+    unsigned finalized=0;xui_font a=fontCreate(group,&finalized,0),b=fontCreate(group,&finalized,0);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     assert(xuiSetDefaultFont(context,a)==XUI_OK && refs(xuiFontOwnership(a))==2);
     unsigned created=0;
     for(size_t i=0;i<sizeof(families)/sizeof(families[0]);++i){
@@ -142,16 +142,16 @@ static void all_families(void)
     }
     assert(created==40);xuiDestroy(context);
     assert(refs(xuiFontOwnership(a))==1 && xuiFontReleaseChecked(a)==XUI_OK && xuiFontReleaseChecked(b)==XUI_OK);
-    assert(finalized==2 && xuiProxyReleaseChecked(proxy)==XUI_OK && owner.refs==1 && drop(&owner));
+    assert(finalized==2 && xuiInternalGroupReleaseChecked(group)==XUI_OK && owner.refs==1 && drop(&owner));
 }
 static unsigned matchingEdges;
 static xrtownershipref matching;
 static bool edge(xrtownershipref ref,void* user){(void)user;if(ref.Data==matching.Data && ref.Ops==matching.Ops)++matchingEdges;return true;}
 static void context_slots(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);
-    unsigned finalized=0;xui_font a=fontCreate(proxy,&finalized,0),b=fontCreate(proxy,&finalized,0);
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);
+    unsigned finalized=0;xui_font a=fontCreate(group,&finalized,0),b=fontCreate(group,&finalized,0);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     assert(xuiSetDefaultFont(context,a)==XUI_OK && xuiRegisterFont(context,"one",a)==XUI_OK && xuiRegisterFont(context,"two",a)==XUI_OK);
     assert(refs(xuiFontOwnership(a))==4);
     matching=xuiFontOwnership(a);matchingEdges=0;xrtownershipscope freeze={0};assert(xrtOwnershipFreezeTryBegin(&freeze));
@@ -164,7 +164,7 @@ static void context_slots(void)
     assert(xuiGetTheme(context,&theme)==XUI_OK && !theme.pFont);
     assert(refs(xuiFontOwnership(a))==1 && refs(xuiFontOwnership(b))==1);
     xuiDestroy(context);assert(xuiFontReleaseChecked(a)==XUI_OK && xuiFontReleaseChecked(b)==XUI_OK && finalized==2);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && owner.refs==1 && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && owner.refs==1 && drop(&owner));
 }
 static xui_font selected;static bool failInit;
 static int customInit(xui_widget widget,void* data,const void* input,void* user)
@@ -176,10 +176,10 @@ static int customInit(xui_widget widget,void* data,const void* input,void* user)
 }
 static void initialization_and_rejection(void)
 {
-    xui_test_proxy_state_t state,otherState;Owner owner={.refs=1},otherOwner={.refs=1};
-    xui_proxy proxy=proxyCreate(&state,&owner),other=proxyCreate(&otherState,&otherOwner);
-    unsigned finalized=0;xui_font a=fontCreate(proxy,&finalized,0),b=fontCreate(proxy,&finalized,0),foreign=fontCreate(other,&finalized,0);
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK && xuiSetDefaultFont(context,a)==XUI_OK);
+    xui_test_recorder_t state,otherState;Owner owner={.refs=1},otherOwner={.refs=1};
+    xui_resource_group group=groupCreate(&state,&owner),other=groupCreate(&otherState,&otherOwner);
+    unsigned finalized=0;xui_font a=fontCreate(group,&finalized,0),b=fontCreate(group,&finalized,0),foreign=fontCreate(other,&finalized,0);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK && xuiSetDefaultFont(context,a)==XUI_OK);
     xui_widget_type_desc_t desc={.iSize=sizeof(desc),.sName="owned-font-init",.pParent=xuiButtonGetType(context),.onInit=customInit};
     desc.iTypeDataSize=desc.pParent->iTypeDataSize;
     xui_widget_type type=NULL;assert(xuiWidgetRegisterType(context,&type,&desc)==XUI_OK);selected=b;
@@ -196,17 +196,17 @@ static void initialization_and_rejection(void)
     xui_button_desc_t foreignDesc={.iSize=sizeof(foreignDesc),.pFont=foreign};xui_widget bad=NULL;
     assert(xuiButtonCreate(context,&bad,&foreignDesc)==XUI_ERROR_INVALID_ARGUMENT && !bad && refs(xuiFontOwnership(foreign))==1);xrtClearError();
     xuiDestroy(context);assert(xuiFontReleaseChecked(a)==XUI_OK && xuiFontReleaseChecked(b)==XUI_OK && xuiFontReleaseChecked(foreign)==XUI_OK && finalized==3);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && xuiProxyReleaseChecked(other)==XUI_OK && drop(&owner) && drop(&otherOwner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && xuiInternalGroupReleaseChecked(other)==XUI_OK && drop(&owner) && drop(&otherOwner));
 }
 static void mutator_stack_and_oom(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);
-    unsigned finalized=0;xui_font a=fontCreate(proxy,&finalized,0),b=fontCreate(proxy,&finalized,0),c=fontCreate(proxy,&finalized,0);
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK && xuiSetDefaultFont(context,a)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);
+    unsigned finalized=0;xui_font a=fontCreate(group,&finalized,0),b=fontCreate(group,&finalized,0),c=fontCreate(group,&finalized,0);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK && xuiSetDefaultFont(context,a)==XUI_OK);
     xui_widget button=NULL,label=NULL;assert(xuiButtonCreate(context,&button,NULL)==XUI_OK && xuiLabelCreate(context,&label,NULL)==XUI_OK);
     assert(xuiButtonSetFont(button,b)==XUI_OK && !context->pActiveResourceUpdates);
-    xui_font retiring=fontCreate(proxy,&finalized,XUI_ERROR_CALLBACK_FAILED);
-    Payload* payload=xuiInternalProxyResourcePayload(retiring);int same=-1,other=-1;
+    xui_font retiring=fontCreate(group,&finalized,XUI_ERROR_CALLBACK_FAILED);
+    Payload* payload=xuiInternalResourcePayload(retiring);int same=-1,other=-1;
     payload->widget=button;payload->other=label;payload->replacement=c;payload->sameStatus=&same;payload->otherStatus=&other;
     assert(xuiButtonSetFont(button,retiring)==XUI_OK && xuiFontReleaseChecked(retiring)==XUI_OK);
     assert(xuiButtonSetFont(button,b)==XUI_ERROR_CALLBACK_FAILED && !xrtGetError());
@@ -221,14 +221,14 @@ static void mutator_stack_and_oom(void)
     assert(xuiWidgetDestroyChecked(button)==XUI_OK && xuiWidgetDestroyChecked(label)==XUI_OK);
     assert(refs(xuiFontOwnership(a))==2 && refs(xuiFontOwnership(b))==1 && refs(xuiFontOwnership(c))==1);
     xuiDestroy(context);assert(xuiFontReleaseChecked(a)==XUI_OK && xuiFontReleaseChecked(b)==XUI_OK && xuiFontReleaseChecked(c)==XUI_OK);
-    assert(finalized==4 && xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(finalized==4 && xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static void cleanup_false_null(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);unsigned finalized=0;
-    xui_font font=fontCreate(proxy,&finalized,XUI_ERROR_CALLBACK_FAILED);xui_context context=NULL;
-    assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);unsigned finalized=0;
+    xui_font font=fontCreate(group,&finalized,XUI_ERROR_CALLBACK_FAILED);xui_context context=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
     xui_call_scope_t scope={0};assert(xuiCallScopeBegin(context,&scope)==XUI_OK);xuiDestroy(context);
     assert(xuiCallScopeEnd(&scope)==XUI_ERROR_CALLBACK_FAILED && finalized==1 && owner.refs==0 && !xrtGetError());
 }

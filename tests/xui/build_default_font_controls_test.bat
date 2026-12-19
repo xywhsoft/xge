@@ -7,7 +7,7 @@ if not defined runtime (
     set "runtime=%CD%\build"
 )
 if not exist "%runtime%\xge.dll" exit /b 1
-if not exist "%runtime%\xge.lib" exit /b 1
+if not exist "%runtime%\link.rsp" exit /b 1
 for %%T in (
     xui_default_font_controls_test
     xui_bar_default_font_test
@@ -35,7 +35,7 @@ for %%T in (
     xui_tabs_default_font_test
     xui_progress_default_font_test
 ) do (
-    gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 @config/includes.rsp -o "%runtime%\%%T.exe" tests\xui\%%T.c tests\xui\xui_test_proxy.c "%runtime%\xge.lib" -lm -luser32 -lole32
+    python tests\xui\run_internal.py --sdk "%runtime%" --link gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -o "%runtime%\%%T.exe" tests\xui\%%T.c -lm -luser32 -lole32
     if errorlevel 1 exit /b 1
     "%runtime%\%%T.exe"
     if errorlevel 1 exit /b 1

@@ -1,6 +1,6 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +27,7 @@ static struct {
 	xui_rect_t selection, caret;
 } seen;
 
-static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t *item,
+static int track_text(xui_test_hooks group, xui_draw_context draw, const xui_text_item_t *item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	int size = item->iTextSize < 0 ? (int)strlen(item->sText) : item->iTextSize;
@@ -36,22 +36,22 @@ static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 	if (size == 1 && item->sText[0] == '1') seen.gutter = item->pFont;
 	if (size == sizeof(command) - 1 && memcmp(item->sText, command, size) == 0)
 		seen.menu = item->pFont;
-	return base_text(proxy, draw, item, rect, color, flags);
+	return base_text(group, draw, item, rect, color, flags);
 }
 
-static int track_shape(xui_proxy proxy, xui_draw_context draw, const xui_text_shape_t *shape,
+static int track_shape(xui_test_hooks group, xui_draw_context draw, const xui_text_shape_t *shape,
 	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	seen.glyph_height = shape->fHeight;
 	seen.line_height = rect.fH;
-	return base_shape(proxy, draw, shape, start, end, rect, color, flags);
+	return base_shape(group, draw, shape, start, end, rect, color, flags);
 }
 
-static int track_fill(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
+static int track_fill(xui_test_hooks group, xui_draw_context draw, xui_rect_t rect, uint32_t color)
 {
 	if (color == selection_color) seen.selection = rect;
 	if (color == caret_color) seen.caret = rect;
-	return base_fill(proxy, draw, rect, color);
+	return base_fill(group, draw, rect, color);
 }
 
 static int prepare(xui_context context)
@@ -81,8 +81,8 @@ static void audit(void)
 		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 26}};
 	const xui_style_property_t font_style = {.iSize = sizeof(font_style), .sName = "font.name",
 		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING, .sText = "audit-large"}};
-	xui_test_proxy_state_t backend;
-	xui_proxy proxy = &backend.tProxy;
+	xui_test_recorder_t backend;
+	xui_test_hooks group = &backend.hooks;
 	xui_context context = NULL;
 	xui_font small = NULL, large = NULL;
 	xui_widget root, edit, empty, menu;
@@ -93,18 +93,18 @@ static void audit(void)
 	int start, end, hit_small;
 
 	phase = "Create TextEdit with a default and one without";
-	xuiTestProxyInit(&backend);
-	xuiTestProxyEnableFrameClock(&backend, 0);
-	xuiTestProxyEnableRetainedText(&backend);
-	base_text = proxy->drawText;
-	base_shape = proxy->drawTextShapeRange;
-	base_fill = proxy->drawRectFill;
-	proxy->drawText = track_text;
-	proxy->drawTextShapeRange = track_shape;
-	proxy->drawRectFill = track_fill;
-	REQUIRE(xuiCreateEx(&context_desc, &context) == XUI_OK && xuiSetProxy(context, proxy) == XUI_OK);
-	REQUIRE(proxy->fontLoadMemory(proxy, &small, "a", 1, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		proxy->fontLoadMemory(proxy, &large, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	xuiTestRecorderInit(&backend);
+	xuiTestRecorderEnableFrameClock(&backend, 0);
+	xuiTestRecorderEnableRetainedText(&backend);
+	base_text = group->drawText;
+	base_shape = group->drawTextShapeRange;
+	base_fill = group->drawRectFill;
+	group->drawText = track_text;
+	group->drawTextShapeRange = track_shape;
+	group->drawRectFill = track_fill;
+	REQUIRE(xuiCreateEx(&context_desc, &context) == XUI_OK && xuiTestRecord(context, group) == XUI_OK);
+	REQUIRE(group->fontLoadMemory(group, &small, "a", 1, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		group->fontLoadMemory(group, &large, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	REQUIRE(xuiTextEditCreate(context, &empty, &empty_desc) == XUI_OK && xuiTextEditGetFont(empty) == NULL);
 	REQUIRE(xuiSetDefaultFont(context, small) == XUI_OK && xuiTextEditCreate(context, &edit, &text_desc) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(context, 640, 360) == XUI_OK &&
@@ -180,8 +180,8 @@ static void audit(void)
 	CHECK(seen.glyph_height == 12 && seen.gutter == small && xuiTextEditGetCursorRect(edit).fH == 10);
 done:
 	if (context) xuiDestroy(context);
-	if (large) proxy->fontDestroy(proxy, large);
-	if (small) proxy->fontDestroy(proxy, small);
+	if (large) group->fontDestroy(group, large);
+	if (small) group->fontDestroy(group, small);
 }
 
 typedef struct {
@@ -199,20 +199,20 @@ static bool owner_trace(const void *raw, xrtownershipvisitor visit, void *user)
 	return true;
 }
 
-static int font_drop(xui_proxy proxy, void *payload)
+static int font_drop(xui_resource_group group, void *payload)
 {
 	font_probe *probe = *(font_probe **)payload;
-	(void)proxy;
+	(void)group;
 	++probe->drops;
 	if (probe->edit) probe->observed = xuiTextEditGetFont(probe->edit);
 	return probe->status;
 }
 
-static xui_font make_font(xui_proxy proxy, font_probe *probe)
+static xui_font make_font(xui_resource_group group, font_probe *probe)
 {
 	xui_font font = NULL;
 	void *payload = NULL;
-	if (xuiFontCreateOwned(proxy, sizeof(probe), font_drop, &font, &payload) == XUI_OK)
+	if (xuiFontCreateOwned(group, sizeof(probe), font_drop, &font, &payload) == XUI_OK)
 		*(font_probe **)payload = probe;
 	return font;
 }
@@ -223,19 +223,19 @@ static void owned_fonts(void)
 	const xrtownershipops ops = {owner_count, owner_trace};
 	size_t refs = 1;
 	const xui_callback_owner_t owner = {{&refs, &ops}, owner_hold, owner_drop};
-	xui_test_proxy_state_t backend;
-	xui_proxy proxy = NULL;
+	xui_test_recorder_t backend;
+	xui_resource_group group = NULL;
 	xui_context context = NULL;
 	xui_widget edit, menu;
 	xui_font first = NULL, second = NULL, retiring = NULL;
 	font_probe first_probe = {0}, second_probe = {0}, retiring_probe = {0};
 
 	phase = "Unpainted inheritors do not own the old Context default";
-	xuiTestProxyInit(&backend);
-	REQUIRE(xuiProxyCreateOwned(&backend.tProxy, &owner, &proxy) == XUI_OK &&
-		xuiCreateOwnedEx(proxy, &desc, &context) == XUI_OK);
-	REQUIRE((first = make_font(proxy, &first_probe)) && (second = make_font(proxy, &second_probe)) &&
-		(retiring = make_font(proxy, &retiring_probe)));
+	xuiTestRecorderInit(&backend);
+	REQUIRE(xuiTestGroupCreate(&backend.hooks, &owner, &group) == XUI_OK &&
+		xuiTestGroupContext(group, &desc, &context) == XUI_OK);
+	REQUIRE((first = make_font(group, &first_probe)) && (second = make_font(group, &second_probe)) &&
+		(retiring = make_font(group, &retiring_probe)));
 	REQUIRE(xuiSetDefaultFont(context, first) == XUI_OK && xuiTextEditCreate(context, &edit, NULL) == XUI_OK);
 	REQUIRE(xuiFontReleaseChecked(first) == XUI_OK);
 	first = NULL;
@@ -261,7 +261,7 @@ done:
 	if (first) CHECK(xuiFontReleaseChecked(first) == XUI_OK);
 	if (second) CHECK(xuiFontReleaseChecked(second) == XUI_OK && second_probe.drops == 1);
 	if (retiring) CHECK(xuiFontReleaseChecked(retiring) == XUI_OK);
-	if (proxy) CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK);
+	if (group) CHECK(xuiInternalGroupReleaseChecked(group) == XUI_OK);
 	CHECK(refs == 1);
 }
 

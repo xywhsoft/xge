@@ -36,25 +36,25 @@ static void observe(const xui_text_item_t* item)
 		if ( strcmp(item->sText, texts[i]) == 0 ) observed[i] = item->pFont;
 }
 
-static int track_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+static int track_shape(xui_test_hooks group, const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	observe(item);
-	return base_shape(proxy, item, shape);
+	return base_shape(group, item, shape);
 }
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw,
+static int track_draw(xui_test_hooks group, xui_draw_context draw,
 	const xui_text_item_t* item, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	observe(item);
-	return base_draw(proxy, draw, item, rect, color, flags);
+	return base_draw(group, draw, item, rect, color, flags);
 }
 
-static void configure(xui_proxy proxy)
+static void configure(xui_test_hooks group)
 {
-	base_shape = proxy->textShape;
-	base_draw = proxy->drawText;
-	proxy->textShape = track_shape;
-	proxy->drawText = track_draw;
+	base_shape = group->textShape;
+	base_draw = group->drawText;
+	group->textShape = track_shape;
+	group->drawText = track_draw;
 }
 
 static xui_vec2_t measure(xui_widget widget)
@@ -80,7 +80,7 @@ static void font_case(const font_control_t* control)
 		pixel_cleanup(&f);
 		return;
 	}
-	PIXEL_CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5,
+	PIXEL_CHECK(f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &large, "large", 5,
 		30, XUI_FONT_FORMAT_TTF) == XUI_OK && large);
 	for ( size_t i = 0; i < sizeof(pair) / sizeof(*pair); ++i ) {
 		PIXEL_CHECK(control->create(f.context, &pair[i]) == XUI_OK && pair[i]);
@@ -125,7 +125,7 @@ static void font_case(const font_control_t* control)
 cleanup:
 	printf("%s default font: %d failures\n", control->name, g_failures - before);
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 }
 
 static void panel_font_case(void)
@@ -139,7 +139,7 @@ static void panel_font_case(void)
 		pixel_cleanup(&f);
 		return;
 	}
-	PIXEL_CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5,
+	PIXEL_CHECK(f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &large, "large", 5,
 		30, XUI_FONT_FORMAT_TTF) == XUI_OK && large);
 	PIXEL_CHECK(xuiPanelCreate(f.context, &panel, NULL) == XUI_OK && panel);
 	if ( !large || !panel ) goto cleanup;
@@ -160,7 +160,7 @@ static void panel_font_case(void)
 cleanup:
 	printf("Panel title font: %d failures\n", g_failures - before);
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 }
 
 static void breadcrumb_font_case(void)
@@ -182,7 +182,7 @@ static void breadcrumb_font_case(void)
 		PIXEL_CHECK(0 && "breadcrumb font fixture");
 		goto cleanup;
 	}
-	PIXEL_CHECK(f.proxy.tProxy.fontLoadMemory(&f.proxy.tProxy, &large, "large", 5, 30,
+	PIXEL_CHECK(f.proxy.hooks.fontLoadMemory(&f.proxy.hooks, &large, "large", 5, 30,
 		XUI_FONT_FORMAT_TTF) == XUI_OK && large);
 	PIXEL_CHECK(xuiBreadcrumbCreate(f.context, &trail, &desc) == XUI_OK && trail);
 	if ( !large || !trail ) goto cleanup;
@@ -232,7 +232,7 @@ static void breadcrumb_font_case(void)
 		xuiRenderPrepare(f.context) == XUI_OK && observed[0] == large);
 cleanup:
 	pixel_cleanup(&f);
-	if ( large ) f.proxy.tProxy.fontDestroy(&f.proxy.tProxy, large);
+	if ( large ) f.proxy.hooks.fontDestroy(&f.proxy.hooks, large);
 	printf("Breadcrumb font and geometry: %d failures\n", g_failures - before);
 }
 
@@ -262,17 +262,17 @@ static bool owner_trace(const void* payload, xrtownershipvisitor visit, void* us
 	return true;
 }
 
-static int finalize_font(xui_proxy proxy, void* payload)
+static int finalize_font(xui_resource_group group, void* payload)
 {
-	(void)proxy;
+	(void)group;
 	++**(int**)payload;
 	return XUI_OK;
 }
 
-static int new_owned_font(xui_proxy proxy, int* drops, xui_font* font)
+static int new_owned_font(xui_resource_group group, int* drops, xui_font* font)
 {
 	void* payload = NULL;
-	int status = xuiFontCreateOwned(proxy, sizeof(drops), finalize_font, font, &payload);
+	int status = xuiFontCreateOwned(group, sizeof(drops), finalize_font, font, &payload);
 	if ( status == XUI_OK ) *(int**)payload = drops;
 	return status;
 }
@@ -280,8 +280,8 @@ static int new_owned_font(xui_proxy proxy, int* drops, xui_font* font)
 static void owned_font_case(void)
 {
 	static const xrtownershipops ops = {owner_count, owner_trace};
-	xui_test_proxy_state_t backend;
-	xui_proxy proxy = NULL;
+	xui_test_recorder_t backend;
+	xui_resource_group group = NULL;
 	xui_context context = NULL;
 	xui_widget fixed = NULL, trail_before = NULL, trail_after = NULL;
 	xui_font first = NULL, second = NULL;
@@ -292,13 +292,13 @@ static void owned_font_case(void)
 	const xui_callback_owner_t owner = {{&owner_refs, &ops}, owner_hold, owner_drop};
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
 
-	xuiTestProxyInit(&backend);
-	PIXEL_CHECK(xuiProxyCreateOwned(&backend.tProxy, &owner, &proxy) == XUI_OK && proxy);
-	if ( !proxy ) goto cleanup;
-	PIXEL_CHECK(xuiCreateOwnedEx(proxy, &desc, &context) == XUI_OK && context);
+	xuiTestRecorderInit(&backend);
+	PIXEL_CHECK(xuiTestGroupCreate(&backend.hooks, &owner, &group) == XUI_OK && group);
+	if ( !group ) goto cleanup;
+	PIXEL_CHECK(xuiTestGroupContext(group, &desc, &context) == XUI_OK && context);
 	if ( !context ) goto cleanup;
-	PIXEL_CHECK(new_owned_font(proxy, &drops[0], &first) == XUI_OK && first);
-	PIXEL_CHECK(new_owned_font(proxy, &drops[1], &second) == XUI_OK && second);
+	PIXEL_CHECK(new_owned_font(group, &drops[0], &first) == XUI_OK && first);
+	PIXEL_CHECK(new_owned_font(group, &drops[1], &second) == XUI_OK && second);
 	if ( !first || !second ) goto cleanup;
 	PIXEL_CHECK(xuiBreadcrumbCreate(context, &trail_before, NULL) == XUI_OK && trail_before &&
 		xuiBreadcrumbGetFont(trail_before) == NULL);
@@ -330,7 +330,7 @@ cleanup:
 	if ( first ) PIXEL_CHECK(xuiFontReleaseChecked(first) == XUI_OK);
 	if ( second ) PIXEL_CHECK(xuiFontReleaseChecked(second) == XUI_OK);
 	if ( context ) PIXEL_CHECK(xuiDestroyChecked(context) == XUI_OK);
-	if ( proxy ) PIXEL_CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK && owner_refs == 1);
+	if ( group ) PIXEL_CHECK(xuiInternalGroupReleaseChecked(group) == XUI_OK && owner_refs == 1);
 	printf("Owned default font: %d failures\n", g_failures - before);
 }
 

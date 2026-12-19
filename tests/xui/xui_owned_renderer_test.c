@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 /* CPU-only native Renderer: no browser, engine/window init, graphics or network. */
 #define XUI_OWNED_LAYOUT_HELPERS 1
 #include "xui_owned_layout_test.c"
@@ -17,7 +18,7 @@ typedef struct FontOutputFinalize {
     xui_font replacement;
     unsigned* calls;
 } FontOutputFinalize;
-static int finalizeFontOutput(xui_proxy proxy,void* raw)
+static int finalizeFontOutput(xui_resource_group proxy,void* raw)
 {
     (void)proxy;
     FontOutputFinalize* state=raw;
@@ -40,16 +41,14 @@ static int rendererFont(xui_document_renderer renderer,const char* family,uint32
     if(owner->failNull){xrtClearError();return XUI_ERROR_BACKEND_FAILED;}
     assert(xuiDocumentFontOutputGetFont(output)==NULL);
     unsigned temporaryDrops=0;
-    xui_font temporary=fontCreate(xuiFontGetProxy(owner->font),&temporaryDrops,XUI_OK);
+    xui_font temporary=fontCreate(xuiInternalFontGroup(owner->font),&temporaryDrops,XUI_OK);
     assert(xuiDocumentFontOutputSetFont(output,temporary)==XUI_OK);
     assert(xuiFontReleaseChecked(temporary)==XUI_OK);
     /* Inject unmatched affinity on the last reference, then retry on the
      * real owner. The rejected clear must leave that reference in the slot. */
     xui_owned_resource_t* resource=(void*)temporary;
     uint64_t creator=resource->iCreatorThread;
-    uint32_t flags=resource->iFlags;
     resource->iCreatorThread=creator==UINT64_MAX?1:UINT64_MAX;
-    resource->iFlags=flags&~XUI_PROXY_OWNED_ANYTHREAD_FINALIZE;
     assert(xuiDocumentFontOutputClear(output)==XUI_ERROR_BUSY);
     assert(xuiDocumentFontOutputGetFont(output)==temporary && temporaryDrops==0);
     size_t candidateRefs=refs(xuiFontOwnership(owner->font));
@@ -57,7 +56,6 @@ static int rendererFont(xui_document_renderer renderer,const char* family,uint32
     assert(xuiDocumentFontOutputGetFont(output)==temporary && temporaryDrops==0);
     assert(refs(xuiFontOwnership(owner->font))==candidateRefs);
     resource->iCreatorThread=creator;
-    resource->iFlags=flags;
     assert(xuiDocumentFontOutputClear(output)==XUI_OK);
     assert(xuiDocumentFontOutputGetFont(output)==NULL && temporaryDrops==1);
     assert(xuiDocumentFontOutputSetFont(output,NULL)==XUI_OK);
@@ -65,7 +63,7 @@ static int rendererFont(xui_document_renderer renderer,const char* family,uint32
     unsigned reentrantDrops=0;
     void* payload=NULL;
     xui_font retiring=NULL;
-    assert(xuiFontCreateOwned(xuiFontGetProxy(owner->font),sizeof(FontOutputFinalize),
+    assert(xuiFontCreateOwned(xuiInternalFontGroup(owner->font),sizeof(FontOutputFinalize),
         finalizeFontOutput,&retiring,&payload)==XUI_OK);
     *(FontOutputFinalize*)payload=(FontOutputFinalize){output,owner->font,&reentrantDrops};
     assert(xuiDocumentFontOutputSetFont(output,retiring)==XUI_OK);
@@ -100,7 +98,7 @@ static void rendererOwnedLifetime(void)
     assert(xuiDocumentRendererLayout(renderer,640,0,400)==XUI_ERROR_INVALID_STATE);
     assert(xuiDocumentRendererReleaseChecked(renderer)==XUI_OK && refs(xuiFontOwnership(font))==1 && p.shapes==p.paintDrops);
     xuiDocumentSnapshotRelease(snapshot);xuiDocumentRelease(document);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner) && drop(&owner.counted));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1 && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner) && drop(&owner.counted));
 }
 static void rendererFailureAndContextClose(bool closeContext)
 {
@@ -116,7 +114,7 @@ static void rendererFailureAndContextClose(bool closeContext)
     assert(xuiDocumentRendererReleaseChecked(renderer)==XUI_OK && owner.counted.refs==1);
     assert(xuiDestroyChecked(p.context)==XUI_OK);
     xuiDocumentSnapshotRelease(snapshot);xuiDocumentRelease(document);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner) && drop(&owner.counted));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner) && drop(&owner.counted));
 }
 
 #ifndef XUI_OWNED_RENDERER_HELPERS

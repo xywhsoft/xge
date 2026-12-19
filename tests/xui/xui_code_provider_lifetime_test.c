@@ -1,6 +1,6 @@
 /* Native prerequisite only: no language closure or owning output publication. */
 #include "xui_code_margin_host.h"
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #include <stdio.h>
 
 typedef struct Watch {xui_code_provider_set providers;unsigned calls;bool fail;} Watch;
@@ -146,12 +146,12 @@ static bool drop(const void* raw){assert(raw==&refs&&refs>1);--refs;return true;
 static bool count(const void* raw,size_t* n){assert(raw==&refs);*n=refs;return true;}
 static bool trace(const void* raw,xrtownershipvisitor visit,void* user){(void)raw;(void)visit;(void)user;return true;}
 static const xrtownershipops ops={count,trace};
-static xui_test_proxy_state_t backend;
+static xui_test_recorder_t backend;
 static void embedded(int closeContext)
 {
-    const xui_callback_owner_t owner={{&refs,&ops},hold,drop};xui_proxy proxy=NULL;xui_context context=NULL;
+    const xui_callback_owner_t owner={{&refs,&ops},hold,drop};xui_resource_group group=NULL;xui_context context=NULL;
     const xui_context_desc_t desc={sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};xui_widget editor=NULL;
-    assert(xuiProxyCreateOwned(&backend.tProxy,&owner,&proxy)==XUI_OK&&xuiCreateOwnedEx(proxy,&desc,&context)==XUI_OK);
+    assert(xuiTestGroupCreate(&backend.hooks,&owner,&group)==XUI_OK&&xuiTestGroupContext(group,&desc,&context)==XUI_OK);
     assert(xuiCodeEditCreate(context,&editor,NULL)==XUI_OK);xui_code_provider_set providers=xuiCodeEditGetProviders(editor);assert(providers);
     bool consumed=true;assert(xuiCodeProviderSetDestroyOwnerChecked(providers,&consumed)==XUI_ERROR_INVALID_STATE&&!consumed);
     xuiCodeProviderSetDestroy(providers);assert(xuiCodeEditGetProviders(editor)==providers);
@@ -168,7 +168,7 @@ static void embedded(int closeContext)
         assert(xuiDestroyChecked(context)==XUI_OK&&watch.calls==1);
     }
     else {assert(status==XUI_ERROR_INVALID_STATE&&watch.calls==1);xrtClearError();assert(xuiDestroyChecked(context)==XUI_OK);}
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK&&refs==1);
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK&&refs==1);
 }
 typedef struct Consumer {xui_context context;xui_widget editor;int closeContext,calls;} Consumer;
 static void consumerClose(Consumer* call)
@@ -196,10 +196,10 @@ static int consumerEnabled(xui_widget editor,int command,int* enabled,void* raw)
 static void consumers(void)
 {
     for(int role=0;role<3;++role)for(int closeContext=0;closeContext<2;++closeContext){
-        const xui_callback_owner_t owner={{&refs,&ops},hold,drop};xui_proxy proxy=NULL;
+        const xui_callback_owner_t owner={{&refs,&ops},hold,drop};xui_resource_group group=NULL;
         const xui_context_desc_t desc={sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};
         Consumer call={0};call.closeContext=closeContext;
-        assert(xuiProxyCreateOwned(&backend.tProxy,&owner,&proxy)==XUI_OK&&xuiCreateOwnedEx(proxy,&desc,&call.context)==XUI_OK);
+        assert(xuiTestGroupCreate(&backend.hooks,&owner,&group)==XUI_OK&&xuiTestGroupContext(group,&desc,&call.context)==XUI_OK);
         assert(xuiCodeEditCreate(call.context,&call.editor,NULL)==XUI_OK);
         xui_code_provider_set providers=xuiCodeEditGetProviders(call.editor);
         Watch watch={providers,0,false};xui_lifetime_link_t link={0};
@@ -214,7 +214,7 @@ static void consumers(void)
         if(closeContext)assert(!watch.calls);
         else assert(watch.calls==1);
         xrtClearError();assert(xuiDestroyChecked(call.context)==XUI_OK&&watch.calls==1);
-        assert(xuiProxyReleaseChecked(proxy)==XUI_OK&&refs==1);
+        assert(xuiInternalGroupReleaseChecked(group)==XUI_OK&&refs==1);
     }
     puts("Provider consumers: completion, signature and menu close tails passed");
 }
@@ -234,7 +234,7 @@ static void hot(void)
 }
 int main(void)
 {
-    marginBind();xuiTestProxyInit(&backend);threads();xrtClearError();
+    marginBind();xuiTestRecorderInit(&backend);threads();xrtClearError();
     xmemdebugsnapshot before;xrtMemDebugSnapshot(&before);
     standalone();balanced(&before);requests();balanced(&before);threads();balanced(&before);
     embedded(0);balanced(&before);embedded(1);balanced(&before);consumers();balanced(&before);hot();balanced(&before);

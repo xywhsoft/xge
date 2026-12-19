@@ -40,7 +40,7 @@ static void docUiSetup(DocUiTest* t,int kind)
 static void docUiFinish(DocUiTest* t)
 {
     assert(xuiDestroyChecked(t->base.context)==XUI_OK);xuiDocumentRelease(t->document);
-    assert(xuiFontReleaseChecked(t->font)==XUI_OK && xuiProxyReleaseChecked(t->base.proxy)==XUI_OK && drop(&t->base.owner));
+    assert(xuiFontReleaseChecked(t->font)==XUI_OK && xuiInternalGroupReleaseChecked(t->base.group)==XUI_OK && drop(&t->base.owner));
 }
 typedef struct DocUiOwner {
     size_t refs;unsigned holds,drops,calls;

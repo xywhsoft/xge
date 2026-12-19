@@ -7,7 +7,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #if defined(XGE_TEST_STATIC)
 #include <xge_static_xrt_contract.h>
 #else
@@ -27,20 +27,20 @@ static bool backendDrop(const void* p){assert(p==&backendReferences&&backendRefe
 static bool backendCount(const void* p,size_t* n){assert(p==&backendReferences);*n=backendReferences;return true;}
 static bool noTrace(const void* p,xrtownershipvisitor visit,void* user){(void)p;(void)visit;(void)user;return true;}
 static const xrtownershipops backendOps={backendCount,noTrace};
-typedef struct Fixture{xui_context context;xui_proxy proxy;xui_widget root,a,b;xui_test_proxy_state_t backend;} Fixture;
+typedef struct Fixture{xui_context context;xui_resource_group group;xui_widget root,a,b;xui_test_recorder_t backend;} Fixture;
 static void create(Fixture* f)
 {
- memset(f,0,sizeof(*f));xuiTestProxyInit(&f->backend);
+ memset(f,0,sizeof(*f));xuiTestRecorderInit(&f->backend);
  const xui_callback_owner_t owner={{&backendReferences,&backendOps},backendHold,backendDrop};
- assert(xuiProxyCreateOwned(&f->backend.tProxy,&owner,&f->proxy)==XUI_OK);
+ assert(xuiTestGroupCreate(&f->backend.hooks,&owner,&f->group)==XUI_OK);
  const xui_context_desc_t desc={sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};
- assert(xuiCreateOwnedEx(f->proxy,&desc,&f->context)==XUI_OK);
+ assert(xuiTestGroupContext(f->group,&desc,&f->context)==XUI_OK);
  assert(xuiWidgetCreate(f->context,&f->root)==XUI_OK&&xuiSetRootWidget(f->context,f->root)==XUI_OK);
  assert(xuiWidgetCreate(f->context,&f->a)==XUI_OK&&xuiWidgetCreate(f->context,&f->b)==XUI_OK);
  assert(xuiWidgetAddChild(f->root,f->a)==XUI_OK&&xuiWidgetAddChild(f->root,f->b)==XUI_OK);
 }
 static void closeFixture(Fixture* f)
-{if(f->context)assert(xuiDestroyChecked(f->context)==XUI_OK);assert(xuiProxyReleaseChecked(f->proxy)==XUI_OK);assert(backendReferences==1);}
+{if(f->context)assert(xuiDestroyChecked(f->context)==XUI_OK);assert(xuiInternalGroupReleaseChecked(f->group)==XUI_OK);assert(backendReferences==1);}
 enum {NONE,REMOVE,REPLACE,RAW,COMMAND,CLEAR_PEER,DESTROY_WIDGET,CLOSE_CONTEXT,RECURSE,CLEAR_FAIL};
 typedef struct Owner{
  unsigned references,holds,drops,calls,released;bool inCall,failHold,failDrop,holdDiagnostic,dropDiagnostic,callbackDiagnostic;

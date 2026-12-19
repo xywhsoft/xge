@@ -94,6 +94,7 @@ typedef void (*xui_request_frame_proc)(xui_test_hooks hooks, float fDelaySeconds
 struct xui_test_hooks_t {
 	void* pUser;
 	xui_resource_group group;
+	xui_callback_owner_t lifetime;
 	xui_test_hooks next;
 	xui_clipboard_set_text_proc clipboardSetText;
 	xui_clipboard_get_text_proc clipboardGetText;
@@ -170,6 +171,8 @@ struct xui_test_hooks_t {
 };
 
 int xuiTestCreate(xui_test_hooks hooks, const xui_context_desc_t* desc, xui_context* output);
+int xuiTestGroupCreate(xui_test_hooks hooks, const xui_callback_owner_t* lifetime, xui_resource_group* output);
+int xuiTestGroupContext(xui_resource_group group, const xui_context_desc_t* desc, xui_context* output);
 int xuiTestRecord(xui_context context, xui_test_hooks hooks);
 xui_test_hooks xuiTestContextHooks(xui_context context);
 xui_test_hooks xuiTestActiveHooks(void);

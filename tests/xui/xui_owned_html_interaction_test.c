@@ -71,7 +71,7 @@ static void htmlFinish(HtmlTest* test)
 {
     assert(xuiDestroyChecked(test->base.context)==XUI_OK);
     xuiDocumentRelease(test->document);
-    assert(xuiFontReleaseChecked(test->font)==XUI_OK && xuiProxyReleaseChecked(test->base.proxy)==XUI_OK && drop(&test->base.owner));
+    assert(xuiFontReleaseChecked(test->font)==XUI_OK && xuiInternalGroupReleaseChecked(test->base.group)==XUI_OK && drop(&test->base.owner));
 }
 static void htmlGone(void* raw){++*(unsigned*)raw;}
 typedef struct HtmlOwner {
@@ -138,7 +138,7 @@ static void htmlQueuedDelegate(void)
     bool consumed=true;assert(xuiDestroyOwnerChecked(test.base.context,&consumed)==XUI_STATUS_DEFERRED && !consumed && !gone);
     assert(data->retiring && data->refs==2);webview_release(data);assert(!gone && data->refs==1);
     assert(xuiDestroyOwnerChecked(test.base.context,&consumed)==XUI_OK && consumed && gone==1);
-    xuiDocumentRelease(test.document);assert(xuiFontReleaseChecked(test.font)==XUI_OK && xuiProxyReleaseChecked(test.base.proxy)==XUI_OK && drop(&test.base.owner));
+    xuiDocumentRelease(test.document);assert(xuiFontReleaseChecked(test.font)==XUI_OK && xuiInternalGroupReleaseChecked(test.base.group)==XUI_OK && drop(&test.base.owner));
 }
 static void htmlWindowClose(void)
 {

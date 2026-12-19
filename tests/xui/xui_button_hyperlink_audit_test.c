@@ -162,7 +162,7 @@ static void dpi_and_cache(pixel_fixture_t* f, const control_t* control, xui_widg
 		PIXEL_CHECK(xuiSetVirtualDpi(f->context, dpi[i]) == XUI_OK && xuiLayout(f->context) == XUI_OK);
 		PIXEL_CHECK(xuiWidgetMeasureContent(widget, (xui_vec2_t){300, 60}, &size) == XUI_OK &&
 			size.fX > 0 && size.fX <= 300 && size.fY > 0 && size.fY <= 60);
-		xuiTestProxyResetTextCounters(&f->proxy);
+		xuiTestRecorderResetTextCounters(&f->proxy);
 		PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK);
 		xui_surface cache = xuiWidgetGetCacheSurface(widget, xuiWidgetGetStateId(widget));
 		PIXEL_CHECK(cache != NULL);
@@ -174,15 +174,15 @@ static void dpi_and_cache(pixel_fixture_t* f, const control_t* control, xui_widg
 			text.fW > 0 && text.fH > 0 &&
 			text.fX + text.fW <= content.fX + content.fW &&
 			text.fY + text.fH <= content.fY + content.fH);
-		PIXEL_CHECK(xuiTestProxyGetTextMeasureCount(&f->proxy) == 0 &&
-			xuiTestProxyGetTextShapeCount(&f->proxy) == (control->role == XUI_ACCESSIBLE_ROLE_LINK));
+		PIXEL_CHECK(xuiTestRecorderGetTextMeasureCount(&f->proxy) == 0 &&
+			xuiTestRecorderGetTextShapeCount(&f->proxy) == (control->role == XUI_ACCESSIBLE_ROLE_LINK));
 		int draws = xuiTestSurfaceGetDrawCount(cache);
-		xuiTestProxyResetTextCounters(&f->proxy);
+		xuiTestRecorderResetTextCounters(&f->proxy);
 		PIXEL_CHECK(xuiRenderPrepare(f->context) == XUI_OK &&
 			xuiWidgetGetCacheSurface(widget, xuiWidgetGetStateId(widget)) == cache &&
 			xuiTestSurfaceGetDrawCount(cache) == draws &&
-			xuiTestProxyGetTextMeasureCount(&f->proxy) == 0 &&
-			xuiTestProxyGetTextShapeCount(&f->proxy) == 0);
+			xuiTestRecorderGetTextMeasureCount(&f->proxy) == 0 &&
+			xuiTestRecorderGetTextShapeCount(&f->proxy) == 0);
 		xui_rect_t world = xuiWidgetGetWorldRect(widget);
 		int x = world.fX + world.fW / 2, y = world.fY + world.fH / 2;
 		PIXEL_CHECK(xuiHitTest(f->context, x, y, XUI_WIDGET_HIT_DEFAULT) == widget);
@@ -241,7 +241,7 @@ static void lifetime(pixel_fixture_t* f, const control_t* control, xui_widget ho
 	owner_t failing = {.control = control, .refs = 1, .reject = 1};
 	xui_callback_owner_t good = {{&owner, &owner_ops}, hold, drop};
 	xui_callback_owner_t bad = {{&failing, &owner_ops}, hold, drop};
-	int surfaces = xuiTestProxyGetSurfaceDestroyCount(&f->proxy);
+	int surfaces = xuiTestRecorderGetSurfaceDestroyCount(&f->proxy);
 	PIXEL_CHECK(control->setOwned(widget, destroy_from_click, &owner, &good) == XUI_OK &&
 		owner.refs == 2 && drop(&owner));
 	PIXEL_CHECK(control->setOwned(widget, destroy_from_click, &failing, &bad) != XUI_OK &&
@@ -252,10 +252,10 @@ static void lifetime(pixel_fixture_t* f, const control_t* control, xui_widget ho
 	if (xuiWidgetGetFirstChild(host) == widget)
 		PIXEL_CHECK(control->setClick(widget, NULL, NULL) == XUI_OK);
 	PIXEL_CHECK(xuiWidgetGetChildCount(host) == 0 && xuiRenderPrepare(f->context) == XUI_OK &&
-		xuiTestProxyGetSurfaceDestroyCount(&f->proxy) > surfaces);
+		xuiTestRecorderGetSurfaceDestroyCount(&f->proxy) > surfaces);
 }
 
-static int finalize_resource(xui_proxy proxy, void* raw)
+static int finalize_resource(xui_resource_group group, void* raw)
 {
 	int* drops = *(int**)raw;
 	++*drops;
@@ -264,10 +264,10 @@ static int finalize_resource(xui_proxy proxy, void* raw)
 
 static void managed_resources(const control_t* control)
 {
-	xui_test_proxy_state_t source;
+	xui_test_recorder_t source;
 	owner_t backend = {.refs = 1};
 	xui_callback_owner_t binding = {{&backend, &owner_ops}, hold, drop};
-	xui_proxy proxy = NULL;
+	xui_resource_group group = NULL;
 	xui_context context = NULL;
 	xui_widget widget = NULL;
 	xui_font font = NULL;
@@ -275,22 +275,22 @@ static void managed_resources(const control_t* control)
 	void* payload = NULL;
 	int fontDrops = 0, surfaceDrops = 0;
 
-	xuiTestProxyInit(&source);
-	source.tProxy.fontLoadSystem = NULL;
-	PIXEL_CHECK(xuiProxyCreateOwned(&source.tProxy, &binding, &proxy) == XUI_OK && proxy);
-	if (!proxy) return;
-	PIXEL_CHECK(xuiCreateOwned(proxy, &context) == XUI_OK && context);
+	xuiTestRecorderInit(&source);
+	source.hooks.fontLoadSystem = NULL;
+	PIXEL_CHECK(xuiTestGroupCreate(&source.hooks, &binding, &group) == XUI_OK && group);
+	if (!group) return;
+	PIXEL_CHECK(xuiTestGroupContext(group,NULL,&context) == XUI_OK && context);
 	if (!context) goto cleanup;
 	PIXEL_CHECK(control->create(context, &widget) == XUI_OK && widget);
 	if (!widget) goto cleanup;
-	PIXEL_CHECK(xuiFontCreateOwned(proxy, sizeof(int*), finalize_resource, &font, &payload) == XUI_OK && font);
+	PIXEL_CHECK(xuiFontCreateOwned(group, sizeof(int*), finalize_resource, &font, &payload) == XUI_OK && font);
 	if (!font) goto cleanup;
 	*(int**)payload = &fontDrops;
 	if (control->role == XUI_ACCESSIBLE_ROLE_BUTTON) {
 		const uint32_t states[] = {0, XUI_WIDGET_STATE_HOVER, XUI_WIDGET_STATE_ACTIVE,
 			XUI_WIDGET_STATE_FOCUS, XUI_WIDGET_STATE_DISABLED, XUI_BUTTON_STATE_CHECKED};
 		PIXEL_CHECK(xuiButtonSetFont(widget, font) == XUI_OK);
-		PIXEL_CHECK(xuiSurfaceCreateOwned(proxy, sizeof(int*), finalize_resource, &surface, &payload) == XUI_OK && surface);
+		PIXEL_CHECK(xuiSurfaceCreateOwned(group, sizeof(int*), finalize_resource, &surface, &payload) == XUI_OK && surface);
 		if (!surface) goto cleanup;
 		*(int**)payload = &surfaceDrops;
 		PIXEL_CHECK(xuiButtonSetIcon(widget, surface, (xui_rect_t){0}) == XUI_OK &&
@@ -312,7 +312,7 @@ cleanup:
 	if (font) xuiFontReleaseChecked(font);
 	if (surface) xuiSurfaceReleaseChecked(surface);
 	if (context) PIXEL_CHECK(xuiDestroyChecked(context) == XUI_OK);
-	PIXEL_CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK && backend.refs == 1);
+	PIXEL_CHECK(xuiInternalGroupReleaseChecked(group) == XUI_OK && backend.refs == 1);
 }
 
 static void audit(const control_t* control)

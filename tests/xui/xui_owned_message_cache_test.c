@@ -17,11 +17,11 @@ static bool messagePaintReady(const void* raw)
     return false;
 }
 static const xui_text_paint_ownership_v1_t messagePaintOps={sizeof(messagePaintOps),XUI_TEXT_PAINT_OWNERSHIP_V1_TAG,messagePaintReady,layoutPaintTrace,layoutPaintDrop};
-static int messageFill(xui_proxy proxy,xui_draw_context draw,xui_rect_t rect,uint32_t color)
-{(void)proxy;(void)draw;(void)rect;(void)color;return XUI_OK;}
-static int messageShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_t* shape)
+static int messageFill(xui_test_hooks group,xui_draw_context draw,xui_rect_t rect,uint32_t color)
+{(void)group;(void)draw;(void)rect;(void)color;return XUI_OK;}
+static int messageShape(xui_test_hooks group,const xui_text_item_t* item,xui_text_shape_t* shape)
 {
-    int status=layoutShape(proxy,item,shape);
+    int status=layoutShape(group,item,shape);
     if(shape->pPaint){assert(paintSequence<4096);painted[paintSequence++]=shape->pPaint;shape->pPaintOwnership=&messagePaintOps;}
     if(mutateDocument){xui_document document=mutateDocument;mutateDocument=NULL;const char text[]="reentrant model **changed**\n";assert(xuiDocumentLoadMarkdown(document,text,sizeof(text)-1)==XUI_OK);}
     if(tryMutator){tryMutator=false;assert(xuiMessageListClear(list)==XUI_ERROR_BUSY);}
@@ -30,10 +30,11 @@ static int messageShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_sha
 static void setupMessage(LayoutProvider* p,xui_font* font)
 {
     layoutSetup(p,font);
-    assert(xuiDestroyChecked(p->context)==XUI_OK && xuiProxyReleaseChecked(p->proxy)==XUI_OK);
-    p->state.tProxy.textShape=messageShape;p->state.tProxy.drawRectFill=messageFill;xui_callback_owner_t binding=ownerRef(&p->owner);
-    assert(xuiProxyCreateOwned(&p->state.tProxy,&binding,&p->proxy)==XUI_OK && xuiCreateOwned(p->proxy,&p->context)==XUI_OK);
-    assert(xuiFontReleaseChecked(*font)==XUI_OK);*font=fontCreate(p->proxy,&p->fontDrops,XUI_OK);
+    assert(xuiFontReleaseChecked(*font)==XUI_OK);
+    assert(xuiDestroyChecked(p->context)==XUI_OK && xuiInternalGroupReleaseChecked(p->group)==XUI_OK);
+    p->state.hooks.textShape=messageShape;p->state.hooks.drawRectFill=messageFill;xui_callback_owner_t binding=ownerRef(&p->owner);
+    assert(xuiTestGroupCreate(&p->state.hooks,&binding,&p->group)==XUI_OK && xuiTestGroupContext(p->group,NULL,&p->context)==XUI_OK);
+    *font=fontCreate(p->group,&p->fontDrops,XUI_OK);
     xui_message_node_t node={.iSize=sizeof(node),.sId="original",.sText="before",.iType=XUI_MESSAGE_NODE_OTHER};
     xui_message_list_desc_t desc={.iSize=sizeof(desc),.pFont=*font,.arrNodes=&node,.iNodeCount=1};
     assert(xuiMessageListCreate(p->context,&list,&desc)==XUI_OK);
@@ -44,7 +45,7 @@ static void finishMessage(LayoutProvider* p,xui_font font)
 {
     assert(xuiDestroyChecked(p->context)==XUI_OK && p->paintDrops==p->shapes);
     assert(refs(xuiFontOwnership(font))==1 && xuiFontReleaseChecked(font)==XUI_OK);
-    assert(xuiProxyReleaseChecked(p->proxy)==XUI_OK && drop(&p->owner));list=NULL;
+    assert(xuiInternalGroupReleaseChecked(p->group)==XUI_OK && drop(&p->owner));list=NULL;
 }
 static void actualCaretCarrier(bool oom)
 {
@@ -86,14 +87,15 @@ static void actualOwnedRenderer(int result,bool failedDrop)
     MessageRenderOwner owner={.counted={.refs=1},.result=result,.failDrop=failedDrop};
     xui_callback_owner_t binding=ownerRef(&owner.counted);
     assert(xuiMessageListSetNodeRendererOwned(list,messageRender,&owner,&binding)==XUI_OK && owner.counted.refs==2);
-    xui_draw_context draw=NULL;void* payload=NULL;
-    assert(xuiDrawCreateOwned(p.proxy,NULL,0,layoutSurfaceFinalize,&draw,&payload)==XUI_OK);
+    xui_draw_context draw=NULL;xui_surface target=NULL;
+    assert(xuiTestSurfaceCreate(&p.state,&target,500,300,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
+    assert(p.state.hooks.drawBegin(&p.state.hooks,&draw,target)==XUI_OK);
     xui_call_scope_t outer={0};assert(xuiCallScopeBegin(p.context,&outer)==XUI_OK);
     int status=__xuiMessageCacheRender(list,draw,0,NULL);
     assert(status==(failedDrop ? XUI_ERROR_CALLBACK_FAILED:result<0 ? result:XUI_OK) && owner.calls==1 && owner.counted.refs==1 && !xrtGetError());
     assert(xuiCallScopeEnd(&outer)==(failedDrop ? XUI_ERROR_CALLBACK_FAILED:XUI_OK) && !xrtGetError());
     owner.counted.failDrop=false;assert(drop(&owner.counted));
-    assert(xuiDrawReleaseChecked(draw)==XUI_OK);finishMessage(&p,font);
+    assert(xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReleaseChecked(target)==XUI_OK);finishMessage(&p,font);
 }
 static xui_document messageDocument(const char* source)
 {
@@ -159,7 +161,7 @@ static void actualDocumentFontRefresh(bool modelEdit)
     assert(xuiMessageListSetNodeDocument(list,"original",&desc)==XUI_OK);
     xui_message_list_data_t* data=__xuiMessageListGetData(list);
     xui_message_document_binding_t* binding=data->arrNodes[0].pDocumentBinding;
-    xui_font next=fontCreate(p.proxy,&p.fontDrops,XUI_OK);
+    xui_font next=fontCreate(p.group,&p.fontDrops,XUI_OK);
     if(modelEdit)mutateDocument=document;
     else {blockedThrough=paintSequence;p.ready=false;}
     int status=xuiMessageListSetFont(list,next);

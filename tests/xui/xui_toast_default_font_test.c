@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -12,13 +12,13 @@ static xui_font expected_font;
 static uint32_t message_color;
 static int draws, message_draws, wrong_font;
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks group, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	++draws;
 	if (color == message_color) ++message_draws;
 	if (item->pFont != expected_font) ++wrong_font;
-	return base_draw(proxy, draw, item, rect, color, flags);
+	return base_draw(group, draw, item, rect, color, flags);
 }
 
 static int paint(xui_context context, xui_font font, const char* phase)
@@ -174,23 +174,25 @@ static bool proxy_hold(const void* user) { ++*(size_t*)user; return true; }
 static bool proxy_drop(const void* user) { --*(size_t*)user; return true; }
 static bool proxy_count(const void* user, size_t* count) { *count = *(const size_t*)user; return true; }
 static bool proxy_trace(const void* user, xrtownershipvisitor visit, void* data) { return true; }
-static int finalize_font(xui_proxy proxy, void* data) { **(int**)data += 1; return XUI_OK; }
+static int finalize_font(xui_resource_group group, void* data) { **(int**)data += 1; return XUI_OK; }
 
-static void owned_override(const xui_proxy_t* source, const xui_context_desc_t* desc)
+static void owned_override(const xui_context_desc_t* desc)
 {
+	xui_test_recorder_t owned;
+	xuiTestRecorderInit(&owned);
 	static const xrtownershipops ops = {proxy_count, proxy_trace};
 	size_t refs = 1;
 	xui_callback_owner_t owner = {{&refs, &ops}, proxy_hold, proxy_drop};
 	xui_context context = NULL;
-	xui_proxy proxy = NULL;
+	xui_resource_group group = NULL;
 	xui_toast toast = NULL;
 	xui_font font = NULL;
 	void* payload = NULL;
 	int finalized = 0;
-	REQUIRE(xuiProxyCreateOwned(source, &owner, &proxy) == XUI_OK);
-	REQUIRE(xuiCreateEx(desc, &context) == XUI_OK && xuiSetProxyOwned(context, proxy) == XUI_OK);
+	REQUIRE(xuiTestGroupCreate(&owned.hooks, &owner, &group) == XUI_OK);
+	REQUIRE(xuiTestGroupContext(group,desc,&context) == XUI_OK);
 	REQUIRE(xuiToastCreate(context, &toast, NULL) == XUI_OK && xuiToastGetFont(toast) == NULL);
-	REQUIRE(xuiFontCreateOwned(proxy, sizeof(int*), finalize_font, &font, &payload) == XUI_OK);
+	REQUIRE(xuiFontCreateOwned(group, sizeof(int*), finalize_font, &font, &payload) == XUI_OK);
 	*(int**)payload = &finalized;
 	REQUIRE(xuiToastSetFont(toast, font) == XUI_OK && xuiToastGetFont(toast) == font);
 	REQUIRE(xuiToastSetFont(toast, NULL) == XUI_OK);
@@ -200,7 +202,7 @@ cleanup:
 	if (toast) CHECK(xuiToastDestroyChecked(toast) == XUI_OK);
 	if (context) CHECK(xuiDestroyChecked(context) == XUI_OK);
 	if (font && !finalized) CHECK(xuiFontReleaseChecked(font) == XUI_OK && finalized == 1);
-	if (proxy) CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK && refs == 1);
+	if (group) CHECK(xuiInternalGroupReleaseChecked(group) == XUI_OK && refs == 1);
 }
 
 int main(void)
@@ -209,26 +211,26 @@ int main(void)
 	xui_widget root = NULL, focus = NULL;
 	xui_font small = NULL, large = NULL;
 	xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_test_proxy_state_t state;
-	xuiTestProxyInit(&state);
-	xui_proxy proxy = &state.tProxy;
-	base_draw = proxy->drawText;
-	proxy->drawText = track_draw;
-	REQUIRE(xuiCreateEx(&desc, &context) == XUI_OK && xuiSetProxy(context, proxy) == XUI_OK);
+	xui_test_recorder_t state;
+	xuiTestRecorderInit(&state);
+	xui_test_hooks group = &state.hooks;
+	base_draw = group->drawText;
+	group->drawText = track_draw;
+	REQUIRE(xuiCreateEx(&desc, &context) == XUI_OK && xuiTestRecord(context, group) == XUI_OK);
 	REQUIRE(xuiInputViewport(context, 640, 480) == XUI_OK && xuiWidgetCreate(context, &root) == XUI_OK &&
 		xuiSetRootWidget(context, root) == XUI_OK && xuiWidgetCreate(context, &focus) == XUI_OK &&
 		xuiWidgetAddChild(root, focus) == XUI_OK && xuiWidgetSetFocusable(focus, 1) == XUI_OK &&
 		xuiSetFocusWidget(context, focus) == XUI_OK && xuiLayout(context) == XUI_OK);
-	REQUIRE(proxy->fontLoadMemory(proxy, &small, "small", 5, 16.0f, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		proxy->fontLoadMemory(proxy, &large, "large", 5, 34.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	REQUIRE(group->fontLoadMemory(group, &small, "small", 5, 16.0f, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		group->fontLoadMemory(group, &large, "large", 5, 34.0f, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	inherited_stack(context, focus, small, large);
 	pin_and_clear(context, small, large);
-	owned_override(proxy, &desc);
+	owned_override(&desc);
 
 cleanup:
 	if (context) xuiDestroy(context);
-	if (small) proxy->fontDestroy(proxy, small);
-	if (large) proxy->fontDestroy(proxy, large);
+	if (small) group->fontDestroy(group, small);
+	if (large) group->fontDestroy(group, large);
 	printf("Toast default font: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
 	return failures != 0;
 }

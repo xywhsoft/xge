@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "src/xui/core/xui_internal.h"
 #include <assert.h>
 #include <stdio.h>
@@ -86,18 +86,18 @@ static void assert_graph(xui_context ui,const Owner* owner,xui_surface surface,u
     assert(edges.callbacks==expected && edges.surfaces==expected);
 }
 
-static int finalize_surface(xui_proxy proxy,void* raw)
+static int finalize_surface(xui_resource_group group,void* raw)
 {
-    (void)proxy;
+    (void)group;
     ++**(unsigned**)raw;
     return XUI_OK;
 }
 
-static xui_surface make_surface(xui_proxy proxy,unsigned* finalized)
+static xui_surface make_surface(xui_resource_group group,unsigned* finalized)
 {
     xui_surface surface=NULL;
     void* raw=NULL;
-    assert(xuiSurfaceCreateOwned(proxy,sizeof(finalized),finalize_surface,&surface,&raw)==XUI_OK);
+    assert(xuiSurfaceCreateOwned(group,sizeof(finalized),finalize_surface,&surface,&raw)==XUI_OK);
     *(unsigned**)raw=finalized;
     return surface;
 }
@@ -125,7 +125,7 @@ static int paint(xui_widget widget,xui_input_decoration decoration,xui_draw_cont
     return XUI_OK;
 }
 
-static void render_input(xui_context ui,xui_widget input,xui_proxy backend)
+static void render_input(xui_context ui,xui_widget input,xui_test_hooks backend)
 {
     const xui_surface_desc_t size={.iWidth=320,.iHeight=120};
     xui_surface target=NULL;
@@ -157,16 +157,17 @@ int main(void)
     const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
 #endif
-    xui_test_proxy_state_t backend;
-    xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;
+    xuiTestRecorderInit(&backend);
     Owner backend_owner={.refs=1}, owner={.refs=1}, rejected={.refs=1,.refuse=true};
     const xui_callback_owner_t back=binding(&backend_owner), callbacks=binding(&owner), cannot_hold=binding(&rejected);
-    xui_proxy proxy=NULL, foreign=NULL;
+    xui_resource_group group=NULL, foreign=NULL;
     xui_context ui=NULL;
     const xui_context_desc_t options={sizeof(options),XUI_SYSTEM_FONT_DISABLED,0,0};
-    assert(xuiProxyCreateOwned(&backend.tProxy,&back,&proxy)==XUI_OK);
-    assert(xuiProxyCreateOwned(&backend.tProxy,&back,&foreign)==XUI_OK);
-    assert(xuiCreateOwnedEx(proxy,&options,&ui)==XUI_OK);
+    assert(xuiTestGroupCreate(&backend.hooks,&back,&group)==XUI_OK);
+    xui_test_recorder_t otherState;xuiTestRecorderInit(&otherState);
+    assert(xuiTestGroupCreate(&otherState.hooks,&back,&foreign)==XUI_OK);
+    assert(xuiTestGroupContext(group,&options,&ui)==XUI_OK);
     xui_widget root=NULL, input=NULL;
     assert(xuiSetViewportSize(ui,320,120)==XUI_OK);
     assert(xuiWidgetCreate(ui,&root)==XUI_OK && xuiSetRootWidget(ui,root)==XUI_OK);
@@ -175,7 +176,7 @@ int main(void)
     assert(xuiWidgetSetRect(input,(xui_rect_t){10,10,200,36})==XUI_OK);
 
     unsigned finalized=0;
-    xui_surface surface=make_surface(proxy,&finalized), other=make_surface(foreign,&finalized);
+    xui_surface surface=make_surface(group,&finalized), other=make_surface(foreign,&finalized);
     xui_input_decoration_desc_t desc={.iSize=sizeof(desc),.iKind=XUI_INPUT_DECORATION_TEXT,
         .fWidth=40,.sText="Go",.pSurface=other,.onClick=remove_self,.onPaint=paint,.pUser=&owner};
     xui_input_decoration decoration=NULL;
@@ -209,20 +210,20 @@ int main(void)
     assert(xuiInputDecorationDescribe(decoration,&actual)==XUI_OK && !strcmp(actual.sText,"Replacement"));
     desc.iKind=XUI_INPUT_DECORATION_CUSTOM_PAINT;
     assert(xuiInputDecorationSetOwned(input,decoration,&desc,&callbacks)==XUI_OK);
-    render_input(ui,input,&backend.tProxy);
+    render_input(ui,input,&backend.hooks);
     assert(owner.paints==1 && xuiInputDecorationGetCount(input,side)==1);
     assert(drop(&owner) && owner.refs==1);
     press(ui,input,decoration);
     assert(owner.calls==1 && owner.refs==0 && finalized==2 && !xuiInputDecorationGetCount(input,side));
     desc.iKind=XUI_INPUT_DECORATION_TEXTURE;
     desc.pUser=NULL;desc.onClick=NULL;desc.onPaint=NULL;
-    surface=make_surface(proxy,&finalized);
+    surface=make_surface(group,&finalized);
     desc.pSurface=surface;
     assert(xuiInputDecorationAddOwned(input,side,&decoration,&desc,NULL)==XUI_OK);
     assert(xuiSurfaceReleaseChecked(surface)==XUI_OK && finalized==2);
     assert(xuiWidgetDestroyChecked(input)==XUI_OK && finalized==3);
     assert(xuiDestroyChecked(ui)==XUI_OK);
-    assert(xuiProxyReleaseChecked(foreign)==XUI_OK && xuiProxyReleaseChecked(proxy)==XUI_OK);
+    assert(xuiInternalGroupReleaseChecked(foreign)==XUI_OK && xuiInternalGroupReleaseChecked(group)==XUI_OK);
     assert(backend_owner.refs==1);
     puts("owned Input decorations: graph, failure rollback and self-removal passed");
     return 0;

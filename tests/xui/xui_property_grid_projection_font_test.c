@@ -10,7 +10,7 @@ static xui_draw_text_proc base_draw;
 	if (!(expr)) { printf("line %d: %s\n", __LINE__, #expr); ++g_failures; return; } \
 } while (0)
 
-static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_text(xui_test_hooks group, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 	if (item->sText) {
@@ -22,7 +22,7 @@ static int track_text(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
 			}
 		}
 	}
-	return base_draw(proxy, draw, item, rect, color, flags);
+	return base_draw(group, draw, item, rect, color, flags);
 }
 
 static void render(pixel_fixture_t* f)
@@ -179,28 +179,28 @@ static bool proxy_hold(const void* user) { ++*(size_t*)user; return true; }
 static bool proxy_drop(const void* user) { --*(size_t*)user; return true; }
 static bool proxy_count(const void* user, size_t* count) { *count = *(const size_t*)user; return true; }
 static bool proxy_trace(const void* user, xrtownershipvisitor visit, void* data) { return true; }
-static int finalize_font(xui_proxy proxy, void* data) { ++**(int**)data; return XUI_OK; }
+static int finalize_font(xui_resource_group group, void* data) { ++**(int**)data; return XUI_OK; }
 
-static void check_owned_font(const xui_proxy_t* source, const xui_context_desc_t* desc)
+static void check_owned_font(xui_test_hooks_t* source, const xui_context_desc_t* desc)
 {
 	static const xrtownershipops ops = {proxy_count, proxy_trace};
 	size_t refs = 1;
 	xui_callback_owner_t owner = {{&refs, &ops}, proxy_hold, proxy_drop};
 	xui_context context = NULL;
-	xui_proxy proxy = NULL;
+	xui_resource_group group = NULL;
 	xui_widget grid = NULL;
 	xui_font font = NULL;
 	void* payload = NULL;
 	int finalized = 0;
 
 	puts("explicit owned font lives until override is cleared");
-	PIXEL_CHECK(xuiProxyCreateOwned(source, &owner, &proxy) == XUI_OK && proxy);
-	if (!proxy) return;
-	PIXEL_CHECK(xuiCreateEx(desc, &context) == XUI_OK && xuiSetProxyOwned(context, proxy) == XUI_OK);
+	PIXEL_CHECK(xuiTestGroupCreate(source, &owner, &group) == XUI_OK && group);
+	if (!group) return;
+	PIXEL_CHECK(xuiTestGroupContext(group,desc,&context) == XUI_OK);
 	if (!context) goto cleanup;
 	PIXEL_CHECK(xuiPropertyGridCreate(context, &grid, NULL) == XUI_OK && grid);
 	if (!grid) goto cleanup;
-	PIXEL_CHECK(xuiFontCreateOwned(proxy, sizeof(int*), finalize_font, &font, &payload) == XUI_OK && font);
+	PIXEL_CHECK(xuiFontCreateOwned(group, sizeof(int*), finalize_font, &font, &payload) == XUI_OK && font);
 	if (!font) goto cleanup;
 	*(int**)payload = &finalized;
 	PIXEL_CHECK(xuiPropertyGridSetFont(grid, font) == XUI_OK);
@@ -213,7 +213,7 @@ static void check_owned_font(const xui_proxy_t* source, const xui_context_desc_t
 cleanup:
 	if (context) PIXEL_CHECK(xuiDestroyChecked(context) == XUI_OK);
 	if (font) PIXEL_CHECK(xuiFontReleaseChecked(font) == XUI_OK);
-	PIXEL_CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK && refs == 1);
+	PIXEL_CHECK(xuiInternalGroupReleaseChecked(group) == XUI_OK && refs == 1);
 }
 
 int main(void)
@@ -221,21 +221,21 @@ int main(void)
 	pixel_fixture_t f = {0};
 	xui_font large = NULL;
 	const xui_context_desc_t context = {.iSize = sizeof(context), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xuiTestProxyInit(&f.proxy);
-	xui_proxy proxy = &f.proxy.tProxy;
-	base_draw = proxy->drawText;
-	proxy->drawText = track_text;
-	int ready = xuiCreateEx(&context, &f.context) == XUI_OK && xuiSetProxy(f.context, proxy) == XUI_OK &&
+	xuiTestRecorderInit(&f.proxy);
+	xui_test_hooks group = &f.proxy.hooks;
+	base_draw = group->drawText;
+	group->drawText = track_text;
+	int ready = xuiCreateEx(&context, &f.context) == XUI_OK && xuiTestRecord(f.context, group) == XUI_OK &&
 		xuiInputViewport(f.context, 640, 480) == XUI_OK &&
-		proxy->fontLoadMemory(proxy, &f.font, "small", 5, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		proxy->fontLoadMemory(proxy, &large, "large", 5, 22, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		group->fontLoadMemory(group, &f.font, "small", 5, 12, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		group->fontLoadMemory(group, &large, "large", 5, 22, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		xuiTestSurfaceCreate(&f.proxy, &f.target, 640, 480, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
 		xuiWidgetCreate(f.context, &f.root) == XUI_OK &&
 		xuiWidgetSetLayoutType(f.root, XUI_LAYOUT_MANUAL) == XUI_OK && xuiSetRootWidget(f.context, f.root) == XUI_OK;
 	PIXEL_CHECK(ready);
 	if (ready) test_grid(&f, large);
 	pixel_cleanup(&f);
-	if (large) proxy->fontDestroy(proxy, large);
-	check_owned_font(proxy, &context);
+	if (large) group->fontDestroy(group, large);
+	check_owned_font(group, &context);
 	return pixel_result("property_grid_projection_font");
 }

@@ -11,10 +11,10 @@ static void ownedShapeBusy(void)
 {
     LayoutProvider p={0};xui_font font;layoutSetup(&p,&font);p.ready=false;
     xui_text_item_t item=ownedShapeItem(font);const xui_text_shape_t* shape=NULL;
-    assert(xuiTextShapeCreateOwned(p.proxy,&item,&shape)==XUI_OK && shape && shape->iTextSize==3 && shape->iClusterCount==3);
+    assert(xuiContextTextShapeCreateOwned(p.context,&item,&shape)==XUI_OK && shape && shape->iTextSize==3 && shape->iClusterCount==3);
     xrtownershipref ref=xuiTextShapeOwnership(shape);
     assert((const unsigned char*)shape-(const unsigned char*)ref.Data==sizeof(xui_owned_resource_t));
-    assert(sizeof(xui_owned_resource_t)==80 && xuiTextShapeGetProxy(shape)==p.proxy && refs(ref)==1);
+    assert(sizeof(xui_owned_resource_t)==80 && xuiInternalTextShapeGroup(shape)==p.group && refs(ref)==1);
     assert(refs(xuiFontOwnership(font))==2);
     bool consumed=true;assert(xuiTextShapeReleaseOwnerChecked(shape,&consumed)==XUI_STATUS_DEFERRED && !consumed && !p.paintDrops);
     assert(xuiTextShapeAddRef(shape)==XUI_OK && refs(ref)==2);
@@ -24,24 +24,26 @@ static void ownedShapeBusy(void)
     assert(xuiDestroyChecked(p.context)==XUI_OK);
     assert(xuiFontReleaseChecked(font)==XUI_OK && !p.fontDrops);
     p.ready=true;assert(xuiTextShapeReleaseOwnerChecked(shape,&consumed)==XUI_OK && consumed && p.paintDrops==1 && p.fontDrops==1);
-    assert(xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
-static int ownedShapePartial(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_t* shape)
-{int status=layoutShape(proxy,item,shape);return status==XUI_OK ? XUI_ERROR_BACKEND_FAILED:status;}
+static int ownedShapePartial(xui_test_hooks group,const xui_text_item_t* item,xui_text_shape_t* shape)
+{int status=layoutShape(group,item,shape);return status==XUI_OK ? XUI_ERROR_BACKEND_FAILED:status;}
 static void ownedShapePartialCarrier(void)
 {
     LayoutProvider p={0};xui_font font;layoutSetup(&p,&font);p.ready=false;
-    /* The capability table is immutable; create a second exact provider. */
-    xui_test_proxy_state_t state=p.state;state.tProxy.textShape=ownedShapePartial;state.tProxy.pUser=&p;
+    /* A distinct group tracks the partially constructed shape. */
+    xui_test_recorder_t state;xuiTestRecorderInit(&state);state.hooks.textShape=ownedShapePartial;state.hooks.pUser=&p;
     xui_callback_owner_t binding=ownerRef(&p.owner);
-    xui_proxy partial=NULL;assert(xuiProxyCreateOwned(&state.tProxy,&binding,&partial)==XUI_OK);
+    xui_resource_group partial=NULL;assert(xuiTestGroupCreate(&state.hooks,&binding,&partial)==XUI_OK);
     unsigned finalized=0;xui_font partialFont=fontCreate(partial,&finalized,XUI_OK);
     xui_text_item_t item=ownedShapeItem(partialFont);const xui_text_shape_t* shape=NULL;
-    assert(xuiTextShapeCreateOwned(partial,&item,&shape)==XUI_ERROR_BACKEND_FAILED && shape && xrtGetError()==NULL);
+    xui_context context=NULL;assert(xuiTestGroupContext(partial,NULL,&context)==XUI_OK);
+    assert(xuiContextTextShapeCreateOwned(context,&item,&shape)==XUI_ERROR_BACKEND_FAILED && shape && xrtGetError()==NULL);
     bool consumed=true;assert(xuiTextShapeReleaseOwnerChecked(shape,&consumed)==XUI_STATUS_DEFERRED && !consumed);
     p.ready=true;assert(xuiTextShapeReleaseChecked(shape)==XUI_OK && p.paintDrops==1);
-    assert(xuiFontReleaseChecked(partialFont)==XUI_OK && finalized==1 && xuiProxyReleaseChecked(partial)==XUI_OK);
-    assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiDestroyChecked(context)==XUI_OK);
+    assert(xuiFontReleaseChecked(partialFont)==XUI_OK && finalized==1 && xuiInternalGroupReleaseChecked(partial)==XUI_OK);
+    assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 static void ownedShapeOomAndNullCleanup(void)
 {
@@ -49,16 +51,16 @@ static void ownedShapeOomAndNullCleanup(void)
     unsigned failures=0,successes=0;
     for(int budget=0;budget<12;++budget){
         const xui_text_shape_t* shape=NULL;assert(xrtMemDebugFailAfter(budget));
-        int status=xuiTextShapeCreateOwned(p.proxy,&item,&shape);xrtMemDebugFailClear();
+        int status=xuiContextTextShapeCreateOwned(p.context,&item,&shape);xrtMemDebugFailClear();
         if(status!=XUI_OK)++failures;else ++successes;
         if(shape)assert(xuiTextShapeReleaseChecked(shape)==XUI_OK);
         xrtClearError();assert(refs(xuiFontOwnership(font))==1);
     }
     assert(failures && successes);
-    const xui_text_shape_t* shape=NULL;assert(xuiTextShapeCreateOwned(p.proxy,&item,&shape)==XUI_OK);
+    const xui_text_shape_t* shape=NULL;assert(xuiContextTextShapeCreateOwned(p.context,&item,&shape)==XUI_OK);
     p.paintStatus=XUI_ERROR_BACKEND_FAILED;bool consumed=false;
     assert(xuiTextShapeReleaseOwnerChecked(shape,&consumed)==XUI_ERROR_BACKEND_FAILED && consumed && xrtGetError()==NULL);
-    assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 int main(void)
 {

@@ -12,9 +12,9 @@ static int codePaintDrop(void* raw)
     return layoutPaintDrop(raw);
 }
 static const xui_text_paint_ownership_v1_t codePaintOps={sizeof(codePaintOps),XUI_TEXT_PAINT_OWNERSHIP_V1_TAG,layoutPaintReady,layoutPaintTrace,codePaintDrop};
-static int codeShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_t* shape)
+static int codeShape(xui_test_hooks group,const xui_text_item_t* item,xui_text_shape_t* shape)
 {
-    int status=layoutShape(proxy,item,shape);if(shape->pPaint)shape->pPaintOwnership=&codePaintOps;
+    int status=layoutShape(group,item,shape);if(shape->pPaint)shape->pPaintOwnership=&codePaintOps;
     if(tryCodeReentry) {
         tryCodeReentry=false;xui_rect_t unchanged={7,8,9,10},rect=unchanged;
         assert(xuiCodeEditGetOffsetRect(editor,1,&rect)==XUI_ERROR_BUSY && !memcmp(&rect,&unchanged,sizeof(rect)));
@@ -26,10 +26,12 @@ static int codeShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_
 }
 static void setupCode(LayoutProvider* p,xui_font* font,const char* text)
 {
-    layoutSetup(p,font);assert(xuiDestroyChecked(p->context)==XUI_OK && xuiProxyReleaseChecked(p->proxy)==XUI_OK);
-    p->state.tProxy.textShape=codeShape;xui_callback_owner_t binding=ownerRef(&p->owner);
-    assert(xuiProxyCreateOwned(&p->state.tProxy,&binding,&p->proxy)==XUI_OK && xuiCreateOwned(p->proxy,&p->context)==XUI_OK);
-    assert(xuiFontReleaseChecked(*font)==XUI_OK);*font=fontCreate(p->proxy,&p->fontDrops,XUI_OK);
+    layoutSetup(p,font);
+    assert(xuiFontReleaseChecked(*font)==XUI_OK);
+    assert(xuiDestroyChecked(p->context)==XUI_OK && xuiInternalGroupReleaseChecked(p->group)==XUI_OK);
+    p->state.hooks.textShape=codeShape;xui_callback_owner_t binding=ownerRef(&p->owner);
+    assert(xuiTestGroupCreate(&p->state.hooks,&binding,&p->group)==XUI_OK && xuiTestGroupContext(p->group,NULL,&p->context)==XUI_OK);
+    *font=fontCreate(p->group,&p->fontDrops,XUI_OK);
     xui_code_edit_desc_t desc={.iSize=sizeof(desc),.pFont=*font,.sText=text,.iTabColumns=4,.iIndentColumns=4};
     assert(xuiCodeEditCreate(p->context,&editor,&desc)==XUI_OK);
 }
@@ -37,7 +39,7 @@ static void finishCode(LayoutProvider* p,xui_font font)
 {
     assert(xuiDestroyChecked(p->context)==XUI_OK && p->paintDrops==p->shapes);
     assert(refs(xuiFontOwnership(font))==1 && xuiFontReleaseChecked(font)==XUI_OK);
-    assert(xuiProxyReleaseChecked(p->proxy)==XUI_OK && drop(&p->owner));editor=NULL;
+    assert(xuiInternalGroupReleaseChecked(p->group)==XUI_OK && drop(&p->owner));editor=NULL;
 }
 static xrtownershipref targetFont;static unsigned fontEdges;
 static bool codeVisit(xrtownershipref ref,void* user)
@@ -47,11 +49,11 @@ static void actualImeCarrier(bool oom)
     LayoutProvider p={0};xui_font font;setupCode(&p,&font,"source");xui_code_edit_data_t* data=__xuiCodeEditGetData(editor);
     xui_call_scope_t scope={0};assert(xuiCallScopeBegin(p.context,&scope)==XUI_OK);data->iCacheActivity=2;
     unsigned before=p.shapes;p.busyNextShape=true;p.oomAfterShape=oom;
-    float x=__xuiCodeEditShapedTextOffsetX(p.proxy,font,data,"abcdef",6,3,8,24);
+    float x=__xuiCodeEditShapedTextOffsetX(font,data,"abcdef",6,3,8,24);
     xrtMemDebugFailClear();xrtClearError();assert(x==24 && data->iLineLayoutCount>0 && p.shapes==before+1);
     if(!oom) {
-        assert(__xuiCodeEditShapedTextOffsetX(p.proxy,font,data,"abcdef",6,2,8,16)==16);
-        assert(__xuiCodeEditShapedTextOffsetX(p.proxy,font,data,"abcdef",6,6,8,48)==48 && p.shapes==before+1);
+        assert(__xuiCodeEditShapedTextOffsetX(font,data,"abcdef",6,2,8,16)==16);
+        assert(__xuiCodeEditShapedTextOffsetX(font,data,"abcdef",6,6,8,48)==48 && p.shapes==before+1);
     }
     data->iCacheActivity=0;assert(xuiCallScopeEnd(&scope)==XUI_OK);
     targetFont=xuiFontOwnership(font);fontEdges=0;

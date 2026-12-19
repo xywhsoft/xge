@@ -1,6 +1,6 @@
 /* Own typed callbacks, not their arbitrary returned storage or a language ABI. */
 #include "xui_code_margin_host.h"
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #include <stdio.h>
 typedef struct Owner {
     size_t refs;unsigned holds,drops,calls;
@@ -265,12 +265,12 @@ static bool backendCount(const void* p,size_t* n){assert(p==&backendRefs);*n=bac
 static const xrtownershipops backendOps={backendCount,trace};
 static void consumers(void)
 {
-    xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;xuiTestRecorderInit(&backend);
     for(int role=0;role<3;role+=2){
-        xui_proxy proxy=NULL;xui_context context=NULL;xui_widget editor=NULL;
+        xui_resource_group group=NULL;xui_context context=NULL;xui_widget editor=NULL;
         const xui_callback_owner_t cap={{&backendRefs,&backendOps},backendHold,backendDrop};
         const xui_context_desc_t desc={sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};
-        assert(xuiProxyCreateOwned(&backend.tProxy,&cap,&proxy)==XUI_OK&&xuiCreateOwnedEx(proxy,&desc,&context)==XUI_OK);
+        assert(xuiTestGroupCreate(&backend.hooks,&cap,&group)==XUI_OK&&xuiTestGroupContext(group,&desc,&context)==XUI_OK);
         assert(xuiCodeEditCreate(context,&editor,NULL)==XUI_OK);Owner owner;init(&owner,xuiCodeEditGetProviders(editor));
         assert(install(&owner,role)==XUI_OK);owner.callAction=1;
         int status=role==0?xuiCodeEditShowCompletion(editor):xuiCodeEditRequestSignatureHelp(editor);
@@ -281,20 +281,20 @@ static void consumers(void)
             assert(list&&!strcmp(xuiListViewGetItemText(list,0),"owned"));
         }
         else assert(xuiCodeEditIsSignatureHelpOpen(editor));
-        assert(xuiDestroyChecked(context)==XUI_OK&&xuiProxyReleaseChecked(proxy)==XUI_OK&&backendRefs==1);
+        assert(xuiDestroyChecked(context)==XUI_OK&&xuiInternalGroupReleaseChecked(group)==XUI_OK&&backendRefs==1);
     }
 }
 static void consumerAllocationPrefixes(void)
 {
-    xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;xuiTestRecorderInit(&backend);
     unsigned total=0;
     for(int role=0;role<3;role+=2){bool success=false;
         for(int budget=0;budget<160;++budget){
             xmemdebugsnapshot initial;xrtMemDebugSnapshot(&initial);
-            xui_proxy proxy=NULL;xui_context context=NULL;xui_widget editor=NULL;
+            xui_resource_group group=NULL;xui_context context=NULL;xui_widget editor=NULL;
             const xui_callback_owner_t cap={{&backendRefs,&backendOps},backendHold,backendDrop};
             const xui_context_desc_t desc={sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};
-            assert(xuiProxyCreateOwned(&backend.tProxy,&cap,&proxy)==XUI_OK&&xuiCreateOwnedEx(proxy,&desc,&context)==XUI_OK);
+            assert(xuiTestGroupCreate(&backend.hooks,&cap,&group)==XUI_OK&&xuiTestGroupContext(group,&desc,&context)==XUI_OK);
             assert(xuiCodeEditCreate(context,&editor,NULL)==XUI_OK);Owner owner;init(&owner,xuiCodeEditGetProviders(editor));
             assert(install(&owner,role)==XUI_OK);owner.callAction=1;assert(xrtMemDebugFailAfter(budget));
             int status=role==0?xuiCodeEditShowCompletion(editor):xuiCodeEditRequestSignatureHelp(editor);
@@ -303,7 +303,7 @@ static void consumerAllocationPrefixes(void)
             if(status!=XUI_OK&&status!=XUI_ERROR_OUT_OF_MEMORY&&!(status==XUI_ERROR_CALLBACK_FAILED&&memoryError))
                 fprintf(stderr,"consumer role=%d budget=%d status=%d failed=%d memory=%d calls=%u\n",role,budget,status,failed,memoryError,owner.calls);
             assert(status==XUI_OK||status==XUI_ERROR_OUT_OF_MEMORY||(status==XUI_ERROR_CALLBACK_FAILED&&memoryError));
-            assert(xuiDestroyChecked(context)==XUI_OK&&xuiProxyReleaseChecked(proxy)==XUI_OK&&backendRefs==1);
+            assert(xuiDestroyChecked(context)==XUI_OK&&xuiInternalGroupReleaseChecked(group)==XUI_OK&&backendRefs==1);
             assert(owner.refs==1&&owner.holds==1&&owner.drops==1);balanced(&initial);
             if(!failed){assert(status==XUI_OK);success=true;break;}
         }
@@ -355,12 +355,12 @@ static void commandMapInvalidated(void* user)
 
 static void editorCommands(void)
 {
-    xui_test_proxy_state_t backend;xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;xuiTestRecorderInit(&backend);
     const xui_callback_owner_t backendOwner={{&backendRefs,&backendOps},backendHold,backendDrop};
     const xui_context_desc_t desc={sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};
-    xui_proxy proxy=NULL;xui_context context=NULL;xui_widget editor=NULL;
-    assert(xuiProxyCreateOwned(&backend.tProxy,&backendOwner,&proxy)==XUI_OK);
-    assert(xuiCreateOwnedEx(proxy,&desc,&context)==XUI_OK);
+    xui_resource_group group=NULL;xui_context context=NULL;xui_widget editor=NULL;
+    assert(xuiTestGroupCreate(&backend.hooks,&backendOwner,&group)==XUI_OK);
+    assert(xuiTestGroupContext(group,&desc,&context)==XUI_OK);
     assert(xuiCodeEditCreate(context,&editor,NULL)==XUI_OK&&xuiSetRootWidget(context,editor)==XUI_OK);
     const int id=XUI_CODE_COMMAND_USER_BASE;
     bool decided=true,allowed=true,handled=true;
@@ -400,7 +400,7 @@ static void editorCommands(void)
     assert(xuiCodeEditOpenMenu(editor,20,20)==XUI_ERROR_INVALID_STATE);
     assert(invalidated==1&&state.owner.refs==1&&state.owner.drops==2);
     xrtClearError();
-    assert(xuiDestroyChecked(context)==XUI_OK&&xuiProxyReleaseChecked(proxy)==XUI_OK&&backendRefs==1);
+    assert(xuiDestroyChecked(context)==XUI_OK&&xuiInternalGroupReleaseChecked(group)==XUI_OK&&backendRefs==1);
     puts("Owned Editor commands: guarded dispatch, default fallback, reentry, observed key map and menu close");
 }
 typedef struct EditorHover {
@@ -439,13 +439,13 @@ static void pointerHoverDiagnostic(xui_context context, const xui_error_info_t* 
 
 static void editorPointerHover(void)
 {
-    xui_test_proxy_state_t backend;
-    xuiTestProxyInit(&backend);
+    xui_test_recorder_t backend;
+    xuiTestRecorderInit(&backend);
     const xui_context_desc_t desc = {sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};
     xui_context context = NULL;
     xui_widget editor = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &backend.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &backend.hooks) == XUI_OK);
     assert(xuiCodeEditCreate(context, &editor, NULL) == XUI_OK);
     assert(xuiSetRootWidget(context, editor) == XUI_OK);
     assert(xuiSetViewportSize(context, 320, 160) == XUI_OK);
@@ -466,7 +466,7 @@ static void editorPointerHover(void)
     assert(xuiDispatchEvent(context, &move) == XUI_OK && xuiUpdate(context, 1.0f) == XUI_OK);
     assert(state.calls == 0 && !state.diagnostic);
     xui_font font = NULL;
-    assert(backend.tProxy.fontLoadFile(&backend.tProxy, &font, "hover.ttf", 14, 0) == XUI_OK);
+    assert(backend.hooks.fontLoadFile(&backend.hooks, &font, "hover.ttf", 14, 0) == XUI_OK);
     assert(xuiSetDefaultFont(context, font) == XUI_OK && xuiLayout(context) == XUI_OK);
     assert(xuiCodeEditGetOffsetRect(editor, 1, &character) == XUI_OK);
     xui_event_t leave = move;
@@ -511,7 +511,7 @@ static void editorPointerHover(void)
     assert(xuiDispatchEvent(context, &move) == XUI_OK);
     assert(xuiUpdate(context, 0.0f) == XUI_OK && state.calls == 5 && xuiGetRootWidget(context) == NULL);
     assert(xuiDestroyChecked(context) == XUI_OK);
-    backend.tProxy.fontDestroy(&backend.tProxy, font);
+    backend.hooks.fontDestroy(&backend.hooks, font);
     puts("Editor pointer hover: delay, UTF-8, leave, mutation, OOM, cancellation and close");
 }
 

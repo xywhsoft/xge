@@ -27,7 +27,7 @@ static void claimedBuiltinBacklinkCancels(int kind)
     /* Restoring the still-external Document must never call freed View or
      * Message Binding userdata through an uncancelled Native backlink. */
     observerCommit(test.document);assert(xuiDocumentReleaseChecked(test.document)==XUI_OK);
-    assert(xuiFontReleaseChecked(test.font)==XUI_OK && xuiProxyReleaseChecked(test.base.proxy)==XUI_OK && drop(&test.base.owner));
+    assert(xuiFontReleaseChecked(test.font)==XUI_OK && xuiInternalGroupReleaseChecked(test.base.group)==XUI_OK && drop(&test.base.owner));
 }
 static void contextLastModelReportsNull(int kind,bool secondary)
 {
@@ -39,7 +39,7 @@ static void contextLastModelReportsNull(int kind,bool secondary)
     assert(xuiDocumentReleaseChecked(test.document)==XUI_OK); /* UI owns the last Document. */
     observer.dropFailure=observer.dropError=secondary;
     bool consumed=false;assert(xuiDestroyOwnerChecked(test.base.context,&consumed)==XUI_ERROR_CALLBACK_FAILED && consumed && observer.refs==1 && !xrtGetError());
-    assert(xuiFontReleaseChecked(test.font)==XUI_OK && xuiProxyReleaseChecked(test.base.proxy)==XUI_OK && drop(&test.base.owner));
+    assert(xuiFontReleaseChecked(test.font)==XUI_OK && xuiInternalGroupReleaseChecked(test.base.group)==XUI_OK && drop(&test.base.owner));
 }
 static void closeContextOnChange(xui_document document,xui_document_change_set change,void* raw)
 {
@@ -57,7 +57,7 @@ static void internalObserverTailFailureIsLatched(void)
     assert(gone==1 && callback.refs==1 && !xrtGetError());
     assert(xuiDocumentGetNotificationFailureCount(test.document)==1 && xuiDocumentGetNotificationFailureStatus(test.document)==XUI_ERROR_CALLBACK_FAILED);
     assert(xuiDocumentCheckNotifications(test.document,true)==XUI_ERROR_CALLBACK_FAILED && !xrtGetError());
-    assert(xuiDocumentReleaseChecked(test.document)==XUI_OK && xuiFontReleaseChecked(test.font)==XUI_OK && xuiProxyReleaseChecked(test.base.proxy)==XUI_OK && drop(&test.base.owner));
+    assert(xuiDocumentReleaseChecked(test.document)==XUI_OK && xuiFontReleaseChecked(test.font)==XUI_OK && xuiInternalGroupReleaseChecked(test.base.group)==XUI_OK && drop(&test.base.owner));
 }
 int main(void)
 {

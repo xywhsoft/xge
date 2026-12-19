@@ -56,7 +56,7 @@ static void queryCase(void)
 #endif
     assert(xuiTextLayoutDestroyChecked(p.layout)==XUI_OK && p.paintDrops==p.shapes);
     assert(refs(xuiFontOwnership(font))==1);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 
 int main(void)

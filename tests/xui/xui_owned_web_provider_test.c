@@ -3,7 +3,7 @@
 #define XUI_OWNED_LAYOUT_HELPERS
 #include "xui_owned_layout_test.c"
 #include "../../include/xui_document_ui.h"
-#include "xui_proxy_resource.h"
+#include "xui_resource_group.h"
 #define XUI_WEBVIEW_TEST_EXPORTS
 #include "../../src/xui/document/xui_webview.c"
 static int cpuWorkerStart(xui_widget widget){assert(webview_get(widget));return XUI_OK;}
@@ -21,51 +21,51 @@ typedef struct ProviderTest {
 } ProviderTest;
 typedef struct CpuSurface {ProviderTest* test;xui_surface_desc_t desc;int status;} CpuSurface;
 static ProviderTest* current;
-static int cpuSurfaceDrop(xui_proxy proxy,void* raw)
+static int cpuSurfaceDrop(xui_resource_group group,void* raw)
 {
-    CpuSurface* surface=raw;ProviderTest* test=surface->test;(void)proxy;++test->surfaceDrops;
+    CpuSurface* surface=raw;ProviderTest* test=surface->test;(void)group;++test->surfaceDrops;
     if(test->nestedDrop){
         test->nestedDrop=false;
         assert(xuiDocumentWebProviderSetPalette(test->provider,XUI_COLOR_RGBA(0,0,0,255),XUI_COLOR_WHITE)==XUI_ERROR_BUSY);
     }
     return surface->status;
 }
-static int cpuSurfaceCreate(xui_proxy proxy,xui_surface* output,const xui_surface_desc_t* desc)
+static int cpuSurfaceCreate(xui_test_hooks group,xui_surface* output,const xui_surface_desc_t* desc)
 {
-    void* raw=NULL;int status=xuiSurfaceCreateOwned(proxy,sizeof(CpuSurface),cpuSurfaceDrop,output,&raw);
+    void* raw=NULL;int status=xuiSurfaceCreateOwned(group->group,sizeof(CpuSurface),cpuSurfaceDrop,output,&raw);
     if(status==XUI_OK)*(CpuSurface*)raw=(CpuSurface){current,*desc,current->surfaceStatus};
     return status;
 }
-static int cpuSurfaceLoad(xui_proxy proxy,xui_surface* output,const void* encoded,int bytes,uint32_t flags)
+static int cpuSurfaceLoad(xui_test_hooks group,xui_surface* output,const void* encoded,int bytes,uint32_t flags)
 {
     (void)flags;assert(encoded && bytes==1 && *(const unsigned char*)encoded==0x7f);
     xui_surface_desc_t desc={.iKind=XUI_SURFACE_KIND_TEXTURE,.iFormat=XUI_SURFACE_FORMAT_RGBA8,.iWidth=512,.iHeight=350};
-    int status=cpuSurfaceCreate(proxy,output,&desc);
+    int status=cpuSurfaceCreate(group,output,&desc);
     if(current->closeOnLoad){current->closeOnLoad=false;bool consumed=false;assert(xuiDocumentWebProviderReleaseOwnerChecked(current->provider,&consumed)==XUI_OK && consumed);}
     /* Reentrant close cannot free the borrowed request buffer mid decoder. */
     assert(*(const unsigned char*)encoded==0x7f);
     return status==XUI_OK && current->failLoad ? XUI_ERROR_OUT_OF_MEMORY:status;
 }
-static int cpuSurfaceDesc(xui_proxy proxy,xui_surface surface,xui_surface_desc_t* output)
-{assert(xuiSurfaceGetProxy(surface)==proxy);*output=((CpuSurface*)xuiInternalProxyResourcePayload(surface))->desc;return XUI_OK;}
-static int cpuDrawSurface(xui_proxy proxy,xui_draw_context draw,xui_surface surface,xui_rect_t from,xui_rect_t to,uint32_t color,uint32_t flags)
+static int cpuSurfaceDesc(xui_test_hooks group,xui_surface surface,xui_surface_desc_t* output)
+{assert(xuiInternalSurfaceGroup(surface)==group->group);*output=((CpuSurface*)xuiInternalResourcePayload(surface))->desc;return XUI_OK;}
+static int cpuDrawSurface(xui_test_hooks group,xui_draw_context draw,xui_surface surface,xui_rect_t from,xui_rect_t to,uint32_t color,uint32_t flags)
 {
     (void)draw;(void)from;(void)to;(void)color;(void)flags;
-    assert(xuiSurfaceGetProxy(surface)==proxy);
+    assert(xuiInternalSurfaceGroup(surface)==group->group);
     if(current->closeOnDraw){
         current->closeOnDraw=false;
         assert(xuiDocumentWebProviderReleaseChecked(current->provider)==XUI_OK);
-        assert(xuiSurfaceGetProxy(surface)==proxy);
+        assert(xuiInternalSurfaceGroup(surface)==group->group);
     }
     return XUI_OK;
 }
-static int cpuSurfaceDrawTo(xui_proxy proxy,xui_surface target,xui_surface source,xui_rect_t from,xui_rect_t to,uint32_t color,uint32_t flags)
-{assert(xuiSurfaceGetProxy(target)==proxy);return cpuDrawSurface(proxy,NULL,source,from,to,color,flags);}
-static int cpuMeasure(xui_proxy proxy,const xui_text_item_t* item,xui_vec2_t* size)
+static int cpuSurfaceDrawTo(xui_test_hooks group,xui_surface target,xui_surface source,xui_rect_t from,xui_rect_t to,uint32_t color,uint32_t flags)
+{assert(xuiInternalSurfaceGroup(target)==group->group);return cpuDrawSurface(group,NULL,source,from,to,color,flags);}
+static int cpuMeasure(xui_test_hooks group,const xui_text_item_t* item,xui_vec2_t* size)
 {
     if(current->swapFont){
         current->swapFont=false;assert(xuiSetDefaultFont(current->base.context,current->nextFont)==XUI_OK);
-        assert(current->base.fontDrops==0 && refs(xuiFontOwnership(item->pFont))==1 && xuiFontGetProxy(item->pFont)==proxy);
+        assert(current->base.fontDrops==0 && refs(xuiFontOwnership(item->pFont))==1 && xuiInternalFontGroup(item->pFont)==group->group);
     }
     if(current->measureStatus)return current->measureStatus;
     size->fX=(item->iTextSize<0 ? (float)strlen(item->sText):(float)item->iTextSize)*8;size->fY=16;return XUI_OK;
@@ -73,25 +73,25 @@ static int cpuMeasure(xui_proxy proxy,const xui_text_item_t* item,xui_vec2_t* si
 static void providerSetup(ProviderTest* test)
 {
     memset(test,0,sizeof(*test));current=test;test->base.owner.refs=1;test->base.ready=true;
-    xuiTestProxyInit(&test->base.state);xui_proxy_t* table=&test->base.state.tProxy;
+    xuiTestRecorderInit(&test->base.state);xui_test_hooks_t* table=&test->base.state.hooks;
     table->pUser=&test->base;table->textShape=layoutShape;
     table->surfaceLoadMemory=cpuSurfaceLoad;table->surfaceCreate=cpuSurfaceCreate;
     table->textMeasure=cpuMeasure;table->fontGetMetrics=metrics;table->surfaceGetDesc=cpuSurfaceDesc;table->surfaceDrawTo=cpuSurfaceDrawTo;table->drawSurface=cpuDrawSurface;
     xui_callback_owner_t owner=ownerRef(&test->base.owner);
-    /* The generic CPU test proxy's system font loader returns a legacy raw
+    /* The generic CPU test group's system font loader returns a legacy raw
      * font. Tests that need a Font install an owned one explicitly. */
     xui_context_desc_t contextDesc={.iSize=sizeof(contextDesc),.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
-    assert(xuiProxyCreateOwned(table,&owner,&test->base.proxy)==XUI_OK);
-    assert(xuiCreateOwnedEx(test->base.proxy,&contextDesc,&test->base.context)==XUI_OK);
+    assert(xuiTestGroupCreate(table,&owner,&test->base.group)==XUI_OK);
+    assert(xuiTestGroupContext(test->base.group,&contextDesc,&test->base.context)==XUI_OK);
     xui_widget parent=NULL;assert(xuiWidgetCreate(test->base.context,&parent)==XUI_OK);
     xui_doc_web_provider_desc_t desc={.iSize=sizeof(desc),.pContext=test->base.context,.pParent=parent,.sAssetsFolder="cpu-local-assets"};
     assert(xuiDocumentWebProviderCreate(&desc,&test->provider)==XUI_OK);
-    assert(test->provider->proxy==test->base.context->pOwnedProxy && test->provider->proxy==test->base.proxy);
+    assert(test->provider->group==test->base.context->pGroup && test->provider->group==test->base.group);
 }
 static void providerFinish(ProviderTest* test)
 {
     assert(xuiDestroyChecked(test->base.context)==XUI_OK);
-    assert(xuiProxyReleaseChecked(test->base.proxy)==XUI_OK && drop(&test->base.owner));
+    assert(xuiInternalGroupReleaseChecked(test->base.group)==XUI_OK && drop(&test->base.owner));
 }
 static void queuedCapture(ProviderTest* test,bool crop)
 {
@@ -130,21 +130,21 @@ static void providerGone(void* raw){++*(unsigned*)raw;}
 static void errorCardFontTail(void)
 {
     ProviderTest test;providerSetup(&test);queuedCapture(&test,false);
-    xui_font old=fontCreate(test.base.proxy,&test.base.fontDrops,XUI_ERROR_BACKEND_FAILED);
-    test.nextFont=fontCreate(test.base.proxy,&test.base.fontDrops,XUI_OK);
+    xui_font old=fontCreate(test.base.group,&test.base.fontDrops,XUI_ERROR_BACKEND_FAILED);
+    test.nextFont=fontCreate(test.base.group,&test.base.fontDrops,XUI_OK);
     assert(xuiSetDefaultFont(test.base.context,old)==XUI_OK && xuiFontReleaseChecked(old)==XUI_OK);
     test.failLoad=test.swapFont=true;xui_call_scope_t outer={0};assert(xuiCallScopeBegin(test.base.context,&outer)==XUI_OK);
     assert(xuiDocumentWebProviderUpdate(test.provider)==XUI_ERROR_OUT_OF_MEMORY && !test.swapFont && test.base.fontDrops==1 && !xrtGetError());
     assert(xuiCallScopeEnd(&outer)==XUI_ERROR_OUT_OF_MEMORY && !xrtGetError());
     assert(xuiDocumentWebProviderReleaseChecked(test.provider)==XUI_OK);
     assert(xuiDestroyChecked(test.base.context)==XUI_OK && xuiFontReleaseChecked(test.nextFont)==XUI_OK && test.base.fontDrops==2);
-    assert(xuiProxyReleaseChecked(test.base.proxy)==XUI_OK && drop(&test.base.owner));
+    assert(xuiInternalGroupReleaseChecked(test.base.group)==XUI_OK && drop(&test.base.owner));
 }
 static void errorCardFailurePrefix(void)
 {
     ProviderTest test;providerSetup(&test);
-    xui_font old=fontCreate(test.base.proxy,&test.base.fontDrops,XUI_ERROR_BACKEND_FAILED);
-    test.nextFont=fontCreate(test.base.proxy,&test.base.fontDrops,XUI_OK);
+    xui_font old=fontCreate(test.base.group,&test.base.fontDrops,XUI_ERROR_BACKEND_FAILED);
+    test.nextFont=fontCreate(test.base.group,&test.base.fontDrops,XUI_OK);
     assert(xuiSetDefaultFont(test.base.context,old)==XUI_OK && xuiFontReleaseChecked(old)==XUI_OK);
     test.swapFont=true;test.measureStatus=XUI_ERROR_UNSUPPORTED;
     doc_web_entry entry={.available=200,.zoom=1};strcpy(entry.error_text,"error");
@@ -159,7 +159,7 @@ static void errorCardFailurePrefix(void)
     assert(xuiInternalManagerScopeEnd(&manager,XUI_OK)==XUI_OK);
     assert(xuiDocumentWebProviderReleaseChecked(test.provider)==XUI_OK);
     assert(xuiDestroyChecked(test.base.context)==XUI_OK && xuiFontReleaseChecked(test.nextFont)==XUI_OK && test.base.fontDrops==2);
-    assert(xuiProxyReleaseChecked(test.base.proxy)==XUI_OK && drop(&test.base.owner));
+    assert(xuiInternalGroupReleaseChecked(test.base.group)==XUI_OK && drop(&test.base.owner));
 }
 static void soleCleanupFailure(void)
 {
@@ -266,21 +266,18 @@ static void rendererAttachment(void)
     assert(xuiDocumentRendererLayout(renderer,180,0,140)==XUI_OK);
     assert(xuiDocumentRendererGetNodeRect(renderer,formula,&ready)==XUI_OK);
     assert(ready.height>0 && ready.height<pending.height);
-    xui_test_proxy_state_t paint;
-    xuiTestProxyInit(&paint);
+    xui_test_recorder_t* paint=&test.base.state;
     xui_surface target=NULL;xui_draw_context draw=NULL;
-    xui_surface_desc_t targetDesc={.iKind=XUI_SURFACE_KIND_TEXTURE,.iFormat=XUI_SURFACE_FORMAT_RGBA8,
-        .iWidth=180,.iHeight=140,.iFlags=XUI_SURFACE_USAGE_TARGET};
-    assert(paint.tProxy.surfaceCreate(&paint.tProxy,&target,&targetDesc)==XUI_OK);
-    assert(paint.tProxy.drawBegin(&paint.tProxy,&draw,target)==XUI_OK);
+    assert(xuiTestSurfaceCreate(paint,&target,180,140,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
+    assert(paint->hooks.drawBegin(&paint->hooks,&draw,target)==XUI_OK);
     xui_rect_t clip={0,0,180,140};
     assert(xuiDocumentRendererDraw(renderer,draw,0,0,clip,NULL,0)==XUI_OK);
     assert(test.provider->entries[0].drawn && test.provider->draw_calls==1);
     test.closeOnDraw=true;
     assert(xuiDocumentRendererDraw(renderer,draw,0,0,clip,NULL,0)==XUI_ERROR_INVALID_STATE);
     assert(!test.closeOnDraw && !context->pOwnedManagers);
-    assert(paint.tProxy.drawEnd(&paint.tProxy,draw)==XUI_OK);
-    paint.tProxy.surfaceDestroy(&paint.tProxy,target);
+    assert(paint->hooks.drawEnd(&paint->hooks,draw)==XUI_OK);
+    paint->hooks.surfaceDestroy(&paint->hooks,target);
     assert(xuiDocumentRendererLayout(renderer,180,0,140)==XUI_OK);
     assert(xuiDocumentRendererGetNodeRect(renderer,formula,&afterClose)==XUI_OK);
     assert(afterClose.width==pending.width && afterClose.height==pending.height);
@@ -302,7 +299,7 @@ static void widgetAttachment(void)
     xui_context context=test.base.context;
     xui_document document=NULL;
     xui_widget view=NULL,editor=NULL,list=NULL;
-    xui_font font=fontCreate(test.base.proxy,&test.base.fontDrops,XUI_OK);
+    xui_font font=fontCreate(test.base.group,&test.base.fontDrops,XUI_OK);
     assert(xuiSetDefaultFont(context,font)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK);
     assert(xuiDocumentCreate(NULL,&document)==XUI_OK);
     const xui_doc_view_desc_t viewDesc={.iSize=sizeof(viewDesc),.pDocument=document};
@@ -354,7 +351,7 @@ int main(void)
     xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
     actualSurface(false);actualSurface(true);partialOutputFailure();errorCardFontTail();errorCardFailurePrefix();soleCleanupFailure();constructorOom();destroyedDuringDecode();callbackAndQueuedWorker();parentClose();rendererAttachment();widgetAttachment();
     xrtClearError();xrtMemDebugSnapshot(&after);assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
-    puts("WebProvider actual Context-owned manager, canonical Proxy and Surface graph, partial output NULL failure, reentrant close and late COM-delegate suppression balanced");return 0;
+    puts("WebProvider actual Context-owned manager, canonical pGroup and Surface graph, partial output NULL failure, reentrant close and late COM-delegate suppression balanced");return 0;
 }
 
 

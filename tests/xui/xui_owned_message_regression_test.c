@@ -8,9 +8,9 @@
 #define main native_message_original_main
 #include "xui_message_list_test.c"
 #undef main
-int main(void)
+int main(int argc, char** argv)
 {
     const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
-    return native_message_original_main();
+    return native_message_original_main(argc,argv);
 }

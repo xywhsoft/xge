@@ -1,7 +1,7 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -13,12 +13,12 @@ static bool sameRect(xui_rect_t a, xui_rect_t b)
 
 static bool panelChrome(void)
 {
-	xui_test_proxy_state_t backend;
+	xui_test_recorder_t backend;
 	xui_context context;
 	xui_widget root, panel;
-	xuiTestProxyInit(&backend);
+	xuiTestRecorderInit(&backend);
 	assert(xuiCreate(&context) == XUI_OK);
-	assert(xuiSetProxy(context, &backend.tProxy) == XUI_OK);
+	assert(xuiTestRecord(context, &backend.hooks) == XUI_OK);
 	assert(xuiInputViewport(context, 360, 260) == XUI_OK);
 	assert(xuiWidgetCreate(context, &root) == XUI_OK);
 	assert(xuiSetRootWidget(context, root) == XUI_OK);
@@ -80,9 +80,9 @@ static bool traceOwner(const void* raw, xrtownershipvisitor visit, void* user)
 	return true;
 }
 
-static int finalizeIcon(xui_proxy proxy, void* raw)
+static int finalizeIcon(xui_resource_group group, void* raw)
 {
-	(void)proxy;
+	(void)group;
 	icon_probe_t* probe = *(icon_probe_t**)raw;
 	++probe->calls;
 	probe->coherent = xuiPanelGetIconSurface(probe->panel) == probe->expected &&
@@ -92,17 +92,17 @@ static int finalizeIcon(xui_proxy proxy, void* raw)
 	return XUI_ERROR_BACKEND_FAILED;
 }
 
-static int iconDesc(xui_proxy proxy, xui_surface icon, xui_surface_desc_t* desc)
+static int iconDesc(xui_test_hooks group, xui_surface icon, xui_surface_desc_t* desc)
 {
-	(void)proxy;
+	(void)group;
 	(void)icon;
 	*desc = (xui_surface_desc_t){.iWidth = 16, .iHeight = 16};
 	return XUI_OK;
 }
 
-static int iconGeneration(xui_proxy proxy, xui_surface icon, uint32_t* generation)
+static int iconGeneration(xui_test_hooks group, xui_surface icon, uint32_t* generation)
 {
-	(void)proxy;
+	(void)group;
 	(void)icon;
 	*generation = 1;
 	return XUI_OK;
@@ -111,22 +111,22 @@ static int iconGeneration(xui_proxy proxy, xui_surface icon, uint32_t* generatio
 static bool iconCleanup(void)
 {
 	static const xrtownershipops ownerOps = {countOwner, traceOwner};
-	xui_test_proxy_state_t backend;
+	xui_test_recorder_t backend;
 	size_t refs = 1;
 	const xui_callback_owner_t owner = {{&refs, &ownerOps}, holdOwner, dropOwner};
 	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
-	xui_proxy proxy;
+	xui_resource_group group;
 	xui_context context;
 	xui_surface icon;
 	void* payload;
 	icon_probe_t probe = {0};
-	xuiTestProxyInit(&backend);
-	backend.tProxy.surfaceGetDesc = iconDesc;
-	backend.tProxy.surfaceGetGeneration = iconGeneration;
-	assert(xuiProxyCreateOwned(&backend.tProxy, &owner, &proxy) == XUI_OK);
-	assert(xuiCreateOwnedEx(proxy, &desc, &context) == XUI_OK);
+	xuiTestRecorderInit(&backend);
+	backend.hooks.surfaceGetDesc = iconDesc;
+	backend.hooks.surfaceGetGeneration = iconGeneration;
+	assert(xuiTestGroupCreate(&backend.hooks, &owner, &group) == XUI_OK);
+	assert(xuiTestGroupContext(group, &desc, &context) == XUI_OK);
 	assert(xuiPanelCreate(context, &probe.panel, NULL) == XUI_OK);
-	assert(xuiSurfaceCreateOwned(proxy, sizeof(icon_probe_t*), finalizeIcon, &icon, &payload) == XUI_OK);
+	assert(xuiSurfaceCreateOwned(group, sizeof(icon_probe_t*), finalizeIcon, &icon, &payload) == XUI_OK);
 	*(icon_probe_t**)payload = &probe;
 	assert(xuiPanelSetIcon(probe.panel, icon, (xui_rect_t){2, 3, 8, 9}) == XUI_OK);
 	assert(xuiSurfaceReleaseChecked(icon) == XUI_OK && probe.calls == 0);
@@ -143,7 +143,7 @@ static bool iconCleanup(void)
 	printf("%s owned icon clear: status=%d error=%d calls=%d coherent-in-drop=%d coherent-on-return=%d\n",
 		pass ? "PASS" : "FAIL", result, error, probe.calls, probe.coherent, published);
 	assert(xuiDestroyChecked(context) == XUI_OK);
-	assert(xuiProxyReleaseChecked(proxy) == XUI_OK && refs == 1);
+	assert(xuiInternalGroupReleaseChecked(group) == XUI_OK && refs == 1);
 	return pass;
 }
 

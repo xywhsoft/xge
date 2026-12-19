@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -205,9 +205,9 @@ static xui_rect_t breadcrumb_replace_on_focus(xui_widget pWidget, void* pUser)
 
 static xui_text_measure_proc g_onBreadcrumbMeasure;
 
-static int breadcrumb_invalid_measure(xui_proxy pProxy, const xui_text_item_t* pText, xui_vec2_t* pSize)
+static int breadcrumb_invalid_measure(xui_test_hooks pGroup, const xui_text_item_t* pText, xui_vec2_t* pSize)
 {
-	if ( strcmp(pText->sText, "Bad metrics") != 0 ) return g_onBreadcrumbMeasure(pProxy, pText, pSize);
+	if ( strcmp(pText->sText, "Bad metrics") != 0 ) return g_onBreadcrumbMeasure(pGroup, pText, pSize);
 	*pSize = (xui_vec2_t){NAN, INFINITY};
 	return XUI_OK;
 }
@@ -238,9 +238,9 @@ static bool breadcrumb_owner_drop(const void* pRaw)
 	return true;
 }
 
-static int breadcrumb_icon_finalize(xui_proxy pProxy, void* pPayload)
+static int breadcrumb_icon_finalize(xui_resource_group pGroup, void* pPayload)
 {
-	(void)pProxy;
+	(void)pGroup;
 	++**(int**)pPayload;
 	return XUI_OK;
 }
@@ -250,20 +250,20 @@ static int breadcrumb_owned_separator_regression(void)
 	static const xrtownershipops tOps = {breadcrumb_owner_count, breadcrumb_owner_trace};
 	size_t iRefs = 1;
 	xui_callback_owner_t tOwner = {{&iRefs, &tOps}, breadcrumb_owner_hold, breadcrumb_owner_drop};
-	xui_test_proxy_state_t tBackend;
+	xui_test_recorder_t tBackend;
 	xui_context_desc_t tOptions = {.iSize=sizeof(tOptions), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
-	xui_proxy pProxy = NULL;
+	xui_resource_group pGroup = NULL;
 	xui_context pContext = NULL;
 	xui_widget pTrail = NULL;
 	xui_surface pIcon = NULL;
 	void* pPayload;
 	int iDrops = 0, iFailed = 0, bPublished = 0, bCallerReleased = 0;
 
-	xuiTestProxyInit(&tBackend);
-	XUI_TEST_CHECK(xuiProxyCreateOwned(&tBackend.tProxy, &tOwner, &pProxy) == XUI_OK &&
-		xuiCreateOwnedEx(pProxy, &tOptions, &pContext) == XUI_OK &&
+	xuiTestRecorderInit(&tBackend);
+	XUI_TEST_CHECK(xuiTestGroupCreate(&tBackend.hooks, &tOwner, &pGroup) == XUI_OK &&
+		xuiTestGroupContext(pGroup, &tOptions, &pContext) == XUI_OK &&
 		xuiBreadcrumbCreate(pContext, &pTrail, NULL) == XUI_OK, "create owned breadcrumb context");
-	XUI_TEST_CHECK(xuiSurfaceCreateOwned(pProxy, sizeof(int*), breadcrumb_icon_finalize, &pIcon, &pPayload) ==
+	XUI_TEST_CHECK(xuiSurfaceCreateOwned(pGroup, sizeof(int*), breadcrumb_icon_finalize, &pIcon, &pPayload) ==
 		XUI_OK, "create owned breadcrumb separator surface");
 	*(int**)pPayload = &iDrops;
 	XUI_TEST_CHECK(xuiBreadcrumbSetSeparatorIcon(pTrail, pIcon, (xui_rect_t){0, 0, 12, 12}, 12) == XUI_OK,
@@ -283,12 +283,12 @@ cleanup:
 	if ( pIcon != NULL && (!bCallerReleased || (bPublished && iDrops == 0)) ) {
 		(void)xuiSurfaceReleaseChecked(pIcon);
 	}
-	if ( pProxy != NULL ) (void)xuiProxyReleaseChecked(pProxy);
+	if ( pGroup != NULL ) (void)xuiInternalGroupReleaseChecked(pGroup);
 	return iFailed;
 }
 
 static int breadcrumb_desktop_regressions(xui_context pContext, xui_widget pRoot,
-	xui_test_proxy_state_t* pProxy, xui_surface pTarget, const xui_rect_i_t* pDamage)
+	xui_test_recorder_t* pGroup, xui_surface pTarget, const xui_rect_i_t* pDamage)
 {
 	xui_widget pClip = NULL, pTrail = NULL, pBlur = NULL;
 	breadcrumb_popup_test_t tPopup = {0};
@@ -397,10 +397,10 @@ static int breadcrumb_desktop_regressions(xui_context pContext, xui_widget pRoot
 	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){330, 95, 180, 70}) == XUI_OK &&
 		xuiWidgetSetRect(pTrail, (xui_rect_t){0, 0, 175, 36}) == XUI_OK &&
 		xuiRender(pContext, pTarget, pDamage, 1) == XUI_OK, "restore desktop breadcrumb width");
-	iMeasures = xuiTestProxyGetTextMeasureCount(pProxy);
+	iMeasures = xuiTestRecorderGetTextMeasureCount(pGroup);
 	XUI_TEST_CHECK(xuiBreadcrumbSetItem(pTrail, 0, arrItems[0].sText, 1, 33) == XUI_OK &&
 		xuiRender(pContext, pTarget, pDamage, 1) == XUI_OK, "change only item value");
-	BREADCRUMB_REGRESSION(xuiTestProxyGetTextMeasureCount(pProxy) == iMeasures,
+	BREADCRUMB_REGRESSION(xuiTestRecorderGetTextMeasureCount(pGroup) == iMeasures,
 		"changing only item metadata does not remeasure its text");
 	XUI_TEST_CHECK(xuiWidgetCreate(pContext, &pBlur) == XUI_OK &&
 		xuiWidgetAddChild(pClip, pBlur) == XUI_OK && xuiWidgetSetFocusable(pBlur, 1) == XUI_OK &&
@@ -434,7 +434,7 @@ static int breadcrumb_desktop_regressions(xui_context pContext, xui_widget pRoot
 		xuiBreadcrumbSetSeparator(pTrail, "/") == XUI_OK, "set up invalid measurement test");
 	iRet = xuiWidgetMeasureContent(pTrail, (xui_vec2_t){XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED}, &tSize);
 	BREADCRUMB_REGRESSION(iRet == XUI_OK && tSize.fX == 88 && tSize.fY == 32,
-		"non-finite proxy measurement falls back for both width and height");
+		"non-finite group measurement falls back for both width and height");
 
 cleanup:
 	if ( tPopup.pPopup != NULL ) xuiWidgetDestroy(tPopup.pPopup);
@@ -648,7 +648,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pBreadcrumb;
@@ -688,15 +688,15 @@ int main(void)
 	memset(&tEvents, 0, sizeof(tEvents));
 	tEvents.iLastIndex = -1;
 	tEvents.iLastValue = 0;
-	xuiTestProxyInit(&tState);
-	g_onBreadcrumbMeasure = tState.tProxy.textMeasure;
-	tState.tProxy.textMeasure = breadcrumb_invalid_measure;
+	xuiTestRecorderInit(&tState);
+	g_onBreadcrumbMeasure = tState.hooks.textMeasure;
+	tState.hooks.textMeasure = breadcrumb_invalid_measure;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
-	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "breadcrumb", 10, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
+	XUI_TEST_CHECK(iRet == XUI_OK, "group set");
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "breadcrumb", 10, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -800,12 +800,12 @@ int main(void)
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render");
 	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pBreadcrumb, 0) != NULL, "cache surface");
-	iMeasureCount = xuiTestProxyGetTextMeasureCount(&tState);
+	iMeasureCount = xuiTestRecorderGetTextMeasureCount(&tState);
 	XUI_TEST_CHECK(iMeasureCount == 4, "breadcrumb measures each item and separator once");
 	iRet = xuiWidgetInvalidate(pBreadcrumb, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	XUI_TEST_CHECK(iRet == XUI_OK, "invalidate breadcrumb cache");
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestProxyGetTextMeasureCount(&tState) == iMeasureCount,
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTestRecorderGetTextMeasureCount(&tState) == iMeasureCount,
 		"cache rebuild reuses breadcrumb text measurements");
 	tRect = xuiBreadcrumbGetItemRect(pBreadcrumb, 1);
 	XUI_TEST_CHECK(tRect.fW > 0.0f && tRect.fH > 0.0f, "item rect");
@@ -933,7 +933,7 @@ int main(void)
 
 		iRet = xuiLayout(pContext);
 		XUI_TEST_CHECK(iRet == XUI_OK, "settle separator text measurement");
-		iBefore = xuiTestProxyGetTextMeasureCount(&tState);
+		iBefore = xuiTestRecorderGetTextMeasureCount(&tState);
 		memset(&tIconDesc, 0, sizeof(tIconDesc));
 		tIconDesc.iSize = sizeof(tIconDesc);
 		tIconDesc.pItems = arrIconItems;
@@ -949,7 +949,7 @@ int main(void)
 		iRet = xuiWidgetAddChild(pRoot, pIconBreadcrumb);
 		if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
 		XUI_TEST_CHECK(iRet == XUI_OK &&
-			xuiTestProxyGetTextMeasureCount(&tState) == iBefore + 2,
+			xuiTestRecorderGetTextMeasureCount(&tState) == iBefore + 2,
 			"icon breadcrumb skips unused separator text measurement");
 		xuiWidgetDestroy(pIconBreadcrumb);
 	}
@@ -1011,7 +1011,7 @@ int main(void)
 		xui_surface pCache = xuiWidgetGetCacheSurface(pBreadcrumb, xuiWidgetGetStateId(pBreadcrumb));
 		XUI_TEST_CHECK(pCache != NULL, "breadcrumb cache before icon update");
 		xuiTestSurfaceReset(pCache);
-		iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pIcon,
+		iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pIcon,
 			(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 		XUI_TEST_CHECK(iRet == XUI_OK, "separator icon update");
 		iRet = xuiUpdate(pContext, 0.016f);
@@ -1291,16 +1291,16 @@ int main(void)
 
 cleanup:
 	if ( pIcon != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pIcon);
+		tState.hooks.surfaceDestroy(&tState.hooks, pIcon);
 	}
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) return 1;
 	printf("xui_breadcrumb_test passed\n");

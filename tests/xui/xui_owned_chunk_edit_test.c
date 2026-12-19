@@ -27,7 +27,7 @@ static void cacheEditWindow(void)
     assert(retained>=(unsigned)count-dropped && cache.pChunks[0].tShape.pPaint==paints[0] && cache.pChunks[count-1].tShape.pPaint==paints[count-1]);
     assert(xuiCallScopeEnd(&scope)==XUI_OK);
     assert(xuiInternalTextChunkCacheClearChecked(p.context,&cache)==XUI_OK && refs(xuiFontOwnership(font))==1);
-    xrtFree(text);assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    xrtFree(text);assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 static void cachePrepareFailureAndPatchOom(void)
 {
@@ -49,7 +49,7 @@ static void cachePrepareFailureAndPatchOom(void)
     p.ready=false;assert(xuiInternalTextChunkCacheClearChecked(p.context,&cache)==XUI_ERROR_BUSY && cache.iChunkCount>0);
     p.ready=true;assert(xuiInternalTextChunkCacheClearChecked(p.context,&cache)==XUI_OK);
     assert(xuiCallScopeEnd(&scope)==XUI_OK);
-    xrtFree(text);assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    xrtFree(text);assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 static void cacheSuccessfulBusyThenOOM(void)
 {
@@ -72,7 +72,7 @@ static void cacheSuccessfulBusyThenOOM(void)
     xrtMemDebugFailClear();xrtClearError();assert(cache.iChunkCount>oldCount && !cache.bValid && !cache.iPreparation);
     assert(xuiCallScopeEnd(&scope)==XUI_OK);
     p.ready=true;assert(xuiInternalTextChunkCacheClearChecked(p.context,&cache)==XUI_OK);
-    xrtFree(text);assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    xrtFree(text);assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
     assert(p.shapes==p.paintDrops);
 }
 int main(void)

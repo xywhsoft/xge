@@ -18,8 +18,8 @@ static xge_host_xrt_proc resolve(void* user,const char* name)
 {(void)user;size_t first=0,last=sizeof(entries)/sizeof(*entries);while(first<last){size_t middle=first+(last-first)/2;int order=strcmp(name,entries[middle].name);if(order<0)last=middle;else if(order>0)first=middle+1;else return entries[middle].address;}return NULL;}
 
 #include "src/xui/core/xui_internal.h"
-#include "src/xui/core/xui_proxy_resource.h"
-#include "xui_test_proxy.h"
+#include "src/xui/core/xui_resource_group.h"
+#include "xui_test_recorder.h"
 
 typedef struct Owner {size_t refs;bool failDrop;} Owner;
 static bool hold(const void* raw){++((Owner*)raw)->refs;return true;}
@@ -33,9 +33,9 @@ typedef struct SurfacePayload {
     xui_widget same,other; xui_surface replacement; int* sameStatus;int* otherStatus;
     xui_widget indicators;xui_surface expected;
 } SurfacePayload;
-static int finalizeSurface(xui_proxy proxy,void* raw)
+static int finalizeSurface(xui_resource_group group,void* raw)
 {
-    (void)proxy;SurfacePayload* payload=raw;++*payload->finalized;
+    (void)group;SurfacePayload* payload=raw;++*payload->finalized;
     if(payload->sameStatus)*payload->sameStatus=xuiImageSetSurface(payload->same,payload->replacement);
     if(payload->otherStatus)*payload->otherStatus=xuiImageSetSurface(payload->other,payload->replacement);
     if(payload->indicators){
@@ -46,10 +46,10 @@ static int finalizeSurface(xui_proxy proxy,void* raw)
     if(payload->secondary)xrtSetErrorKind(XERR_STATE);
     return payload->status;
 }
-static xui_surface surfaceCreate(xui_proxy proxy,unsigned* finalized,int status)
+static xui_surface surfaceCreate(xui_resource_group group,unsigned* finalized,int status)
 {
     xui_surface surface=NULL;void* raw=NULL;
-    assert(xuiSurfaceCreateOwned(proxy,sizeof(SurfacePayload),finalizeSurface,&surface,&raw)==XUI_OK);
+    assert(xuiSurfaceCreateOwned(group,sizeof(SurfacePayload),finalizeSurface,&surface,&raw)==XUI_OK);
     *(SurfacePayload*)raw=(SurfacePayload){.finalized=finalized,.status=status};return surface;
 }
 static size_t refs(xui_surface surface)
@@ -58,19 +58,19 @@ static size_t refs(xui_surface surface)
     assert(xrtOwnershipFreezeTryBegin(&freeze));assert(ref.Ops && ref.Ops->Count(ref.Data,&value));
     assert(xrtOwnershipScopeEnd(&freeze));return value;
 }
-static int surfaceDesc(xui_proxy proxy,xui_surface surface,xui_surface_desc_t* out)
-{(void)proxy;if(!surface || !out)return XUI_ERROR_INVALID_ARGUMENT;*out=(xui_surface_desc_t){.iWidth=32,.iHeight=32};return XUI_OK;}
-static int generation(xui_proxy proxy,xui_surface surface,uint32_t* out)
-{(void)proxy;if(!surface || !out)return XUI_ERROR_INVALID_ARGUMENT;*out=1;return XUI_OK;}
-static xui_proxy proxyCreate(xui_test_proxy_state_t* state,Owner* owner)
+static int surfaceDesc(xui_test_hooks group,xui_surface surface,xui_surface_desc_t* out)
+{(void)group;if(!surface || !out)return XUI_ERROR_INVALID_ARGUMENT;*out=(xui_surface_desc_t){.iWidth=32,.iHeight=32};return XUI_OK;}
+static int generation(xui_test_hooks group,xui_surface surface,uint32_t* out)
+{(void)group;if(!surface || !out)return XUI_ERROR_INVALID_ARGUMENT;*out=1;return XUI_OK;}
+static xui_resource_group groupCreate(xui_test_recorder_t* state,Owner* owner)
 {
-    xuiTestProxyInit(state);
+    xuiTestRecorderInit(state);
     /* The shared test backend returns raw Fonts. This owned Surface fixture
-     * does not provide system Fonts from its managed Proxy. */
-    state->tProxy.fontLoadSystem=NULL;
-    state->tProxy.surfaceGetDesc=surfaceDesc;state->tProxy.surfaceGetGeneration=generation;
-    xui_callback_owner_t binding=ownerRef(owner);xui_proxy proxy=NULL;
-    assert(xuiProxyCreateOwned(&state->tProxy,&binding,&proxy)==XUI_OK);return proxy;
+     * does not provide system Fonts from its managed pGroup. */
+    state->hooks.fontLoadSystem=NULL;
+    state->hooks.surfaceGetDesc=surfaceDesc;state->hooks.surfaceGetGeneration=generation;
+    xui_callback_owner_t binding=ownerRef(owner);xui_resource_group group=NULL;
+    assert(xuiTestGroupCreate(&state->hooks,&binding,&group)==XUI_OK);return group;
 }
 static const xui_rect_t rect={0,0,16,16};
 static xui_nine_patch_t patch(xui_surface surface)
@@ -110,9 +110,9 @@ static bool edge(xrtownershipref ref,void* user)
 {(void)user;if(ref.Data==matching.Data && ref.Ops==matching.Ops)++matchingEdges;return true;}
 static void allFamilies(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);unsigned finalized=0;
-    xui_surface a=surfaceCreate(proxy,&finalized,0),b=surfaceCreate(proxy,&finalized,0);
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);unsigned finalized=0;
+    xui_surface a=surfaceCreate(group,&finalized,0),b=surfaceCreate(group,&finalized,0);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     for(size_t i=0;i<sizeof(families)/sizeof(*families);++i){
         const SurfaceFamily* f=&families[i];xui_widget widget=NULL;xui_widget_type type=f->type(context);assert(type && type->iSurfaceSlotCount==f->slots);
         int result=xuiWidgetCreateTyped(context,type,&widget,NULL);
@@ -125,7 +125,7 @@ static void allFamilies(void)
         assert(f->set(widget,NULL)==XUI_OK && refs(b)==1);assert(xuiWidgetDestroyChecked(widget)==XUI_OK);
     }
     xuiDestroy(context);assert(xuiSurfaceReleaseChecked(a)==XUI_OK && xuiSurfaceReleaseChecked(b)==XUI_OK && finalized==2);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && owner.refs==1 && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && owner.refs==1 && drop(&owner));
 }
 static xui_surface selected;static bool failInit;
 static int init(xui_widget widget,void* data,const void* input,void* user)
@@ -136,10 +136,10 @@ static int init(xui_widget widget,void* data,const void* input,void* user)
 }
 static void constructorsAndRejection(void)
 {
-    xui_test_proxy_state_t state,otherState;Owner owner={.refs=1},otherOwner={.refs=1};
-    xui_proxy proxy=proxyCreate(&state,&owner),other=proxyCreate(&otherState,&otherOwner);unsigned finalized=0;
-    xui_surface a=surfaceCreate(proxy,&finalized,0),b=surfaceCreate(proxy,&finalized,0),foreign=surfaceCreate(other,&finalized,0);
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK);
+    xui_test_recorder_t state,otherState;Owner owner={.refs=1},otherOwner={.refs=1};
+    xui_resource_group group=groupCreate(&state,&owner),other=groupCreate(&otherState,&otherOwner);unsigned finalized=0;
+    xui_surface a=surfaceCreate(group,&finalized,0),b=surfaceCreate(group,&finalized,0),foreign=surfaceCreate(other,&finalized,0);
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     xui_widget_type_desc_t desc={.iSize=sizeof(desc),.sName="owned-surface-init",.pParent=xuiButtonGetType(context),.onInit=init};
     desc.iTypeDataSize=desc.pParent->iTypeDataSize;xui_widget_type type=NULL;assert(xuiWidgetRegisterType(context,&type,&desc)==XUI_OK);selected=a;
     for(int failure=0;failure<2;++failure){
@@ -160,22 +160,22 @@ static void constructorsAndRejection(void)
         assert(refs(a)==1 && !context->pActiveResourceUpdates);
     }
     xuiDestroy(context);assert(xuiSurfaceReleaseChecked(a)==XUI_OK && xuiSurfaceReleaseChecked(b)==XUI_OK && xuiSurfaceReleaseChecked(foreign)==XUI_OK && finalized==3);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && xuiProxyReleaseChecked(other)==XUI_OK && drop(&owner) && drop(&otherOwner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && xuiInternalGroupReleaseChecked(other)==XUI_OK && drop(&owner) && drop(&otherOwner));
 }
 static void reentryAndRollback(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);unsigned finalized=0;
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);unsigned finalized=0;
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     xui_widget first=NULL,other=NULL;assert(xuiImageCreate(context,&first,NULL)==XUI_OK && xuiImageCreate(context,&other,NULL)==XUI_OK);
-    xui_surface a=surfaceCreate(proxy,&finalized,0),b=surfaceCreate(proxy,&finalized,0),retiring=surfaceCreate(proxy,&finalized,XUI_ERROR_CALLBACK_FAILED);
-    int same=-1,different=-1;SurfacePayload* payload=xuiInternalProxyResourcePayload(retiring);
+    xui_surface a=surfaceCreate(group,&finalized,0),b=surfaceCreate(group,&finalized,0),retiring=surfaceCreate(group,&finalized,XUI_ERROR_CALLBACK_FAILED);
+    int same=-1,different=-1;SurfacePayload* payload=xuiInternalResourcePayload(retiring);
     payload->same=first;payload->other=other;payload->replacement=a;payload->sameStatus=&same;payload->otherStatus=&different;
     assert(xuiImageSetSurface(first,retiring)==XUI_OK && xuiSurfaceReleaseChecked(retiring)==XUI_OK);
     assert(xuiImageSetSurface(first,b)==XUI_ERROR_CALLBACK_FAILED && !xrtGetError());
     assert(same==XUI_ERROR_BUSY && different==XUI_OK && xuiImageGetSurface(first)==b && xuiImageGetSurface(other)==a);
     xui_widget indicator=NULL;assert(xuiCheckBoxCreate(context,&indicator,NULL)==XUI_OK);
     assert(xuiCheckBoxSetIndicatorSurface(indicator,a,rect,a,rect)==XUI_OK);
-    xui_surface pending=surfaceCreate(proxy,&finalized,XUI_ERROR_CALLBACK_FAILED);payload=xuiInternalProxyResourcePayload(pending);
+    xui_surface pending=surfaceCreate(group,&finalized,XUI_ERROR_CALLBACK_FAILED);payload=xuiInternalResourcePayload(pending);
     payload->indicators=indicator;payload->expected=a;payload->secondary=true;
     xui_widget_type type=xuiCheckBoxGetType(context);xui_surface* slots[2];
     for(size_t i=0;i<2;++i)slots[i]=(xui_surface*)((char*)indicator->pTypeData+type->pSurfaceOffsets[i]);
@@ -188,7 +188,7 @@ static void reentryAndRollback(void)
     assert(!context->pActiveResourceUpdates && !context->pCleanupPrefixes);
     xuiDestroy(context);assert(refs(a)==1 && refs(b)==1);
     assert(xuiSurfaceReleaseChecked(a)==XUI_OK && xuiSurfaceReleaseChecked(b)==XUI_OK && finalized==4);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static void clearTypeData(xui_widget widget,void* data,void* user)
 {(void)user;memset(data,0,widget->pType->iTypeDataSize);}
@@ -204,9 +204,9 @@ static void dynamicSlots(xui_widget widget,void* data,xui_surface_slot_array_t* 
 }
 static void inheritedAndDynamicSlots(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);unsigned finalized=0;
-    xui_surface a=surfaceCreate(proxy,&finalized,0);selected=a;failInit=false;
-    xui_context context=NULL;assert(xuiCreate(&context)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);unsigned finalized=0;
+    xui_surface a=surfaceCreate(group,&finalized,0);selected=a;failInit=false;
+    xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     xui_widget_type_desc_t desc={.iSize=sizeof(desc),.sName="clear-parent-owned-slots",.pParent=xuiButtonGetType(context),.onInit=init,.onDestroy=clearParentIcon};
     desc.iTypeDataSize=desc.pParent->iTypeDataSize;xui_widget_type type=NULL;xui_widget widget=NULL;
     assert(xuiWidgetRegisterType(context,&type,&desc)==XUI_OK && xuiWidgetCreateTyped(context,type,&widget,NULL)==XUI_OK && refs(a)==2);
@@ -218,8 +218,8 @@ static void inheritedAndDynamicSlots(void)
     assert(xuiContextTraceOwnership(context,edge,NULL) && matchingEdges==2 && xrtOwnershipScopeEnd(&freeze));
     assert(xuiWidgetDestroyChecked(widget)==XUI_OK && refs(a)==1);
     for(int nullable=0;nullable<2;++nullable){
-        xui_surface failure=surfaceCreate(proxy,&finalized,XUI_ERROR_CALLBACK_FAILED);
-        ((SurfacePayload*)xuiInternalProxyResourcePayload(failure))->secondary=true;
+        xui_surface failure=surfaceCreate(group,&finalized,XUI_ERROR_CALLBACK_FAILED);
+        ((SurfacePayload*)xuiInternalResourcePayload(failure))->secondary=true;
         xerror* primary=NULL;if(!nullable){xrtSetErrorKind(XERR_RANGE);primary=xrtTakeError();assert(primary);}
         xui_call_scope_t outer={0};assert(xuiCallScopeBegin(context,&outer)==XUI_OK);
         xui_cleanup_prefix_t prefix={0},nested={0};
@@ -234,39 +234,31 @@ static void inheritedAndDynamicSlots(void)
         assert(!context->pCleanupPrefixes);
     }
     xuiDestroy(context);assert(xuiSurfaceReleaseChecked(a)==XUI_OK && finalized==3);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
-static int failCaps(xui_proxy proxy,xui_proxy_caps_t* caps)
-{(void)proxy;(void)caps;return XUI_ERROR_CALLBACK_FAILED;}
 static void ownedFactories(void)
 {
-    xui_test_proxy_state_t state,otherState,badState;Owner owner={.refs=1},otherOwner={.refs=1},badOwner={.refs=1};
-    xui_proxy proxy=proxyCreate(&state,&owner),other=proxyCreate(&otherState,&otherOwner);
-    xui_context context=(xui_context)(uintptr_t)1;
-    assert(xuiCreateOwned(NULL,&context)==XUI_ERROR_INVALID_ARGUMENT && !context);
-    xui_proxy_t copy=*proxy;
-    assert(xuiCreateOwned(&copy,&context)==XUI_OK && xuiGetProxyOwned(context)==proxy);
-    memset(&copy,0,sizeof(copy));
-    assert(xuiSetProxyOwned(context,proxy)==XUI_OK && xuiSetProxyOwned(context,other)==XUI_ERROR_ALREADY_INITIALIZED);
-    assert(xuiSetProxy(context,&state.tProxy)==XUI_ERROR_ALREADY_INITIALIZED && xuiDestroyChecked(context)==XUI_OK);
+    xui_test_recorder_t state,otherState;Owner owner={.refs=1},otherOwner={.refs=1};
+    xui_resource_group group=groupCreate(&state,&owner),other=groupCreate(&otherState,&otherOwner);
+    xui_context context=NULL,shared=NULL;
+    assert(xuiCreateShared(NULL,NULL,&context)==XUI_ERROR_INVALID_ARGUMENT && !context);
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
+    assert(xuiCreateShared(context,NULL,&shared)==XUI_OK);
+    assert(xuiInternalContextGroup(shared)==group && xuiDestroyChecked(context)==XUI_OK);
+    assert(xuiInternalContextGroup(shared)==group && xuiDestroyChecked(shared)==XUI_OK);
     for(int budget=0;budget<32;++budget){
         xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);assert(xrtMemDebugFailAfter(budget));
-        int result=xuiCreateOwned(proxy,&context);assert(xrtMemDebugFailAfter(-1));xrtClearError();
-        if(result==XUI_OK)assert(context && xuiGetProxyOwned(context)==proxy && xuiDestroyChecked(context)==XUI_OK);else assert(!context);
+        int result=xuiTestGroupContext(group,NULL,&context);assert(xrtMemDebugFailAfter(-1));xrtClearError();
+        if(result==XUI_OK)assert(context && xuiInternalContextGroup(context)==group && xuiDestroyChecked(context)==XUI_OK);else assert(!context);
         xrtClearError();xrtMemDebugSnapshot(&after);assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
     }
-    xuiTestProxyInit(&badState);badState.tProxy.getCaps=failCaps;xui_callback_owner_t binding=ownerRef(&badOwner);xui_proxy bad=NULL;
-    assert(xuiProxyCreateOwned(&badState.tProxy,&binding,&bad)==XUI_OK);
-    xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
-    assert(xuiCreateOwned(bad,&context)==XUI_ERROR_CALLBACK_FAILED && !context && !xrtGetError());
-    xrtMemDebugSnapshot(&after);assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
-    unsigned finalized=0;xui_surface surface=surfaceCreate(proxy,&finalized,0);
+    unsigned finalized=0;xui_surface surface=surfaceCreate(group,&finalized,0);
     assert(xuiCreate(&context)==XUI_OK);xui_widget widget=NULL;assert(xuiImageCreate(context,&widget,NULL)==XUI_OK);
-    assert(xuiImageSetSurface(widget,surface)==XUI_OK && xuiSetProxyOwned(context,proxy)==XUI_ERROR_INVALID_STATE);
-    assert(!xuiGetProxyOwned(context) && xuiDestroyChecked(context)==XUI_OK && refs(surface)==1);
+    assert(xuiImageSetSurface(widget,surface)==XUI_ERROR_INVALID_ARGUMENT);
+    assert(xuiInternalContextGroup(context)!=group && xuiDestroyChecked(context)==XUI_OK && refs(surface)==1);
     assert(xuiSurfaceReleaseChecked(surface)==XUI_OK && finalized==1);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && xuiProxyReleaseChecked(other)==XUI_OK && xuiProxyReleaseChecked(bad)==XUI_OK);
-    assert(drop(&owner) && drop(&otherOwner) && drop(&badOwner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && xuiInternalGroupReleaseChecked(other)==XUI_OK);
+    assert(drop(&owner) && drop(&otherOwner));
 }
 typedef struct RetireState {bool ready,complete;unsigned prepares,destroyed;int status;xui_widget parent;struct RetireState* dependency;} RetireState;
 typedef struct RetireData {RetireState* state;} RetireData;
@@ -295,8 +287,8 @@ static xui_widget_type retireType(xui_context context,const char* name)
 }
 static void retirementClosures(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);xui_context context=NULL;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);xui_context context=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     xui_widget_type type=retireType(context,"retirement-closure");
     RetireState parent={.ready=true,.complete=true},child={.ready=false,.complete=false};parent.dependency=&child;
     xui_widget a=NULL,b=NULL,branch=NULL;
@@ -326,12 +318,12 @@ static void retirementClosures(void)
     assert(!partial.destroyed && context->pDeferredDestroyHead && context->pDeferredDestroyHead->pInitializedType==type);
     partial.ready=true;assert(xuiCallScopeBegin(context,&scope)==XUI_OK && xuiCallScopeEnd(&scope)==XUI_OK && partial.destroyed==1);
     assert(xuiDestroyChecked(context)==XUI_OK);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static void mixedVisualAndNativeClosure(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);xui_context context=NULL;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);xui_context context=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     xui_widget_type type=retireType(context,"mixed-menu-like-closure");
     RetireState aState={.ready=true,.complete=true},bState={.ready=true,.complete=true};aState.dependency=&bState;
     xui_widget a=NULL,b=NULL,visualRoot=NULL;
@@ -345,28 +337,28 @@ static void mixedVisualAndNativeClosure(void)
      * still alive. The mixed cycle does not invoke either destructor twice. */
     assert(xuiWidgetDestroyChecked(visualRoot)==XUI_OK);
     assert(aState.destroyed==1 && bState.destroyed==1 && !context->pAllWidgets && !context->pDeferredDestroyHead);
-    assert(xuiDestroyChecked(context)==XUI_OK && xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiDestroyChecked(context)==XUI_OK && xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static unsigned invalidated;
 static void invalidation(void* raw){++*(unsigned*)raw;}
 static void requestedContext(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);xui_context context=NULL;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);xui_context context=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     xui_call_scope_t outer={0},refused={0};assert(xuiCallScopeBegin(context,&outer)==XUI_OK);
     bool consumed=true;assert(xuiDestroyOwnerChecked(context,&consumed)==XUI_STATUS_DEFERRED && !consumed);
-    assert(context->bCloseRequested && !context->bDestroyPending && !xuiGetProxyOwned(context));
+    assert(context->bCloseRequested && !context->bDestroyPending && !xuiInternalLiveGroup(context));
     assert(xuiCallScopeBegin(context,&refused)==XUI_ERROR_INVALID_STATE);
     invalidated=0;xui_lifetime_link_t watch={0};assert(xuiContextLifetimeWatch(context,&watch,invalidation,&invalidated)==XUI_OK);
     assert(xuiCallScopeEnd(&outer)==XUI_OK && !invalidated);
     assert(xuiDestroyOwnerChecked(context,&consumed)==XUI_OK && consumed && invalidated==1 && !watch.ppPrevious);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static void managedRegistry(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);xui_context context=NULL;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);unsigned finalized=0;
-    xui_surface a=surfaceCreate(proxy,&finalized,0),b=surfaceCreate(proxy,&finalized,0);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);xui_context context=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);unsigned finalized=0;
+    xui_surface a=surfaceCreate(group,&finalized,0),b=surfaceCreate(group,&finalized,0);
     xui_resource resource=NULL;xui_resource_desc_t desc={.iSize=sizeof(desc),.sName="managed-surface",.iKind=XUI_RESOURCE_SURFACE,.pHandle=a};
     assert(xuiResourceSet(context,&resource,&desc)==XUI_OK && resource && refs(a)==2);
     assert(xuiResourceGetSurface(resource)==a && !xuiResourceGetFont(resource));
@@ -394,49 +386,49 @@ static void managedRegistry(void)
     assert(xuiResourceSetSurface(context,"managed-surface",a)==XUI_OK && !closed && refs(a)==2);
     assert(xuiDestroyChecked(context)==XUI_OK && closed==1 && !closeWatch.ppPrevious && refs(a)==1 && refs(b)==1);
     assert(xuiSurfaceReleaseChecked(a)==XUI_OK && xuiSurfaceReleaseChecked(b)==XUI_OK && finalized==2);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 typedef struct CacheDrawPayload {unsigned id;} CacheDrawPayload;
 static unsigned cacheSurfaceFinalized,cacheDrawFinalized,cacheDrawDepth,cacheDrawIds[32],cacheNextDraw;
 static xui_widget closeDuringCacheClear;
 static int cacheDrawProducerFailure;
-static int cacheSurfaceCreate(xui_proxy proxy,xui_surface* out,const xui_surface_desc_t* desc)
-{(void)desc;*out=surfaceCreate(proxy,&cacheSurfaceFinalized,XUI_OK);return XUI_OK;}
-static void cacheSurfaceDestroy(xui_proxy proxy,xui_surface surface)
-{(void)proxy;assert(xuiSurfaceReleaseChecked(surface)==XUI_OK);}
+static int cacheSurfaceCreate(xui_test_hooks group,xui_surface* out,const xui_surface_desc_t* desc)
+{(void)desc;*out=surfaceCreate(group->group,&cacheSurfaceFinalized,XUI_OK);return XUI_OK;}
+static void cacheSurfaceDestroy(xui_test_hooks group,xui_surface surface)
+{(void)group;assert(xuiSurfaceReleaseChecked(surface)==XUI_OK);}
 static bool cacheDrawReady(const void* raw)
 {const CacheDrawPayload* payload=raw;return cacheDrawDepth && cacheDrawIds[cacheDrawDepth-1]==payload->id;}
-static int cacheDrawEndPayload(xui_proxy proxy,void* raw)
-{(void)proxy;assert(cacheDrawReady(raw));--cacheDrawDepth;++cacheDrawFinalized;return XUI_OK;}
-static int cacheDrawBegin(xui_proxy proxy,xui_draw_context* out,xui_surface surface)
+static int cacheDrawEndPayload(xui_resource_group group,void* raw)
+{(void)group;assert(cacheDrawReady(raw));--cacheDrawDepth;++cacheDrawFinalized;return XUI_OK;}
+static int cacheDrawBegin(xui_test_hooks group,xui_draw_context* out,xui_surface surface)
 {
-    void* raw=NULL;int status=xuiDrawCreateOwnedEx(proxy,surface,sizeof(CacheDrawPayload),cacheDrawEndPayload,cacheDrawReady,out,&raw);
+    void* raw=NULL;int status=xuiDrawCreateOwnedEx(group->group,surface,sizeof(CacheDrawPayload),cacheDrawEndPayload,cacheDrawReady,out,&raw);
     if(status!=XUI_OK)return status;
     CacheDrawPayload* payload=raw;payload->id=++cacheNextDraw;assert(cacheDrawDepth<32);cacheDrawIds[cacheDrawDepth++]=payload->id;
     return cacheDrawProducerFailure;
 }
-static int cacheDrawEnd(xui_proxy proxy,xui_draw_context draw)
-{(void)proxy;int status=xuiDrawEndChecked(draw);if(status!=XUI_OK && !xuiDrawEnded(draw))return status;bool consumed=false;int released=xuiDrawReleaseOwnerChecked(draw,&consumed);assert(consumed);return status!=XUI_OK ? status:released;}
-static int cacheDrawClear(xui_proxy proxy,xui_draw_context draw,xui_rect_t area,uint32_t color)
+static int cacheDrawEnd(xui_test_hooks group,xui_draw_context draw)
+{(void)group;int status=xuiDrawEndChecked(draw);if(status!=XUI_OK && !xuiDrawEnded(draw))return status;bool consumed=false;int released=xuiDrawReleaseOwnerChecked(draw,&consumed);assert(consumed);return status!=XUI_OK ? status:released;}
+static int cacheDrawClear(xui_test_hooks group,xui_draw_context draw,xui_rect_t area,uint32_t color)
 {
-    (void)proxy;(void)draw;(void)area;(void)color;
+    (void)group;(void)draw;(void)area;(void)color;
     if(closeDuringCacheClear){xui_widget widget=closeDuringCacheClear;closeDuringCacheClear=NULL;assert(xuiWidgetDestroyChecked(widget)==XUI_OK);}
     return XUI_OK;
 }
-static xui_proxy cacheProxyCreate(xui_test_proxy_state_t* state,Owner* owner)
+static xui_resource_group cacheProxyCreate(xui_test_recorder_t* state,Owner* owner)
 {
-    xuiTestProxyInit(state);state->tProxy.surfaceCreate=cacheSurfaceCreate;state->tProxy.surfaceDestroy=cacheSurfaceDestroy;
-    state->tProxy.surfaceGetDesc=surfaceDesc;state->tProxy.surfaceGetGeneration=generation;
-    state->tProxy.drawBegin=cacheDrawBegin;state->tProxy.drawEnd=cacheDrawEnd;state->tProxy.drawClearRect=cacheDrawClear;
-    xui_callback_owner_t binding=ownerRef(owner);xui_proxy proxy=NULL;assert(xuiProxyCreateOwned(&state->tProxy,&binding,&proxy)==XUI_OK);return proxy;
+    xuiTestRecorderInit(state);state->hooks.surfaceCreate=cacheSurfaceCreate;state->hooks.surfaceDestroy=cacheSurfaceDestroy;
+    state->hooks.surfaceGetDesc=surfaceDesc;state->hooks.surfaceGetGeneration=generation;
+    state->hooks.drawBegin=cacheDrawBegin;state->hooks.drawEnd=cacheDrawEnd;state->hooks.drawClearRect=cacheDrawClear;
+    xui_callback_owner_t binding=ownerRef(owner);xui_resource_group group=NULL;assert(xuiTestGroupCreate(&state->hooks,&binding,&group)==XUI_OK);return group;
 }
 static xui_widget cacheWidget(xui_context context)
 {xui_widget widget=NULL;assert(xuiWidgetCreate(context,&widget)==XUI_OK && xuiWidgetSetRect(widget,(xui_rect_t){0,0,32,32})==XUI_OK);return widget;}
 static void ownedWidgetCaches(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=cacheProxyCreate(&state,&owner);xui_context context=NULL;
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=cacheProxyCreate(&state,&owner);xui_context context=NULL;
     unsigned beforeSurface=cacheSurfaceFinalized,beforeDraw=cacheDrawFinalized;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);xui_widget widget=cacheWidget(context);xui_draw_context draw=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);xui_widget widget=cacheWidget(context);xui_draw_context draw=NULL;
     assert(xuiWidgetUpdateBegin(widget,0,0,0,&draw)==XUI_OK && draw && widget->pActiveUpdateDraw==draw);
     assert(xuiDrawAddRef(draw)==XUI_OK); /* The language retained output's real owner. */
     xui_surface surface=xuiWidgetGetCacheSurface(widget,0);assert(surface && refs(surface)==2);
@@ -447,36 +439,36 @@ static void ownedWidgetCaches(void)
     assert(xuiDestroyChecked(context)==XUI_OK && cacheSurfaceFinalized==beforeSurface+1);
     /* Registry order B,A differs from draw stack B then A. Known non-top
      * waiting must not prevent the later top owner from actually retiring. */
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);xui_widget a=cacheWidget(context),b=cacheWidget(context);
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);xui_widget a=cacheWidget(context),b=cacheWidget(context);
     xui_draw_context bDraw=NULL,aDraw=NULL;
     assert(xuiWidgetUpdateBegin(b,0,0,0,&bDraw)==XUI_OK && xuiWidgetUpdateBegin(a,0,0,0,&aDraw)==XUI_OK);
     bool consumed=false;assert(xuiDestroyOwnerChecked(context,&consumed)==XUI_OK && consumed && !cacheDrawDepth);
     assert(cacheDrawFinalized==beforeDraw+3 && cacheSurfaceFinalized==beforeSurface+3);
     /* Independent native Draw activity keeps the actual Context owner. */
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);widget=cacheWidget(context);
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);widget=cacheWidget(context);
     assert(xuiWidgetUpdateBegin(widget,0,0,0,&draw)==XUI_OK);
     xui_draw_scope_t scope={0};assert(xuiDrawCallScopeBegin(draw,&scope)==XUI_OK);
     consumed=true;assert(xuiDestroyOwnerChecked(context,&consumed)==XUI_STATUS_DEFERRED && !consumed && widget->pActiveUpdateDraw==draw);
     assert(xuiDrawCallScopeEnd(&scope)==XUI_OK);
     assert(xuiDestroyOwnerChecked(context,&consumed)==XUI_OK && consumed && !cacheDrawDepth);
     /* A failed producer with a non-NULL Draw leaves no untracked local owner. */
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);widget=cacheWidget(context);cacheDrawProducerFailure=XUI_ERROR_CALLBACK_FAILED;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);widget=cacheWidget(context);cacheDrawProducerFailure=XUI_ERROR_CALLBACK_FAILED;
     assert(xuiWidgetUpdateBegin(widget,0,0,0,&draw)==XUI_ERROR_CALLBACK_FAILED && !draw && !widget->pActiveUpdateDraw && !cacheDrawDepth && !xrtGetError());
     cacheDrawProducerFailure=XUI_OK;
     assert(xuiDestroyChecked(context)==XUI_OK);
     /* A clear callback can close its own widget. No borrowed output survives
      * the function's operation tail after that Native owner was consumed. */
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);widget=cacheWidget(context);closeDuringCacheClear=widget;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);widget=cacheWidget(context);closeDuringCacheClear=widget;
     assert(xuiWidgetUpdateBegin(widget,0,XUI_WIDGET_UPDATE_CLEAR,0,&draw)==XUI_ERROR_INVALID_STATE && !draw && !cacheDrawDepth && !context->pAllWidgets);
     assert(xuiDestroyChecked(context)==XUI_OK);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static int requestedStateEvent(xui_widget widget,const xui_event_t* event,void* user)
 {(void)widget;(void)event;++*(unsigned*)user;return XUI_OK;}
 static void requestedQueuedState(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);
-    xui_context context=NULL;xui_widget widget=NULL;assert(xuiCreateOwned(proxy,&context)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);
+    xui_context context=NULL;xui_widget widget=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     assert(xuiWidgetCreate(context,&widget)==XUI_OK && xuiSetRootWidget(context,widget)==XUI_OK);
     unsigned calls=0;assert(xuiWidgetSetEventCallback(widget,requestedStateEvent,&calls)==XUI_OK);
     xui_call_scope_t scope={0};assert(xuiCallScopeBegin(context,&scope)==XUI_OK);
@@ -484,13 +476,13 @@ static void requestedQueuedState(void)
     assert(xuiRequestClose(context)==XUI_OK && xuiCallScopeEnd(&scope)==XUI_OK);
     assert(!calls && !context->iOperationDepth && context->pStateChangeHead);
     bool consumed=false;assert(xuiDestroyOwnerChecked(context,&consumed)==XUI_OK && consumed);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static void nativeScopeAmbient(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);xui_context context=NULL;
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);xui_context context=NULL;
     xrtSetErrorKind(XERR_RANGE);const xerror* ambient=xrtGetError();assert(ambient);
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK && xrtGetError()==ambient);
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK && xrtGetError()==ambient);
     xui_call_scope_t scope={0};assert(xuiCallScopeBegin(context,&scope)==XUI_OK && !xrtGetError());
     assert(xuiCallScopeEnd(&scope)==XUI_OK && xrtGetError()==ambient);
     assert(xuiCallScopeBegin(context,&scope)==XUI_OK && !xrtGetError());
@@ -513,7 +505,7 @@ static void nativeScopeAmbient(void)
     assert(xuiCallScopeEnd(&scope)==XUI_ERROR_CALLBACK_FAILED && xrtGetError()==current);xrtClearError();
     xrtSetErrorKind(XERR_RANGE);ambient=xrtGetError();
     assert(xuiDestroyChecked(context)==XUI_OK && xrtGetError()==ambient);xrtClearError();
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 typedef struct ScopeThreadProbe {xui_context context;xui_call_scope_t* outer;} ScopeThreadProbe;
 static int32 nativeScopeWrongThread(ptr raw)
@@ -528,8 +520,8 @@ static int32 nativeScopeWrongThread(ptr raw)
 static void nativeScopeOrder(void)
 {
     static const unsigned orders[6][3]={{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);xui_context context=NULL;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);xui_context context=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);
     for(unsigned mode=0;mode<3;++mode)for(unsigned order=0;order<6;++order){
         xrtSetErrorKind(XERR_RANGE);const xerror* ambient=xrtGetError();assert(ambient);
         xui_call_scope_t scopes[3]={{0}};assert(xuiCallScopeBegin(context,&scopes[0])==XUI_OK);
@@ -549,12 +541,12 @@ static void nativeScopeOrder(void)
     ScopeThreadProbe probe={context,&outer};xthread* worker=xrtThreadCreate(nativeScopeWrongThread,&probe,0);assert(worker);
     assert(xrtThreadWaitFor(worker,10000)==XWAIT_OK);xrtThreadDestroy(worker);
     assert(context->iOperationDepth==1 && context->pCallScopes==&outer && xuiCallScopeEnd(&outer)==XUI_OK);
-    assert(xuiDestroyChecked(context)==XUI_OK && xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiDestroyChecked(context)==XUI_OK && xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static void cacheIdentityBoundary(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=cacheProxyCreate(&state,&owner);xui_context context=NULL;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);xui_widget widget=cacheWidget(context);xui_draw_context draw=NULL;
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=cacheProxyCreate(&state,&owner);xui_context context=NULL;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);xui_widget widget=cacheWidget(context);xui_draw_context draw=NULL;
     assert(xuiWidgetUpdateBegin(widget,0,0,0,&draw)==XUI_OK && widget->iCacheEpoch==1);
     assert(xuiWidgetUpdateEnd(widget,0,draw)==XUI_OK);uint32_t epoch=widget->iCacheEpoch;
     assert(xuiWidgetSetCacheStateCount(widget,0)==XUI_OK);
@@ -564,13 +556,13 @@ static void cacheIdentityBoundary(void)
     assert(xuiWidgetSetRect(widget,(xui_rect_t){0,0,64,64})==XUI_OK);
     assert(xuiWidgetUpdateBegin(widget,0,0,0,&draw)==XUI_ERROR_INVALID_STATE && !draw);
     assert(widget->iCacheEpoch==UINT32_MAX && xuiWidgetGetCacheSurface(widget,0)==current);
-    assert(xuiDestroyChecked(context)==XUI_OK && xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiDestroyChecked(context)==XUI_OK && xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static void ownedIconSurfaces(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xui_proxy proxy=proxyCreate(&state,&owner);xui_context context=NULL;unsigned finalized=0;
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);xui_icon_category category=NULL;assert(xuiIconCategoryCreate(context,"owned-icons",NULL,&category)==XUI_OK);
-    xui_surface surface=surfaceCreate(proxy,&finalized,0);xui_icon icon=NULL,alias=NULL;
+    xui_test_recorder_t state;Owner owner={.refs=1};xui_resource_group group=groupCreate(&state,&owner);xui_context context=NULL;unsigned finalized=0;
+    assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);xui_icon_category category=NULL;assert(xuiIconCategoryCreate(context,"owned-icons",NULL,&category)==XUI_OK);
+    xui_surface surface=surfaceCreate(group,&finalized,0);xui_icon icon=NULL,alias=NULL;
     assert(xuiIconAddSurfaceShared(category,"surface",surface,rect,NULL,&icon)==XUI_OK && refs(surface)==2);
     xui_context unmanaged=NULL;xui_icon_category unmanagedCategory=NULL;
     assert(xuiCreate(&unmanaged)==XUI_OK);
@@ -592,29 +584,29 @@ static void ownedIconSurfaces(void)
         else assert(!icon);
         assert(refs(surface)==1);
     }
-    xui_surface transfer=surfaceCreate(proxy,&finalized,0);
+    xui_surface transfer=surfaceCreate(group,&finalized,0);
     assert(xuiIconAddSurface(category,"transfer",transfer,rect,XUI_ICON_SURFACE_TAKE_OWNERSHIP,NULL,&icon)==XUI_OK && refs(transfer)==1);
     assert(xuiDestroyChecked(context)==XUI_OK && finalized==1 && refs(surface)==1);
     assert(xuiSurfaceReleaseChecked(surface)==XUI_OK && finalized==2);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 static unsigned atlasFinalized;
-static int atlasDecompress(xui_proxy proxy,void* output,int capacity,const void* input,int size,int* written)
-{(void)proxy;(void)input;assert(size>0 && capacity>0 && output && written);memset(output,0,(size_t)capacity);*written=capacity;return XUI_OK;}
-static int atlasRgba(xui_proxy proxy,xui_surface* output,int width,int height,const void* pixels,int stride,uint32_t flags)
+static int atlasDecompress(xui_test_hooks group,void* output,int capacity,const void* input,int size,int* written)
+{(void)group;(void)input;assert(size>0 && capacity>0 && output && written);memset(output,0,(size_t)capacity);*written=capacity;return XUI_OK;}
+static int atlasRgba(xui_test_hooks group,xui_surface* output,int width,int height,const void* pixels,int stride,uint32_t flags)
 {
     (void)flags;assert(width>0 && height>0 && stride>=width*4 && pixels);void* raw=NULL;
-    int status=xuiSurfaceCreateOwned(proxy,sizeof(SurfacePayload),finalizeSurface,output,&raw);
+    int status=xuiSurfaceCreateOwned(group->group,sizeof(SurfacePayload),finalizeSurface,output,&raw);
     if(status==XUI_OK){*(SurfacePayload*)raw=(SurfacePayload){.finalized=&atlasFinalized};}
     return status;
 }
 static void ownedBuiltinAtlas(void)
 {
-    xui_test_proxy_state_t state;Owner owner={.refs=1};xuiTestProxyInit(&state);
-    state.tProxy.zstdDecompress=atlasDecompress;state.tProxy.surfaceCreateRGBA=atlasRgba;
-    xui_callback_owner_t binding=ownerRef(&owner);xui_proxy proxy=NULL;assert(xuiProxyCreateOwned(&state.tProxy,&binding,&proxy)==XUI_OK);
+    xui_test_recorder_t state;Owner owner={.refs=1};xuiTestRecorderInit(&state);
+    state.hooks.zstdDecompress=atlasDecompress;state.hooks.surfaceCreateRGBA=atlasRgba;
+    xui_callback_owner_t binding=ownerRef(&owner);xui_resource_group group=NULL;assert(xuiTestGroupCreate(&state.hooks,&binding,&group)==XUI_OK);
     for(int budget=-1;budget<12;++budget){
-        xui_context context=NULL;assert(xuiCreateOwned(proxy,&context)==XUI_OK);xui_surface atlas=NULL;
+        xui_context context=NULL;assert(xuiTestGroupContext(group,NULL,&context)==XUI_OK);xui_surface atlas=NULL;
         assert(xrtMemDebugFailAfter(budget));int status=xuiBuiltinAssetGetAtlas(context,&atlas);assert(xrtMemDebugFailAfter(-1));xrtClearError();
         if(status==XUI_OK){
             assert(atlas && refs(atlas)==1);xui_surface repeated=NULL;
@@ -624,7 +616,7 @@ static void ownedBuiltinAtlas(void)
         }else assert(!atlas);
         assert(xuiDestroyChecked(context)==XUI_OK);
     }
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK && drop(&owner));
+    assert(xuiInternalGroupReleaseChecked(group)==XUI_OK && drop(&owner));
 }
 int main(void)
 {

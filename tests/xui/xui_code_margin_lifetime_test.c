@@ -1,7 +1,7 @@
 /* Unique model lifetime, actual CodeEdit ownership and deferred Context tail.
  * Callback publication is deliberately not advertised by this foundation. */
 #include "xui_code_margin_host.h"
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #include <stdio.h>
 typedef struct Watch {xui_code_margin_model model;unsigned calls;bool fail;} Watch;
 static void invalidated(void* raw)
@@ -82,12 +82,12 @@ static bool drop(const void* raw){assert(raw==&references&&references>1);--refer
 static bool count(const void* raw,size_t* n){assert(raw==&references);*n=references;return true;}
 static bool trace(const void* raw,xrtownershipvisitor fn,void* user){(void)raw;(void)fn;(void)user;return true;}
 static const xrtownershipops ops={count,trace};
-static xui_test_proxy_state_t backend;
+static xui_test_recorder_t backend;
 static void embedded(int closeContext)
 {
- xui_callback_owner_t owner={{&references,&ops},hold,drop};xui_proxy proxy=NULL;xui_context context=NULL;
+ xui_callback_owner_t owner={{&references,&ops},hold,drop};xui_resource_group group=NULL;xui_context context=NULL;
  const xui_context_desc_t desc={sizeof(desc),XUI_SYSTEM_FONT_DISABLED,0,0};xui_widget editor=NULL;
- assert(xuiProxyCreateOwned(&backend.tProxy,&owner,&proxy)==XUI_OK&&xuiCreateOwnedEx(proxy,&desc,&context)==XUI_OK);
+ assert(xuiTestGroupCreate(&backend.hooks,&owner,&group)==XUI_OK&&xuiTestGroupContext(group,&desc,&context)==XUI_OK);
  assert(xuiCodeEditCreate(context,&editor,NULL)==XUI_OK);xui_code_margin_model model=xuiCodeEditGetMargins(editor);assert(model);
  bool consumed=true;assert(xuiCodeMarginModelDestroyOwnerChecked(model,&consumed)==XUI_ERROR_INVALID_STATE&&!consumed);
  Watch event={model,0,false};xui_lifetime_link_t link={0};
@@ -105,7 +105,7 @@ static void embedded(int closeContext)
   assert(status==XUI_ERROR_INVALID_STATE&&event.calls==1);
   xrtClearError();assert(xuiDestroyChecked(context)==XUI_OK);
  }
- assert(xuiProxyReleaseChecked(proxy)==XUI_OK&&references==1);
+ assert(xuiInternalGroupReleaseChecked(group)==XUI_OK&&references==1);
 }
 static void hot(void)
 {
@@ -123,7 +123,7 @@ static void hot(void)
 }
 int main(void)
 {
- marginBind();xuiTestProxyInit(&backend);threads();xrtClearError();
+ marginBind();xuiTestRecorderInit(&backend);threads();xrtClearError();
  xmemdebugsnapshot before;xrtMemDebugSnapshot(&before);standalone();equal(&before);threads();equal(&before);
  embedded(0);equal(&before);embedded(1);equal(&before);hot();equal(&before);
  puts("Margin lifetime: unique owner, watches, consumed failure, nested scopes, thread/freeze, CodeEdit and Context tails passed");return 0;

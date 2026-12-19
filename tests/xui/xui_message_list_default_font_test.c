@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -27,10 +27,10 @@ static int fills, checks, failures;
 	if (!(expr)) { ++failures; printf("%s, line %d: %s\n", phase, __LINE__, #expr); goto done; } \
 } while (0)
 
-static int track_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int track_draw(xui_test_hooks group, xui_draw_context draw, const xui_text_item_t* item,
 	xui_rect_t rect, uint32_t color, uint32_t flags)
 {
-	int status = base_draw(proxy, draw, item, rect, color, flags);
+	int status = base_draw(group, draw, item, rect, color, flags);
 	if (status != XUI_OK || !item || !item->sText) return status;
 	size_t length = item->iTextSize < 0 ? strlen(item->sText) : (size_t)item->iTextSize;
 	for (int i = 0; i < TEXT_COUNT; ++i) {
@@ -49,23 +49,23 @@ static int saw(int which, xui_font font)
 	return drawn[which].count && !drawn[which].mixed && drawn[which].font == font;
 }
 
-static int track_fill(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
+static int track_fill(xui_test_hooks group, xui_draw_context draw, xui_rect_t rect, uint32_t color)
 {
 	++fills;
-	return base_fill(proxy, draw, rect, color);
+	return base_fill(group, draw, rect, color);
 }
 
-static int track_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+static int track_shape(xui_test_hooks group, const xui_text_item_t* item, xui_text_shape_t* shape)
 {
 	if (fail_shape_font && item && item->pFont == fail_shape_font) {
 		fail_shape_font = NULL;
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
-	return base_shape(proxy, item, shape);
+	return base_shape(group, item, shape);
 }
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t group;
 	xui_context context;
 	xui_widget root;
 	xui_font a, b;
@@ -77,18 +77,18 @@ static const xui_context_desc_t context_desc = {
 
 static int init(fixture_t* f, int with_default)
 {
-	xuiTestProxyInit(&f->proxy);
-	base_draw = f->proxy.tProxy.drawText;
-	base_fill = f->proxy.tProxy.drawRectFill;
-	base_shape = f->proxy.tProxy.textShape;
-	f->proxy.tProxy.drawText = track_draw;
-	f->proxy.tProxy.drawRectFill = track_fill;
-	f->proxy.tProxy.textShape = track_shape;
+	xuiTestRecorderInit(&f->group);
+	base_draw = f->group.hooks.drawText;
+	base_fill = f->group.hooks.drawRectFill;
+	base_shape = f->group.hooks.textShape;
+	f->group.hooks.drawText = track_draw;
+	f->group.hooks.drawRectFill = track_fill;
+	f->group.hooks.textShape = track_shape;
 	return xuiCreateEx(&context_desc, &f->context) == XUI_OK &&
-		xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK &&
+		xuiTestRecord(f->context, &f->group.hooks) == XUI_OK &&
 		xuiInputViewport(f->context, 920, 240) == XUI_OK &&
-		f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->a, "a", 1, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		f->proxy.tProxy.fontLoadMemory(&f->proxy.tProxy, &f->b, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		f->group.hooks.fontLoadMemory(&f->group.hooks, &f->a, "a", 1, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		f->group.hooks.fontLoadMemory(&f->group.hooks, &f->b, "b", 1, 36, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		(!with_default || xuiSetDefaultFont(f->context, f->a) == XUI_OK) &&
 		xuiWidgetCreate(f->context, &f->root) == XUI_OK &&
 		xuiWidgetSetRect(f->root, (xui_rect_t){0, 0, 920, 240}) == XUI_OK &&
@@ -98,8 +98,8 @@ static int init(fixture_t* f, int with_default)
 static void cleanup(fixture_t* f)
 {
 	if (f->context) CHECK(xuiDestroyChecked(f->context) == XUI_OK);
-	if (f->a) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->a);
-	if (f->b) f->proxy.tProxy.fontDestroy(&f->proxy.tProxy, f->b);
+	if (f->a) f->group.hooks.fontDestroy(&f->group.hooks, f->a);
+	if (f->b) f->group.hooks.fontDestroy(&f->group.hooks, f->b);
 }
 
 static void prepare(fixture_t* f)
@@ -306,9 +306,9 @@ static bool owner_trace(const void* payload, xrtownershipvisitor visit, void* us
 	return true;
 }
 
-static int finalize_font(xui_proxy proxy, void* payload)
+static int finalize_font(xui_resource_group group, void* payload)
 {
-	(void)proxy;
+	(void)group;
 	++**(int**)payload;
 	return XUI_OK;
 }
@@ -316,8 +316,8 @@ static int finalize_font(xui_proxy proxy, void* payload)
 static void ownership_case(void)
 {
 	static const xrtownershipops ops = {owner_count, owner_trace};
-	xui_test_proxy_state_t backend;
-	xui_proxy proxy = NULL;
+	xui_test_recorder_t backend;
+	xui_resource_group group = NULL;
 	xui_context context = NULL;
 	xui_widget list = NULL, fixed = NULL;
 	xui_font a = NULL, b = NULL;
@@ -326,12 +326,12 @@ static void ownership_case(void)
 	int drops_a = 0, drops_b = 0;
 	const xui_callback_owner_t owner = {{&refs, &ops}, owner_hold, owner_drop};
 	phase = "ownership: inherited empty list (including menu) does not retain old default";
-	xuiTestProxyInit(&backend);
-	REQUIRE(xuiProxyCreateOwned(&backend.tProxy, &owner, &proxy) == XUI_OK &&
-		xuiCreateOwnedEx(proxy, &context_desc, &context) == XUI_OK);
-	REQUIRE(xuiFontCreateOwned(proxy, sizeof(int*), finalize_font, &a, &payload) == XUI_OK);
+	xuiTestRecorderInit(&backend);
+	REQUIRE(xuiTestGroupCreate(&backend.hooks, &owner, &group) == XUI_OK &&
+		xuiTestGroupContext(group, &context_desc, &context) == XUI_OK);
+	REQUIRE(xuiFontCreateOwned(group, sizeof(int*), finalize_font, &a, &payload) == XUI_OK);
 	*(int**)payload = &drops_a;
-	REQUIRE(xuiFontCreateOwned(proxy, sizeof(int*), finalize_font, &b, &payload) == XUI_OK);
+	REQUIRE(xuiFontCreateOwned(group, sizeof(int*), finalize_font, &b, &payload) == XUI_OK);
 	*(int**)payload = &drops_b;
 	REQUIRE(xuiSetDefaultFont(context, a) == XUI_OK && xuiMessageListCreate(context, &list, NULL) == XUI_OK &&
 		xuiMessageListGetFont(list) == a && xuiSetDefaultFont(context, b) == XUI_OK && xuiMessageListGetFont(list) == b);
@@ -350,7 +350,7 @@ done:
 	if (a) CHECK(xuiFontReleaseChecked(a) == XUI_OK);
 	if (b) CHECK(xuiFontReleaseChecked(b) == XUI_OK);
 	if (context) CHECK(xuiDestroyChecked(context) == XUI_OK);
-	if (proxy) CHECK(xuiProxyReleaseChecked(proxy) == XUI_OK && refs == 1);
+	if (group) CHECK(xuiInternalGroupReleaseChecked(group) == XUI_OK && refs == 1);
 }
 
 int main(int argc, char** argv)

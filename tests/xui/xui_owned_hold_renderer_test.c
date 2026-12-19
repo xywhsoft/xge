@@ -31,7 +31,7 @@ static void rendererFreshOutcomes(void)
     assert(xuiDocumentRendererLayout(renderer,640,0,400)==XUI_ERROR_CALLBACK_FAILED && !xrtGetError() && old.calls==calls && old.drops==drops);old.fail=false;
     assert(xuiDocumentRendererReleaseChecked(renderer)==XUI_OK && xuiDestroyChecked(provider.context)==XUI_OK && old.refs==1);
     xuiDocumentSnapshotRelease(snapshot);xuiDocumentRelease(document);
-    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiProxyReleaseChecked(provider.proxy)==XUI_OK && drop(&provider.owner));
+    assert(xuiFontReleaseChecked(font)==XUI_OK && xuiInternalGroupReleaseChecked(provider.group)==XUI_OK && drop(&provider.owner));
 }
 int main(void)
 {

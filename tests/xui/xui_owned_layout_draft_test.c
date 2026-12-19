@@ -7,7 +7,7 @@ static void finish(LayoutProvider* p,xui_font font)
     if(p->layout){assert(xuiTextLayoutDestroyChecked(p->layout)==XUI_OK);p->layout=NULL;}
     assert(xuiDestroyChecked(p->context)==XUI_OK);p->context=NULL;
     assert(xuiFontReleaseChecked(font)==XUI_OK && p->fontDrops==1);
-    assert(xuiProxyReleaseChecked(p->proxy)==XUI_OK && drop(&p->owner));
+    assert(xuiInternalGroupReleaseChecked(p->group)==XUI_OK && drop(&p->owner));
     assert(p->paintDrops==p->shapes);
 }
 static void resetOOMRetainsDraft(void)
@@ -57,7 +57,7 @@ static void measureCacheKeepsOwner(void)
     bool consumed=true;assert(xuiDestroyOwnerChecked(p.context,&consumed)==XUI_STATUS_DEFERRED && !consumed && !xrtGetError());
     p.ready=true;assert(xuiDestroyChecked(p.context)==XUI_OK);p.context=NULL;
     assert(p.paintDrops==2 && xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1);
-    assert(xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 int main(void)
 {

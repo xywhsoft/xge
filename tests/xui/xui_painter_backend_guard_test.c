@@ -3,44 +3,45 @@
 #define XRT_MODULE_ALL
 #include "extlibs/xrt/xrt.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
-typedef struct painter_guard {xui_test_proxy_state_t backend;unsigned refs,calls;} painter_guard;
+typedef struct painter_guard {xui_test_recorder_t backend;unsigned refs,calls;} painter_guard;
 static bool hold(const void* raw){++((painter_guard*)raw)->refs;return true;}
 static bool drop(const void* raw){painter_guard* s=(painter_guard*)raw;assert(s->refs>1);--s->refs;return true;}
 static bool count(const void* raw,size_t* output){*output=((const painter_guard*)raw)->refs;return true;}
 static bool trace(const void* raw,xrtownershipvisitor visit,void* user)
 {(void)raw;(void)visit;(void)user;return true;}
 static const xrtownershipops operations={count,trace};
-static int finish(xui_proxy proxy,void* raw){(void)proxy;(void)raw;return XUI_OK;}
-static int begin(xui_proxy proxy,xui_draw_context* output,xui_surface target)
-{void* payload=NULL;return xuiDrawCreateOwned(proxy,target,0,finish,output,&payload);}
-static int end(xui_proxy proxy,xui_draw_context draw){(void)proxy;return xuiDrawReleaseChecked(draw);}
-static void check(xui_proxy proxy,xui_proxy actual)
+static int finish(xui_resource_group group,void* raw){(void)group;(void)raw;return XUI_OK;}
+static int begin(xui_test_hooks group,xui_draw_context* output,xui_surface target)
+{void* payload=NULL;return xuiDrawCreateOwnedEx(group->group,target,0,finish,NULL,output,&payload);}
+static int end(xui_test_hooks group,xui_draw_context draw){(void)group;return xuiDrawReleaseChecked(draw);}
+static void check(xui_test_hooks group,xui_resource_group actual)
 {
-    if(!actual || actual->_pCapability!=proxy->_pCapability){
+    if(!actual || actual!=group->group){
         puts("FOREIGN_RESOURCE_REACHED_PAINTER_BACKEND");fflush(stdout);_Exit(84);
     }
-    ++((painter_guard*)proxy->pUser)->calls;
+    ++((painter_guard*)group->pUser)->calls;
 }
-static int surface(xui_proxy proxy,xui_draw_context draw,xui_surface value,xui_rect_t from,xui_rect_t to,uint32_t color,uint32_t flags)
-{(void)draw;(void)from;(void)to;(void)color;(void)flags;check(proxy,xuiSurfaceGetProxy(value));return XUI_OK;}
-static int quad(xui_proxy proxy,xui_draw_context draw,xui_surface value,const xui_surface_vertex_t* vertices,uint32_t flags)
-{(void)draw;(void)vertices;(void)flags;check(proxy,xuiSurfaceGetProxy(value));return XUI_OK;}
-static int text(xui_proxy proxy,xui_draw_context draw,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
-{(void)draw;(void)rect;(void)color;(void)flags;check(proxy,xuiFontGetProxy(item->pFont));return XUI_OK;}
+static int surface(xui_test_hooks group,xui_draw_context draw,xui_surface value,xui_rect_t from,xui_rect_t to,uint32_t color,uint32_t flags)
+{(void)draw;(void)from;(void)to;(void)color;(void)flags;check(group,xuiInternalSurfaceGroup(value));return XUI_OK;}
+static int quad(xui_test_hooks group,xui_draw_context draw,xui_surface value,const xui_surface_vertex_t* vertices,uint32_t flags)
+{(void)draw;(void)vertices;(void)flags;check(group,xuiInternalSurfaceGroup(value));return XUI_OK;}
+static int text(xui_test_hooks group,xui_draw_context draw,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
+{(void)draw;(void)rect;(void)color;(void)flags;check(group,xuiInternalFontGroup(item->pFont));return XUI_OK;}
 static void run(int operation,bool same)
 {
-    painter_guard state={0};state.refs=1;xuiTestProxyInit(&state.backend);
-    state.backend.tProxy.drawBegin=begin;state.backend.tProxy.drawEnd=end;
-    state.backend.tProxy.drawSurface=surface;state.backend.tProxy.drawSurfaceQuad=quad;state.backend.tProxy.drawText=text;
-    xui_callback_owner_t owner={{&state,&operations},hold,drop};xui_proxy a=NULL,b=NULL;
-    assert(xuiProxyCreateOwned(&state.backend.tProxy,&owner,&a)==XUI_OK);
-    assert(xuiProxyCreateOwned(&state.backend.tProxy,&owner,&b)==XUI_OK);
+    painter_guard state={0};state.refs=1;xuiTestRecorderInit(&state.backend);
+    state.backend.hooks.drawBegin=begin;state.backend.hooks.drawEnd=end;
+    state.backend.hooks.drawSurface=surface;state.backend.hooks.drawSurfaceQuad=quad;state.backend.hooks.drawText=text;
+    xui_callback_owner_t owner={{&state,&operations},hold,drop};xui_resource_group a=NULL,b=NULL;
+    assert(xuiTestGroupCreate(&state.backend.hooks,&owner,&a)==XUI_OK);
+    xui_test_recorder_t otherState;xuiTestRecorderInit(&otherState);
+    assert(xuiTestGroupCreate(&otherState.hooks,&owner,&b)==XUI_OK);
     xui_context_desc_t descriptor;xuiContextDescDefault(&descriptor);descriptor.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED;
-    xui_context context=NULL;assert(xuiCreateOwnedEx(a,&descriptor,&context)==XUI_OK);
+    xui_context context=NULL;assert(xuiTestGroupContext(a,&descriptor,&context)==XUI_OK);
     xui_surface target=NULL,image=NULL;xui_font font=NULL;void* payload=NULL;
     assert(xuiSurfaceCreateOwned(a,0,finish,&target,&payload)==XUI_OK);
     assert(xuiSurfaceCreateOwned(same?a:b,0,finish,&image,&payload)==XUI_OK);
@@ -56,7 +57,7 @@ static void run(int operation,bool same)
     assert(xuiPainterEnd(painter)==XUI_OK && xuiCallScopeEnd(&scope)==XUI_OK);
     assert(xuiDestroyChecked(context)==XUI_OK && xuiSurfaceReleaseChecked(target)==XUI_OK);
     assert(xuiSurfaceReleaseChecked(image)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK);
-    assert(xuiProxyReleaseChecked(a)==XUI_OK && xuiProxyReleaseChecked(b)==XUI_OK && state.refs==1);
+    assert(xuiInternalGroupReleaseChecked(a)==XUI_OK && xuiInternalGroupReleaseChecked(b)==XUI_OK && state.refs==1);
 }
 int main(int argc,char** argv)
 {

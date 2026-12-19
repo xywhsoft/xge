@@ -26,7 +26,7 @@ static void rendererBusyPayload(bool oom,bool lateFailure)
     assert(xuiDocumentRendererReleaseChecked(renderer)==XUI_OK && p.paintDrops==p.shapes);
     xuiDocumentSnapshotRelease(snapshot);xuiDocumentRelease(document);
     assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1);
-    assert(xuiProxyReleaseChecked(p.proxy)==XUI_OK && drop(&p.owner));
+    assert(xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
 int main(void)
 {

@@ -5,9 +5,9 @@ static xui_widget actualEdit;
 static bool attemptReentry,closeWidget;
 static unsigned widgetInvalidations;
 static void editGone(void* raw){++*(unsigned*)raw;}
-static int editShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_t* shape)
+static int editShape(xui_test_hooks group,const xui_text_item_t* item,xui_text_shape_t* shape)
 {
-    int status=layoutShape(proxy,item,shape);
+    int status=layoutShape(group,item,shape);
     if(attemptReentry){attemptReentry=false;assert(xuiTextEditSetText(actualEdit,"reentered")==XUI_ERROR_BUSY);}
     if(closeWidget){closeWidget=false;assert(xuiWidgetDestroyChecked(actualEdit)==XUI_OK);}
     return status;
@@ -15,12 +15,12 @@ static int editShape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_
 static void setupEdit(LayoutProvider* p,xui_font* font,const char* text)
 {
     layoutSetup(p,font);
-    /* Immutable table must be configured before native capability creation. */
-    assert(xuiDestroyChecked(p->context)==XUI_OK && xuiProxyReleaseChecked(p->proxy)==XUI_OK);
-    p->state.tProxy.textShape=editShape;xui_callback_owner_t binding=ownerRef(&p->owner);
-    assert(xuiProxyCreateOwned(&p->state.tProxy,&binding,&p->proxy)==XUI_OK);
-    assert(xuiCreateOwned(p->proxy,&p->context)==XUI_OK);
-    assert(xuiFontReleaseChecked(*font)==XUI_OK);*font=fontCreate(p->proxy,&p->fontDrops,XUI_OK);
+    assert(xuiFontReleaseChecked(*font)==XUI_OK);
+    assert(xuiDestroyChecked(p->context)==XUI_OK && xuiInternalGroupReleaseChecked(p->group)==XUI_OK);
+    p->state.hooks.textShape=editShape;xui_callback_owner_t binding=ownerRef(&p->owner);
+    assert(xuiTestGroupCreate(&p->state.hooks,&binding,&p->group)==XUI_OK);
+    assert(xuiTestGroupContext(p->group,NULL,&p->context)==XUI_OK);
+    *font=fontCreate(p->group,&p->fontDrops,XUI_OK);
     xui_text_edit_desc_t desc={.iSize=sizeof(desc),.pFont=*font,.sText=text};
     assert(xuiTextEditCreate(p->context,&actualEdit,&desc)==XUI_OK);
 }
@@ -28,7 +28,7 @@ static void finishEdit(LayoutProvider* p,xui_font font)
 {
     assert(xuiDestroyChecked(p->context)==XUI_OK && p->paintDrops==p->shapes);
     assert(refs(xuiFontOwnership(font))==1 && xuiFontReleaseChecked(font)==XUI_OK);
-    assert(xuiProxyReleaseChecked(p->proxy)==XUI_OK && drop(&p->owner));actualEdit=NULL;
+    assert(xuiInternalGroupReleaseChecked(p->group)==XUI_OK && drop(&p->owner));actualEdit=NULL;
 }
 static void editingWaitAndRetry(void)
 {
