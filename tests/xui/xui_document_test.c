@@ -7098,6 +7098,56 @@ static xui_doc_position_t test_position(xui_document d, uint64_t id, unsigned ki
     p.iRevision = xuiDocumentGetRevision(d); p.iNodeId = id; p.iKind = kind; p.iOffset = offset; p.iAffinity = affinity;
     return p;
 }
+/* Check all directed intervals against the public structural order, including
+ * empty inline atoms, container gaps, and partially selected text leaves. */
+static void mark_range_boundaries(void)
+{
+    xui_document d; xui_document_transaction t; xui_document_snapshot s;
+    uint64_t p, q, inner, leaf[4]; unsigned i, j, k, count = 0;
+    xui_doc_position_t points[17], begin[4], end[4];
+    const uint32_t marks[] = {XUI_DOC_BOLD, XUI_DOC_ITALIC, XUI_DOC_STRIKE, XUI_DOC_UNDERLINE};
+    const unsigned length[] = {2, 0, 0, 2};
+    CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK);
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    p = insert(t, 1, XUI_DOC_PARAGRAPH, NULL);
+    leaf[0] = insert(t, p, XUI_DOC_TEXT, "ab");
+    leaf[1] = insert(t, p, XUI_DOC_TEXT, "");
+    leaf[2] = insert(t, p, XUI_DOC_HARD_BREAK, NULL);
+    q = insert(t, 1, XUI_DOC_QUOTE, NULL);
+    inner = insert(t, q, XUI_DOC_PARAGRAPH, NULL);
+    leaf[3] = insert(t, inner, XUI_DOC_TEXT, "cd");
+    for (i = 0; i < 4; i++) {
+        xui_doc_attributes_t attrs = {0}; attrs.iMarks = marks[i];
+        CHECK(xuiDocumentTxnSetAttributes(t, leaf[i], &attrs) == XUI_OK);
+    }
+    CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
+    CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK);
+    for (i = 0; i < 4; i++) {
+        unsigned kind = i == 2 ? XUI_DOC_POSITION_GAP : XUI_DOC_POSITION_TEXT;
+        begin[i] = test_position(d, leaf[i], kind, 0, XUI_DOC_BEFORE);
+        end[i] = test_position(d, leaf[i], kind, length[i], XUI_DOC_AFTER);
+        for (j = 0; j <= length[i]; j++)
+            points[count++] = test_position(d, leaf[i], kind, j, XUI_DOC_BEFORE);
+    }
+    for (i = 0; i <= 3; i++) points[count++] = test_position(d, p, XUI_DOC_POSITION_GAP, i, XUI_DOC_BEFORE);
+    for (i = 0; i <= 2; i++) points[count++] = test_position(d, 1, XUI_DOC_POSITION_GAP, i, XUI_DOC_BEFORE);
+    for (i = 0; i <= 1; i++) points[count++] = test_position(d, q, XUI_DOC_POSITION_GAP, i, XUI_DOC_BEFORE);
+    for (i = 0; i < count; i++) for (j = 0; j < count; j++) {
+        xui_doc_range_t range = {points[i], points[j]};
+        uint32_t common, mixed, any = 0, all = UINT32_MAX; int order;
+        CHECK(xuiDocumentSnapshotComparePositions(s, &points[i], &points[j], &order) == XUI_OK);
+        if (!order) continue;
+        for (k = 0; k < 4; k++) {
+            int a, b;
+            CHECK(xuiDocumentSnapshotComparePositions(s, &end[k], &points[order < 0 ? i : j], &a) == XUI_OK);
+            CHECK(xuiDocumentSnapshotComparePositions(s, &begin[k], &points[order < 0 ? j : i], &b) == XUI_OK);
+            if (a > 0 && b < 0) { any |= marks[k]; all &= marks[k]; }
+        }
+        CHECK(xuiDocumentSnapshotQueryMarks(s, &range, &common, &mixed) == XUI_OK);
+        CHECK(common == (all & any) && mixed == (any & ~all));
+    }
+    xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
+}
 static void heading_root_boundary_cases(void)
 {
     unsigned profile;
@@ -17943,7 +17993,7 @@ int main(void)
     markdown_single_block_heading_failures();
     markdown_semantic_task_incremental_failures();
     rich(); markdown(); failures(); persistence_and_schema(); native_attribute_numeric_bounds(); extension_payload_roundtrip(); extension_payload_failures(); random_edits(); markdown_identity();
-    markdown_failures(); concurrent_snapshots(); mark_range();
+    markdown_failures(); concurrent_snapshots(); mark_range(); mark_range_boundaries();
     markdown_semantic_validation();
     structural_commands();
     table_commands(); table_matrix_paste(); table_matrix_clear(); subtree_copy_cases(); range_copy_cases(); range_copy_table_rejection(); native_fragment_cases(); html_fragment_import_cases(); html_style_mark_roundtrip(); html_invalid_css_declarations(); html_numeric_css_roundtrip(); html_named_hsl_color_roundtrip(); html_hwb_color_roundtrip(); html_current_color_roundtrip(); html_css_locale_numeric_roundtrip(); html_explicit_zero_color_roundtrip(); html_table_cell_style_roundtrip(); html_container_style_roundtrip(); html_fragment_object_roundtrip(); html_admonition_roundtrip(); markdown_admonition_heading_source(); rich_nested_table_document_roundtrip(); native_fragment_table(); native_fragment_replace_cases(); table_column_widths(); table_column_width_failures();

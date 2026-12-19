@@ -1338,7 +1338,7 @@ int doc_block_range_ids(doc_state* state, const xui_doc_range_t* range, uint64_t
     b = doc_command_block(state, &range->tCaret);
     if (!a || !b) return XUI_ERROR_UNSUPPORTED;
     c.state = state; c.first = order <= 0 ? a->id : b->id; c.last = order <= 0 ? b->id : a->id;
-    doc_command_collect_blocks(&c, DOC_ROOT);
+    doc_command_collect_blocks(&c, a == b ? a->id : DOC_ROOT);
     if (!c.error && (!c.done || !c.count)) c.error = XUI_DOC_ERROR_SCHEMA;
     if (c.error) { doc_free(c.ids); return c.error; }
     *ids = c.ids; *count = c.count; return XUI_OK;
