@@ -55,6 +55,7 @@
     "src/xui/controls/xui_check_card.c": "XUI_ENABLE_CHECK_CARD",
     "src/xui/controls/xui_radio.c": "XUI_ENABLE_RADIO",
     "src/xui/controls/xui_toggle.c": "XUI_ENABLE_TOGGLE",
+    "src/xui/controls/xui_progress_value.c": "XUI_ENABLE_PROGRESS",
     "src/xui/controls/xui_progress.c": "XUI_ENABLE_PROGRESS",
     "src/xui/controls/xui_step_bar.c": "XUI_ENABLE_STEP_BAR",
     "src/xui/controls/xui_slider.c": "XUI_ENABLE_SLIDER",
