@@ -18,7 +18,7 @@ static int create_ui(tut_xui_ctx_t* ctx)
 	xuiWidgetSetMargin(pLabel1, (xui_thickness_t){20.0f, 20.0f, 0.0f, 0.0f});
 	xuiWidgetAddChild(ctx->pRoot, pLabel1);
 
-	desc.sText = "Proxy + Surface + Font initialized";
+	desc.sText = "Context + Surface + Font initialized";
 	desc.iTextColor = XUI_COLOR_RGBA(80, 100, 140, 255);
 	ret = xuiLabelCreate(ctx->pContext, &pLabel2, &desc);
 	if (ret != XUI_OK) return ret;

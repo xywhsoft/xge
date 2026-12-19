@@ -1,4 +1,4 @@
-/* ch121 — 渲染代理 xui_proxy_t */
+/* ch121 — XUI 使用 XGE 渲染 */
 #include "tut_capture_xui.h"
 
 static int create_ui(tut_xui_ctx_t* ctx)
@@ -7,10 +7,10 @@ static int create_ui(tut_xui_ctx_t* ctx)
 	xui_widget pLabel;
 	int ret;
 
-	/* 通过 proxy 创建 surface 并绘制 */
+	/* 使用上下文的默认渲染目标绘制 */
 	memset(&desc, 0, sizeof(desc));
 	desc.iSize = sizeof(desc);
-	desc.sText = "XUI Proxy: XGE Backend";
+	desc.sText = "XUI with XGE";
 	desc.pFont = ctx->pFont;
 	desc.iTextColor = XUI_COLOR_RGBA(30, 40, 60, 255);
 	ret = xuiLabelCreate(ctx->pContext, &pLabel, &desc);

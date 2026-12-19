@@ -24,7 +24,7 @@ typedef struct demo {
     xge_render_target_t composite;
 #endif
 #if XGE_ENABLE_XUI && XUI_ENABLE_BUTTON
-    xui_context ui;xui_surface ui_target;xui_widget button;xui_font font;xui_proxy_t proxy;
+    xui_context ui;xui_surface ui_target;xui_widget button;xui_font font;
 #endif
 } demo;
 static const char *actions[]={"idle","walk","run","jump","slash","gather"};
@@ -48,9 +48,9 @@ static void release(demo *d)
 #if XGE_ENABLE_XUI && XUI_ENABLE_BUTTON
     if (d->ui) xuiDestroy(d->ui);
     d->ui=NULL;
-    if (d->ui_target) d->proxy.surfaceDestroy(&d->proxy,d->ui_target);
+    if (d->ui_target) xuiSurfaceReleaseChecked(d->ui_target);
     d->ui_target=NULL;
-    if (d->font) d->proxy.fontDestroy(&d->proxy,d->font);
+    if (d->font) xuiFontReleaseChecked(d->font);
     d->font=NULL;
 #endif
 }
@@ -174,14 +174,13 @@ static void next_action(xui_widget widget,void *user)
 {(void)widget;demo *d=user;d->action=(d->action+1)%6;}
 static int ui_prepare(demo *d)
 {
-    d->proxy=xuiProxyXge();int result=xuiCreate(&d->ui);
-    if (result==XUI_OK) result=xuiSetProxy(d->ui,&d->proxy);
+    int result=xuiCreateXge(&d->ui);
     if (result==XUI_OK) result=xuiInputViewport(d->ui,280,44);
-    if (result==XUI_OK) result=d->proxy.fontLoadFile(&d->proxy,&d->font,"C:/Windows/Fonts/segoeui.ttf",16,0);
+    if (result==XUI_OK) result=xuiContextXgeLoadFont(d->ui, &d->font,"C:/Windows/Fonts/segoeui.ttf",16,0);
     if (result==XUI_OK) result=xuiSetDefaultFont(d->ui,d->font);
     xui_surface_desc_t sd={0};sd.iKind=XUI_SURFACE_KIND_TEXTURE;sd.iFormat=XUI_SURFACE_FORMAT_RGBA8;sd.iWidth=280;sd.iHeight=44;
     sd.iFlags=XUI_SURFACE_ALPHA_PREMULTIPLIED|XUI_SURFACE_USAGE_TARGET;
-    if (result==XUI_OK) result=d->proxy.surfaceCreate(&d->proxy,&d->ui_target,&sd);
+    if (result==XUI_OK) result=xuiSurfaceCreate(d->ui, &d->ui_target,&sd);
     xui_button_desc_t bd={0};bd.iSize=sizeof(bd);bd.sText="Loading models...";
     if (result==XUI_OK) result=xuiButtonCreate(d->ui,&d->button,&bd);
     if (result==XUI_OK) result=xuiSetRootWidget(d->ui,d->button);
@@ -272,7 +271,7 @@ static int frame(void *user)
     xge_draw_t blit={0};blit.pTexture=(xge_texture)xge3dTargetTexture(d->target);blit.tSrc=(xge_rect_t){0,0,640,480};blit.tDst=blit.tSrc;
     blit.iFlags=0;blit.iColor=XGE_COLOR_RGBA(255,255,255,255);xgeDrawEx(&blit);
 #if XGE_ENABLE_XUI && XUI_ENABLE_BUTTON
-    result=d->proxy.surfaceDraw(&d->proxy,d->ui_target,(xui_rect_t){0,0,280,44},(xui_rect_t){8,8,280,44},XUI_COLOR_RGBA(255,255,255,255),0);
+    result=xuiContextXgeDrawSurface(d->ui, d->ui_target,(xui_rect_t){0,0,280,44},(xui_rect_t){8,8,280,44},XUI_COLOR_RGBA(255,255,255,255),0);
 #endif
     int end=xgePassEnd(&pass);if (result==XGE_OK) result=end;if (result!=XGE_OK) goto fail;
     blit.pTexture=xgeRenderTargetTexture(&d->composite);blit.tDst=(xge_rect_t){0,0,(float)xgeGetWidth(),(float)xgeGetHeight()};xgeDrawEx(&blit);

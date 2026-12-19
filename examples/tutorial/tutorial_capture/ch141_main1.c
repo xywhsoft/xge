@@ -27,9 +27,11 @@ static int create_ui(tut_xui_ctx_t* ctx)
 	surfDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	surfDesc.iWidth = 64;
 	surfDesc.iHeight = 64;
-	ret = ctx->tProxy.surfaceCreate(&ctx->tProxy, &pSurface, &surfDesc);
+	ret = xuiSurfaceCreate(ctx->pContext, &pSurface, &surfDesc);
 	if (ret != XUI_OK) return ret;
-	ctx->tProxy.surfaceUpdateRGBA(&ctx->tProxy, pSurface, (xui_rect_i_t){0, 0, 64, 64}, pixels, 64 * 4);
+	ret = xuiSurfaceUpdateRGBA(pSurface, (xui_rect_i_t){0, 0, 64, 64}, pixels, 64 * 4);
+
+	if (ret != XUI_OK) { xuiSurfaceReleaseChecked(pSurface); return ret; }
 
 	/* 创建图像控件 */
 	memset(&desc, 0, sizeof(desc));
@@ -37,6 +39,7 @@ static int create_ui(tut_xui_ctx_t* ctx)
 	desc.pSurface = pSurface;
 	desc.tSrc.fW = 64.0f; desc.tSrc.fH = 64.0f;
 	ret = xuiImageCreate(ctx->pContext, &pImage, &desc);
+	xuiSurfaceReleaseChecked(pSurface);
 	if (ret != XUI_OK) return ret;
 	xuiWidgetSetMargin(pImage, (xui_thickness_t){20.0f, 20.0f, 0.0f, 0.0f});
 	xuiWidgetSetPreferredSize(pImage, (xui_vec2_t){128.0f, 128.0f});

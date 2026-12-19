@@ -1,5 +1,5 @@
 /* tut_capture_xui.h — 教程截图公共框架（XUI 章节用）
- * 提供 XUI proxy/context/font/root 初始化 + 渲染截图样板。
+ * 提供 XUI context/font/root 初始化 + 渲染截图样板。
  * 用法：#include "tut_capture_xui.h"，实现 create_ui()，调用 tut_xui_run()。
  */
 #ifndef TUT_CAPTURE_XUI_H
@@ -23,7 +23,7 @@
 
 typedef struct tut_xui_ctx_t {
 	tut_ctx_t tBase;
-	xui_proxy_t tProxy;
+
 	xui_context pContext;
 	xui_surface pTargetSurface;
 	xui_font pFont;
@@ -58,12 +58,10 @@ static int tut_xui_init(tut_xui_ctx_t* ctx, const char* sTitle)
 	iRet = tut_init(&ctx->tBase, sTitle);
 	if ( iRet != XGE_OK ) return iRet;
 
-	/* XUI proxy + context */
-	ctx->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&ctx->pContext);
+	/* XUI context */
+
+	iRet = xuiCreateXge(&ctx->pContext);
 	if ( iRet != XUI_OK ) { printf("%s: xuiCreate failed: %d\n", sTitle, iRet); return iRet; }
-	iRet = xuiSetProxy(ctx->pContext, &ctx->tProxy);
-	if ( iRet != XUI_OK ) { printf("%s: xuiSetProxy failed: %d\n", sTitle, iRet); return iRet; }
 	iRet = xuiInputViewport(ctx->pContext, (float)TUT_XUI_W, (float)TUT_XUI_H);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetViewportSize(ctx->pContext, (float)TUT_XUI_W, (float)TUT_XUI_H);
@@ -75,13 +73,13 @@ static int tut_xui_init(tut_xui_ctx_t* ctx, const char* sTitle)
 	tSurfDesc.iWidth = TUT_XUI_W;
 	tSurfDesc.iHeight = TUT_XUI_H;
 	tSurfDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = ctx->tProxy.surfaceCreate(&ctx->tProxy, &ctx->pTargetSurface, &tSurfDesc);
+	iRet = xuiSurfaceCreate(ctx->pContext, &ctx->pTargetSurface, &tSurfDesc);
 	if ( iRet != XUI_OK ) { printf("%s: surfaceCreate failed: %d\n", sTitle, iRet); return iRet; }
 
 	/* 字体 */
 	sFontPath = tut_xui_find_ttf();
 	if ( sFontPath == NULL ) { printf("%s: no system TTF font found\n", sTitle); return XUI_ERROR_FILE_NOT_FOUND; }
-	iRet = ctx->tProxy.fontLoadFile(&ctx->tProxy, &ctx->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(ctx->pContext, &ctx->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) { printf("%s: fontLoadFile failed: %d\n", sTitle, iRet); return iRet; }
 	(void)xuiSetDefaultFont(ctx->pContext, ctx->pFont);
 
@@ -115,7 +113,7 @@ static int tut_xui_save(tut_xui_ctx_t* ctx)
 	iStride = TUT_XUI_W * 4;
 	pPixels = (unsigned char*)malloc((size_t)iStride * TUT_XUI_H);
 	if ( pPixels == NULL ) return XGE_ERROR_OUT_OF_MEMORY;
-	iRet = ctx->tProxy.surfaceReadRGBA(&ctx->tProxy, ctx->pTargetSurface, pPixels, iStride);
+	iRet = xuiSurfaceReadRGBA(ctx->pTargetSurface, pPixels, iStride);
 	if ( iRet == XGE_OK ) {
 		iRet = xgeImageSavePNG(ctx->tBase.sCapturePath, TUT_XUI_W, TUT_XUI_H, pPixels, iStride);
 	}
@@ -130,8 +128,8 @@ static int tut_xui_save(tut_xui_ctx_t* ctx)
 static void tut_xui_shutdown(tut_xui_ctx_t* ctx)
 {
 	if ( ctx->pContext ) xuiDestroy(ctx->pContext);
-	if ( ctx->pFont ) ctx->tProxy.fontDestroy(&ctx->tProxy, ctx->pFont);
-	if ( ctx->pTargetSurface ) ctx->tProxy.surfaceDestroy(&ctx->tProxy, ctx->pTargetSurface);
+	if ( ctx->pFont ) xuiFontReleaseChecked(ctx->pFont);
+	if ( ctx->pTargetSurface ) xuiSurfaceReleaseChecked(ctx->pTargetSurface);
 	tut_shutdown(&ctx->tBase);
 }
 
@@ -151,7 +149,7 @@ static int tut_xui__frame(void* pUser)
 	(void)xuiDispatchPendingEvents(ctx->pContext);
 	(void)xuiLayout(ctx->pContext);
 	(void)xuiUpdate(ctx->pContext, xgeGetDelta());
-	(void)ctx->tProxy.surfaceClear(&ctx->tProxy, ctx->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
+	(void)xuiSurfaceClear(ctx->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
 	tFull = (xui_rect_i_t){0, 0, TUT_XUI_W, TUT_XUI_H};
 	(void)xuiRender(ctx->pContext, ctx->pTargetSurface, &tFull, 1);
 	ret = tut_xui_save(ctx);

@@ -16,7 +16,7 @@
 #endif
 
 typedef struct audit_xui_ctx_t {
-	xui_proxy_t tProxy;
+
 	xui_context pContext;
 	xui_surface pTargetSurface;
 	xui_font pFont;
@@ -83,10 +83,7 @@ static int audit_xui_init(audit_xui_ctx_t* ctx, const char* title)
 	ret = xgeInit(&desc);
 	if ( ret != XGE_OK ) return ret;
 
-	ctx->tProxy = xuiProxyXge();
-	ret = xuiCreate(&ctx->pContext);
-	if ( ret != XUI_OK ) return ret;
-	ret = xuiSetProxy(ctx->pContext, &ctx->tProxy);
+	ret = xuiCreateXge(&ctx->pContext);
 	if ( ret != XUI_OK ) return ret;
 	(void)xuiInputViewport(ctx->pContext, (float)AUDIT_XUI_W, (float)AUDIT_XUI_H);
 	(void)xuiSetViewportSize(ctx->pContext, (float)AUDIT_XUI_W, (float)AUDIT_XUI_H);
@@ -97,12 +94,12 @@ static int audit_xui_init(audit_xui_ctx_t* ctx, const char* title)
 	sd.iWidth = AUDIT_XUI_W;
 	sd.iHeight = AUDIT_XUI_H;
 	sd.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	ret = ctx->tProxy.surfaceCreate(&ctx->tProxy, &ctx->pTargetSurface, &sd);
+	ret = xuiSurfaceCreate(ctx->pContext, &ctx->pTargetSurface, &sd);
 	if ( ret != XUI_OK ) return ret;
 
 	fontPath = audit_xui_find_ttf();
 	if ( !fontPath ) return XUI_ERROR_FILE_NOT_FOUND;
-	ret = ctx->tProxy.fontLoadFile(&ctx->tProxy, &ctx->pFont, fontPath, 16.0f, XUI_FONT_FORMAT_TTF);
+	ret = xuiContextXgeLoadFont(ctx->pContext, &ctx->pFont, fontPath, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( ret != XUI_OK ) return ret;
 	(void)xuiSetDefaultFont(ctx->pContext, ctx->pFont);
 
@@ -122,7 +119,7 @@ static int audit_xui_capture(audit_xui_ctx_t* ctx)
 	stride = AUDIT_XUI_W * 4;
 	px = (unsigned char*)malloc((size_t)stride * AUDIT_XUI_H);
 	if ( !px ) return XGE_ERROR_OUT_OF_MEMORY;
-	ret = ctx->tProxy.surfaceReadRGBA(&ctx->tProxy, ctx->pTargetSurface, px, stride);
+	ret = xuiSurfaceReadRGBA(ctx->pTargetSurface, px, stride);
 	if ( ret == XGE_OK ) ret = xgeImageSavePNG(ctx->sCapturePath, AUDIT_XUI_W, AUDIT_XUI_H, px, stride);
 	free(px);
 	if ( ret == XGE_OK ) { ctx->bCaptureDone = 1; printf("capture saved: %s\n", ctx->sCapturePath); }
@@ -140,7 +137,7 @@ static int audit_xui_frame(audit_xui_ctx_t* ctx)
 	ret = xgeBegin();
 	if ( ret != XGE_OK ) return ret;
 	tScreen = (xui_rect_t){0.0f, 0.0f, (float)xgeGetWidth(), (float)xgeGetHeight()};
-	ret = xuiProxyXgePumpInputRect(ctx->pContext, tScreen);
+	ret = xuiPumpInputRect(ctx->pContext, tScreen);
 	if ( ret != XUI_OK ) return ret;
 	ret = xuiDispatchPendingEvents(ctx->pContext);
 	if ( ret != XUI_OK ) return ret;
@@ -148,7 +145,7 @@ static int audit_xui_frame(audit_xui_ctx_t* ctx)
 	if ( ret != XUI_OK ) return ret;
 	ret = xuiUpdate(ctx->pContext, xgeGetDelta());
 	if ( ret != XUI_OK ) return ret;
-	ret = ctx->tProxy.surfaceClear(&ctx->tProxy, ctx->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
+	ret = xuiSurfaceClear(ctx->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( ret != XUI_OK ) return ret;
 	tFull = (xui_rect_i_t){0, 0, AUDIT_XUI_W, AUDIT_XUI_H};
 	ret = xuiRender(ctx->pContext, ctx->pTargetSurface, &tFull, 1);
@@ -157,7 +154,7 @@ static int audit_xui_frame(audit_xui_ctx_t* ctx)
 	if ( ret != XGE_OK ) return ret;
 	xgeClear(XGE_COLOR_RGBA(24, 29, 37, 255));
 	tSource = (xui_rect_t){0.0f, 0.0f, (float)AUDIT_XUI_W, (float)AUDIT_XUI_H};
-	ret = ctx->tProxy.surfaceDraw(&ctx->tProxy, ctx->pTargetSurface, tSource, tScreen,
+	ret = xuiContextXgeDrawSurface(ctx->pContext, ctx->pTargetSurface, tSource, tScreen,
 		XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( ret == XGE_OK ) ret = xgeEnd();
 	if ( ret != XGE_OK ) return ret;
@@ -172,8 +169,8 @@ static int audit_xui_frame(audit_xui_ctx_t* ctx)
 static void audit_xui_shutdown(audit_xui_ctx_t* ctx)
 {
 	if ( ctx->pContext ) xuiDestroy(ctx->pContext);
-	if ( ctx->pFont ) ctx->tProxy.fontDestroy(&ctx->tProxy, ctx->pFont);
-	if ( ctx->pTargetSurface ) ctx->tProxy.surfaceDestroy(&ctx->tProxy, ctx->pTargetSurface);
+	if ( ctx->pFont ) xuiFontReleaseChecked(ctx->pFont);
+	if ( ctx->pTargetSurface ) xuiSurfaceReleaseChecked(ctx->pTargetSurface);
 	xgeUnit();
 }
 
