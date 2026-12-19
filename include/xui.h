@@ -14331,6 +14331,12 @@ XUI_API xui_widget_type xuiCascaderGetType(xui_context pContext);
  * bSelectAnyLevel 时末项必须为叶子。弹层条目仅在同一项按下并抬起时提交；
  * 支持方向键、Home/End、PageUp/PageDown、F4 与 Alt+Up/Down。 */
 XUI_API int xuiCascaderCreate(xui_context pContext, xui_widget* ppWidget, const xui_cascader_desc_t* pDesc);
+/* 外框圆角（cascader.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiCascaderSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiCascaderGetRadius(xui_widget pWidget);
+/* 弹出面板圆角（cascader.popup.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiCascaderSetPopupRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiCascaderGetPopupRadius(xui_widget pWidget);
 /* 注册选择路径变更回调；回调在弹层关闭后触发，并允许销毁控件。 */
 XUI_API int xuiCascaderSetChange(xui_widget pWidget, xui_cascader_change_proc onChange, void* pUser);
 /* 注册带所有者的路径变更回调，传入叶节点索引、路径值数组和深度；数组仅在回调期间有效，深度为 0 时为 NULL。 */
@@ -14456,6 +14462,12 @@ XUI_API int xuiCascaderGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiColorPickerGetType(xui_context pContext);
 /* 创建颜色选择器（弹层面板含饱和度/色相/透明度/Hex/预设）。描述中的色板在创建时复制，字体为借用句柄。 */
 XUI_API int xuiColorPickerCreate(xui_context pContext, xui_widget* ppWidget, const xui_color_picker_desc_t* pDesc);
+/* 外框圆角（colorpicker.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiColorPickerSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiColorPickerGetRadius(xui_widget pWidget);
+/* 弹出面板圆角（colorpicker.popup.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiColorPickerSetPopupRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiColorPickerGetPopupRadius(xui_widget pWidget);
 /* 注册颜色变更回调；由用户交互触发，回调可销毁当前控件。 */
 XUI_API int xuiColorPickerSetChange(xui_widget pWidget, xui_color_picker_change_proc onChange, void* pUser);
 /* 注册带所有者的颜色变更回调，传入用户交互后的颜色值；xuiColorPickerSetColor 不触发通知。 */
@@ -14681,6 +14693,12 @@ XUI_API int xuiIconPickerGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiDatePickerGetType(xui_context pContext);
 /* 创建日期选择器（日历弹层，支持时刻与范围模式）。 */
 XUI_API int xuiDatePickerCreate(xui_context pContext, xui_widget* ppWidget, const xui_date_picker_desc_t* pDesc);
+/* 外框圆角（datepicker.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiDatePickerSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiDatePickerGetRadius(xui_widget pWidget);
+/* 弹出面板圆角（datepicker.popup.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiDatePickerSetPopupRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiDatePickerGetPopupRadius(xui_widget pWidget);
 /* 注册值调整中回调（翻页/选日未提交）；回调可销毁控件。 */
 XUI_API int xuiDatePickerSetChanging(xui_widget pWidget, xui_date_picker_proc onChanging, void* pUser);
 /* 注册带所有者的草稿调整回调，传入未提交的起止值和模式；单值模式的结束值为 0。 */

@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_COLOR_PICKER
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
@@ -101,6 +102,8 @@ typedef struct xui_color_picker_data_t {
 	uint32_t iChildStyleHash;
 	xui_font pChildDefaultFont;
 	int bChildStyleSynced;
+	float fRadius;
+	float fPopupRadius;
 } xui_color_picker_data_t;
 
 static xui_color_picker_data_t* __xuiColorPickerGetData(xui_widget pWidget);
@@ -1327,6 +1330,9 @@ static int __xuiColorPickerSyncStyle(xui_widget pWidget)
 	if ( bStyleChanged && pData->pPopup != NULL ) {
 		xui_color_picker_data_t tResolved;
 		__xuiColorPickerResolve(pWidget, pData, &tResolved);
+		iRet = xuiPopupSetRadius(pData->pPopup,
+			xuiInternalStyleRadius(pWidget, "colorpicker.popup.radius", pData->fPopupRadius));
+		if ( iRet != XUI_OK ) return iRet;
 		iRet = xuiPopupSetColors(pData->pPopup, tResolved.iPopupPanelColor,
 			tResolved.iPopupBorderColor, tResolved.iPopupShadowColor, 0u);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1393,9 +1399,10 @@ static int __xuiColorPickerCacheRender(xui_widget pWidget, xui_draw_context pDra
 		iBorder = tResolved.iHoverBorderColor;
 		iButton = tResolved.iButtonHoverColor;
 	}
-	iRet = __xuiColorPickerDrawFill(pDraw, tRect, iBackground);
+	float fRadius = xuiInternalStyleRadius(pWidget, "colorpicker.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBackground, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiColorPickerDrawFill(pDraw, pData->tButtonRect, iButton);
+	iRet = xuiInternalFillBoxPart(pDraw, tRect, pData->tButtonRect, fRadius, iButton);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiColorPickerDrawSwatch(pDraw, pData->tSwatchRect, pData->iColor, __xuiColorPickerColorWithAlpha(iBorder, 190), &tResolved);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1405,7 +1412,7 @@ static int __xuiColorPickerCacheRender(xui_widget pWidget, xui_draw_context pDra
 	}
 	iRet = __xuiColorPickerDrawChevron(pDraw, pData->tButtonRect, (iState & XUI_COLOR_PICKER_STATE_OPEN) != 0u, iArrow);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiColorPickerDrawStroke(pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	return xuiInternalDrawBox(pDraw, tRect, fRadius, 0, tResolved.fBorderWidth, iBorder);
 }
 
 static int __xuiColorPickerPanelRender(xui_widget pPanel, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -2800,6 +2807,8 @@ static void __xuiColorPickerRegisterStyleProperty(xui_context pContext, xui_widg
 
 static void __xuiColorPickerRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "colorpicker.radius");
+	xuiInternalRegisterRadius(pContext, pType, "colorpicker.popup.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -3159,6 +3168,34 @@ int xuiInternalColorPickerCreatePart(xui_widget pOwner,xui_widget* ppWidget,cons
     int status=__xuiColorPickerCreateWithOwner(context,ppWidget,pDesc,pOwner);
     xuiInternalOperationLeave(context);
     return status;
+}
+
+XUI_API int xuiColorPickerSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_color_picker_data_t* pData = __xuiColorPickerGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiColorPickerGetRadius(xui_widget pWidget)
+{
+	xui_color_picker_data_t* pData = __xuiColorPickerGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
+}
+
+XUI_API int xuiColorPickerSetPopupRadius(xui_widget pWidget, float fRadius)
+{
+	xui_color_picker_data_t* pData = __xuiColorPickerGetData(pWidget);
+	if ( !pData || !xuiInternalRadiusValid(fRadius) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fPopupRadius == fRadius ) return XUI_OK;
+	int iRet = xuiInternalSetRadius(pWidget, &pData->fPopupRadius, fRadius);
+	if ( iRet == XUI_OK ) pData->bChildStyleSynced = 0;
+	return iRet;
+}
+
+XUI_API float xuiColorPickerGetPopupRadius(xui_widget pWidget)
+{
+	xui_color_picker_data_t* pData = __xuiColorPickerGetData(pWidget);
+	return pData ? pData->fPopupRadius : 0.0f;
 }
 
 

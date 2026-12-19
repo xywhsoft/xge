@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_DATE_PICKER
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_pointer_press_internal.h"
 
@@ -168,6 +169,8 @@ typedef struct xui_date_picker_data_t {
 	uint32_t iChildStyleHash;
 	xui_font pChildDefaultFont;
 	int bChildStyleSynced;
+	float fRadius;
+	float fPopupRadius;
 } xui_date_picker_data_t;
 
 static xui_date_picker_data_t* __xuiDatePickerGetData(xui_widget pWidget);
@@ -1426,6 +1429,9 @@ static int __xuiDatePickerSyncStyle(xui_widget pWidget)
 	if ( bStyleChanged && pData->pPopup != NULL ) {
 		xui_date_picker_data_t tResolved;
 		__xuiDatePickerResolve(pWidget, pData, &tResolved);
+		iRet = xuiPopupSetRadius(pData->pPopup,
+			xuiInternalStyleRadius(pWidget, "datepicker.popup.radius", pData->fPopupRadius));
+		if ( iRet != XUI_OK ) return iRet;
 		iRet = xuiPopupSetColors(pData->pPopup, tResolved.iPopupPanelColor,
 			tResolved.iPopupBorderColor, tResolved.iPopupShadowColor, 0u);
 		if ( iRet != XUI_OK ) return iRet;
@@ -1484,9 +1490,10 @@ static int __xuiDatePickerCacheRender(xui_widget pWidget, xui_draw_context pDraw
 		iBorder = tResolved.iHoverBorderColor;
 		iButton = tResolved.iButtonHoverColor;
 	}
-	iRet = __xuiDatePickerDrawFill(pDraw, tRect, iBackground);
+	float fRadius = xuiInternalStyleRadius(pWidget, "datepicker.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBackground, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiDatePickerDrawFill(pDraw, pData->tButtonRect, iButton);
+	iRet = xuiInternalFillBoxPart(pDraw, tRect, pData->tButtonRect, fRadius, iButton);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (tResolved.pFont != NULL) && (__xuiDatePickerAlpha(iText) != 0) ) {
 		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
@@ -1494,7 +1501,7 @@ static int __xuiDatePickerCacheRender(xui_widget pWidget, xui_draw_context pDraw
 	}
 	iRet = __xuiDatePickerDrawChevron(pDraw, pData->tButtonRect, (iState & XUI_DATE_PICKER_STATE_OPEN) != 0u, iArrow);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiDatePickerDrawStroke(pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	return xuiInternalDrawBox(pDraw, tRect, fRadius, 0, tResolved.fBorderWidth, iBorder);
 }
 
 static int __xuiDatePickerDrawButton(xui_draw_context pDraw, xui_font pFont, xui_rect_t tRect, const char* sText, uint32_t iText, uint32_t iFill, uint32_t iBorder, int bAccent)
@@ -3836,6 +3843,8 @@ static void __xuiDatePickerRegisterStyleProperty(xui_context pContext, xui_widge
 
 static void __xuiDatePickerRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "datepicker.radius");
+	xuiInternalRegisterRadius(pContext, pType, "datepicker.popup.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -3977,6 +3986,34 @@ int xuiInternalDatePickerCreatePart(xui_widget pOwner,xui_widget* ppWidget,const
     int status=__xuiDatePickerCreateWithOwner(context,ppWidget,pDesc,pOwner);
     xuiInternalOperationLeave(context);
     return status;
+}
+
+XUI_API int xuiDatePickerSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiDatePickerGetRadius(xui_widget pWidget)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
+}
+
+XUI_API int xuiDatePickerSetPopupRadius(xui_widget pWidget, float fRadius)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
+	if ( !pData || !xuiInternalRadiusValid(fRadius) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fPopupRadius == fRadius ) return XUI_OK;
+	int iRet = xuiInternalSetRadius(pWidget, &pData->fPopupRadius, fRadius);
+	if ( iRet == XUI_OK ) pData->bChildStyleSynced = 0;
+	return iRet;
+}
+
+XUI_API float xuiDatePickerGetPopupRadius(xui_widget pWidget)
+{
+	xui_date_picker_data_t* pData = __xuiDatePickerGetData(pWidget);
+	return pData ? pData->fPopupRadius : 0.0f;
 }
 
 

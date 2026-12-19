@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_CASCADER
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #if defined(_WIN32)
 #include "xui_native_accessibility_internal.h"
@@ -89,6 +90,8 @@ typedef struct xui_cascader_data_t {
 	float fBorderWidth;
 	uint32_t iChildStyleHash;
 	int bChildStyleSynced;
+	float fRadius;
+	float fPopupRadius;
 } xui_cascader_data_t;
 
 static xui_cascader_data_t* __xuiCascaderGetData(xui_widget pWidget);
@@ -1897,18 +1900,6 @@ static void __xuiCascaderPopupChanged(xui_widget pPopup, int bOpen, void* pUser)
 		__xuiCascaderPruneAccessibleRows(pData);
 }
 
-static int __xuiCascaderDrawRectFill(xui_draw_context pDraw, xui_rect_t r, uint32_t iColor)
-{
-	if ( __xuiCascaderAlpha(iColor) == 0 ) return XUI_OK;
-	return xuiInternalDrawRectFill(pDraw, r, iColor);
-}
-
-static int __xuiCascaderDrawRectStroke(xui_draw_context pDraw, xui_rect_t r, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || (__xuiCascaderAlpha(iColor) == 0) ) return XUI_OK;
-	return xuiInternalDrawRectStroke(pDraw, r, fWidth, iColor);
-}
-
 static int __xuiCascaderDrawChevron(xui_draw_context pDraw, xui_rect_t r, int iDirection, uint32_t iColor)
 {
 	float cx;
@@ -1962,6 +1953,9 @@ static int __xuiCascaderSyncStyle(xui_widget pWidget)
 	if ( pData->bChildStyleSynced && pData->iChildStyleHash == iHash ) return XUI_OK;
 	__xuiCascaderResolve(pWidget, pData, &tResolved);
 	if ( pData->pPopup != NULL ) {
+		iRet = xuiPopupSetRadius(pData->pPopup,
+			xuiInternalStyleRadius(pWidget, "cascader.popup.radius", pData->fPopupRadius));
+		if ( iRet != XUI_OK ) return iRet;
 		iRet = xuiPopupSetColors(pData->pPopup, tResolved.iPopupPanelColor,
 			tResolved.iPopupBorderColor, tResolved.iPopupShadowColor, 0u);
 		if ( iRet != XUI_OK ) return iRet;
@@ -2023,9 +2017,10 @@ static int __xuiCascaderOwnerRender(xui_widget pWidget, xui_draw_context pDraw, 
 		border = tResolved.iHoverBorderColor;
 		button = tResolved.iButtonHoverColor;
 	}
-	iRet = __xuiCascaderDrawRectFill(pDraw, r, bg);
+	float fRadius = xuiInternalStyleRadius(pWidget, "cascader.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pDraw, r, fRadius, bg, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCascaderDrawRectFill(pDraw, pData->tButtonRect, button);
+	iRet = xuiInternalFillBoxPart(pDraw, r, pData->tButtonRect, fRadius, button);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iSelectedDepth > 0 ) {
 		sText = pData->sDisplay;
@@ -2041,7 +2036,7 @@ static int __xuiCascaderOwnerRender(xui_widget pWidget, xui_draw_context pDraw, 
 	}
 	iRet = __xuiCascaderDrawChevron(pDraw, pData->tButtonRect, ((state & XUI_CASCADER_STATE_OPEN) != 0) ? -1 : 0, arrow);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiCascaderDrawRectStroke(pDraw, r, tResolved.fBorderWidth, border);
+	return xuiInternalDrawBox(pDraw, r, fRadius, 0, tResolved.fBorderWidth, border);
 }
 
 static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -2080,7 +2075,9 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 	__xuiCascaderClampScrolls(pData);
 	columns = __xuiCascaderColumnCount(pData);
 	visible = __xuiCascaderVisibleRows(pData);
-	iRet = xuiInternalDrawRectFill(pDraw, (xui_rect_t){0.0f, 0.0f, pData->fResolvedPopupWidth, pData->fResolvedPopupHeight}, tResolved.iPopupPanelColor);
+	xui_rect_t tOuter = {0, 0, pData->fResolvedPopupWidth, pData->fResolvedPopupHeight};
+	float fRadius = xuiInternalStyleRadius(pOwner, "cascader.popup.radius", pData->fPopupRadius);
+	iRet = xuiInternalDrawBox(pDraw, tOuter, fRadius, tResolved.iPopupPanelColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	for ( column = 0; column < columns; column++ ) {
 		parent = __xuiCascaderColumnParent(pData, column);
@@ -2117,7 +2114,7 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 				fill = tResolved.iPopupHoverColor;
 			}
 			if ( __xuiCascaderAlpha(fill) != 0 ) {
-				iRet = xuiInternalDrawRectFill(pDraw, r, fill);
+				iRet = xuiInternalFillBoxPart(pDraw, tOuter, r, fRadius, fill);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 			textRect = r;
@@ -2139,7 +2136,7 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 			thumb.fH = __xuiCascaderMin(pData->fResolvedPopupHeight,
 				__xuiCascaderMax(18.0f, pData->fResolvedPopupHeight * ((float)visible / (float)count)));
 			thumb.fY = (pData->fResolvedPopupHeight - thumb.fH) * ((float)pData->arrColumnScroll[column] / (float)(count - visible));
-			iRet = xuiInternalDrawRectFill(pDraw, thumb, __xuiCascaderColorWithAlpha(tResolved.iPopupMutedTextColor, 95));
+			iRet = xuiInternalFillBoxPart(pDraw, tOuter, thumb, fRadius, __xuiCascaderColorWithAlpha(tResolved.iPopupMutedTextColor, 95));
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -2729,6 +2726,8 @@ static void __xuiCascaderRegisterStyleProperty(xui_context pContext, xui_widget_
 
 static void __xuiCascaderRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "cascader.radius");
+	xuiInternalRegisterRadius(pContext, pType, "cascader.popup.radius");
 	uint32_t paintDirty;
 	uint32_t layoutDirty;
 
@@ -2865,6 +2864,34 @@ XUI_API int xuiCascaderCreate(xui_context pContext, xui_widget* ppWidget, const 
 	pType = xuiCascaderGetType(pContext);
 	if ( pType == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiCascaderSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_cascader_data_t* pData = __xuiCascaderGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiCascaderGetRadius(xui_widget pWidget)
+{
+	xui_cascader_data_t* pData = __xuiCascaderGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
+}
+
+XUI_API int xuiCascaderSetPopupRadius(xui_widget pWidget, float fRadius)
+{
+	xui_cascader_data_t* pData = __xuiCascaderGetData(pWidget);
+	if ( !pData || !xuiInternalRadiusValid(fRadius) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fPopupRadius == fRadius ) return XUI_OK;
+	int iRet = xuiInternalSetRadius(pWidget, &pData->fPopupRadius, fRadius);
+	if ( iRet == XUI_OK ) pData->bChildStyleSynced = 0;
+	return iRet;
+}
+
+XUI_API float xuiCascaderGetPopupRadius(xui_widget pWidget)
+{
+	xui_cascader_data_t* pData = __xuiCascaderGetData(pWidget);
+	return pData ? pData->fPopupRadius : 0.0f;
 }
 
 XUI_API int xuiCascaderSetChangeOwned(xui_widget pWidget, xui_cascader_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner)
