@@ -4,7 +4,7 @@ static unsigned joint_scale_fail_large, joint_scale_capture_calls;
 static int joint_scale_capture;
 static uint64_t joint_scale_digest;
 static xui_draw_text_spans_proc joint_scale_base_spans;
-static int joint_scale_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int joint_scale_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
 
@@ -17,7 +17,7 @@ static void joint_scale_hash(const void* data, size_t bytes)
     const unsigned char* text = data; size_t i;
     for (i = 0; i < bytes; i++) { joint_scale_digest ^= text[i]; joint_scale_digest *= UINT64_C(1099511628211); }
 }
-static int joint_scale_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int joint_scale_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -34,26 +34,26 @@ static int joint_scale_spans(xui_proxy proxy, xui_draw_context draw, const xui_t
     return joint_scale_base_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
 }
 static uint64_t joint_scale_draw_digest(xui_document_renderer renderer,
-    xui_test_proxy_state_t* proxy, xui_surface surface)
+    xui_test_recorder_t* proxy, xui_surface surface)
 {
     xui_draw_context draw;
     joint_scale_digest = UINT64_C(1469598103934665603); joint_scale_capture_calls = 0; joint_scale_capture = 1;
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && joint_scale_capture_calls >= 8);
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && joint_scale_capture_calls >= 8);
     joint_scale_capture = 0;
     return joint_scale_digest;
 }
-static void document_joint_scale(xui_test_proxy_state_t* proxy)
+static void document_joint_scale(xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font; xui_surface surface;
-    xui_text_shape_proc saved = proxy->tProxy.textShape;
+    xui_text_shape_proc saved = proxy->hooks.textShape;
     unsigned sample, variant, pass;
     static const size_t word_counts[] = {3000, 35, 600, 30000};
-    decoration_base_shape = saved; proxy->tProxy.textShape = joint_scale_shape;
-    joint_scale_base_spans = proxy->tProxy.drawTextSpans; proxy->tProxy.drawTextSpans = joint_scale_spans;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "joint-scale.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    decoration_base_shape = saved; proxy->hooks.textShape = joint_scale_shape;
+    joint_scale_base_spans = proxy->hooks.drawTextSpans; proxy->hooks.drawTextSpans = joint_scale_spans;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "joint-scale.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiTestSurfaceCreate(proxy, &surface, 320, 200, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     for (sample = 0; sample < 4; sample++) {
@@ -141,9 +141,9 @@ static void document_joint_scale(xui_test_proxy_state_t* proxy)
                         fabs(last[variant].y - (word_counts[sample] - 1) * 24) < .01);
                     if (sample == 1 && pass != 1) CHECK(fabs(last[variant].x - word_counts[sample] * 27) < .01 && fabs(last[variant].y) < .01);
                 }
-                CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+                CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
                     xuiDocumentRendererDraw(renderers[variant], draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-                    proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+                    proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
                 if (variant == 2) {
                     xui_document_snapshot snapshot; char* copied = malloc(bytes + 5); uint64_t source_bytes;
                     CHECK(copied && xuiDocumentAcquireSnapshot(documents[variant], &snapshot) == XUI_OK &&
@@ -194,8 +194,8 @@ static void document_joint_scale(xui_test_proxy_state_t* proxy)
         }
         xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(document); free(text);
     }
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, surface); xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
-    proxy->tProxy.textShape = saved;
-    proxy->tProxy.drawTextSpans = joint_scale_base_spans;
+    proxy->hooks.surfaceDestroy(&proxy->hooks, surface); xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
+    proxy->hooks.textShape = saved;
+    proxy->hooks.drawTextSpans = joint_scale_base_spans;
     puts("Document joint scale: over 8 KiB, 105 color nodes, 600 rows and ~90 KiB lazy continuation retain Rich joined/split and Markdown kerning, caret, reflow/draw/source; 3 extension failures preserve geometry and paint then retry");
 }

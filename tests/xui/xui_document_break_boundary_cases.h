@@ -1,11 +1,11 @@
 /* Explicit affinity belongs to a visual boundary, independent of run splits. */
-static void document_break_boundary_carets(xui_test_proxy_state_t* proxy)
+static void document_break_boundary_carets(xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font; unsigned sample, variant, resize;
-    xui_text_shape_proc saved_shape = proxy->tProxy.textShape;
-    decoration_base_shape = saved_shape; proxy->tProxy.textShape = decoration_shape;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "boundary.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    xui_text_shape_proc saved_shape = proxy->hooks.textShape;
+    decoration_base_shape = saved_shape; proxy->hooks.textShape = decoration_shape;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "boundary.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (sample = 0; sample < sizeof(document_mandatory_breaks) / sizeof(*document_mandatory_breaks); sample++)
     for (variant = 0; variant < 4; variant++) {
@@ -173,6 +173,6 @@ static void document_break_boundary_carets(xui_test_proxy_state_t* proxy)
             fabs(caret.x - expected.x) < .01 && fabs(caret.y - expected.y) < .01 && fabs(caret.height - expected.height) < .01);
         xuiDocumentRendererRelease(sparse); xuiDocumentRendererRelease(full); xuiDocumentRelease(document); free(text);
     }
-    xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font); proxy->tProxy.textShape = saved_shape;
+    xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font); proxy->hooks.textShape = saved_shape;
     puts("Mandatory boundary carets: cross-node affinity, CRLF, empty fonts/mutation/undo, blank-row hit identity and structural input gaps passed");
 }

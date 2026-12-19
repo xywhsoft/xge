@@ -1,6 +1,6 @@
 #include "tests/xui/xui_document_footnote_inline_newline_cases.h"
 #include "xui_document_ui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 
 static void newline_editor_source(xui_document document, const char* source)
 {
@@ -35,7 +35,7 @@ static const char* newline_editor_task_enter =
 
 int main(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     unsigned total = 0;
@@ -43,9 +43,9 @@ int main(void)
     const char* endings[] = {"\n", "\r\n", "\r"};
     char label76[77]; memset(label76, 'r', 76); label76[76] = 0;
     const char* labels[] = {"脚注", label76};
-    xuiTestProxyInit(&proxy);
-    TABLE_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    TABLE_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (unsigned fixture = 1; fixture < 5; fixture++)
     for (unsigned label = 0; label < 2; label++)
@@ -133,7 +133,7 @@ int main(void)
         free(before); free(after); total++;
     }
     TABLE_CHECK(total == 168);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
-    puts("Footnote Editor: 168 external-command/three-mode/shared-history and visual-Enter/continued-input cases passed; proxy backend.");
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
+    puts("Footnote Editor: 168 external-command/three-mode/shared-history and visual-Enter/continued-input cases passed; test recorder.");
     return 0;
 }

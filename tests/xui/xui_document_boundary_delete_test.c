@@ -1,6 +1,6 @@
 /* Public deletion APIs must preserve literal boundary whitespace and source. */
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,7 +96,7 @@ static void deletion_matrix(void)
     for (unsigned api=0;api<3;api++) for (int reverse=0;reverse<2;reverse++) {
         xui_doc_desc_t desc={.iSize=sizeof(desc),.iProfile=XUI_DOCUMENT_MARKDOWN,.iMarkdownDialect=dialect};
         xui_document document=NULL; xui_document_snapshot before=NULL; xui_doc_range_t range;
-        xui_context context=NULL; xui_widget editor=NULL; xui_test_proxy_state_t proxy; uint64_t revision;
+        xui_context context=NULL; xui_widget editor=NULL; xui_test_recorder_t proxy; uint64_t revision;
         current_case=c;
         CHECK(xuiDocumentCreate(&desc,&document)==XUI_OK);
         CHECK(xuiDocumentLoadMarkdown(document,cases[c].source,strlen(cases[c].source))==XUI_OK);
@@ -107,8 +107,8 @@ static void deletion_matrix(void)
         if (reverse) { xui_doc_position_t swap=range.tAnchor;range.tAnchor=range.tCaret;range.tCaret=swap; }
         if (!api) {
             xui_doc_editor_desc_t editor_desc={0}; xui_doc_command_state_t state={.iSize=sizeof(state)};
-            xuiTestProxyInit(&proxy);
-            CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
+            xuiTestRecorderInit(&proxy);
+            CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
             editor_desc.iSize=sizeof(editor_desc);editor_desc.tView.iSize=sizeof(editor_desc.tView);
             editor_desc.tView.pDocument=document;editor_desc.iMode=XUI_DOC_VISUAL;
             CHECK(xuiDocumentEditorCreate(context,&editor_desc,&editor)==XUI_OK);
@@ -116,7 +116,7 @@ static void deletion_matrix(void)
             CHECK(xuiDocumentViewSetSelection(editor,&range)==XUI_OK);
             CHECK(xuiDocumentEditorQueryCommand(editor,XUI_DOC_EDIT_CUT,&state)==XUI_OK && state.bEnabled);
             CHECK(xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_CUT)==XUI_OK);
-            CHECK(!strcmp(xuiTestProxyGetClipboardText(&proxy),cases[c].selected));
+            CHECK(!strcmp(xuiTestRecorderGetClipboardText(&proxy),cases[c].selected));
             {
                 xui_doc_range_t actual; xui_document_snapshot committed=NULL; int order;
                 xui_doc_position_t original=reverse ? range.tCaret : range.tAnchor;

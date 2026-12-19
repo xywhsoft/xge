@@ -3,7 +3,7 @@
 #include "tests/xui/xui_document_nonempty_seam_cases.h"
 #include "tests/xui/xui_document_join_heading_cases.h"
 #include "xui_document_ui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 #include "tests/xui/xui_document_join_source_cases.h"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Join Editor line %d: %s\n", __LINE__, #c); exit(2); } } while (0)
 
@@ -24,9 +24,9 @@ static uint64_t join_editor_text_bytes(xui_document_snapshot s, uint64_t block, 
 }
 static int join_editor_original(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; unsigned total = 0, differences = 0, rejected = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xui_test_recorder_t proxy; xui_context context; xui_font font; unsigned total = 0, differences = 0, rejected = 0;
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     const char* endings[] = {"\n", "\r\n", "\r"};
     for (unsigned fixture = 0; fixture < 6; fixture++) for (unsigned eol = 0; eol < 3; eol++)
     for (unsigned bom = 0; bom < 2; bom++) for (unsigned eof = 0; eof < 2; eof++) for (unsigned action = 0; action < 3; action++) {
@@ -96,16 +96,16 @@ static int join_editor_original(void)
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); CHECK(!allocation.live);
         free(before); free(after); total++;
     }
-    CHECK(total == 216); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(total == 216); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Join Editor strict: %u checks; %u mismatches; %u rejected; semantic junction/source position/one-history/modes/old-snapshot/zero-leaks verified\n", total, differences, rejected);
     return differences || rejected ? 1 : 0;
 }
 
 static int join_editor_heading(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; unsigned total = 0, differences = 0, rejected = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xui_test_recorder_t proxy; xui_context context; xui_font font; unsigned total = 0, differences = 0, rejected = 0;
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     const char* endings[] = {"\n", "\r\n", "\r", ""};
     for (unsigned fixture = 0; fixture < sizeof(heading_edge_samples) / sizeof(*heading_edge_samples); fixture++)
     for (unsigned internal = 0; internal < 3; internal++) for (unsigned final = 0; final < 4; final++)
@@ -168,18 +168,18 @@ static int join_editor_heading(void)
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); CHECK(!allocation.live);
         free(before); free(after); total++;
     }
-    CHECK(total == 864); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(total == 864); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Heading Join Editor strict: %u checks; %u mismatches; %u rejected; semantic junction/source position/one-history/modes/old-snapshot/zero-leaks verified\n", total, differences, rejected);
     return differences || rejected ? 1 : 0;
 }
 
 static int join_editor_nonempty(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     unsigned total = 0, differences = 0, rejected = 0;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     for (unsigned fixture = 0; fixture < 24; fixture++) for (unsigned mode = 0; mode < 4; mode++)
     for (unsigned edit_mode = 0; edit_mode < 3; edit_mode++) {
         char *before, *after; const char* text; uint64_t caret_at; unsigned marks;
@@ -255,7 +255,7 @@ static int join_editor_nonempty(void)
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); xuiDocumentRelease(oracle); CHECK(!allocation.live);
         free(before); free(after); total++;
     }
-    CHECK(total == 288); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(total == 288); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Nonempty Join Editor strict: %u checks; %u mismatches; %u rejected; independent VISUAL semantic andSOURCE-LIVE raw goldens/full-reparse/inherited formats/exact caret/one-history/modes/old-snapshot/zero-leaks verified\n", total, differences, rejected);
     return differences || rejected ? 1 : 0;
 }
@@ -264,11 +264,11 @@ static void partial_editor_error(xui_widget w, int result, void* user)
 { (void)w; *(int*)user = result; }
 static int join_editor_partial_cross(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     unsigned total = 0, differences = 0, rejected = 0;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     const char* payloads[] = {"Z*[]", "Z``", ""};
     const unsigned input_modes[] = {XUI_DOC_VISUAL, XUI_DOC_SOURCE_TEXT, XUI_DOC_LIVE_MARKDOWN};
     for (unsigned fixture = 0; fixture < 15; fixture++) for (unsigned payload = 0; payload < 3; payload++)
@@ -350,7 +350,7 @@ static int join_editor_partial_cross(void)
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); xuiDocumentRelease(oracle); CHECK(!allocation.live);
         free(before); free(after); total++;
     }
-    CHECK(total == 270); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(total == 270); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Partial cross Editor strict: %u checks; %u mismatches; %u rejected; VISUAL semantic/SOURCE-LIVE raw oracles/real Editor TEXT-DELETE/full-reparse/exact caret/common-history/modes/old-snapshot/zero-leaks verified\n", total, differences, rejected);
     return differences || rejected ? 1 : 0;
 }
@@ -359,11 +359,11 @@ static void entity_editor_error(xui_widget w, int result, void* user)
 { (void)w; *(int*)user = result; }
 static int join_editor_partial_entity(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     unsigned total = 0, differences = 0, rejected = 0;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     const char* payloads[] = {"Z*[]", "Z``", ""};
     const unsigned input_modes[] = {XUI_DOC_VISUAL, XUI_DOC_SOURCE_TEXT, XUI_DOC_LIVE_MARKDOWN};
     for (unsigned fixture = 0; fixture < 9; fixture++) for (unsigned payload = 0; payload < 3; payload++)
@@ -446,7 +446,7 @@ static int join_editor_partial_entity(void)
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); xuiDocumentRelease(oracle); CHECK(!allocation.live);
         free(before); free(after); total++;
     }
-    CHECK(total == 162); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(total == 162); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Partial entity Editor strict: %u checks; %u mismatches; %u rejected; VISUAL semantic/SOURCE-LIVE raw oracles/real Editor TEXT-DELETE/full-reparse/exact caret/common-history/modes/old-snapshot/zero-leaks verified\n", total, differences, rejected);
     return differences || rejected ? 1 : 0;
 }

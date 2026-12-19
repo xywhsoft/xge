@@ -2,7 +2,7 @@
 #include "xui_document_code_tab_move_test.c"
 #undef BLOCK_KINDS_MATRIX_NO_MAIN
 #include "xui_document_ui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 #define BLOCK_EDITOR_CHECK(x) do { if (!(x)) { fprintf(stderr, "Block Editor line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
 
 static int block_editor_source(xui_document d, const char* wanted)
@@ -13,11 +13,11 @@ static int block_editor_source(xui_document d, const char* wanted)
 }
 int main(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     unsigned total = 0; uint32_t modes[] = {XUI_DOC_SOURCE_TEXT, XUI_DOC_LIVE_MARKDOWN, XUI_DOC_VISUAL};
-    xuiTestProxyInit(&proxy);
-    BLOCK_EDITOR_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    BLOCK_EDITOR_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     for (unsigned fixture = 0; fixture < sizeof(cases) / sizeof(*cases); fixture++)
     for (unsigned mode = 0; mode < 3; mode++) for (unsigned selection = 0; selection < 3; selection++) {
         const block_case* c = &cases[fixture]; char before[2048], wanted[2048];
@@ -78,7 +78,7 @@ int main(void)
         xuiDocumentRelease(oracle); xuiWidgetDestroy(editor); xuiDocumentRelease(d); total++;
     }
     BLOCK_EDITOR_CHECK(total == 81);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
-    puts("CodeTab Editor: 81 actual DLL external-Document-move/selection/source/HTML/all-NodeId/shared-history/three-mode cases passed; proxy backend.");
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
+    puts("CodeTab Editor: 81 XGE external-Document-move/selection/source/HTML/all-NodeId/shared-history/three-mode cases passed; test recorder.");
     return 0;
 }

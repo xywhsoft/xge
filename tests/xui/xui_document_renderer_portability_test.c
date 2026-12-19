@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +10,7 @@
 } } while (0)
 
 static void check_document(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy, xui_document document, uint64_t text_id)
+    xui_test_recorder_t* proxy, xui_document document, uint64_t text_id)
 {
     xui_document_snapshot snapshot;
     xui_document_renderer renderer;
@@ -36,15 +36,15 @@ static void check_document(xui_context context, xui_surface target,
     CHECK(xuiDocumentRendererHitTest(renderer, later.x, later.y + later.height / 2,
         &hit) == XUI_OK && hit.iNodeId == text_id);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
         (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetTextDrawCount(target) > 0);
     xuiDocumentRendererRelease(renderer);
 }
 static void check_admonition(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const char* source = "> [!NOTE]\n> Alert\n";
     xui_doc_desc_t md = {0}; xui_doc_renderer_desc_t desc = {0};
@@ -74,10 +74,10 @@ static void check_admonition(xui_context context, xui_surface target,
     CHECK(xuiDocumentRendererGetRangeRects(renderer, &whole,
         NULL, 0, &rectangles) == XUI_OK && rectangles > 0);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetTextDrawCount(target) == 2);
     xuiDocumentRendererRelease(renderer);
     xuiDocumentSnapshotRelease(snapshot);
@@ -133,7 +133,7 @@ static void check_long_word(xui_context context)
     free(text);
 }
 static void check_long_code(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const size_t bytes = 48 * 1024;
     char* text = malloc(bytes + 1);
@@ -197,17 +197,17 @@ static void check_long_code(xui_context context, xui_surface target,
             caret.y + caret.height / 2, &hit) == XUI_OK &&
         hit.iNodeId == code && hit.iOffset == at.iOffset);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 100 - caret.x, 0,
         (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetTextDrawCount(target) > 0);
     xuiDocumentRendererRelease(renderer);
     xuiDocumentRelease(document);
     free(text);
 }
 static void check_long_source(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const size_t bytes = 48 * 1024;
     char* text = malloc(bytes + 1);
@@ -257,10 +257,10 @@ static void check_long_source(xui_context context, xui_surface target,
         hit.iKind == XUI_DOC_POSITION_SOURCE &&
         hit.iOffset == at.iOffset);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 100 - caret.x, 0,
         (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetTextDrawCount(target) > 0);
     xuiDocumentRendererRelease(renderer);
     xuiDocumentRelease(document);
@@ -268,7 +268,7 @@ static void check_long_source(xui_context context, xui_surface target,
 }
 
 static xui_text_shape_proc portability_base_shape;
-static int portability_tall_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int portability_tall_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -290,7 +290,7 @@ static int portability_tall_shape(xui_proxy proxy, const xui_text_item_t* pTextI
 static void check_unicode_source_height(void)
 {
     static const char source[] = "\xe4\xb8\xad\none\ntwo\nthree\n";
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     xui_doc_desc_t desc = {0};
@@ -299,12 +299,11 @@ static void check_unicode_source_height(void)
     xui_document_renderer cold, warm, live_cold, live_warm;
     xui_doc_position_t p = {0};
     xui_doc_rect_t actual, expected;
-    xuiTestProxyInit(&proxy);
-    portability_base_shape = proxy.tProxy.textShape;
-    proxy.tProxy.textShape = portability_tall_shape;
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font,
+    xuiTestRecorderInit(&proxy);
+    portability_base_shape = proxy.hooks.textShape;
+    proxy.hooks.textShape = portability_tall_shape;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font,
         "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
@@ -347,7 +346,7 @@ static void check_unicode_source_height(void)
     xuiDocumentSnapshotRelease(snapshot);
     xuiDocumentRelease(document);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 static void check_table_alignment(xui_context context)
@@ -420,7 +419,7 @@ static void check_table_alignment(xui_context context)
 #include "xui_document_shared_span_cases.h"
 #include "xui_document_line_paint_cases.h"
 static void check_paint_group(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     xui_document document;
     xui_document_transaction transaction;
@@ -451,10 +450,10 @@ static void check_paint_group(xui_context context, xui_surface target,
     for (pass = 0; pass < 3; pass++) {
         double width = pass == 1 ? 7 : 320;
         CHECK(xuiDocumentRendererLayout(renderer, width, 0, 100) == XUI_OK &&
-            proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+            proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0,
                 (xui_rect_t){0, 0, 320, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
     }
     xuiDocumentRendererRelease(renderer);
     xuiDocumentRelease(document);
@@ -462,7 +461,7 @@ static void check_paint_group(xui_context context, xui_surface target,
 
 int main(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     xui_surface target;
@@ -472,10 +471,9 @@ int main(void)
     xui_doc_desc_t desc = {0};
     uint64_t paragraph, text_id;
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &target, 320, 200,
         XUI_SURFACE_USAGE_TARGET) == XUI_OK);
@@ -539,9 +537,9 @@ int main(void)
     check_admonition(context, target, &proxy);
     check_table_alignment(context);
 
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Linux headless Rich/Markdown Document renderer layout, caret, hit and draw passed");
     return 0;
 }

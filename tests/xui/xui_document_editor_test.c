@@ -1,16 +1,16 @@
 #include "xui_document_ui.h"
 #include "xge.h"
 #include "../src/xui/core/xui_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
-static int (*document_editor_ime_set_enabled)(xui_proxy, int);
+static int (*document_editor_ime_set_enabled)(xui_test_hooks, int);
 static int document_editor_fail_ime_once;
 
-static int document_editor_ime_set_enabled_test(xui_proxy proxy, int enabled)
+static int document_editor_ime_set_enabled_test(xui_test_hooks proxy, int enabled)
 {
     if (document_editor_fail_ime_once) {
         document_editor_fail_ime_once = 0;
@@ -21,20 +21,19 @@ static int document_editor_ime_set_enabled_test(xui_proxy proxy, int enabled)
 
 static void document_read_only_ime_failure_cases(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_doc_editor_desc_t desc = {0};
     xui_context context;
     xui_document document;
     xui_widget editor;
     xui_font font;
 
-    xuiTestProxyInit(&proxy);
-    document_editor_ime_set_enabled = proxy.tProxy.imeSetEnabled;
-    proxy.tProxy.imeSetEnabled = document_editor_ime_set_enabled_test;
+    xuiTestRecorderInit(&proxy);
+    document_editor_ime_set_enabled = proxy.hooks.imeSetEnabled;
+    proxy.hooks.imeSetEnabled = document_editor_ime_set_enabled_test;
     document_editor_fail_ime_once = 0;
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     desc.iSize = sizeof(desc);
@@ -61,7 +60,7 @@ static void document_read_only_ime_failure_cases(void)
     xuiWidgetDestroy(editor);
     xuiDocumentRelease(document);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     document_editor_ime_set_enabled = NULL;
 }
 
@@ -384,7 +383,7 @@ static void image_editor_cases(xui_context context)
     puts("Document image Editor: rich/Markdown insert, update, Undo and mode/read-only policy passed");
 }
 static void object_selection_cases(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const uint32_t selection_color = XUI_COLOR_RGBA(44, 132, 241, 111);
     xui_doc_editor_desc_t desc = {0}; xui_doc_node_desc_t node = {0};
@@ -445,10 +444,10 @@ static void object_selection_cases(xui_context context, xui_surface target,
             xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK &&
             xuiDocumentRendererLayout(renderer, 320, 0, 180) == XUI_OK);
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 320, 180}, &range, selection_color) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
             xuiTestSurfaceGetRectFillColorCount(target, selection_color) > 0);
         xuiDocumentRendererRelease(renderer); xuiDocumentSnapshotRelease(snapshot);
     }
@@ -2287,7 +2286,7 @@ static void table_structure_editor_cases(xui_context context)
     xuiWidgetDestroy(editor); xuiDocumentRelease(document);
     puts("DocumentEditor table structure: rich/Markdown row and column commands, rich merge/split, invalid span, selection and Undo passed");
 }
-static void table_matrix_editor_cases(xui_context context, xui_test_proxy_state_t* proxy)
+static void table_matrix_editor_cases(xui_context context, xui_test_recorder_t* proxy)
 {
     unsigned mode;
     for (mode = 0; mode < 2; mode++) {
@@ -2317,7 +2316,7 @@ static void table_matrix_editor_cases(xui_context context, xui_test_proxy_state_
         CHECK(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK &&
             xuiSetRootWidget(context, editor) == XUI_OK);
         select_table_text(editor, first);
-        CHECK(xuiTestProxySetClipboardText(proxy, "A\tB\nC\tD") == XUI_OK);
+        CHECK(xuiTestRecorderSetClipboardText(proxy, "A\tB\nC\tD") == XUI_OK);
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_PASTE) == XUI_OK);
         CHECK(xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK); info.iSize = sizeof(info);
         CHECK(xuiDocumentSnapshotGetNode(snapshot, table, &info) == XUI_OK &&
@@ -2337,7 +2336,7 @@ static void table_matrix_editor_cases(xui_context context, xui_test_proxy_state_
         xuiDocumentSnapshotRelease(snapshot);
         if (mode) source(d, "| A | B |\n| - | - |\n| x | y |\n");
         select_table_text(editor, first);
-        CHECK(xuiTestProxySetClipboardText(proxy, mode ?
+        CHECK(xuiTestRecorderSetClipboardText(proxy, mode ?
             "\"say \"\"hi\"\"\"\t\"p|q\"" : "\"up\nlow\"\tend") == XUI_OK);
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_PASTE) == XUI_OK);
         CHECK(xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK);
@@ -2349,7 +2348,7 @@ static void table_matrix_editor_cases(xui_context context, xui_test_proxy_state_
         if (mode) {
             uint64_t revision = xuiDocumentGetRevision(d);
             select_table_text(editor, first);
-            CHECK(xuiTestProxySetClipboardText(proxy, "\"line1\nline2\"\tB") == XUI_OK);
+            CHECK(xuiTestRecorderSetClipboardText(proxy, "\"line1\nline2\"\tB") == XUI_OK);
             CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_PASTE) == XUI_DOC_ERROR_UNREPRESENTABLE);
             CHECK(xuiDocumentGetRevision(d) == revision);
             source(d, "| A | B |\n| - | - |\n| x | y |\n");
@@ -2372,7 +2371,7 @@ static void expect_table_matrix_empty(xui_document document, xui_doc_node_id tab
     xuiDocumentSnapshotRelease(snapshot);
 }
 static void table_rectangle_copy_cases(xui_context context,
-    xui_test_proxy_state_t* proxy, xui_surface target)
+    xui_test_recorder_t* proxy, xui_surface target)
 {
     xui_document d; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_doc_editor_desc_t desc = {0}; xui_widget editor;
@@ -2487,7 +2486,7 @@ static void table_rectangle_copy_cases(xui_context context,
     CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_COPY, &state) == XUI_OK && state.bEnabled);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_COPY) == XUI_OK);
     CHECK(xuiEditHasSelection(editor) && xuiEditCopy(editor) == XUI_OK);
-    CHECK(!strcmp(xuiTestProxyGetClipboardText(proxy),
+    CHECK(!strcmp(xuiTestRecorderGetClipboardText(proxy),
         "\"A\tB\"\t\"say \"\"yes\"\"\"\nC\tD"));
     CHECK(xuiDocumentGetRevision(d) == revision);
     send_pointer(context, editor, XUI_EVENT_POINTER_DOWN,
@@ -2545,7 +2544,7 @@ static void table_rectangle_copy_cases(xui_context context,
         (int)(first.tBounds.x + first.tBounds.width / 2),
         (int)(first.tBounds.y + first.tBounds.height / 2), 0, XUI_MOD_ALT);
     CHECK(xuiEditCut(editor) == XUI_OK);
-    CHECK(!strcmp(xuiTestProxyGetClipboardText(proxy),
+    CHECK(!strcmp(xuiTestRecorderGetClipboardText(proxy),
         "\"A\tB\"\t\"say \"\"yes\"\"\"\nC\tD"));
     expect_table_matrix_empty(d, table, 2, 2);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
@@ -2569,7 +2568,7 @@ static void table_rectangle_copy_cases(xui_context context,
         xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_DELETE) == XUI_ERROR_INVALID_STATE &&
         xuiDocumentGetRevision(d) == revision);
     CHECK(xuiDocumentEditorSetReadOnly(editor, 0) == XUI_OK);
-    CHECK(xuiTestProxySetClipboardText(proxy, "Z") == XUI_OK);
+    CHECK(xuiTestRecorderSetClipboardText(proxy, "Z") == XUI_OK);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_PASTE) == XUI_OK);
     CHECK(xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK);
     first_cell = table_cell_text(snapshot, table, 0, 0);
@@ -2611,11 +2610,11 @@ static void table_rectangle_copy_cases(xui_context context,
         selected.iRow == 0 && selected.iColumn == 0 &&
         selected.iRows == 2 && selected.iColumns == 3);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_COPY) == XUI_OK &&
-        strstr(xuiTestProxyGetClipboardText(proxy), "\t\t") != NULL);
-    CHECK(strlen(xuiTestProxyGetClipboardText(proxy)) < sizeof(merged_copy));
-    strcpy(merged_copy, xuiTestProxyGetClipboardText(proxy));
+        strstr(xuiTestRecorderGetClipboardText(proxy), "\t\t") != NULL);
+    CHECK(strlen(xuiTestRecorderGetClipboardText(proxy)) < sizeof(merged_copy));
+    strcpy(merged_copy, xuiTestRecorderGetClipboardText(proxy));
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_CUT) == XUI_OK &&
-        !strcmp(xuiTestProxyGetClipboardText(proxy), merged_copy));
+        !strcmp(xuiTestRecorderGetClipboardText(proxy), merged_copy));
     CHECK(xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK);
     info.iSize = sizeof(info);
     CHECK(xuiDocumentSnapshotGetNode(snapshot, last, &info) == XUI_OK &&
@@ -2674,7 +2673,7 @@ static void table_rectangle_copy_cases(xui_context context,
         !(xuiMenuGetItemState(menu, 17) & XUI_MENU_ITEM_ENABLED));
     CHECK(xuiMenuClose(menu) == XUI_OK);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_COPY) == XUI_OK &&
-        !strcmp(xuiTestProxyGetClipboardText(proxy), "x\ty"));
+        !strcmp(xuiTestRecorderGetClipboardText(proxy), "x\ty"));
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_DELETE) == XUI_OK);
     CHECK(xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK);
     { char contents[8]; uint64_t bytes;
@@ -2703,7 +2702,7 @@ static void table_rectangle_copy_cases(xui_context context,
         (int)(corner.tBounds.x + corner.tBounds.width / 2),
         (int)(corner.tBounds.y + corner.tBounds.height / 2), 0, XUI_MOD_ALT);
     CHECK(xuiEditHasSelection(editor) && xuiEditCopy(editor) == XUI_OK &&
-        !strcmp(xuiTestProxyGetClipboardText(proxy), "x\ty"));
+        !strcmp(xuiTestRecorderGetClipboardText(proxy), "x\ty"));
     xuiWidgetDestroy(editor); xuiDocumentRelease(d);
     puts("DocumentEditor Alt-drag rectangle: rich/Markdown TSV, merged-span expansion, fill and paste passed");
     puts("DocumentEditor table context menu: Rich merge/Undo and Markdown command states passed");
@@ -3256,17 +3255,17 @@ static void table_keyboard_selection_cases(xui_context context)
 }
 static void table_rectangle_cut_callback_case(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document d; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_doc_editor_desc_t desc = {0}; xui_widget editor;
     xui_doc_cell_hit_t first = {0}, corner = {0};
     xui_doc_node_id table, row, first_cell, last_cell, last;
     uint64_t revision;
-    xuiTestProxyInit(&proxy);
-    ordered_clipboard_set = proxy.tProxy.clipboardSetText;
-    proxy.tProxy.clipboardSetText = ordered_clipboard;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    ordered_clipboard_set = proxy.hooks.clipboardSetText;
+    proxy.hooks.clipboardSetText = ordered_clipboard;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(d, NULL, &txn) == XUI_OK);
@@ -3307,7 +3306,7 @@ static void table_rectangle_cut_callback_case(void)
     xuiDocumentSnapshotRelease(snapshot);
     ordered_callback_editor = NULL; ordered_clipboard_set = NULL;
     xuiWidgetDestroy(editor); xuiDocumentRelease(d); xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("DocumentEditor rectangle Cut: clipboard cancellation preserves all cells and revision");
 }
 static void table_width_editor_cases(xui_context context)
@@ -3633,7 +3632,7 @@ static xui_widget native_fragment_callback_editor;
 static int native_fragment_callback_mode;
 static unsigned native_fragment_callback_calls;
 static unsigned native_fragment_read_calls;
-static int native_fragment_set_items_callback(xui_proxy proxy,
+static int native_fragment_set_items_callback(xui_test_hooks proxy,
     const xui_clipboard_item_t* items, int count)
 {
     xui_widget editor = native_fragment_callback_editor;
@@ -3644,7 +3643,7 @@ static int native_fragment_set_items_callback(xui_proxy proxy,
         CHECK(xuiDocumentEditorCancelInput(editor) == XUI_OK);
     return native_fragment_set_items(proxy, items, count);
 }
-static int native_fragment_get_data_callback(xui_proxy proxy,
+static int native_fragment_get_data_callback(xui_test_hooks proxy,
     const char* format, void* data, size_t capacity)
 {
     int result = native_fragment_get_data(proxy, format, data, capacity);
@@ -3663,7 +3662,7 @@ static int native_fragment_get_data_callback(xui_proxy proxy,
     return result;
 }
 static void native_fragment_editor_cases(xui_context context,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     xui_doc_editor_desc_t desc = {0};
     xui_doc_node_desc_t node_desc = {0};
@@ -3868,7 +3867,7 @@ static void native_fragment_editor_cases(xui_context context,
     puts("DocumentEditor native fragment clipboard: styled Rich/Markdown and multi-block paste, text fallback and one-step Undo passed");
 }
 static void native_fragment_image_view_cases(xui_context context,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     xui_document origin, target;
     xui_document_transaction transaction;
@@ -4007,7 +4006,7 @@ static void native_fragment_image_view_cases(xui_context context,
 }
 static void native_fragment_callback_case(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     xui_document document;
@@ -4018,14 +4017,13 @@ static void native_fragment_callback_case(void)
     xui_doc_node_desc_t node = {0};
     xui_doc_range_t range;
     uint64_t paragraph, text_id, found;
-    xuiTestProxyInit(&proxy);
-    native_fragment_set_items = proxy.tProxy.clipboardSetItems;
-    native_fragment_get_data = proxy.tProxy.clipboardGetData;
-    proxy.tProxy.clipboardSetItems = native_fragment_set_items_callback;
-    proxy.tProxy.clipboardGetData = native_fragment_get_data_callback;
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    native_fragment_set_items = proxy.hooks.clipboardSetItems;
+    native_fragment_get_data = proxy.hooks.clipboardGetData;
+    proxy.hooks.clipboardSetItems = native_fragment_set_items_callback;
+    proxy.hooks.clipboardGetData = native_fragment_get_data_callback;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -4080,7 +4078,7 @@ static void native_fragment_callback_case(void)
     }
     native_fragment_callback_editor = NULL; native_fragment_callback_mode = 0;
     xuiWidgetDestroy(editor); xuiDocumentRelease(document);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("DocumentEditor native/HTML fragment clipboard callback: reentry is BUSY; cancelled Cut and both Paste reads leave text intact");
 }
 static void table_insert_editor_cases(xui_context context)
@@ -6997,12 +6995,12 @@ static void cell_alignment_command_state_cases(xui_context context)
 #include "xui_document_language_editor_cases.h"
 int main(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; xui_surface target; xui_widget editor, view;
+    xui_test_recorder_t proxy; xui_context context; xui_font font; xui_surface target; xui_widget editor, view;
     xui_doc_editor_desc_t ed = {0}; xui_doc_view_desc_t vd = {0}; xui_document d; xui_doc_range_t selection, before;
     xui_rect_i_t damage = {0, 0, 640, 480}; xui_doc_stats_t stats = {0}; uint64_t revision, count;
     document_read_only_ime_failure_cases();
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK); CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK); CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK); CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &target, 640, 480, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     document_toolbar_cases(context);
     document_cross_node_grapheme_editor(context, &proxy);
@@ -7061,7 +7059,7 @@ int main(void)
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_REDO) == XUI_OK); plain(d, "one\ntw\n");
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_SELECT_ALL) == XUI_OK);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_COPY) == XUI_OK); CHECK(!strcmp(proxy.sClipboard, "one\ntw\n"));
-    CHECK(xuiTestProxySetClipboardText(&proxy, "A\r\nB") == XUI_OK);
+    CHECK(xuiTestRecorderSetClipboardText(&proxy, "A\r\nB") == XUI_OK);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_PASTE) == XUI_OK); plain(d, "A\nB\n");
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_BACKSPACE) == XUI_OK); plain(d, "A\n\n");
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_BACKSPACE) == XUI_OK); plain(d, "A\n");
@@ -7721,7 +7719,7 @@ int main(void)
     accessible_container_text_cases(context);
     accessible_structured_container_cases(context);
     deletion_command_boundary_cases(context);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     group_editor_cases();
     group_editor_boundary_cases();
     async_editor_cases();

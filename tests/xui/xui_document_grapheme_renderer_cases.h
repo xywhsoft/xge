@@ -8,7 +8,7 @@ static int grapheme_merged_draws, grapheme_selection_fills;
 static uint32_t grapheme_selection_color;
 static xui_rect_t grapheme_selection_rect;
 
-static int grapheme_merge_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int grapheme_merge_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -33,7 +33,7 @@ static int grapheme_merge_shape(xui_proxy proxy, const xui_text_item_t* pTextIte
     }
     return result;
 }
-static int grapheme_draw_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int grapheme_draw_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -45,7 +45,7 @@ static int grapheme_draw_spans(xui_proxy proxy, xui_draw_context draw, const xui
         if (memcmp(text + i, grapheme_emoji, 11) == 0) grapheme_merged_draws++;
     return grapheme_base_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
 }
-static int grapheme_draw_fill(xui_proxy proxy, xui_draw_context draw,
+static int grapheme_draw_fill(xui_test_hooks proxy, xui_draw_context draw,
     xui_rect_t rect, uint32_t color)
 {
     if (color == grapheme_selection_color) {
@@ -65,17 +65,17 @@ static xui_doc_position_t grapheme_position(xui_document document,
     return position;
 }
 static void document_cross_node_graphemes(xui_context parent,
-    xui_surface target, xui_test_proxy_state_t* proxy)
+    xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_context context;
     unsigned sample;
-    grapheme_base_shape = proxy->tProxy.textShape;
-    grapheme_base_spans = proxy->tProxy.drawTextSpans;
-    grapheme_base_fill = proxy->tProxy.drawRectFill;
-    proxy->tProxy.textShape = grapheme_merge_shape;
-    proxy->tProxy.drawTextSpans = grapheme_draw_spans;
-    proxy->tProxy.drawRectFill = grapheme_draw_fill;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    grapheme_base_shape = proxy->hooks.textShape;
+    grapheme_base_spans = proxy->hooks.drawTextSpans;
+    grapheme_base_fill = proxy->hooks.drawRectFill;
+    proxy->hooks.textShape = grapheme_merge_shape;
+    proxy->hooks.drawTextSpans = grapheme_draw_spans;
+    proxy->hooks.drawRectFill = grapheme_draw_fill;
+    CHECK(xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, xuiGetDefaultFont(parent)) == XUI_OK);
     grapheme_selection_color = XUI_COLOR_RGBA(1, 2, 3, 128);
     for (sample = 0; sample < 3; sample++) {
@@ -169,10 +169,10 @@ static void document_cross_node_graphemes(xui_context parent,
                 if (sample) CHECK(xuiDocumentRendererGetNodeRect(renderer[1], nodes[1][1], &rect) == XUI_OK &&
                     fabs(rect.width - 19) < .01);
                 grapheme_selection_fills = grapheme_merged_draws = 0;
-                CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+                CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer[1], draw, 0, 0,
                         (xui_rect_t){0, 0, 300, 200}, &selection, grapheme_selection_color) == XUI_OK &&
-                    proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+                    proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
                     grapheme_selection_fills == 1 &&
                     fabs(grapheme_selection_rect.fW - (tail[1].x - head[1].x)) < .01);
                 if (sample) CHECK(grapheme_merged_draws == 1);
@@ -229,10 +229,10 @@ static void document_cross_node_graphemes(xui_context parent,
         CHECK(xuiDocumentRendererGetRangeRects(renderer, &selection, &rect, 1, &total) == XUI_OK &&
             total == 1 && fabs(rect.x - head.x) < .01 && fabs(rect.width - (tail.x - head.x)) < .01);
         grapheme_selection_fills = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 300, 100},
                 &selection, grapheme_selection_color) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && grapheme_selection_fills == 1);
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && grapheme_selection_fills == 1);
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
     {
@@ -268,8 +268,8 @@ static void document_cross_node_graphemes(xui_context parent,
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
     xuiDestroy(context);
-    proxy->tProxy.textShape = grapheme_base_shape;
-    proxy->tProxy.drawTextSpans = grapheme_base_spans;
-    proxy->tProxy.drawRectFill = grapheme_base_fill;
+    proxy->hooks.textShape = grapheme_base_shape;
+    proxy->hooks.drawTextSpans = grapheme_base_spans;
+    proxy->hooks.drawRectFill = grapheme_base_fill;
     puts("Cross-node combining/merged emoji and SOURCE/code retain wrapping, affinity, hit and whole-grapheme selection");
 }

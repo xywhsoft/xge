@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #define XUI_QUOTE_BOUNDARY_NO_MAIN
 #include "xui_document_quote_boundary_test.c"
 
@@ -330,10 +331,10 @@ static void unlist_cross_empty(int use_editor)
 {
     unsigned ci, wrapper, eol, affinity, reverse, count = 0;
 #ifdef XUI_QUOTE_TEST_EDITOR
-    xui_test_proxy_state_t proxy; xui_context context = NULL; xui_font font = NULL;
+    xui_test_recorder_t proxy; xui_context context = NULL; xui_font font = NULL;
     if (use_editor) {
-        xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-            proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+        xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+            proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     }
 #else
     CHECK(!use_editor);
@@ -402,7 +403,7 @@ static void unlist_cross_empty(int use_editor)
         xuiDocumentSnapshotRelease(before); xuiDocumentSnapshotRelease(after); xuiDocumentRelease(d); count++;
     }
 #ifdef XUI_QUOTE_TEST_EDITOR
-    if (use_editor) { xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font); }
+    if (use_editor) { xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font); }
 #endif
     printf("Unlist cross-empty: %u exact source/affinity/direction/EOL root/quote/list/footnote/123-depth, stable surviving IDs and history cases%s\n",
         count, use_editor ? " in actual DLL Editor" : "");
@@ -471,12 +472,12 @@ static void unlist_cross_partial_gaps(int use_editor)
     const char* expected = "- before &amp; raw\n\ntake &amp; raw\n\n~~~~ lang opaque\ncode\\raw\n~~~~\n\nother &amp; raw\n\n<div>HTML &amp; raw</div>\n\n2. last &amp; raw\n";
     unsigned profile, eol, a, b, reverse, affinity, count = 0;
 #ifdef XUI_QUOTE_TEST_EDITOR
-    xui_test_proxy_state_t proxy; xui_context context = NULL; xui_font font = NULL;
+    xui_test_recorder_t proxy; xui_context context = NULL; xui_font font = NULL;
     if (use_editor) {
         source = "- before &amp; raw\n- take &amp; raw\n\n  ~~~~ lang opaque\n  code\\raw\n  ~~~~\n\n+ other &amp; raw\n\n  <div>HTML &amp; raw</div>\n\n+ last &amp; raw\n";
         expected = "- before &amp; raw\n\ntake &amp; raw\n\n~~~~ lang opaque\ncode\\raw\n~~~~\n\nother &amp; raw\n\n<div>HTML &amp; raw</div>\n\n+ last &amp; raw\n";
-        xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-            proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+        xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+            proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     }
 #else
     CHECK(!use_editor);
@@ -574,7 +575,7 @@ static void unlist_cross_partial_gaps(int use_editor)
         xuiDocumentSnapshotRelease(before); xuiDocumentSnapshotRelease(after); xuiDocumentRelease(d); count++;
     }
 #ifdef XUI_QUOTE_TEST_EDITOR
-    if (use_editor) { xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font); }
+    if (use_editor) { xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font); }
 #endif
     printf("Unlist cross-item partial gaps: %u Rich/Markdown/EOL/direction/distinct-affinity exact boundary and subtree/history cases%s\n",
         count, use_editor ? " in actual DLL Editor" : "");
@@ -587,11 +588,11 @@ static void unlist_partial_gaps(int use_editor)
 {
     unsigned profile, ci, a, b, affinity, total = 0;
 #ifdef XUI_QUOTE_TEST_EDITOR
-    xui_test_proxy_state_t proxy; xui_context context = NULL; xui_font font = NULL;
+    xui_test_recorder_t proxy; xui_context context = NULL; xui_font font = NULL;
     if (use_editor) {
-        xuiTestProxyInit(&proxy);
-        CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-            proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+        xuiTestRecorderInit(&proxy);
+        CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+            proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     }
 #else
     CHECK(!use_editor);
@@ -699,7 +700,7 @@ static void unlist_partial_gaps(int use_editor)
         }
     }
 #ifdef XUI_QUOTE_TEST_EDITOR
-    if (use_editor) { xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font); }
+    if (use_editor) { xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font); }
 #endif
     printf("Unlist partial item gaps: %u Rich/Markdown interior/collapsed/direction/distinct-affinity and stable subtree/history cases%s\n",
         total, use_editor ? " in actual DLL Editor" : "");
@@ -707,10 +708,10 @@ static void unlist_partial_gaps(int use_editor)
 #ifdef XUI_QUOTE_TEST_EDITOR
 static void unlist_source_editor(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     unsigned ci, kind, mode, affinity, reverse, total = 0, refused = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     for (ci = 0; ci < sizeof(unlist_cases) / sizeof(unlist_cases[0]); ci++)
     for (kind = 0; kind < 4; kind++)
     for (mode = 0; mode < 3; mode++)
@@ -756,7 +757,7 @@ static void unlist_source_editor(void)
         copy_source(d, actual, sizeof(actual)); CHECK(!strcmp(actual, unlist_cases[ci].expected));
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); total++;
     }
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Unlist source Editor: %u actual DLL VISUAL Query/Execute/Caret cases, %u LIVE/SOURCE atomic refusals and three-mode history\n", total, refused);
 }
 #endif

@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,13 +86,12 @@ static void document_markdown_defaults(void)
     xuiDocumentRelease(document);
 }
 
-static xui_context widget_context(xui_test_proxy_state_t* proxy, xui_font* font)
+static xui_context widget_context(xui_test_recorder_t* proxy, xui_font* font)
 {
     xui_context context;
-    xuiTestProxyInit(proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy->tProxy) == XUI_OK);
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(proxy);
+    CHECK(xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, *font) == XUI_OK);
     return context;
 }
@@ -130,7 +129,7 @@ static void view_link_pointer(xui_context context, int down, int x, int y)
 
 static void view_link_hit(const char* scenario)
 {
-    xui_test_proxy_state_t proxy; xui_font font;
+    xui_test_recorder_t proxy; xui_font font;
     xui_context context = widget_context(&proxy, &font);
     int wrapped = strcmp(scenario, "view-link-wrapped-scroll") == 0;
     xui_document document = markdown(wrapped ?
@@ -191,12 +190,12 @@ static void view_link_hit(const char* scenario)
     xuiWidgetDestroy(view);
     xuiDocumentRelease(document);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 static void view_affinity(uint32_t mode)
 {
-    xui_test_proxy_state_t proxy; xui_font font;
+    xui_test_recorder_t proxy; xui_font font;
     xui_context context = widget_context(&proxy, &font);
     xui_document document = markdown("`aa` **bb**\n\ncc\n"); xui_document_snapshot snapshot;
     xui_doc_view_desc_t desc = {0}; xui_widget view;
@@ -226,7 +225,7 @@ static void view_affinity(uint32_t mode)
     xuiWidgetDestroy(view);
     xuiDocumentRelease(document);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 typedef struct view_drop_probe {
@@ -271,7 +270,7 @@ static int view_drop_notify(xui_document document, xui_document_change_set chang
 static void view_rebind_drop(void)
 {
     static const xrtownershipops ops = {view_drop_count, view_drop_trace};
-    xui_test_proxy_state_t proxy; xui_font font; xui_document first;
+    xui_test_recorder_t proxy; xui_font font; xui_document first;
     xui_context context = widget_context(&proxy, &font);
     view_drop_probe probe = {.refs = 1};
     xui_callback_owner_t owner = {{&probe, &ops}, view_drop_hold, view_drop_callback};
@@ -291,12 +290,12 @@ static void view_rebind_drop(void)
     xuiWidgetDestroy(probe.view);
     CHECK(xuiDocumentReleaseChecked(probe.next) == XUI_OK);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 static void editor_rebind_format(void)
 {
-    xui_test_proxy_state_t proxy; xui_font font;
+    xui_test_recorder_t proxy; xui_font font;
     xui_context context = widget_context(&proxy, &font);
     xui_document first, second; xui_document_snapshot snapshot;
     xui_doc_editor_desc_t desc = {0}; xui_widget editor;
@@ -328,7 +327,7 @@ static void editor_rebind_format(void)
     xuiDocumentRelease(second);
     xuiDocumentRelease(first);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 int main(int argc, char** argv)

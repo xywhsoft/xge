@@ -33,15 +33,15 @@ static void group_editor_cases(void)
 {
     unsigned mode;
     for (mode = 0; mode < 5; mode++) {
-        xui_test_proxy_state_t proxy; xui_context context; xui_font font; xui_widget editor; xui_document d;
+        xui_test_recorder_t proxy; xui_context context; xui_font font; xui_widget editor; xui_document d;
         xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0}; xui_document_snapshot saved;
         async_editor_allocator allocator; unsigned i;
         atomic_init(&allocator.gate, 0); atomic_init(&allocator.entered, 0); atomic_init(&allocator.resume, 0);
         atomic_init(&allocator.fail, 0); atomic_init(&allocator.fail_owner, 0); atomic_init(&allocator.live, 0);
         atomic_init(&allocator.owner_calls, 0); atomic_init(&allocator.fail_owner_at, UINT64_MAX);
         allocator.owner = xrtThreadCurrentId(); allocator.errors = 0;
-        xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-        CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+        xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+        CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
         desc.iSize = sizeof(desc); desc.iProfile = mode ? XUI_DOCUMENT_MARKDOWN : XUI_DOCUMENT_RICH;
         desc.onAlloc = async_editor_alloc; desc.onFree = async_editor_free; desc.pAllocatorUser = &allocator;
         CHECK(xuiDocumentCreate(&desc, &d) == XUI_OK);
@@ -86,7 +86,7 @@ static void group_editor_cases(void)
         CHECK(xuiEditRedo(editor) == XUI_OK); group_content(d, "baseAYB"); group_selection(editor, 6, 6);
 
         group_reset(context, editor, d); group_typed(context, editor, "A"); group_typed(context, editor, "B");
-        CHECK(xuiTestProxySetClipboardText(&proxy, "paste") == XUI_OK);
+        CHECK(xuiTestRecorderSetClipboardText(&proxy, "paste") == XUI_OK);
         ordered_key(context, editor, 'V', XUI_MOD_CTRL); async_editor_flush(context, editor); group_typed(context, editor, "C");
         group_content(d, "baseABpasteC"); CHECK(group_undo_count(d) == 3);
         CHECK(xuiEditUndo(editor) == XUI_OK); group_content(d, "baseABpaste");
@@ -161,20 +161,20 @@ static void group_editor_cases(void)
         for (i = 0; i < 16; i++) group_typed(context, editor, "x");
         CHECK(group_undo_count(d) == 1 && xuiEditUndo(editor) == XUI_OK); group_content(d, "base"); group_selection(editor, 4, 4);
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); CHECK(!atomic_load(&allocator.live) && !allocator.errors);
-        xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+        xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     }
     puts("Document Editor input groups: rich/SOURCE/LIVE/VISUAL, cross-publication typing/deletion, navigation/paste/IME/save boundaries, programmatic batches and Undo/Redo selections passed.");
 }
 static void group_editor_boundary_cases(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; xui_widget editor; xui_document d;
+    xui_test_recorder_t proxy; xui_context context; xui_font font; xui_widget editor; xui_document d;
     xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0}; async_editor_allocator allocator; uint64_t token, started;
     atomic_init(&allocator.gate, 0); atomic_init(&allocator.entered, 0); atomic_init(&allocator.resume, 0);
     atomic_init(&allocator.fail, 0); atomic_init(&allocator.fail_owner, 0); atomic_init(&allocator.live, 0);
     atomic_init(&allocator.owner_calls, 0); atomic_init(&allocator.fail_owner_at, UINT64_MAX);
     allocator.owner = xrtThreadCurrentId(); allocator.errors = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
     desc.onAlloc = async_editor_alloc; desc.onFree = async_editor_free; desc.pAllocatorUser = &allocator;
     CHECK(xuiDocumentCreate(&desc, &d) == XUI_OK && xuiDocumentLoadMarkdown(d, "base", 4) == XUI_OK);
@@ -232,6 +232,6 @@ static void group_editor_boundary_cases(void)
     send_text(context, editor, "a", 0, 0); send_text(context, editor, "b", 0, 0); async_editor_flush(context, editor);
     CHECK(group_undo_count(d) == 2 && xuiEditUndo(editor) == XUI_OK); source(d, "basea");
     xuiWidgetDestroy(editor); xuiDocumentRelease(d); CHECK(!atomic_load(&allocator.live) && !allocator.errors);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document Editor group boundaries: arrival-time timeout during replay and IME replacement-range retry after group publication passed.");
 }

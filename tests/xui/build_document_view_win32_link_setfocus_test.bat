@@ -13,12 +13,12 @@ if not defined SDK_DIR (
 if not defined OUT_DIR set "OUT_DIR=%SDK_DIR%"
 if not defined HEADERS set "HEADERS=%CD%\include"
 if not exist "%SDK_DIR%\xge.dll" exit /b 1
-if not exist "%SDK_DIR%\xge.lib" exit /b 1
+if not exist "%SDK_DIR%\link.rsp" exit /b 1
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%" || exit /b 1
 if /i not "%SDK_DIR%"=="%OUT_DIR%" copy /Y "%SDK_DIR%\xge.dll" "%OUT_DIR%\xge.dll" >nul || exit /b 1
 if not defined CC set "CC=gcc"
 set "NAME=xui_document_view_win32_link_setfocus_test.exe"
-"%CC%" -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 -I"%HEADERS%" @config/includes.rsp -o "%OUT_DIR%\%NAME%" tests\xui\xui_document_view_win32_link_setfocus_test.c tests\xui\xui_test_proxy.c "%SDK_DIR%\xge.lib" -lm -luser32 -lole32 -loleaut32 -luuid
+python tests\xui\run_internal.py --sdk "%SDK_DIR%" --link "%CC%" -std=c11 -O2 -Wall -Wextra -Werror -I"%HEADERS%" -o "%OUT_DIR%\%NAME%" tests\xui\xui_document_view_win32_link_setfocus_test.c -lm -luser32 -lole32 -loleaut32 -luuid
 if errorlevel 1 exit /b 1
 if defined BASELINE (
     if not exist "%OUT_DIR%\baseline" mkdir "%OUT_DIR%\baseline" || exit /b 1

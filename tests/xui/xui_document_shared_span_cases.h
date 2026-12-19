@@ -11,7 +11,8 @@ static unsigned shared_queries,shared_query_fail_at;
 static unsigned shared_variant_queries,shared_variant_fail_at;
 static int shared_terminal_fail;
 static void shared_free(void* p){shared_freed++;free(p);}
-static int shared_shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t* out)
+XUI_TEST_PAINT_OWNER(shared_free);
+static int shared_shape(xui_test_hooks p,const xui_text_item_t* item,xui_text_shape_t* out)
 {
     int result=shared_base_shape(p,item,out);
     if(shared_terminal_mode && shared_full_captured && item->iTextSize==1 && item->sText[0]=='b')shared_partial_shapes++;
@@ -23,7 +24,7 @@ static int shared_shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t
         if(item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT){
             if(shared_shape_fail){shared_shape_fail=0;xuiTextShapeFree(out);return XUI_ERROR_OUT_OF_MEMORY;}
             out->pPaint=malloc((size_t)shared_bytes+1);CHECK(out->pPaint);memcpy(out->pPaint,shared_text,(size_t)shared_bytes+1);
-            out->paintFree=shared_free;out->iPaintBytes=(size_t)shared_bytes+1;shared_created++;
+            out->paintFree=shared_free;out->pPaintOwnership=&shared_freeOps;out->iPaintBytes=(size_t)shared_bytes+1;shared_created++;
             if(shared_terminal_mode)shared_full_captured=1;
         }
     }
@@ -34,12 +35,12 @@ static int shared_shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t
         out->fWidth=shared_terminal_mode==2?56:66;
         if(item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT){
             out->pPaint=malloc(5);CHECK(out->pPaint);memcpy(out->pPaint,"a -b",5);
-            out->paintFree=shared_free;out->iPaintBytes=5;shared_created++;
+            out->paintFree=shared_free;out->pPaintOwnership=&shared_freeOps;out->iPaintBytes=5;shared_created++;
         }
     }
     return result;
 }
-static int shared_measure(xui_proxy p,const xui_text_shape_t* shape,int start,int end,xui_vec2_t* size)
+static int shared_measure(xui_test_hooks p,const xui_text_shape_t* shape,int start,int end,xui_vec2_t* size)
 {
     static const float advances[]={32,10,36};(void)p;
     int variant=shared_terminal_mode && shape->pPaint && !strcmp(shape->pPaint,"a -b");
@@ -63,7 +64,7 @@ static int shared_measure(xui_proxy p,const xui_text_shape_t* shape,int start,in
     }
     size->fY=shape->fLineHeight;return XUI_OK;
 }
-static int shared_draw(xui_proxy p,xui_draw_context d,const xui_text_shape_t* shape,
+static int shared_draw(xui_test_hooks p,xui_draw_context d,const xui_text_shape_t* shape,
     int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags,float offset,
     const xui_text_paint_span_t* spans,int count)
 {
@@ -73,19 +74,19 @@ static int shared_draw(xui_proxy p,xui_draw_context d,const xui_text_shape_t* sh
     for(int i=0;i<count;i++)CHECK(spans[i].iStart>=start && spans[i].iEnd<=end);
     shared_draws++;return XUI_OK;
 }
-static void document_shared_span_sample(xui_test_proxy_state_t* state,const char* text,const int* offsets,
+static void document_shared_span_sample(xui_test_recorder_t* state,const char* text,const int* offsets,
     const char* source,const int* source_offsets,unsigned parts,unsigned narrow_groups)
 {
-    xui_proxy_t p=state->tProxy;xui_context c;xui_font font;xui_surface surface;
+    xui_test_hooks_t p=state->hooks;p.group=NULL;p.next=NULL;xui_context c;xui_font font;xui_surface surface;
     xui_document d;xui_document_transaction txn;xui_document_snapshot snapshot;xui_document_renderer r;
     xui_doc_node_desc_t node={0};uint64_t paragraph,leaf;void* key;
     shared_text=text;shared_offsets=offsets;shared_bytes=offsets[3];
     shared_created=shared_freed=shared_draws=0;
     shared_base_shape=p.textShape;p.textShape=shared_shape;
     p.textShapeRangeMeasure=shared_measure;p.drawTextShapeRangeSpans=shared_draw;
-    CHECK(xuiCreate(&c)==XUI_OK && xuiSetProxy(c,&p)==XUI_OK &&
+    CHECK(xuiTestCreate(&p, NULL, &c)==XUI_OK &&
         p.fontLoadFile(&p,&font,"shared-result.ttf",20,0)==XUI_OK && xuiSetDefaultFont(c,font)==XUI_OK &&
-        xuiTestSurfaceCreate(state,&surface,160,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
+        p.surfaceCreateRGBA(&p,&surface,160,160,NULL,0,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
     CHECK(xuiDocumentCreate(NULL,&d)==XUI_OK && xuiDocumentBeginTransaction(d,NULL,&txn)==XUI_OK);
     node.iSize=sizeof(node);node.iKind=XUI_DOC_PARAGRAPH;
     CHECK(xuiDocumentTxnInsertNode(txn,1,XUI_DOCUMENT_APPEND,&node,&paragraph)==XUI_OK);
@@ -132,7 +133,7 @@ static void document_shared_span_sample(xui_test_proxy_state_t* state,const char
     xuiDocumentRendererRelease(r);CHECK(shared_created==shared_freed);
     p.surfaceDestroy(&p,surface);xuiDestroy(c);p.fontDestroy(&p,font);
 }
-static void document_shared_span_contract(xui_test_proxy_state_t* state)
+static void document_shared_span_contract(xui_test_recorder_t* state)
 {
     static const int ascii_offsets[]={0,1,2,3},unicode_offsets[]={0,2,3,5};
     static const int projected_ascii[]={0,1,4,5,6,9},projected_unicode[]={0,2,5,6,8,11};
@@ -148,16 +149,16 @@ static void document_shared_span_contract(xui_test_proxy_state_t* state)
     document_shared_span_sample(state,"\xd7\x90 \xd7\x91",unicode_offsets,"\xd7\x90\xc2\xad \xd7\x91\xef\xbb\xbf",shy_unicode,5,2);
     puts("Document shared span contract: ASCII/Greek/RTL Hebrew and deleted ZWSP/BOM/SHY UTF-8 joint owner, shape/query failure cleanup and retries, duplicate displayed offsets/zero-width controls, scalar byte range rebasing, fractional X, width cache reuse, released Document and unsupported query fallback passed");
 }
-static void document_shared_shy_variant_sample(xui_test_proxy_state_t* state,int zero)
+static void document_shared_shy_variant_sample(xui_test_recorder_t* state,int zero)
 {
-    xui_proxy_t p=state->tProxy;xui_context c;xui_font font;xui_surface surface;
+    xui_test_hooks_t p=state->hooks;p.group=NULL;p.next=NULL;xui_context c;xui_font font;xui_surface surface;
     xui_document d;xui_document_transaction txn;xui_document_snapshot snapshot;xui_document_renderer r;
     xui_doc_node_desc_t node={.iSize=sizeof(node),.iKind=XUI_DOC_PARAGRAPH};uint64_t paragraph,leaves[4];
     const char* parts[]={"a"," ","\xc2\xad","b"};static const int offsets[]={0,1,2,3};
     shared_text="a b";shared_offsets=offsets;shared_bytes=3;shared_created=shared_freed=shared_draws=shared_partial_shapes=0;
     shared_terminal_mode=zero?2:1;shared_full_captured=0;shared_base_shape=p.textShape;
     p.textShape=shared_shape;p.textShapeRangeMeasure=shared_measure;p.drawTextShapeRangeSpans=shared_draw;
-    CHECK(xuiCreate(&c)==XUI_OK && xuiSetProxy(c,&p)==XUI_OK && p.fontLoadFile(&p,&font,"shy-cycle.ttf",20,0)==XUI_OK && xuiSetDefaultFont(c,font)==XUI_OK && xuiTestSurfaceCreate(state,&surface,160,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
+    CHECK(xuiTestCreate(&p, NULL, &c)==XUI_OK && p.fontLoadFile(&p,&font,"shy-cycle.ttf",20,0)==XUI_OK && xuiSetDefaultFont(c,font)==XUI_OK && p.surfaceCreateRGBA(&p,&surface,160,160,NULL,0,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
     CHECK(xuiDocumentCreate(NULL,&d)==XUI_OK && xuiDocumentBeginTransaction(d,NULL,&txn)==XUI_OK && xuiDocumentTxnInsertNode(txn,1,XUI_DOCUMENT_APPEND,&node,&paragraph)==XUI_OK);
     for(unsigned i=0;i<4;i++){
         node.iKind=XUI_DOC_TEXT;node.sText=parts[i];node.iTextBytes=strlen(parts[i]);node.tAttributes.iTextColor=UINT32_C(0xff314159)+i;
@@ -185,7 +186,7 @@ static void document_shared_shy_variant_sample(xui_test_proxy_state_t* state,int
     xuiDocumentRelease(d);xuiDocumentRendererRelease(r);CHECK(shared_created==shared_freed);
     p.surfaceDestroy(&p,surface);xuiDestroy(c);p.fontDestroy(&p,font);shared_terminal_mode=shared_full_captured=0;
 }
-static void document_shared_shy_convergence(xui_test_proxy_state_t* state)
+static void document_shared_shy_convergence(xui_test_recorder_t* state)
 {
     document_shared_shy_variant_sample(state,0);document_shared_shy_variant_sample(state,1);
     puts("Document shared SHY convergence: each alternative has its own full insertion pattern, terminal shape/final-query errors propagate and retry cleanly, selected and suffix rows share complete variant glyphs, exact zero-advance marker, suffix caret 36/20, width reuse and complete owner cleanup passed");

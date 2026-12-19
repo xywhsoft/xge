@@ -1,4 +1,4 @@
-"""Link white-box tests against the matching XGE SDK objects on Windows.
+"""Link white-box tests against the matching XGE SDK objects with GNU ld.
 
 The optional recorder exists only in the test process. It observes calls at
 the XUI/XGE boundary with GNU ld --wrap. Nothing is added to the SDK ABI.
@@ -33,9 +33,10 @@ def link(sdk, compiler, args, recorder):
     # Use the builder's object list and platform libraries. Never link an
     # import library alongside definitions from the SDK's internal .c files.
     lines = (sdk / "link.rsp").read_text(encoding="utf-8").splitlines()
-    if lines[:2] != ['"-shared"', '"-o"'] or not lines[-1].startswith('"-Wl,--out-implib,'):
+    if lines[:2] != ['"-shared"', '"-o"']:
         raise ValueError(f"Unexpected SDK link command in {sdk}")
-    lines = lines[3:-1]
+    windows = lines[-1].startswith('"-Wl,--out-implib,')
+    lines = [line for line in lines[3:] if not line.startswith(('"-Wl,--out-implib,', '"-Wl,-soname,'))]
     sources = [Path(arg) for arg in args if str(arg).endswith(".c")]
     names = {path.name for path in sources}
     includes = ["-include", sdk / "xge_build_config.h", "@config/includes.rsp"]
@@ -63,7 +64,9 @@ def link(sdk, compiler, args, recorder):
         extra.extend(["-D" + define, source])
     if recorder:
         draw = HERE / "xui_test_draw.c"
-        extra.extend(["-Wno-unused-function", HERE / "xui_test_recorder.c", draw, "-lcomctl32"])
+        extra.extend(["-Wno-unused-function", HERE / "xui_test_recorder.c", draw])
+        if windows:
+            extra.extend(["-lcomctl32", "-lopengl32"])
         symbols = sorted(set(re.findall(r"\b__wrap_(xui\w+)\(", draw.read_text(encoding="utf-8"))))
         lines.extend('"-Wl,--wrap=' + name + '"' for name in symbols)
     with tempfile.TemporaryDirectory(prefix="xui-test-") as tmp:
@@ -75,7 +78,7 @@ def link(sdk, compiler, args, recorder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("test", nargs="?", help="source file stem in tests/xui")
-    parser.add_argument("--sdk", help="Windows DLL build directory including link.rsp and its objects")
+    parser.add_argument("--sdk", help="shared SDK build directory including link.rsp and its objects")
     parser.add_argument("--link", nargs=argparse.REMAINDER, help="link a recorder suite using the given compiler and flags")
     args = parser.parse_args()
     if not args.sdk:

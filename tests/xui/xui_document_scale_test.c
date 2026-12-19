@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,7 +61,7 @@ static xui_text_shape_proc scale_base_shape;
 static int scale_fail_shape_after;
 static int scale_late_tall_factor = 3;
 static char scale_ascii_tall_char;
-static int scale_late_tall_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int scale_late_tall_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -205,7 +205,7 @@ static void many_paragraphs(xui_context context, xui_surface target)
     CHECK(xuiInputViewport(context, 960, 640) == XUI_OK);
 }
 static void single_large_paragraph(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     static const char pattern[] = "Large styled paragraph. ";
     const size_t bytes = 100000; char* text = malloc(bytes + 1);
@@ -336,7 +336,7 @@ static void single_large_paragraph(xui_context context, xui_surface target,
         xui_doc_rect_t before_rect, after_rect, expected;
         scale_font_switch switcher = {0};
         xui_font alternate = NULL;
-        CHECK(proxy->tProxy.fontLoadMemory(&proxy->tProxy, &alternate, NULL, 0, 20, 0) == XUI_OK);
+        CHECK(proxy->hooks.fontLoadMemory(&proxy->hooks, &alternate, NULL, 0, 20, 0) == XUI_OK);
         switcher.current = xuiGetDefaultFont(context);
         renderer_desc.iSize = sizeof(renderer_desc);
         renderer_desc.onFont = scale_select_font;
@@ -363,7 +363,7 @@ static void single_large_paragraph(xui_context context, xui_surface target,
         xuiDocumentRendererRelease(fresh);
         xuiDocumentRendererRelease(renderer);
         xuiDocumentSnapshotRelease(snapshot);
-        proxy->tProxy.fontDestroy(&proxy->tProxy, alternate);
+        proxy->hooks.fontDestroy(&proxy->hooks, alternate);
     }
     printf("DocumentView large paragraph: bytes=%llu cold_frame=%.2fms cold_shape=%llu width_switch_shape=%llu warm_draw_visits=%llu hit_visits=%llu caret_visits=%llu\n",
         (unsigned long long)bytes, cold_ms,
@@ -473,7 +473,7 @@ static void unicode_run_metrics_prefix(void)
     const size_t unit = sizeof(pattern) - 1, lead = unit * 4000,
         suffix = unit * 1000, bytes = lead + 3 + suffix;
     char* text = malloc(bytes + 1);
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_document_transaction txn;
     xui_document_snapshot snapshot; xui_document_renderer renderer;
     xui_doc_position_t near_pos, middle_pos, later_pos, deep;
@@ -486,12 +486,11 @@ static void unicode_run_metrics_prefix(void)
     memcpy(text + lead, "\xe4\xb8\xad", 3);
     for (i = 0; i < suffix; i += unit) memcpy(text + lead + 3 + i, pattern, unit);
     text[bytes] = 0;
-    xuiTestProxyInit(&proxy);
-    scale_base_shape = proxy.tProxy.textShape;
-    proxy.tProxy.textShape = scale_late_tall_shape;
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "scale.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    scale_base_shape = proxy.hooks.textShape;
+    proxy.hooks.textShape = scale_late_tall_shape;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "scale.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
@@ -658,7 +657,7 @@ static void unicode_run_metrics_prefix(void)
     }
     xuiDocumentRendererRelease(renderer); xuiDocumentSnapshotRelease(snapshot);
     xuiDocumentRelease(document); xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font); free(text);
+    proxy.hooks.fontDestroy(&proxy.hooks, font); free(text);
     printf("Unicode long paragraph: initial=%llu first_extend=%llu second_extend=%llu, late tall glyph keeps prefix geometry\n",
         (unsigned long long)stats.iShapedBytes,
         (unsigned long long)(extended.iShapedBytes - stats.iShapedBytes),
@@ -1032,7 +1031,7 @@ static void renderer_cache_budget(xui_context context)
     xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(document); free(source);
     puts("Renderer VISUAL/SOURCE layout cache budgets and offscreen eviction passed");
 }
-static void long_code_block(xui_context context, xui_surface target, xui_test_proxy_state_t* proxy)
+static void long_code_block(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
     const int lines = 2048;
     char* text = malloc((size_t)lines * 80);
@@ -1114,10 +1113,10 @@ static void long_code_block(xui_context context, xui_surface target, xui_test_pr
         selection.tAnchor = position(document, code, first_boundary - 2);
         selection.tCaret = position(document, code, first_boundary + 2);
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(sparse, draw, 0, 20 - before_rect.y,
             (xui_rect_t){0, 0, 640, 80}, &selection, selection_color) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         CHECK(xuiTestSurfaceGetRectFillColorCount(target, selection_color) > 0);
         CHECK(xuiTestSurfaceGetTextDrawCount(target) > 0);
     }
@@ -1130,10 +1129,10 @@ static void long_code_block(xui_context context, xui_surface target, xui_test_pr
     {
         xui_draw_context draw = NULL;
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(sparse, draw, 0, 20 - a.y,
             (xui_rect_t){0, 0, 640, 80}, NULL, 0) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         CHECK(xuiTestSurfaceGetTextDrawCount(target) > 0);
     }
     p = position(document, code, last);
@@ -1193,7 +1192,7 @@ static void long_code_block(xui_context context, xui_surface target, xui_test_pr
         (unsigned long long)stats.iBlocks);
 }
 static void unbroken_code_line(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     static const char pattern[] = "longIdentifier12345 = alpha + beta; ";
     const size_t bytes = 128 * 1024;
@@ -1296,10 +1295,10 @@ static void unbroken_code_line(xui_context context, xui_surface target,
     {
         xui_draw_context draw = NULL;
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(sparse, draw, 100 - a.x, 0,
             (xui_rect_t){0, 0, 640, 60}, NULL, 0) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         CHECK(xuiTestSurfaceGetTextDrawCount(target) > 0);
     }
     view_desc.iSize = sizeof(view_desc);
@@ -1372,7 +1371,7 @@ static void unbroken_code_line(xui_context context, xui_surface target,
 }
 static xui_text_shape_proc protected_shape;
 static unsigned protected_shape_calls, protected_rtl_calls;
-static int protected_whole_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int protected_whole_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -1383,7 +1382,7 @@ static int protected_whole_shape(xui_proxy proxy, const xui_text_item_t* pTextIt
     if (flags & XUI_TEXT_SHAPE_RTL) protected_rtl_calls++;
     return protected_shape(proxy, pTextItem, shape);
 }
-static void protected_code_line(xui_context original_context)
+static void protected_code_line(void)
 {
     const size_t bytes = 16 * 1024;
     char* text = malloc(bytes + 1);
@@ -1392,14 +1391,16 @@ static void protected_code_line(xui_context original_context)
     xui_document_snapshot snapshot = NULL;
     xui_document_renderer renderer = NULL;
     xui_doc_renderer_stats_t stats = {0};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     size_t i;
-    xuiTestProxyInit(&proxy);protected_shape=proxy.tProxy.textShape;
-    proxy.tProxy.textShape=protected_whole_shape;
+    xuiTestRecorderInit(&proxy);protected_shape=proxy.hooks.textShape;
+    proxy.hooks.textShape=protected_whole_shape;
     protected_shape_calls=protected_rtl_calls=0;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK &&
-        xuiSetDefaultFont(context,xuiGetDefaultFont(original_context))==XUI_OK);
+    xui_font font=NULL;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks,&font,"scale.ttf",14,0)==XUI_OK &&
+        xuiSetDefaultFont(context,font)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK);
     CHECK(text != NULL);
     for (i = 0; i < bytes; i += 2) {
         text[i] = (char)0xd8;
@@ -1428,7 +1429,7 @@ static void protected_code_line(xui_context original_context)
         protected_shape_calls,protected_rtl_calls);
 }
 static void unbroken_source_line(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const size_t bytes = 128 * 1024;
     char* source = malloc(bytes + 1);
@@ -1534,10 +1535,10 @@ static void unbroken_source_line(xui_context context, xui_surface target,
     {
         xui_draw_context draw = NULL;
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(sparse, draw, 100 - a.x, 0,
             (xui_rect_t){0, 0, 640, 60}, NULL, 0) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         CHECK(xuiTestSurfaceGetTextDrawCount(target) > 0);
     }
     xuiDocumentRendererRelease(sparse);
@@ -1619,7 +1620,7 @@ static void shifted_source_line_prefix(xui_context context)
     free(source);
     puts("SOURCE partial long-line cache survives preceding source splice");
 }
-static void protected_source_line(xui_context original_context)
+static void protected_source_line(void)
 {
     const size_t bytes = 16 * 1024;
     char* source = malloc(bytes + 1);
@@ -1628,14 +1629,16 @@ static void protected_source_line(xui_context original_context)
     xui_document_snapshot snapshot = NULL;
     xui_document_renderer renderer = NULL;
     xui_doc_renderer_stats_t stats = {0};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     size_t i;
-    xuiTestProxyInit(&proxy);protected_shape=proxy.tProxy.textShape;
-    proxy.tProxy.textShape=protected_whole_shape;
+    xuiTestRecorderInit(&proxy);protected_shape=proxy.hooks.textShape;
+    proxy.hooks.textShape=protected_whole_shape;
     protected_shape_calls=protected_rtl_calls=0;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK &&
-        xuiSetDefaultFont(context,xuiGetDefaultFont(original_context))==XUI_OK);
+    xui_font font=NULL;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks,&font,"scale.ttf",14,0)==XUI_OK &&
+        xuiSetDefaultFont(context,font)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK);
     CHECK(source != NULL);
     for (i = 0; i < bytes; i += 2) {
         source[i] = (char)0xd8;
@@ -1663,7 +1666,7 @@ static void protected_source_line(xui_context original_context)
         protected_shape_calls,protected_rtl_calls);
 }
 static void source_callback_cold_height(xui_context context,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     static const char head[] = "one\ntwo\nthree\n";
     const size_t bytes = 48 * 1024, prefix = sizeof(head) - 1;
@@ -1685,7 +1688,7 @@ static void source_callback_cold_height(xui_context context,
     memcpy(source, head, prefix);
     memset(source + prefix, 'A', bytes);
     source[prefix + bytes] = 0;
-    CHECK(proxy->tProxy.fontLoadMemory(&proxy->tProxy, &alternate,
+    CHECK(proxy->hooks.fontLoadMemory(&proxy->hooks, &alternate,
         NULL, 0, 24, 0) == XUI_OK);
     switcher.current = alternate;
     document_desc.iSize = sizeof(document_desc);
@@ -1768,12 +1771,12 @@ static void source_callback_cold_height(xui_context context,
     xuiDocumentPrepareRelease(prepare);
     xuiDocumentSnapshotRelease(snapshot);
     xuiDocumentRelease(document);
-    proxy->tProxy.fontDestroy(&proxy->tProxy, alternate);
+    proxy->hooks.fontDestroy(&proxy->hooks, alternate);
     free(source);
     puts("SOURCE/LIVE cold, incremental, invalidated and resized caret use callback-selected font line height");
 }
 static void view_callback_font_invalidation(xui_context context,
-    xui_surface target, xui_test_proxy_state_t* proxy)
+    xui_surface target, xui_test_recorder_t* proxy)
 {
     char source[1201];
     scale_font_switch switcher = {0};
@@ -1787,7 +1790,7 @@ static void view_callback_font_invalidation(xui_context context,
     int exact, mode, i;
     for (i = 0; i < 300; i++) memcpy(source + i * 4, "row\n", 4);
     source[1200] = 0;
-    CHECK(proxy->tProxy.fontLoadMemory(&proxy->tProxy, &alternate,
+    CHECK(proxy->hooks.fontLoadMemory(&proxy->hooks, &alternate,
         NULL, 0, 24, 0) == XUI_OK);
     switcher.current = xuiGetDefaultFont(context);
     document_desc.iSize = sizeof(document_desc);
@@ -1824,7 +1827,7 @@ static void view_callback_font_invalidation(xui_context context,
     CHECK(xuiSetRootWidget(context, NULL) == XUI_OK);
     xuiWidgetDestroy(view);
     xuiDocumentRelease(document);
-    proxy->tProxy.fontDestroy(&proxy->tProxy, alternate);
+    proxy->hooks.fontDestroy(&proxy->hooks, alternate);
     puts("DocumentView SOURCE/LIVE external font invalidation preserves visible source row");
 }
 static void source_ascii_content_height(void)
@@ -1832,7 +1835,7 @@ static void source_ascii_content_height(void)
     enum { PREFIX_ROWS = 12, LONG_BYTES = 9000, SUFFIX_ROWS = 40 };
     char* source = malloc(PREFIX_ROWS * 3 + LONG_BYTES + 1 + SUFFIX_ROWS * 3 + 1);
     char* plain = NULL;
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_font font = NULL;
     xui_doc_desc_t desc = {0};
@@ -1864,13 +1867,12 @@ static void source_ascii_content_height(void)
     CHECK(plain != NULL);
     memcpy(plain, source, bytes + 1);
     plain[PREFIX_ROWS * 3 + LONG_BYTES - 1] = 'a';
-    xuiTestProxyInit(&proxy);
-    scale_base_shape = proxy.tProxy.textShape;
+    xuiTestRecorderInit(&proxy);
+    scale_base_shape = proxy.hooks.textShape;
     scale_ascii_tall_char = '~';
-    proxy.tProxy.textShape = scale_late_tall_shape;
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font,
+    proxy.hooks.textShape = scale_late_tall_shape;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font,
         "scale.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
@@ -1924,7 +1926,7 @@ static void source_ascii_content_height(void)
     xuiDocumentRelease(document);
     xuiDocumentRelease(plain_document);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     scale_ascii_tall_char = 0;
     free(plain);
     free(source);
@@ -1935,7 +1937,7 @@ static void source_unicode_cold_height(void)
     static const char head[] = "\xe4\xb8\xad\n";
     enum { ROWS = 100 };
     char source[sizeof(head) + ROWS * 3];
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context = NULL;
     xui_font font = NULL;
     xui_doc_desc_t desc = {0};
@@ -1959,14 +1961,13 @@ static void source_unicode_cold_height(void)
         bytes += 3;
     }
     source[bytes] = 0;
-    xuiTestProxyInit(&proxy);
-    scale_base_shape = proxy.tProxy.textShape;
+    xuiTestRecorderInit(&proxy);
+    scale_base_shape = proxy.hooks.textShape;
     scale_fail_shape_after = 0;
     scale_late_tall_factor = 3;
-    proxy.tProxy.textShape = scale_late_tall_shape;
-    CHECK(xuiCreate(&context) == XUI_OK &&
-        xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font,
+    proxy.hooks.textShape = scale_late_tall_shape;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font,
         "scale.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
@@ -2101,16 +2102,16 @@ static void source_unicode_cold_height(void)
     xuiDocumentPrepareRelease(prepare);
     xuiDocumentRelease(document);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     scale_late_tall_factor = 3;
     puts("SOURCE/LIVE Unicode predecessor height resolves cold range, caret, hit, splice and resize");
 }
 int main(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; xui_surface target;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "scale.ttf", 14, 0) == XUI_OK);
+    xui_test_recorder_t proxy; xui_context context; xui_font font; xui_surface target;
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "scale.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiInputViewport(context, 960, 640) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &target, 960, 640, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     many_paragraphs(context, target); single_large_paragraph(context, target, &proxy);
@@ -2133,16 +2134,16 @@ int main(void)
     renderer_cache_budget(context);
     long_code_block(context, target, &proxy);
     unbroken_code_line(context, target, &proxy);
-    protected_code_line(context);
+    protected_code_line();
     unbroken_source_line(context, target, &proxy);
     shifted_source_line_prefix(context);
-    protected_source_line(context);
+    protected_source_line();
     source_callback_cold_height(context, &proxy);
     view_callback_font_invalidation(context, target, &proxy);
     source_ascii_content_height();
     source_unicode_cold_height();
-    xuiDestroy(context); proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.surfaceDestroy(&proxy.hooks, target);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Unified Document visible-range and Editor scale regression passed");
     return 0;
 }

@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -42,7 +42,7 @@ int main(void)
 {
     const xui_context_desc_t cd = {.iSize=sizeof(cd), .iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED};
     xui_doc_editor_desc_t ed = {.iSize=sizeof(ed), .tView={.iSize=sizeof(ed.tView)}};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = NULL;
     xui_document doc = NULL;
     xui_font small = NULL, large = NULL;
@@ -53,11 +53,11 @@ int main(void)
     int small_input, large_input;
 
     phase = "open";
-    xuiTestProxyInit(&proxy);
-    REQUIRE(xuiCreateEx(&cd, &c) == XUI_OK && xuiSetProxy(c, &proxy.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    REQUIRE(xuiTestCreate(&proxy.hooks, &cd, &c) == XUI_OK);
     REQUIRE(xuiSetLanguage(c, XUI_LANGUAGE_EN) == XUI_OK);
-    REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &small, "small.ttf", 14, 0) == XUI_OK);
-    REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &large, "large.ttf", 40, 0) == XUI_OK);
+    REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &small, "small.ttf", 14, 0) == XUI_OK);
+    REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &large, "large.ttf", 40, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(c, small) == XUI_OK && xuiInputViewport(c, 920, 680) == XUI_OK);
     REQUIRE(xuiDocumentCreate(NULL, &doc) == XUI_OK);
     ed.tView.pDocument = doc;
@@ -107,7 +107,7 @@ int main(void)
     xui_vec2_t measured = {0};
     xui_text_item_t label = {.iSize=sizeof(label), .pFont=large, .sText=xuiCheckBoxGetText(option),
         .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT};
-    REQUIRE(proxy.tProxy.textMeasure(&proxy.tProxy, &label, &measured) == XUI_OK && measured.fX > 0);
+    REQUIRE(proxy.hooks.textMeasure(&proxy.hooks, &label, &measured) == XUI_OK && measured.fX > 0);
     xui_rect_t rendered = xuiCheckBoxGetTextRect(option);
     CHECK(rendered.fW >= measured.fX && rendered.fH >= measured.fY);
     state(c, edit, input, replacement, table);
@@ -131,17 +131,17 @@ int main(void)
     REQUIRE(xuiInputKeyDown(c, 'F', XUI_MOD_CTRL) == XUI_OK && frame(c));
     CHECK(xuiDocumentEditorGetFindWindow(edit) == window && xuiGetFocusWidget(c) == input &&
         !xuiWidgetGetVisible(replacement) && xuiTableViewGetSelectedRow(table) == 1);
-    int measures = xuiTestProxyGetTextMeasureCount(&proxy);
+    int measures = xuiTestRecorderGetTextMeasureCount(&proxy);
     REQUIRE(frame(c) && frame(c));
-    CHECK(xuiTestProxyGetTextMeasureCount(&proxy) == measures && xuiDocumentGetRevision(doc) == revision);
+    CHECK(xuiTestRecorderGetTextMeasureCount(&proxy) == measures && xuiDocumentGetRevision(doc) == revision);
     printf("Document Find input=%d->%d, result row=%.0f->%.0f, header=%.0f->%.0f\n",
         small_input, large_input, small_row, row, small_header, header);
 
 done:
     if (c) CHECK(xuiDestroyChecked(c) == XUI_OK);
     if (doc) xuiDocumentRelease(doc);
-    if (large) proxy.tProxy.fontDestroy(&proxy.tProxy, large);
-    if (small) proxy.tProxy.fontDestroy(&proxy.tProxy, small);
+    if (large) proxy.hooks.fontDestroy(&proxy.hooks, large);
+    if (small) proxy.hooks.fontDestroy(&proxy.hooks, small);
     printf("Document Find font layout: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

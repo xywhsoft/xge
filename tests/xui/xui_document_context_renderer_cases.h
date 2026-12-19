@@ -25,33 +25,33 @@ static void retained_check(const xui_text_item_t* item,int paint)
     }
     if(paint)retained_draws++;else retained_shapes++;
 }
-static int retained_shape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_t* out)
+static int retained_shape(xui_test_hooks proxy,const xui_text_item_t* item,xui_text_shape_t* out)
 {
     retained_check(item,0);
     if(retained_source && item->sContext && retained_fail){retained_fail=0;return XUI_ERROR_OUT_OF_MEMORY;}
     return retained_base_shape(proxy,item,out);
 }
-static int retained_draw(xui_proxy proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
+static int retained_draw(xui_test_hooks proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
 {retained_check(item,1);return retained_base_draw(proxy,dc,item,rect,color,flags);}
-static int retained_spans(xui_proxy proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
+static int retained_spans(xui_test_hooks proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
 {retained_check(item,1);return retained_base_spans(proxy,dc,item,rect,color,flags,spans,count);}
-static void document_retained_context(xui_test_proxy_state_t* proxy)
+static void document_retained_context(xui_test_recorder_t* proxy)
 {
     xui_context context;xui_font font;xui_surface target;unsigned profile;int i;
-    xui_text_shape_proc shape=proxy->tProxy.textShape;xui_draw_text_proc draw=proxy->tProxy.drawText;
-    xui_draw_text_spans_proc spans=proxy->tProxy.drawTextSpans;char *text=malloc(56001),*display=malloc(56001);CHECK(text && display);
+    xui_text_shape_proc shape=proxy->hooks.textShape;xui_draw_text_proc draw=proxy->hooks.drawText;
+    xui_draw_text_spans_proc spans=proxy->hooks.drawTextSpans;char *text=malloc(56001),*display=malloc(56001);CHECK(text && display);
     for(i=0;i<8000;i++)memcpy(text+i*7,"a(\xce\xbb)a ",7);
     text[56000]=0;
     retained_base_shape=shape;retained_base_draw=draw;retained_base_spans=spans;
-    proxy->tProxy.textShape=retained_shape;proxy->tProxy.drawText=retained_draw;
+    proxy->hooks.textShape=retained_shape;proxy->hooks.drawText=retained_draw;
     for(profile=0;profile<2;profile++){
         xui_document document;xui_document_snapshot snapshot;xui_document_renderer lazy,full;
         xui_doc_desc_t desc={0};xui_doc_renderer_stats_t stats={0};uint64_t paragraph,node;
         xui_doc_position_t start,deep;xui_doc_rect_t first,actual,expected;xui_draw_context dc;
         const char* context_text;
-        proxy->tProxy.drawTextSpans=retained_spans;
-        CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy->tProxy)==XUI_OK &&
-            proxy->tProxy.fontLoadFile(&proxy->tProxy,&font,"retained.ttf",20,0)==XUI_OK &&
+        proxy->hooks.drawTextSpans=retained_spans;
+        CHECK(xuiTestCreate(&proxy->hooks, NULL, &context)==XUI_OK &&
+            proxy->hooks.fontLoadFile(&proxy->hooks,&font,"retained.ttf",20,0)==XUI_OK &&
             xuiSetDefaultFont(context,font)==XUI_OK && xuiTestSurfaceCreate(proxy,&target,320,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
         desc.iSize=sizeof(desc);desc.iProfile=profile?XUI_DOCUMENT_MARKDOWN:XUI_DOCUMENT_RICH;
         CHECK(xuiDocumentCreate(&desc,&document)==XUI_OK);
@@ -84,8 +84,8 @@ static void document_retained_context(xui_test_proxy_state_t* proxy)
         retained_fail=1;
         CHECK(xuiDocumentRendererGetCaretRect(lazy,&deep,&actual)==XUI_ERROR_OUT_OF_MEMORY && !retained_fail &&
             xuiDocumentRendererGetCaretRect(lazy,&start,&actual)==XUI_OK && fabs(actual.x-first.x)<.001 && fabs(actual.y-first.y)<.001);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy,&dc,target)==XUI_OK &&
-            xuiDocumentRendererDraw(lazy,dc,0,0,(xui_rect_t){0,0,320,160},NULL,0)==XUI_OK && proxy->tProxy.drawEnd(&proxy->tProxy,dc)==XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks,&dc,target)==XUI_OK &&
+            xuiDocumentRendererDraw(lazy,dc,0,0,(xui_rect_t){0,0,320,160},NULL,0)==XUI_OK && proxy->hooks.drawEnd(&proxy->hooks,dc)==XUI_OK);
         retained_stage="extension-retry";
         CHECK(xuiDocumentRendererGetCaretRect(lazy,&deep,&actual)==XUI_OK && fabs(actual.x-expected.x)<.001 && fabs(actual.y-expected.y)<.001 &&
             retained_seen==context_text && retained_draws>0);
@@ -93,9 +93,9 @@ static void document_retained_context(xui_test_proxy_state_t* proxy)
         CHECK(xuiDocumentRendererLayout(lazy,200,0,48)==XUI_OK && xuiDocumentRendererGetCaretRect(lazy,&start,&actual)==XUI_OK &&
             retained_seen==context_text);
         xuiDocumentRendererRelease(lazy);xuiDocumentRelease(document);retained_source=NULL;
-        proxy->tProxy.surfaceDestroy(&proxy->tProxy,target);xuiDestroy(context);proxy->tProxy.fontDestroy(&proxy->tProxy,font);
+        proxy->hooks.surfaceDestroy(&proxy->hooks,target);xuiDestroy(context);proxy->hooks.fontDestroy(&proxy->hooks,font);
     }
-    proxy->tProxy.textShape=shape;proxy->tProxy.drawText=draw;proxy->tProxy.drawTextSpans=spans;
+    proxy->hooks.textShape=shape;proxy->hooks.drawText=draw;proxy->hooks.drawTextSpans=spans;
     free(text);free(display);
     puts("Document retained paragraph context: Rich/Markdown and spans/draw-only, 56 KiB cached scripts/brackets across cuts, bounded prefix, cold deep caret/full-layout equality, extension failure geometry/draw/retry and width reflow reuse passed");
 }

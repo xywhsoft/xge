@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #define XUI_QUOTE_BOUNDARY_NO_MAIN
 #include "xui_document_quote_boundary_test.c"
 
@@ -211,10 +212,10 @@ static void inner_cancellation(void)
 #ifdef XUI_QUOTE_TEST_EDITOR
 static void inner_editor(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     unsigned ci, gap, mode, affinity, total = 0, refused = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     for (ci = 0; ci < sizeof(inner_cases) / sizeof(inner_cases[0]); ci++)
     for (gap = 0; gap < 3; gap++)
     for (mode = 0; mode < 3; mode++)
@@ -251,7 +252,7 @@ static void inner_editor(void)
         copy_source(d, actual, sizeof(actual)); CHECK(!strcmp(actual, raw_expected));
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); total++;
     }
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Footnote unwrap source Editor: %u actual DLL VISUAL Query/Execute/Caret cases, %u LIVE/SOURCE atomic refusals and three-mode history\n", total, refused);
 }
 #endif

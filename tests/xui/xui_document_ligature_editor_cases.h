@@ -1,10 +1,10 @@
 #include "xui_document_ligature_model.h"
-static void document_ligature_editor(xui_test_proxy_state_t* proxy)
+static void document_ligature_editor(xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font; unsigned variant;
-    ligature_base_shape = proxy->tProxy.textShape; proxy->tProxy.textShape = ligature_shape;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "ligature-editor.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    ligature_base_shape = proxy->hooks.textShape; proxy->hooks.textShape = ligature_shape;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "ligature-editor.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (ligature_caret_mode = 0; ligature_caret_mode < 2; ligature_caret_mode++)
     for (ligature_sample = 0; ligature_sample < 4; ligature_sample++) for (variant = 0; variant < 5; variant++) {
@@ -94,7 +94,7 @@ static void document_ligature_editor(xui_test_proxy_state_t* proxy)
         }
         xuiWidgetDestroy(editor); xuiDocumentRelease(document);
     }
-    proxy->tProxy.textShape = ligature_base_shape;
-    xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
+    proxy->hooks.textShape = ligature_base_shape;
+    xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
     puts("Document ligature editor: equal/provider stops, Rich joined/split and Markdown VISUAL/SOURCE/LIVE arrows, pointer, grapheme backspace and exact undo passed");
 }

@@ -9,7 +9,7 @@ static int decoration_text_count, decoration_underlined_text_count;
 static uint32_t decoration_text_flags;
 static struct { float left, right, y, width; uint32_t color; } decoration_lines[32];
 static const char decoration_emoji[] = "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb";
-static int decoration_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int decoration_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -32,7 +32,7 @@ static int decoration_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, x
     }
     return result;
 }
-static int decoration_metrics(xui_proxy proxy, xui_font font, xui_font_metrics_t* metrics)
+static int decoration_metrics(xui_test_hooks proxy, xui_font font, xui_font_metrics_t* metrics)
 {
     int result = decoration_base_metrics(proxy, font, metrics);
     if (result == XUI_OK) {
@@ -48,7 +48,7 @@ static int decoration_metrics(xui_proxy proxy, xui_font font, xui_font_metrics_t
     }
     return result;
 }
-static int decoration_line(xui_proxy proxy, xui_draw_context draw,
+static int decoration_line(xui_test_hooks proxy, xui_draw_context draw,
     float left, float y, float right, float y2, float width, uint32_t color)
 {
     CHECK(decoration_line_count < 32 && fabsf(y - y2) < .01f);
@@ -60,7 +60,7 @@ static int decoration_line(xui_proxy proxy, xui_draw_context draw,
     return decoration_line_error ? XUI_ERROR_INVALID_STATE :
         decoration_base_line(proxy, draw, left, y, right, y2, width, color);
 }
-static int decoration_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int decoration_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
 
@@ -69,7 +69,7 @@ static int decoration_spans(xui_proxy proxy, xui_draw_context draw, const xui_te
     decoration_span_count++;
     return decoration_base_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
 }
-static int decoration_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int decoration_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
 
     decoration_text_flags = flags;
@@ -109,20 +109,20 @@ static uint64_t decoration_insert(xui_document_transaction transaction, uint64_t
     return id;
 }
 static void document_decorated_shaping(xui_context parent, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font = xuiGetDefaultFont(parent);
     xui_document document[2]; xui_document_renderer renderer[2]; uint64_t nodes[2][4] = {{0}};
     xui_doc_renderer_desc_t desc = {0}; unsigned variant, pass;
     const uint32_t blue = XUI_COLOR_RGBA(20, 40, 180, 255), red = XUI_COLOR_RGBA(180, 20, 40, 255);
     const uint32_t highlight = XUI_COLOR_RGBA(40, 180, 20, 128);
-    decoration_base_shape = proxy->tProxy.textShape; decoration_base_metrics = proxy->tProxy.fontGetMetrics;
-    decoration_base_line = proxy->tProxy.drawLine; decoration_base_spans = proxy->tProxy.drawTextSpans;
-    decoration_base_text = proxy->tProxy.drawText;
-    proxy->tProxy.textShape = decoration_shape; proxy->tProxy.fontGetMetrics = decoration_metrics;
-    proxy->tProxy.drawLine = decoration_line; proxy->tProxy.drawTextSpans = decoration_spans;
-    proxy->tProxy.drawText = decoration_text;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    decoration_base_shape = proxy->hooks.textShape; decoration_base_metrics = proxy->hooks.fontGetMetrics;
+    decoration_base_line = proxy->hooks.drawLine; decoration_base_spans = proxy->hooks.drawTextSpans;
+    decoration_base_text = proxy->hooks.drawText;
+    proxy->hooks.textShape = decoration_shape; proxy->hooks.fontGetMetrics = decoration_metrics;
+    proxy->hooks.drawLine = decoration_line; proxy->hooks.drawTextSpans = decoration_spans;
+    proxy->hooks.drawText = decoration_text;
+    CHECK(xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){font, font, font, font, font};
     desc.fLineGap = 4; desc.iHighlightColor = highlight;
@@ -168,9 +168,9 @@ static void document_decorated_shaping(xui_context parent, xui_surface target,
         decoration_invalid_metrics = pass == 1; decoration_metrics_error = pass == 2;
         decoration_line_count = decoration_span_count = 0;
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[1], draw, 0, 0, (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
             decoration_span_count == 2 && decoration_line_count == 6);
         CHECK(decoration_has(0, 4, underline, pass ? 1 : 1.5f, blue) &&
             decoration_has(4, 18, underline, pass ? 1 : 1.5f, red) &&
@@ -196,9 +196,9 @@ static void document_decorated_shaping(xui_context parent, xui_surface target,
             xuiDocumentRendererLayout(renderer[1], 20, 0, 100) == XUI_OK);
         xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
         decoration_line_count = decoration_span_count = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[1], draw, 0, 0, (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && decoration_span_count == 2 &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && decoration_span_count == 2 &&
             decoration_line_count == 5 && !decoration_has(0, 4, 13.7f, 1.5f, blue));
     }
     for (variant = 0; variant < 2; variant++) {
@@ -224,21 +224,21 @@ static void document_decorated_shaping(xui_context parent, xui_surface target,
         at = decoration_position(document[0], node, 4);
         CHECK(xuiDocumentRendererGetCaretRect(renderer[0], &at, &caret) == XUI_OK && fabs(caret.x - 19) < .01);
         decoration_line_count = decoration_span_count = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[0], draw, 0, 0, (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
             decoration_line_count == 2 && decoration_span_count == 1 &&
             decoration_has(0, 19, 13.7f, 1.5f, blue) && decoration_has(0, 19, 6.7f, 2, red));
         {
             xui_rect_t saved = {2, 3, 40, 50}, restored; int active;
-            CHECK(proxy->tProxy.drawClipSet(&proxy->tProxy, draw, saved) == XUI_OK);
+            CHECK(proxy->hooks.drawClipSet(&proxy->hooks, draw, saved) == XUI_OK);
             decoration_line_error = 1; decoration_line_count = 0;
             CHECK(xuiDocumentRendererDraw(renderer[0], draw, 0, 0,
                 (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_ERROR_INVALID_STATE);
             decoration_line_error = 0;
-            CHECK(proxy->tProxy.drawClipGet(&proxy->tProxy, draw, &restored, &active) == XUI_OK && active &&
+            CHECK(proxy->hooks.drawClipGet(&proxy->hooks, draw, &restored, &active) == XUI_OK && active &&
                 !memcmp(&saved, &restored, sizeof(saved)));
         }
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         xuiDocumentRendererRelease(renderer[0]); xuiDocumentRelease(document[0]);
     }
     {
@@ -256,17 +256,17 @@ static void document_decorated_shaping(xui_context parent, xui_surface target,
         xuiDocumentSnapshotRelease(snapshot);
         decoration_line_count = decoration_span_count = 0; decoration_text_flags = 0;
         decoration_text_count = decoration_underlined_text_count = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[0], draw, 0, 0, (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && decoration_span_count == 0 &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && decoration_span_count == 0 &&
             decoration_line_count == 2 && decoration_text_count == 1 && decoration_underlined_text_count == 0 &&
             !(decoration_text_flags & XUI_TEXT_UNDERLINE) &&
             decoration_has(0, 11, 13.7f, 1.5f, blue) && decoration_has(0, 11, 6.7f, 2, blue));
         xuiDocumentRendererRelease(renderer[0]); xuiDocumentRelease(document[0]);
     }
     xuiDestroy(context);
-    proxy->tProxy.textShape = decoration_base_shape; proxy->tProxy.fontGetMetrics = decoration_base_metrics;
-    proxy->tProxy.drawLine = decoration_base_line; proxy->tProxy.drawTextSpans = decoration_base_spans;
-    proxy->tProxy.drawText = decoration_base_text;
+    proxy->hooks.textShape = decoration_base_shape; proxy->hooks.fontGetMetrics = decoration_base_metrics;
+    proxy->hooks.drawLine = decoration_base_line; proxy->hooks.drawTextSpans = decoration_base_spans;
+    proxy->hooks.drawText = decoration_base_text;
     puts("Decorated joint shaping: wrapped marks, merged emoji, supplied/fallback metrics, revision and clip-error cleanup passed");
 }

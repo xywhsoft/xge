@@ -12,7 +12,7 @@ static int mandatory_break_text_clean(const char* text, int bytes)
             ((unsigned char)text[i + 2] == 0xa8 || (unsigned char)text[i + 2] == 0xa9))) return 0;
     return 1;
 }
-static int mandatory_break_draw_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int mandatory_break_draw_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -20,7 +20,7 @@ static int mandatory_break_draw_text(xui_proxy proxy, xui_draw_context draw, con
     mandatory_break_draws++;
     return decoration_base_text(proxy, draw, pTextItem, rect, color, flags);
 }
-static int mandatory_break_draw_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int mandatory_break_draw_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -29,19 +29,19 @@ static int mandatory_break_draw_spans(xui_proxy proxy, xui_draw_context draw, co
     mandatory_break_draws++;
     return decoration_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
 }
-static void document_unicode_mandatory_breaks(xui_surface target, xui_test_proxy_state_t* proxy)
+static void document_unicode_mandatory_breaks(xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font; unsigned sample, variant, pass;
     const uint32_t color = XUI_COLOR_RGBA(20, 40, 180, 255);
-    decoration_base_shape = proxy->tProxy.textShape; decoration_base_metrics = proxy->tProxy.fontGetMetrics;
-    decoration_base_line = proxy->tProxy.drawLine; decoration_base_text = proxy->tProxy.drawText;
-    decoration_base_spans = proxy->tProxy.drawTextSpans;
-    proxy->tProxy.textShape = decoration_shape; proxy->tProxy.fontGetMetrics = decoration_metrics;
-    proxy->tProxy.drawLine = decoration_line; proxy->tProxy.drawText = mandatory_break_draw_text;
-    proxy->tProxy.drawTextSpans = mandatory_break_draw_spans;
+    decoration_base_shape = proxy->hooks.textShape; decoration_base_metrics = proxy->hooks.fontGetMetrics;
+    decoration_base_line = proxy->hooks.drawLine; decoration_base_text = proxy->hooks.drawText;
+    decoration_base_spans = proxy->hooks.drawTextSpans;
+    proxy->hooks.textShape = decoration_shape; proxy->hooks.fontGetMetrics = decoration_metrics;
+    proxy->hooks.drawLine = decoration_line; proxy->hooks.drawText = mandatory_break_draw_text;
+    proxy->hooks.drawTextSpans = mandatory_break_draw_spans;
     decoration_invalid_metrics = decoration_metrics_error = decoration_line_error = 0;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "mandatory.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "mandatory.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (sample = 0; sample < sizeof(document_mandatory_breaks) / sizeof(*document_mandatory_breaks); sample++) {
         xui_document document[2]; xui_document_renderer renderer[2]; uint64_t first[2], last[2];
@@ -90,9 +90,9 @@ static void document_unicode_mandatory_breaks(xui_surface target, xui_test_proxy
         }
         for (variant = 0; variant < 2; variant++) {
             xui_draw_context draw; decoration_line_count = decoration_span_count = 0;
-            CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+            CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
                 xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 200, 200}, NULL, 0) == XUI_OK &&
-                proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && decoration_span_count == 2 &&
+                proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && decoration_span_count == 2 &&
                 decoration_line_count == 2 && decoration_has(0, 17, 18.5f, 1.5f, color) &&
                 decoration_has(0, 17, 42.5f, 1.5f, color));
             xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
@@ -126,9 +126,9 @@ static void document_unicode_mandatory_breaks(xui_surface target, xui_test_proxy
             at.iAffinity = XUI_DOC_AFTER;
             CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK && fabs(caret.y - 48) < .01);
         }
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 200, 200}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && !mandatory_break_draws && !decoration_line_count);
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && !mandatory_break_draws && !decoration_line_count);
         {
             xui_document_change_set changes; xui_doc_position_t at; xui_doc_rect_t caret;
             CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK &&
@@ -143,9 +143,9 @@ static void document_unicode_mandatory_breaks(xui_surface target, xui_test_proxy
             CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK &&
                 fabs(caret.x - 17) < .01 && fabs(caret.y - 48) < .01);
             mandatory_break_draws = decoration_span_count = decoration_line_count = 0;
-            CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+            CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
                 xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 200, 200}, NULL, 0) == XUI_OK &&
-                proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && mandatory_break_draws == 1 &&
+                proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && mandatory_break_draws == 1 &&
                 decoration_span_count == 1 && decoration_line_count == 2 &&
                 decoration_has(0, 17, 66.5f, 1.5f, color));
         }
@@ -183,9 +183,9 @@ static void document_unicode_mandatory_breaks(xui_surface target, xui_test_proxy
             fabs(caret.x - (variant ? 10 : 18)) < .01 && fabs(caret.y - (variant ? 40 : 48)) < .01 &&
             xuiDocumentRendererHitTest(renderer, caret.x - 1, caret.y + 10, &hit) == XUI_OK &&
             hit.iNodeId == at.iNodeId && hit.iOffset == bytes);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 200, 200}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document); free(text);
     }
     /* A logical EOF after a mandatory control is an editable blank row.
@@ -279,10 +279,10 @@ static void document_unicode_mandatory_breaks(xui_surface target, xui_test_proxy
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK && fabs(caret.y) < .01 && fabs(caret.x - 17) < .01);
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
-    xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
-    proxy->tProxy.textShape = decoration_base_shape; proxy->tProxy.fontGetMetrics = decoration_base_metrics;
-    proxy->tProxy.drawLine = decoration_base_line; proxy->tProxy.drawText = decoration_base_text;
-    proxy->tProxy.drawTextSpans = decoration_base_spans;
+    xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
+    proxy->hooks.textShape = decoration_base_shape; proxy->hooks.fontGetMetrics = decoration_base_metrics;
+    proxy->hooks.drawLine = decoration_base_line; proxy->hooks.drawText = decoration_base_text;
+    proxy->hooks.drawTextSpans = decoration_base_spans;
     puts("Unicode mandatory Document controls: LF/CR/CRLF/VT/FF/NEL/LS/PS, color splits, wraps, ranges, clean draw, code/SOURCE and UTF-8/CRLF chunk edges passed");
     puts("Document trailing empty lines: eight controls, affinities, split CRLF, Rich/code/SOURCE reflow, code slice EOF and editable HardBreak gap passed");
 }

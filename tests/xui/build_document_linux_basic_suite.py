@@ -84,20 +84,20 @@ def main():
         config_hash = sha(runtime/'xge_build_config.h')
         report.update(runtime_sha256=runtime_hash, config_sha256=config_hash)
         check('runtime-dependencies', ['ldd', library])
-        common = ['gcc', '-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '@config/includes.rsp', '-DXGE_DLL', '-DXUI_DLL']
-        link = ['-L'+str(runtime), '-Wl,-rpath,'+str(runtime), '-lxge', '-lm']
+        common = [sys.executable, 'tests/xui/run_internal.py', '--sdk', runtime, '--link',
+                  'gcc', '-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror']
         tests = [
             ('core', ['tests/xui/xui_document_test.c'], []),
-            ('renderer', ['tests/xui/xui_document_renderer_test.c', 'tests/xui/xui_test_proxy.c'], ['-Wno-unused-function']),
-            ('editor', ['tests/xui/xui_document_editor_test.c', 'tests/xui/xui_test_proxy.c', 'src/xui/core/xui_unicode.c'], ['-Wno-unused-function']),
-            ('format-commands', ['tests/xui/xui_document_format_command_test.c', 'tests/xui/xui_test_proxy.c'], []),
-            ('boundary-deletion', ['tests/xui/xui_document_boundary_delete_test.c', 'tests/xui/xui_test_proxy.c'], []),
-            ('text-ranges', ['tests/xui/xui_document_accessible_text_test.c', 'tests/xui/xui_test_proxy.c', 'src/xui/core/xui_unicode.c'], ['-Wno-unused-function', '-Wno-unused-parameter']),
-            ('message-list', ['tests/xui/xui_message_document_test.c', 'tests/xui/xui_test_proxy.c'], []),
+            ('renderer', ['tests/xui/xui_document_renderer_test.c'], ['-Wno-unused-function']),
+            ('editor', ['tests/xui/xui_document_editor_test.c'], ['-Wno-unused-function']),
+            ('format-commands', ['tests/xui/xui_document_format_command_test.c'], []),
+            ('boundary-deletion', ['tests/xui/xui_document_boundary_delete_test.c'], []),
+            ('text-ranges', ['tests/xui/xui_document_accessible_text_test.c'], ['-Wno-unused-function', '-Wno-unused-parameter']),
+            ('message-list', ['tests/xui/xui_message_document_test.c'], []),
         ]
         for name, sources, flags in tests:
             exe = out / name
-            check(name+'-compile', common+flags+['-o', exe]+sources+link)
+            check(name+'-compile', common+flags+['-o', exe]+sources)
             dependencies = check(name+'-dependencies', ['ldd', exe]).read_text()
             if str(library) not in dependencies or 'not found' in dependencies:
                 raise RuntimeError(name + ' did not resolve the requested runtime')

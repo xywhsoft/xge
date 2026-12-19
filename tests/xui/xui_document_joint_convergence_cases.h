@@ -6,7 +6,7 @@ static unsigned joint_convergence_mode, joint_convergence_long_shapes;
 static unsigned joint_convergence_four_seen, joint_convergence_fail_four;
 static unsigned joint_convergence_fail_two_after_four, joint_convergence_draw_rows;
 static int joint_convergence_capture;
-static int joint_convergence_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int joint_convergence_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -32,7 +32,7 @@ static int joint_convergence_shape(xui_proxy proxy, const xui_text_item_t* pText
     }
     return result;
 }
-static int joint_convergence_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int joint_convergence_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -49,7 +49,7 @@ static int joint_convergence_spans(xui_proxy proxy, xui_draw_context draw, const
 }
 static void joint_convergence_check(xui_document document, xui_document_renderer renderer,
     uint64_t text_id, unsigned split, unsigned words,
-    xui_test_proxy_state_t* proxy, xui_surface surface)
+    xui_test_recorder_t* proxy, xui_surface surface)
 {
     unsigned row; xui_draw_context draw;
     for (row = 1; row < words; row++) {
@@ -71,19 +71,19 @@ static void joint_convergence_check(xui_document document, xui_document_renderer
             fabs(caret.x - 5) < .01 && fabs(caret.y - (words - 1) * 24) < .01);
     }
     joint_convergence_draw_rows = 0; joint_convergence_capture = 1;
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 600}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && joint_convergence_draw_rows == words);
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && joint_convergence_draw_rows == words);
     joint_convergence_capture = 0;
 }
-static void document_joint_convergence(xui_test_proxy_state_t* proxy)
+static void document_joint_convergence(xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font; xui_surface surface; unsigned sample, variant;
-    xui_text_shape_proc saved = proxy->tProxy.textShape;
-    joint_convergence_base_shape = saved; proxy->tProxy.textShape = joint_convergence_shape;
-    joint_convergence_base_spans = proxy->tProxy.drawTextSpans; proxy->tProxy.drawTextSpans = joint_convergence_spans;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "joint-convergence.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    xui_text_shape_proc saved = proxy->hooks.textShape;
+    joint_convergence_base_shape = saved; proxy->hooks.textShape = joint_convergence_shape;
+    joint_convergence_base_spans = proxy->hooks.drawTextSpans; proxy->hooks.drawTextSpans = joint_convergence_spans;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "joint-convergence.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiTestSurfaceCreate(proxy, &surface, 320, 600, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     for (sample = 0; sample < 2; sample++) for (variant = 0; variant < 3; variant++) {
@@ -150,8 +150,8 @@ static void document_joint_convergence(xui_test_proxy_state_t* proxy)
         }
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
-    proxy->tProxy.textShape = saved; proxy->tProxy.drawTextSpans = joint_convergence_base_spans;
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, surface); xuiDestroy(context);
-    proxy->tProxy.fontDestroy(&proxy->tProxy, font);
+    proxy->hooks.textShape = saved; proxy->hooks.drawTextSpans = joint_convergence_base_spans;
+    proxy->hooks.surfaceDestroy(&proxy->hooks, surface); xuiDestroy(context);
+    proxy->hooks.fontDestroy(&proxy->hooks, font);
     puts("Document joint convergence: cyclic/slow contexts in Rich joined/split and Markdown retain exact row strings, carets, hits, reflow and candidate/publish failure retries passed");
 }

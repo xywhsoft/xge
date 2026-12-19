@@ -1,4 +1,4 @@
-"""Test lossless block moves in an existing shared-library Editor (proxy backend)."""
+"""Test lossless block moves in an existing Editor build (test recorder)."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -20,8 +20,8 @@ library = build / ('xge.dll' if os.name == 'nt' else 'libxge.so')
 config = build / 'xge_build_config.h'
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 paths = [Path(__file__), library, config, test_dir / 'xui_document_block_kind_move_test.c',
-    test_dir / 'xui_document_block_kind_move_editor_test.c', root / 'tests/xui/xui_test_proxy.c',
-    root / 'tests/xui/xui_test_proxy.h', root / 'src/xui/core/xui_unicode.c', root / 'include/xui_document.h',
+    test_dir / 'xui_document_block_kind_move_editor_test.c', root / 'tests/xui/xui_test_recorder.c', root / 'tests/xui/xui_test_draw.c', root / 'tests/xui/run_internal.py', build / 'link.rsp',
+    root / 'tests/xui/xui_test_recorder.h', root / 'src/xui/core/xui_unicode.c', root / 'include/xui_document.h',
     root / 'include/xui_document_ui.h', root / 'include/xui.h', root / 'include/xui_config.h', root / 'include/xge_config.h']
 unicode_dir = root / 'src/xge/text'
 paths.extend([unicode_dir / 'xge_unicode_grapheme.h', unicode_dir / 'xge_unicode_grapheme_data.inc',
@@ -31,10 +31,8 @@ inputs = {str(p): sha(p) for p in paths}
 folder.mkdir(parents=True)
 with (folder / 'inputs.json').open('x', encoding='utf-8') as stream: json.dump(inputs, stream, indent=2)
 flags = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-    '-DXGE_DLL', '-DXUI_DLL', '-I' + str(root / 'include'), '-I' + str(root), '-I' + str(test_dir),
+    '-I' + str(root / 'include'), '-I' + str(root), '-I' + str(test_dir),
     '-I' + str(unicode_dir), '-include', str(config)]
-links = ([build / 'xge.lib', '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32',
-    '-lole32', '-lwinmm', '-lavrt'] if os.name == 'nt' else [library, '-lm', '-ldl', '-lpthread'])
 env = os.environ.copy()
 key = 'PATH' if os.name == 'nt' else 'LD_LIBRARY_PATH'
 env[key] = str(build) + os.pathsep + env.get(key, '')
@@ -52,15 +50,15 @@ def run(name, command):
         raise SystemExit(result.returncode)
     return log
 exe = folder / ('document-block-kind-editor.exe' if os.name == 'nt' else 'document-block-kind-editor')
-run('compile', ['gcc', *flags, test_dir / 'xui_document_block_kind_move_editor_test.c',
-    root / 'tests/xui/xui_test_proxy.c', root / 'src/xui/core/xui_unicode.c', *links, '-o', exe])
+run('compile', [sys.executable, root / 'tests/xui/run_internal.py', '--sdk', build, '--link', 'gcc', *flags, test_dir / 'xui_document_block_kind_move_editor_test.c',
+    '-o', exe])
 log = run('run', [exe])
 text = log.read_text(encoding='utf-8', errors='replace')
-assert 'Block Editor: 243 actual DLL external-Document-move/selection/source/HTML/all-NodeId/shared-history/three-mode cases passed; proxy backend.' in text
+assert 'Block Editor: 243 XGE external-Document-move/selection/source/HTML/all-NodeId/shared-history/three-mode cases passed; test recorder.' in text
 assert all(sha(Path(p)) == h for p, h in inputs.items())
 with (folder / 'report.json').open('x', encoding='utf-8') as stream:
     json.dump({'platform': sys.platform, 'checks': checks, 'inputs_sha256': sha(folder / 'inputs.json'),
         'library_sha256': sha(library), 'executable_sha256': sha(exe), 'editor_cases': 243, 'external_document_move_observer': True,
-        'inputs_unchanged': True, 'backend': 'proxy', 'physical_platform_acceptance': False,
+        'inputs_unchanged': True, 'backend': 'recorder', 'physical_platform_acceptance': False,
         'full_document_acceptance': False}, stream, indent=2)
 print(text.rstrip(), flush=True)

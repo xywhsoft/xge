@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +47,7 @@ static void expect(xui_context context, const link_probe* probe, const char* ste
 static void exercise(int selectable, int chord)
 {
     static const char source[] = "[linked text](/target)\n";
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     xui_document document;
@@ -57,10 +57,9 @@ static void exercise(int selectable, int chord)
     link_probe probe = {0};
     xui_widget capture;
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     document_desc.iSize = sizeof(document_desc);
     document_desc.iProfile = XUI_DOCUMENT_MARKDOWN;

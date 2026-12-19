@@ -1,6 +1,6 @@
 #include "xui_document_deep_prefix_editor_cases.h"
 #include "xui_document_ui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 
 static void newline_editor_source(xui_document document, const char* source)
 {
@@ -25,15 +25,15 @@ static char* newline_editor_typed_source(const char* source)
 
 int main(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     unsigned total = 0;
     const uint32_t modes[] = {XUI_DOC_SOURCE_TEXT, XUI_DOC_LIVE_MARKDOWN, XUI_DOC_VISUAL};
     const char* endings[] = {"\n", "\r\n", "\r"};
-    xuiTestProxyInit(&proxy);
-    TABLE_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    TABLE_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (unsigned fixture = 0; fixture < sizeof(prefix_fixtures)/sizeof(prefix_fixtures[0]); fixture++)
     for (unsigned ending = 0; ending < 3; ending++)
@@ -115,7 +115,7 @@ int main(void)
         free(before); free(after); total++;
     }
     TABLE_CHECK(total == 672);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
-    puts("Wide/deep prefix Editor: 672 independent-source external-command/three-mode/shared-history and visual-Enter/continued-input cases passed; proxy backend.");
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
+    puts("Wide/deep prefix Editor: 672 independent-source external-command/three-mode/shared-history and visual-Enter/continued-input cases passed; test recorder.");
     return 0;
 }

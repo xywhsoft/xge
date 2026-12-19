@@ -11,7 +11,7 @@ gcc -std=c11 -O2 -g -Wall -Wextra -Werror -Wno-unused-function @config/includes.
 if errorlevel 1 exit /b 1
 %OUT_DIR%\xui_document_unlist_source_test.exe
 if errorlevel 1 exit /b 1
-gcc -std=c11 -O2 -g -Wall -Wextra -Werror -Wno-unused-function @config/includes.rsp -DXGE_DLL -DXUI_DLL -DXUI_QUOTE_TEST_EDITOR tests\xui\xui_document_unlist_source_test.c tests\xui\xui_test_proxy.c src\xui\core\xui_unicode.c build\xge.lib -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lole32 -lwinmm -lavrt -o %OUT_DIR%\xui_document_unlist_source_dll_test.exe
+python tests\xui\run_internal.py --sdk "build" --link gcc -std=c11 -O2 -g -Wall -Wextra -Werror -Wno-unused-function -DXUI_QUOTE_TEST_EDITOR tests\xui\xui_document_unlist_source_test.c -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lole32 -lwinmm -lavrt -o %OUT_DIR%\xui_document_unlist_source_dll_test.exe
 if errorlevel 1 exit /b 1
 set PATH=%CD%\build;%PATH%
 %OUT_DIR%\xui_document_unlist_source_dll_test.exe

@@ -38,13 +38,12 @@ static void text_clip_hidden(xui_internal_accessible_text_range* range)
 static void text_clip_case(int profile, uint32_t mode)
 {
     static const char source[] = "abcdefghijklmnopqrstuvwx\nabcdefghijklmnopqrstuvwx\nabcdefghijklmnopqrstuvwx\n";
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_widget root, outer, inner, editor;
     xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0};
     xui_internal_accessible_text_range* whole;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiSetViewportSize(context, 160, 120) == XUI_OK);
     CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
@@ -92,7 +91,7 @@ static void text_clip_case(int profile, uint32_t mode)
     CHECK(xuiSetViewportSize(context, 160, 120) == XUI_OK);
     CHECK(xuiWidgetSetRect(inner, (xui_rect_t){10, 5, 0, 60}) == XUI_OK); text_clip_hidden(whole);
     whole->ops->release(whole); xuiDestroy(context); xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Document text ancestor/viewport clipping passed: profile=%d mode=%u\n", profile, mode);
 }
 static void text_clip_cases(void)

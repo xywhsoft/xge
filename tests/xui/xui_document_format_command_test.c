@@ -1,6 +1,6 @@
 /* Public format command contract and GFM strike flanking regressions. */
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -224,8 +224,8 @@ static void marks_atomicity(void)
 }
 int main(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context = NULL;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK); CHECK(xuiSetProxy(context,&proxy.tProxy) == XUI_OK);
+    xui_test_recorder_t proxy; xui_context context = NULL;
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     unavailable_payloads(context); strike_flanking(); letter_edit(context); xuiDestroy(context); marks_atomicity();
     printf("Document format commands: payload/caret capability, empty gap insertion, GFM flanking, exact source, Undo/Redo, mode preservation and allocation atomicity passed (%u checks).\n",checks); return 0;
 }

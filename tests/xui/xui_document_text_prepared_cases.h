@@ -110,16 +110,16 @@ static void prepared_text_case(uint32_t mode)
     static const uint64_t paragraphs[] = {0, 8, 16, 21};
     static const uint64_t source_format[] = {0, 21}, live_format[] = {0, 8, 10, 14, 16, 20, 21};
     static const uint64_t source_format_continued[] = {0, 24}, live_format_continued[] = {0, 11, 13, 17, 19, 23, 24};
-    prepared_text_allocator allocator; xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    prepared_text_allocator allocator; xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document, replacement; xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0};
     xui_doc_view_desc_t vd = {0}; xui_widget editor, view;
     xui_internal_accessible_text_range *base, *retained, *pending, *found, *caret, *selected, *reader, *clone, *semantic, *format;
     xui_doc_range_t selection; uint64_t revision, generation, calls, length = 88, i, token; int actual;
     prepared_text_observer observer = {0};
-    prepared_text_init(&allocator); xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    prepared_text_init(&allocator); xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     CHECK(xuiSetViewportSize(context, 800, 600) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
     desc.onAlloc = prepared_text_alloc; desc.onFree = prepared_text_free; desc.pAllocatorUser = &allocator;
@@ -306,7 +306,7 @@ static void prepared_text_case(uint32_t mode)
     xuiWidgetDestroy(view); xuiDestroy(context);
     CHECK(reader->ops->getText(reader, NULL, 0, &length) == XUI_DOC_ERROR_STALE);
     reader->ops->release(reader); xuiDocumentRelease(document); xuiDocumentRelease(replacement);
-    CHECK(!atomic_load(&allocator.live)); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(!atomic_load(&allocator.live)); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Prepared text ranges: mode=%u continuation/cancel/publish/history/external/OOM/RUNNING passed\n", mode);
 }
 static void text_prepared_cases(void)

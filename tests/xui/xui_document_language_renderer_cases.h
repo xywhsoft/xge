@@ -12,12 +12,12 @@ static void language_lifetime_check(const xui_text_item_t* item, int draw)
     CHECK(index != 2 || !strcmp(item->sLanguage, "und"));
     (draw ? language_lifetime_draws : language_lifetime_shapes)[index]++;
 }
-static int language_lifetime_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
+static int language_lifetime_shape(xui_test_hooks proxy, const xui_text_item_t* item, xui_text_shape_t* shape)
 { language_lifetime_check(item, 0); return language_lifetime_base_shape(proxy, item, shape); }
-static int language_lifetime_draw(xui_proxy proxy, xui_draw_context dc, const xui_text_item_t* item,
+static int language_lifetime_draw(xui_test_hooks proxy, xui_draw_context dc, const xui_text_item_t* item,
     xui_rect_t rect, uint32_t color, uint32_t flags)
 { language_lifetime_check(item, 1); return language_lifetime_base_draw(proxy, dc, item, rect, color, flags); }
-static int language_lifetime_spans(xui_proxy proxy, xui_draw_context dc, const xui_text_item_t* item,
+static int language_lifetime_spans(xui_test_hooks proxy, xui_draw_context dc, const xui_text_item_t* item,
     xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 { language_lifetime_check(item, 1); return language_lifetime_base_spans(proxy, dc, item, rect, color, flags, spans, count); }
 static void language_lifetime_root(xui_document document, const char* tag, xui_document_renderer renderer)
@@ -38,19 +38,19 @@ static void language_lifetime_root(xui_document document, const char* tag, xui_d
     }
     xuiDocumentChangeSetRelease(changes);
 }
-static void document_language_lifetime(xui_test_proxy_state_t* proxy)
+static void document_language_lifetime(xui_test_recorder_t* proxy)
 {
-    xui_text_shape_proc shape = proxy->tProxy.textShape; xui_draw_text_proc draw = proxy->tProxy.drawText;
-    xui_draw_text_spans_proc spans = proxy->tProxy.drawTextSpans;
+    xui_text_shape_proc shape = proxy->hooks.textShape; xui_draw_text_proc draw = proxy->hooks.drawText;
+    xui_draw_text_spans_proc spans = proxy->hooks.drawTextSpans;
     language_lifetime_base_shape = shape; language_lifetime_base_draw = draw; language_lifetime_base_spans = spans;
-    proxy->tProxy.textShape = language_lifetime_shape; proxy->tProxy.drawText = language_lifetime_draw;
+    proxy->hooks.textShape = language_lifetime_shape; proxy->hooks.drawText = language_lifetime_draw;
     {
         xui_context context; xui_font font; xui_surface surface; xui_document document;
         xui_document_transaction transaction; xui_document_snapshot snapshot; xui_document_renderer renderer;
         xui_doc_desc_t desc = {0}; xui_doc_node_desc_t node = {0}; uint64_t paragraph, leaf;
-        proxy->tProxy.drawTextSpans = language_lifetime_spans;
-        CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
-            proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "language.ttf", 20, 0) == XUI_OK &&
+        proxy->hooks.drawTextSpans = language_lifetime_spans;
+        CHECK(xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
+            proxy->hooks.fontLoadFile(&proxy->hooks, &font, "language.ttf", 20, 0) == XUI_OK &&
             xuiSetDefaultFont(context, font) == XUI_OK && xuiTestSurfaceCreate(proxy, &surface, 320, 160, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
         desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_RICH; desc.bDisableHistory = 1;
         CHECK(xuiDocumentCreate(&desc, &document) == XUI_OK && xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -86,9 +86,9 @@ static void document_language_lifetime(xui_test_proxy_state_t* proxy)
             if (pass == 2) { xuiDocumentRelease(document); CHECK(xuiDocumentRendererInvalidateFonts(renderer) == XUI_OK); }
             memset(language_lifetime_shapes, 0, sizeof(language_lifetime_shapes)); memset(language_lifetime_draws, 0, sizeof(language_lifetime_draws));
             CHECK(xuiDocumentRendererLayout(renderer, pass == 3 ? 180 : 320, 0, 160) == XUI_OK &&
-                proxy->tProxy.drawBegin(&proxy->tProxy, &dc, surface) == XUI_OK &&
+                proxy->hooks.drawBegin(&proxy->hooks, &dc, surface) == XUI_OK &&
                 xuiDocumentRendererDraw(renderer, dc, 0, 0, (xui_rect_t){0, 0, 320, 160}, NULL, 0) == XUI_OK &&
-                proxy->tProxy.drawEnd(&proxy->tProxy, dc) == XUI_OK);
+                proxy->hooks.drawEnd(&proxy->hooks, dc) == XUI_OK);
             for (unsigned i = 0; i < 3; i++) { CHECK(language_lifetime_draws[i]); if (!pass) CHECK(language_lifetime_shapes[i]); }
         }
         xuiDocumentRendererRelease(renderer);
@@ -112,14 +112,14 @@ static void document_language_lifetime(xui_test_proxy_state_t* proxy)
         memset(language_lifetime_draws, 0, sizeof(language_lifetime_draws));
         xui_draw_context dc;
         CHECK(xuiDocumentRendererLayout(renderer, 320, 0, 160) == XUI_OK &&
-            proxy->tProxy.drawBegin(&proxy->tProxy, &dc, surface) == XUI_OK &&
+            proxy->hooks.drawBegin(&proxy->hooks, &dc, surface) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, dc, 0, 0, (xui_rect_t){0, 0, 320, 160}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, dc) == XUI_OK);
+            proxy->hooks.drawEnd(&proxy->hooks, dc) == XUI_OK);
         CHECK(language_lifetime_draws[1] && !language_lifetime_draws[0] && !language_lifetime_draws[2]);
         xuiDocumentPrepareRelease(prepare); xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
-        proxy->tProxy.surfaceDestroy(&proxy->tProxy, surface);
-        xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
+        proxy->hooks.surfaceDestroy(&proxy->hooks, surface);
+        xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
     }
-    proxy->tProxy.textShape = shape; proxy->tProxy.drawText = draw; proxy->tProxy.drawTextSpans = spans;
+    proxy->hooks.textShape = shape; proxy->hooks.drawText = draw; proxy->hooks.drawTextSpans = spans;
     puts("Document renderer language lifetime: no-history colour-only attr release, both draw backends, released Document, font invalidation and reflow passed");
 }

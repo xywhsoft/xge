@@ -10,7 +10,7 @@
 
 #include "xui_document_ui.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(e) do { if (!(e)) { fprintf(stderr, "Document link setup line %d: %s\n", __LINE__, #e); ExitProcess(2); } } while (0)
@@ -315,16 +315,16 @@ int main(int argc, char** argv)
         WS_OVERLAPPEDWINDOW, x, y, 520, 420, NULL, NULL, wc.hInstance, NULL);
     RECT bounds;
     REQUIRE(window && GetClientRect(window, &bounds));
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_font font;
     xui_document document;
     xui_widget root;
     const xui_doc_desc_t model = {.iSize = sizeof(model), .iProfile = XUI_DOCUMENT_MARKDOWN};
     const char first[] = "[Alpha-link](https://example.invalid/a)\n\n[Beta-link](https://example.invalid/b)\n";
     const char second[] = "[Fresh-link](https://example.invalid/c)\n";
-    xuiTestProxyInit(&proxy);
-    OK(xuiCreate(&context)); OK(xuiSetProxy(context, &proxy.tProxy));
-    OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0));
+    xuiTestRecorderInit(&proxy);
+    OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+    OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0));
     OK(xuiSetDefaultFont(context, font)); OK(xuiSetViewportSize(context, bounds.right, bounds.bottom));
     OK(xuiDocumentCreate(&model, &document)); OK(xuiDocumentCreate(&model, &other));
     OK(xuiDocumentLoadMarkdown(document, first, sizeof(first) - 1));
@@ -371,7 +371,7 @@ int main(int argc, char** argv)
     REQUIRE(GetFocus() == window);
     OK(xuiDestroyChecked(context));
     xuiDocumentRelease(other); xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     DestroyWindow(window);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();

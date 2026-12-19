@@ -1,6 +1,6 @@
 #include "xui_document_move_cases.h"
 #include "xui_document_ui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 #define EDITOR_MOVE_CHECK(x) do { if (!(x)) { fprintf(stderr, "Move Editor line %d: %s\n", __LINE__, #x); exit(2); } } while (0)
 static int editor_move_source(xui_document d, const char* expected)
 {
@@ -10,11 +10,11 @@ static int editor_move_source(xui_document d, const char* expected)
 }
 int main(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     const char* endings[] = {"\n", "\r\n", "\r"}; unsigned total = 0;
-    xuiTestProxyInit(&proxy);
-    EDITOR_MOVE_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    EDITOR_MOVE_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (unsigned fixture = 0; fixture < 14; fixture++) for (unsigned eol = 0; eol < 3; eol++)
     for (unsigned bom = 0; bom < 2; bom++) for (unsigned selection = 0; selection < 3; selection++) {
@@ -74,7 +74,7 @@ int main(void)
         xuiDocumentRelease(oracle); xuiWidgetDestroy(editor); xuiDocumentRelease(d); free(before); free(wanted); total++;
     }
     EDITOR_MOVE_CHECK(total == 252);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
-    puts("Move Editor: 252 actual DLL Query/Execute/source/HTML/StableId/selection/Undo/Redo/three-mode cases passed; proxy backend.");
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
+    puts("Move Editor: 252 XGE Query/Execute/source/HTML/StableId/selection/Undo/Redo/three-mode cases passed; test recorder.");
     return 0;
 }

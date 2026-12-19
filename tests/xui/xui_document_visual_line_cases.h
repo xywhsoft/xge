@@ -47,13 +47,12 @@ static void line_snapshot(xui_document document, xui_document_renderer renderer,
 }
 static void visual_line_cases(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_document_transaction transaction; xui_document_renderer renderer;
     xui_doc_attributes_t attrs = {0}; uint64_t paragraph, a, b, c, table, row, cell, nested, last, code;
     xui_doc_position_t p; xui_doc_range_t unchanged, output; int sample;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentRendererCreate(context, NULL, &renderer) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
@@ -164,6 +163,6 @@ static void visual_line_cases(void)
         p.iOffset = 11; line_expect(renderer, p, 1, XUI_DOC_POSITION_SOURCE, 10, 1, XUI_DOC_POSITION_SOURCE, 16);
         xuiDocumentRelease(document);
     }
-    xuiDocumentRendererRelease(renderer); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDocumentRendererRelease(renderer); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document visual rows: wrapping/affinity/mixed-font/break/table/nested-cell/Bidi/empty/CRLF/LIVE/1MiB/10MiB passed");
 }

@@ -42,13 +42,14 @@ def main():
         parser.error('--out-dir must be new')
     out.mkdir(parents=True)
     files = [Path(__file__).resolve(), root/'tests/xui/xui_document_ime_bridge_test.c',
-             root/'tests/xui/xui_test_proxy.c', root/'tests/xui/xui_test_proxy.h', runtime/'build-report.json']+objects
+             root/'tests/xui/xui_test_recorder.c', root/'tests/xui/xui_test_recorder.h',
+             root/'tests/xui/run_internal.py', root/'tests/xui/xui_test_draw.c', runtime/'link.rsp', runtime/'build-report.json']+objects
     # The engine/backend is compiled into the test so its private text store
     # can be driven through the real COM vtables. All XUI code uses the normal
     # production objects; there are no test-only exports or copied adapters.
     report = dict(status='running', input_sha256={str(p): sha(p) for p in files}, checks=[],
                   production_objects_dependency_stamps_verified=True, physical_ime_verified=False,
-                  rendering_uses_deterministic_proxy=True, user_clipboard_accessed=False,
+                  rendering_uses_test_recorder=True, user_clipboard_accessed=False,
                   physical_gpu_verified=False, overall_goal_complete=False)
 
     def save():
@@ -57,11 +58,9 @@ def main():
     save()
     try:
         exe = out/'document-ime-bridge.exe'
-        command = [os.environ.get('CC', 'gcc'), *build['flags'], '-O0',
-                   'tests/xui/xui_document_ime_bridge_test.c', 'tests/xui/xui_test_proxy.c',
-                   *map(str, objects), '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32',
-                   '-lshell32', '-lole32', '-loleaut32', '-luuid', '-limm32', '-lwinmm', '-lavrt',
-                   '-ldwrite', '-o', str(exe)]
+        command = [sys.executable, str(root/'tests/xui/run_internal.py'), '--sdk', str(runtime),
+                   '--link', os.environ.get('CC', 'gcc'), '-O0', '-Wa,-mbig-obj',
+                   'tests/xui/xui_document_ime_bridge_test.c', '-o', str(exe)]
         for name, args in [('build', command), ('run', [str(exe)])]:
             row = dict(name=name, command=args, log=str(out/(name+'.log')))
             report['checks'].append(row)

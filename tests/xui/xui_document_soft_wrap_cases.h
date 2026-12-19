@@ -1,10 +1,10 @@
-static void document_soft_wrap_affinity(xui_test_proxy_state_t* proxy)
+static void document_soft_wrap_affinity(xui_test_recorder_t* proxy)
 {
-    xui_context context; xui_font font; xui_text_shape_proc saved_shape = proxy->tProxy.textShape;
+    xui_context context; xui_font font; xui_text_shape_proc saved_shape = proxy->hooks.textShape;
     unsigned variant, pass;
-    decoration_base_shape = saved_shape; proxy->tProxy.textShape = decoration_shape;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "soft-affinity.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    decoration_base_shape = saved_shape; proxy->hooks.textShape = decoration_shape;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "soft-affinity.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     for (variant = 0; variant < 4; variant++) {
         xui_document document; xui_document_transaction transaction; xui_document_snapshot snapshot;
         xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0}; xui_doc_node_desc_t node = {0};
@@ -158,6 +158,6 @@ static void document_soft_wrap_affinity(xui_test_proxy_state_t* proxy)
             (unsigned long long)queried.iShapedBytes, (unsigned long long)queried.iFragments);
         xuiDocumentRendererRelease(sparse); xuiDocumentRendererRelease(full); xuiDocumentRelease(document); free(text);
     }
-    xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font); proxy->tProxy.textShape = saved_shape;
+    xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font); proxy->hooks.textShape = saved_shape;
     puts("Soft-wrap affinity: same/split colors, mixed fonts, empty styled carriers/mutation/undo, row-end hit identity, paragraph/cell scope and cold prefix continuation passed");
 }

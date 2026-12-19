@@ -45,7 +45,7 @@ static void vertical_compare(xui_document* document, xui_document_renderer* rend
         fabs(rects[0][part].width - rects[1][part].width) < .01 &&
         fabs(rects[0][part].height - rects[1][part].height) < .01);
 }
-static void document_vertical_shaping(xui_surface target, xui_test_proxy_state_t* proxy)
+static void document_vertical_shaping(xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_context context; xui_doc_renderer_desc_t desc = {0}; unsigned mode, variant, pass, part;
     const uint32_t blue = XUI_COLOR_RGBA(20, 40, 180, 255), red = XUI_COLOR_RGBA(180, 20, 40, 255);
@@ -54,15 +54,15 @@ static void document_vertical_shaping(xui_surface target, xui_test_proxy_state_t
     static const uint32_t marks[] = {XUI_DOC_UNDERLINE,
         XUI_DOC_UNDERLINE | XUI_DOC_STRIKE | XUI_DOC_SUPERSCRIPT,
         XUI_DOC_UNDERLINE | XUI_DOC_STRIKE | XUI_DOC_SUBSCRIPT, XUI_DOC_UNDERLINE};
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &vertical_fonts[0], "normal.ttf", 20, 0) == XUI_OK &&
-        proxy->tProxy.fontLoadFile(&proxy->tProxy, &vertical_fonts[1], "small.ttf", 15, 0) == XUI_OK);
-    decoration_base_shape = proxy->tProxy.textShape; decoration_base_metrics = proxy->tProxy.fontGetMetrics;
-    decoration_base_line = proxy->tProxy.drawLine; decoration_base_spans = proxy->tProxy.drawTextSpans;
-    proxy->tProxy.textShape = mixed_font_shape; proxy->tProxy.fontGetMetrics = decoration_metrics;
-    proxy->tProxy.drawLine = decoration_line; proxy->tProxy.drawTextSpans = decoration_spans;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &vertical_fonts[0], "normal.ttf", 20, 0) == XUI_OK &&
+        proxy->hooks.fontLoadFile(&proxy->hooks, &vertical_fonts[1], "small.ttf", 15, 0) == XUI_OK);
+    decoration_base_shape = proxy->hooks.textShape; decoration_base_metrics = proxy->hooks.fontGetMetrics;
+    decoration_base_line = proxy->hooks.drawLine; decoration_base_spans = proxy->hooks.drawTextSpans;
+    proxy->hooks.textShape = mixed_font_shape; proxy->hooks.fontGetMetrics = decoration_metrics;
+    proxy->hooks.drawLine = decoration_line; proxy->hooks.drawTextSpans = decoration_spans;
     mixed_failure_font = vertical_fonts[1]; mixed_failure_at = mixed_shape_calls = 0;
     decoration_invalid_metrics = decoration_metrics_error = decoration_line_error = 0;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    CHECK(xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, vertical_fonts[0]) == XUI_OK);
     desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){vertical_fonts[0], vertical_fonts[0],
         vertical_fonts[0], vertical_fonts[0], vertical_fonts[0]};
@@ -104,9 +104,9 @@ static void document_vertical_shaping(xui_surface target, xui_test_proxy_state_t
             float sub_mid = mode ? 61 : 51, sub_end = mode ? 81 : 66;
             float super_base = mode ? 16 : 12, sub_base = mode ? 28 : 21, normal_base = mode ? 22 : 17;
             decoration_span_count = decoration_line_count = 0;
-            CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+            CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
                 xuiDocumentRendererDraw(renderer[1], draw, 0, 0, (xui_rect_t){0, 0, 120, 100}, NULL, 0) == XUI_OK &&
-                proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+                proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
                 decoration_span_count == 4 && decoration_line_count == 12);
             CHECK(decoration_has(0, 7, normal_base + 2.5f, 1.5f, blue) &&
                 decoration_has(7, 27, normal_base + 2.5f, 1.5f, red) &&
@@ -191,18 +191,18 @@ static void document_vertical_shaping(xui_surface target, xui_test_proxy_state_t
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK &&
             fabs(caret.height - 20) < .01 && fabs(caret.y - (super ? 0 : 6)) < .01);
         decoration_span_count = decoration_line_count = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 120, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
             decoration_span_count == 1 && decoration_line_count == 2 &&
             decoration_has(0, 7, super ? 24.5f : 18.5f, 1.5f, blue) &&
             decoration_has(7, 17, super ? 24.5f : 18.5f, 1.5f, red));
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
-    xuiDestroy(context); proxy->tProxy.textShape = decoration_base_shape;
-    proxy->tProxy.fontGetMetrics = decoration_base_metrics; proxy->tProxy.drawLine = decoration_base_line;
-    proxy->tProxy.drawTextSpans = decoration_base_spans;
-    proxy->tProxy.fontDestroy(&proxy->tProxy, vertical_fonts[0]);
-    proxy->tProxy.fontDestroy(&proxy->tProxy, vertical_fonts[1]);
+    xuiDestroy(context); proxy->hooks.textShape = decoration_base_shape;
+    proxy->hooks.fontGetMetrics = decoration_base_metrics; proxy->hooks.drawLine = decoration_base_line;
+    proxy->hooks.drawTextSpans = decoration_base_spans;
+    proxy->hooks.fontDestroy(&proxy->hooks, vertical_fonts[0]);
+    proxy->hooks.fontDestroy(&proxy->hooks, vertical_fonts[1]);
     puts("Script span joint shaping: scaled/same-font baselines, colors, wraps, ranges, decorations, empty scripts, mutation/undo and failures passed");
 }

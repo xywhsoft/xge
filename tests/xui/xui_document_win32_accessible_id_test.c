@@ -11,7 +11,7 @@ int main(void) { return 0; }
 #include <string.h>
 #include "xui_document_ui.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(e) do { if (!(e)) { fprintf(stderr, "%d: %s\n", __LINE__, #e); exit(1); } } while (0)
@@ -318,11 +318,10 @@ int main(int argc, char** argv)
     xui_context context;
     xui_widget root;
     xui_font font = NULL;
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
-    REQUIRE(xuiCreate(&context) == XUI_OK);
-    REQUIRE(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
+    REQUIRE(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
     REQUIRE(xuiSetViewportSize(context, 620, 430) == XUI_OK);
     REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
@@ -355,7 +354,7 @@ int main(int argc, char** argv)
     CloseHandle(child.hProcess);
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     DestroyWindow(window);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();

@@ -7,7 +7,7 @@ static int document_format_hyphen_kerning;
 static int document_format_hyphen_narrow;
 static unsigned document_format_fail_terminal, document_format_terminal_shapes;
 static const char* const document_formats[] = {"\xc2\xad", "\xe2\x80\x8b", "\xe2\x81\xa0", "\xef\xbb\xbf"};
-static int document_format_measure(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_t* size)
+static int document_format_measure(xui_test_hooks proxy, const xui_text_item_t* item, xui_vec2_t* size)
 {
     if (document_format_fail_hyphen && item && item->iSize >= sizeof(*item) &&
         item->iTextSize == 1 && item->sText && item->sText[0] == '-') {
@@ -16,7 +16,7 @@ static int document_format_measure(xui_proxy proxy, const xui_text_item_t* item,
     }
     return document_format_base_measure(proxy, item, size);
 }
-static int document_format_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int document_format_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -57,14 +57,14 @@ static void document_format_paint_check(const char* text, int bytes)
     }
     for (i = 0; i < bytes; i++) if (text[i] == '-') document_format_hyphens++;
 }
-static int document_format_draw(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int document_format_draw(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
     document_format_paint_check(text, -1);
     return document_format_base_draw(proxy, draw, pTextItem, rect, color, flags);
 }
-static int document_format_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int document_format_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -72,16 +72,16 @@ static int document_format_spans(xui_proxy proxy, xui_draw_context draw, const x
     document_format_paint_check(text, bytes);
     return document_format_base_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
 }
-static void document_format_controls(xui_test_proxy_state_t* proxy)
+static void document_format_controls(xui_test_recorder_t* proxy)
 {
-    xui_context context; xui_font font; xui_surface surface; xui_text_shape_proc saved = proxy->tProxy.textShape;
+    xui_context context; xui_font font; xui_surface surface; xui_text_shape_proc saved = proxy->hooks.textShape;
     unsigned sample, mode, split;
-    decoration_base_shape = saved; proxy->tProxy.textShape = document_format_shape;
-    document_format_base_measure = proxy->tProxy.textMeasure; proxy->tProxy.textMeasure = document_format_measure;
-    document_format_base_draw = proxy->tProxy.drawText; proxy->tProxy.drawText = document_format_draw;
-    document_format_base_spans = proxy->tProxy.drawTextSpans; proxy->tProxy.drawTextSpans = document_format_spans;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "format.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK &&
+    decoration_base_shape = saved; proxy->hooks.textShape = document_format_shape;
+    document_format_base_measure = proxy->hooks.textMeasure; proxy->hooks.textMeasure = document_format_measure;
+    document_format_base_draw = proxy->hooks.drawText; proxy->hooks.drawText = document_format_draw;
+    document_format_base_spans = proxy->hooks.drawTextSpans; proxy->hooks.drawTextSpans = document_format_spans;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "format.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiTestSurfaceCreate(proxy, &surface, 320, 200, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     for (sample = 0; sample < 4; sample++) for (mode = 0; mode < 4; mode++) for (split = 0; split < (mode ? 1u : 2u); split++) {
         xui_document document; xui_document_snapshot snapshot; xui_document_renderer renderer;
@@ -120,8 +120,8 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
         at = decoration_position(document, last, split ? 1 : strlen(text));
         if (mode == 2) at.iKind = XUI_DOC_POSITION_SOURCE;
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK && fabs(caret.x - (mode == 1 ? 25 : 17)) < .01 && fabs(caret.y) < .01);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
-            xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK && proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
+            xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK && proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         {
             char copied[32]; uint64_t bytes;
             CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
@@ -158,9 +158,9 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
                 xuiDocumentRendererHitTest(renderer, 22, 10, &hit) == XUI_OK && hit.iNodeId == control && hit.iOffset == (split ? 2u : 4u) && hit.iAffinity == XUI_DOC_BEFORE);
             else CHECK(fabs(before.x - 17) < .01 && fabs(after.x - 17) < .01 && fabs(after.y) < .01);
             document_format_hyphens = 0;
-            CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+            CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
                 xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-                proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && document_format_hyphens == (pass == 1 ? 1u : 0u));
+                proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && document_format_hyphens == (pass == 1 ? 1u : 0u));
         }
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
@@ -219,9 +219,9 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
         }
         if (sample == 5) CHECK(!document_format_terminal_shapes);
         document_format_hyphens = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && document_format_hyphens == (sample == 5 ? 0u : sample == 3 ? 2u : 1u));
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && document_format_hyphens == (sample == 5 ? 0u : sample == 3 ? 2u : 1u));
         if (split == 2) {
             char copied[24]; uint64_t bytes;
             CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
@@ -262,9 +262,9 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
         at = decoration_position(document, last, 4);
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK && fabs(caret.x - 34) < .01 && fabs(caret.y - 176) < .01);
         document_format_hyphens = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && document_format_hyphens == 4);
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && document_format_hyphens == 4);
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
     /* The deletion projection can create a displayed grapheme. Split source
@@ -314,11 +314,11 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
     }
     /* Project an invisible soft hyphen inside a run. */
     {
-        xui_context fallback; xui_proxy_t callbacks = proxy->tProxy;
+        xui_context fallback; xui_test_hooks_t callbacks = proxy->hooks;
         xui_document document; xui_document_transaction transaction; xui_document_snapshot snapshot;
         xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0}; uint64_t paragraph, last; xui_draw_context draw;
         xui_doc_position_t at; xui_doc_rect_t caret;
-        CHECK(xuiCreate(&fallback) == XUI_OK && xuiSetProxy(fallback, &callbacks) == XUI_OK && xuiSetDefaultFont(fallback, font) == XUI_OK);
+        CHECK(xuiTestCreate(&callbacks, NULL, &fallback) == XUI_OK && xuiSetDefaultFont(fallback, font) == XUI_OK);
         CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK && xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
         paragraph = decoration_insert(transaction, 1, NULL, 0, 0); last = decoration_insert(transaction, paragraph, "A\xc2\xadV", XUI_DOC_UNDERLINE, 0);
         CHECK(xuiDocumentTxnCommit(transaction, NULL) == XUI_OK); xuiDocumentTxnRelease(transaction);
@@ -327,8 +327,8 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
             xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK && xuiDocumentRendererLayout(renderer, 100, 0, 200) == XUI_OK);
         xuiDocumentSnapshotRelease(snapshot); at = decoration_position(document, last, 4);
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK && fabs(caret.x - 17) < .01 &&
-            proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
-            xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK && proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+            proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
+            xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK && proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
         xuiDestroy(fallback);
     }
@@ -372,8 +372,8 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
     document_format_hyphen_kerning = 0;
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, surface); xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
-    proxy->tProxy.textMeasure = document_format_base_measure;
-    proxy->tProxy.textShape = saved; proxy->tProxy.drawText = document_format_base_draw; proxy->tProxy.drawTextSpans = document_format_base_spans;
+    proxy->hooks.surfaceDestroy(&proxy->hooks, surface); xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
+    proxy->hooks.textMeasure = document_format_base_measure;
+    proxy->hooks.textShape = saved; proxy->hooks.drawText = document_format_base_draw; proxy->hooks.drawTextSpans = document_format_base_spans;
     puts("Document invisible formats: SHY/ZWSP/WJ/FEFF in Rich joined/split, code/SOURCE, projected draw, contextual discretionary candidates, narrow hyphens, previous/latest breaks and 3 failure retries passed");
 }

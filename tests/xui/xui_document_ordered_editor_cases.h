@@ -19,7 +19,7 @@ static void ordered_clipboard_callback(void)
         send_text(xuiWidgetGetContext(editor), editor, "new", 0, 0);
     }
 }
-static int ordered_clipboard(xui_proxy proxy, const char* text)
+static int ordered_clipboard(xui_test_hooks proxy, const char* text)
 {
     if (ordered_slow_clipboard) {
         if (ordered_reentry_editor) {
@@ -47,7 +47,7 @@ static int ordered_clipboard(xui_proxy proxy, const char* text)
     }
     ordered_clipboard_callback(); return ordered_clipboard_set(proxy, text);
 }
-static int ordered_clipboard_read(xui_proxy proxy, char* text, int capacity)
+static int ordered_clipboard_read(xui_test_hooks proxy, char* text, int capacity)
 {
     int result = ordered_clipboard_get(proxy, text, capacity);
     if (ordered_read_trigger && ++ordered_read_call == ordered_read_trigger) ordered_clipboard_callback();
@@ -105,7 +105,7 @@ static void ordered_changed(xui_document d, xui_document_change_set change, void
 }
 static void ordered_editor_cases(void)
 {
-    xui_context context; xui_test_proxy_state_t proxy; xui_font font; xui_document d; xui_widget editor, other, host;
+    xui_context context; xui_test_recorder_t proxy; xui_font font; xui_document d; xui_widget editor, other, host;
     xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0}; xui_doc_range_t range;
     async_editor_allocator a; xui_doc_editor_pending_work_t work; xui_doc_stats_t stats = {0};
     uint64_t revision, token; unsigned i, errors, parent_keys = 0; ordered_observer observer = {0};
@@ -113,10 +113,10 @@ static void ordered_editor_cases(void)
     atomic_init(&a.fail_owner, 0); atomic_init(&a.live, 0);
     atomic_init(&a.owner_calls, 0); atomic_init(&a.fail_owner_at, UINT64_MAX);
     a.owner = xrtThreadCurrentId(); a.errors = 0;
-    xuiTestProxyInit(&proxy); ordered_clipboard_set = proxy.tProxy.clipboardSetText; proxy.tProxy.clipboardSetText = ordered_clipboard;
-    ordered_clipboard_get = proxy.tProxy.clipboardGetText; proxy.tProxy.clipboardGetText = ordered_clipboard_read;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xuiTestRecorderInit(&proxy); ordered_clipboard_set = proxy.hooks.clipboardSetText; proxy.hooks.clipboardSetText = ordered_clipboard;
+    ordered_clipboard_get = proxy.hooks.clipboardGetText; proxy.hooks.clipboardGetText = ordered_clipboard_read;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
     desc.onAlloc = async_editor_alloc; desc.onFree = async_editor_free; desc.pAllocatorUser = &a;
     CHECK(xuiDocumentCreate(&desc, &d) == XUI_OK && xuiDocumentLoadMarkdown(d, "base", 4) == XUI_OK);
@@ -270,7 +270,7 @@ static void ordered_editor_cases(void)
             CHECK(xuiEditSetSelection(editor, 4, 4) == XUI_OK); ordered_pause(&a, editor);
             ordered_key(context, editor, 'Z', XUI_MOD_CTRL); ordered_key(context, editor, 'A', XUI_MOD_CTRL);
             ordered_key(context, editor, boundary ? 'V' : 'X', XUI_MOD_CTRL); send_text(context, editor, "discard", 0, 0);
-            CHECK(ordered_clipboard_set(&proxy.tProxy, "paste") == XUI_OK);
+            CHECK(ordered_clipboard_set(&proxy.hooks, "paste") == XUI_OK);
             ordered_callback_editor = editor; ordered_callback_action = action;
             ordered_read_trigger = boundary; ordered_read_call = 0;
             atomic_store(&a.resume, 1); ordered_wait_ready(editor);
@@ -381,7 +381,7 @@ static void ordered_editor_cases(void)
         source(d, "baseu"); xuiDocumentUnsubscribe(d, token);
         CHECK(xuiDocumentSaveFile(d, "build/document/ordered.md", XUI_DOC_FILE_MARKDOWN) == XUI_OK);
     }
-    xuiWidgetDestroy(other); xuiWidgetDestroy(host); xuiDocumentRelease(d); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiWidgetDestroy(other); xuiWidgetDestroy(host); xuiDocumentRelease(d); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     CHECK(!atomic_load(&a.live));
     puts("Document ordered Editor events: repeated Undo/Redo, subsequent input/navigation/IME/pointers, bounded FIFO, API/save barriers, OOM retry, clipboard reentry/cancel/replacement/lifetime, and observer/transition teardown passed.");
 }

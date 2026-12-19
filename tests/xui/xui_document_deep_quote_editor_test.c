@@ -1,6 +1,6 @@
 #include "tests/xui/xui_document_deep_quote_samples.h"
 #include "xui_document_ui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 
 static void scaffold_editor_source(xui_document document, const char* source)
 {
@@ -42,16 +42,16 @@ static int scaffold_editor_external(xui_document document, const xui_doc_range_t
 
 int main(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     const uint32_t modes[] = {XUI_DOC_SOURCE_TEXT, XUI_DOC_LIVE_MARKDOWN, XUI_DOC_VISUAL};
     const unsigned depths[] = {63, 64, 95, 120};
     const char* endings[] = {"\n", "\r\n", "\r"};
     unsigned total = 0;
-    xuiTestProxyInit(&proxy);
-    TABLE_CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    TABLE_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (unsigned fixture = 0; fixture < 4; fixture++)
     for (unsigned wide = 0; wide < 2; wide++)
@@ -153,7 +153,7 @@ int main(void)
         free(plain); total++;
     }
     TABLE_CHECK(total == 432);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
-    puts("Deep quote Editor: 432 external-single/compound three-mode and visual Delete/Backspace/empty-replacement/continued-input shared-history cases passed; proxy backend.");
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
+    puts("Deep quote Editor: 432 external-single/compound three-mode and visual Delete/Backspace/empty-replacement/continued-input shared-history cases passed; test recorder.");
     return 0;
 }

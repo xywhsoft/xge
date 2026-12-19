@@ -14,14 +14,13 @@ static void source_editor_same_source(xui_document document, const char* expecte
 }
 static void source_editor_navigation_cases(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; xui_widget editor;
+    xui_test_recorder_t proxy; xui_context context; xui_font font; xui_widget editor;
     xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0}; xui_document document;
     xui_doc_range_t origin, selected; char sample[4096], expected[4096]; size_t bytes = 0, i;
     const char* prefix = "alpha beta\r\nflag \xf0\x9f\x87\xba\xf0\x9f\x87\xb8 and emoji \xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\n";
     const char* tail = "e\xcc\x81\r\nmore words!\n";
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     bytes = strlen(prefix); memcpy(sample, prefix, bytes);
     while (bytes < 1022) sample[bytes++] = 'a';
@@ -99,6 +98,6 @@ static void source_editor_navigation_cases(void)
         source_editor_same_source(document, expected, bytes + 3);
     }
     xuiWidgetDestroy(editor); xuiDocumentRelease(document);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("SOURCE Editor: grapheme/word navigation matches full-text Unicode oracle across cache, CRLF and emoji; backspace and IME replacement passed.");
 }

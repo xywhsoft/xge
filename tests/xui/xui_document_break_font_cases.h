@@ -1,6 +1,6 @@
 /* Explicit line breaks retain their own effective inline font and marks. */
 static int break_font_fail_space;
-static int break_font_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int break_font_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -9,19 +9,19 @@ static int break_font_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, x
         return XUI_ERROR_INVALID_STATE;
     return decoration_base_shape(proxy, pTextItem, shape);
 }
-static void document_break_font_context(xui_surface target, xui_test_proxy_state_t* proxy)
+static void document_break_font_context(xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font; unsigned sample, variant, pass;
     const uint32_t color = XUI_COLOR_RGBA(20, 40, 180, 255);
-    decoration_base_shape = proxy->tProxy.textShape;
-    decoration_base_metrics = proxy->tProxy.fontGetMetrics;
-    decoration_base_line = proxy->tProxy.drawLine;
-    proxy->tProxy.textShape = break_font_shape;
-    proxy->tProxy.fontGetMetrics = decoration_metrics;
-    proxy->tProxy.drawLine = decoration_line;
+    decoration_base_shape = proxy->hooks.textShape;
+    decoration_base_metrics = proxy->hooks.fontGetMetrics;
+    decoration_base_line = proxy->hooks.drawLine;
+    proxy->hooks.textShape = break_font_shape;
+    proxy->hooks.fontGetMetrics = decoration_metrics;
+    proxy->hooks.drawLine = decoration_line;
     decoration_invalid_metrics = decoration_metrics_error = decoration_line_error = 0;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "break.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "break.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (sample = 0; sample < 12; sample++) {
         xui_document document[2]; xui_document_renderer renderer[2];
@@ -76,9 +76,9 @@ static void document_break_font_context(xui_surface target, xui_test_proxy_state
             if ((pass == 0 || pass == 3) && !hard) {
                 xui_draw_context draw; double middle = floor(gap.x + gap.width * .5 + .5);
                 unsigned type; decoration_line_count = 0;
-                CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+                CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer[1], draw, 0, 0, (xui_rect_t){0, 0, 200, 300}, NULL, 0) == XUI_OK &&
-                    proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+                    proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
                 for (type = 0; type < 2; type++) {
                     double y = floor(gap.y + .5) + font_size * zoom * .8 + (type ? -4.5 : 2.5);
                     int i, found = 0;
@@ -153,9 +153,9 @@ static void document_break_font_context(xui_surface target, xui_test_proxy_state
             xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK &&
             fabs(gap.x - 10) < .01 && fabs(gap.width - 10) < .01 && fabs(caret.x - 30) < .01);
         decoration_line_count = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 200, 300}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         for (i = 0; i < decoration_line_count; i++) if (decoration_lines[i].left <= 15 &&
             decoration_lines[i].right >= 15 && fabs(decoration_lines[i].y - 18.5) < .01 &&
             decoration_lines[i].color == color) found = 1;
@@ -163,11 +163,11 @@ static void document_break_font_context(xui_surface target, xui_test_proxy_state
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
     for (pass = 0; pass < 2; pass++) {
-        xui_proxy_t callbacks = proxy->tProxy; xui_context blank_context;
+        xui_test_hooks_t callbacks = proxy->hooks; xui_context blank_context;
         xui_document document; xui_document_transaction transaction; xui_document_snapshot snapshot;
         xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0}; xui_doc_node_desc_t node = {0};
         xui_doc_rect_t first, last_rect; uint64_t paragraph, soft[2], unused; xui_draw_context draw;
-        CHECK(xuiCreate(&blank_context) == XUI_OK && xuiSetProxy(blank_context, &callbacks) == XUI_OK &&
+        CHECK(xuiTestCreate(&callbacks, NULL, &blank_context) == XUI_OK &&
             xuiSetDefaultFont(blank_context, font) == XUI_OK && xuiDocumentCreate(NULL, &document) == XUI_OK &&
             xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
         node.iSize = sizeof(node); node.iKind = XUI_DOC_PARAGRAPH; node.tAttributes.fFontSize = 40;
@@ -210,9 +210,9 @@ static void document_break_font_context(xui_surface target, xui_test_proxy_state
         }
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document); xuiDestroy(blank_context);
     }
-    xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
-    proxy->tProxy.textShape = decoration_base_shape;
-    proxy->tProxy.fontGetMetrics = decoration_base_metrics;
-    proxy->tProxy.drawLine = decoration_base_line;
+    xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
+    proxy->hooks.textShape = decoration_base_shape;
+    proxy->hooks.fontGetMetrics = decoration_base_metrics;
+    proxy->hooks.drawLine = decoration_base_line;
     puts("Explicit soft/hard breaks: real space advance, inherited font/color, headings, scripts, zoom, wrapping, decorations, failure retry, font mutation/undo, lossless Markdown links and blank/fallback spans passed");
 }

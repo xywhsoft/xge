@@ -15,7 +15,7 @@ static void unit_record(xui_font font, const char* text, int bytes, xui_rect_t r
         memcpy(record->text, text, (size_t)bytes); record->font = font; record->rect = rect;
     }
 }
-static int unit_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int unit_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     xui_font font = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -24,7 +24,7 @@ static int unit_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_ite
     unit_record(font, text, bytes, rect);
     return unit_font_base_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
 }
-static int unit_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int unit_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     xui_font font = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -52,18 +52,18 @@ static xui_doc_position_t unit_at(xui_document document, uint64_t paragraph, uin
     }
     CHECK(at.iSize); at.iAffinity = affinity; xuiDocumentSnapshotRelease(snapshot); return at;
 }
-static void document_grapheme_fonts(xui_surface target, xui_test_proxy_state_t* proxy)
+static void document_grapheme_fonts(xui_surface target, xui_test_recorder_t* proxy)
 {
     static const uint32_t styles[] = {0, XUI_DOC_BOLD, XUI_DOC_SUPERSCRIPT, XUI_DOC_SUBSCRIPT};
-    xui_proxy_t saved = proxy->tProxy; unsigned style, form, empty, variant, pass;
+    xui_test_hooks_t saved = proxy->hooks; unsigned style, form, empty, variant, pass;
     unit_font_base_shape = saved.textShape; unit_font_base_spans = saved.drawTextSpans; unit_font_base_text = saved.drawText;
     CHECK(saved.fontLoadFile(&saved, &unit_fonts[0], "unit-normal.ttf", 20, 0) == XUI_OK &&
         saved.fontLoadFile(&saved, &unit_fonts[1], "unit-bold.ttf", 40, 0) == XUI_OK);
     {
         xui_context context; xui_doc_renderer_desc_t desc = {0};
-        proxy->tProxy.textShape = unit_shape; proxy->tProxy.drawTextSpans = unit_spans;
-        proxy->tProxy.drawText = unit_text;
-        CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+        proxy->hooks.textShape = unit_shape; proxy->hooks.drawTextSpans = unit_spans;
+        proxy->hooks.drawText = unit_text;
+        CHECK(xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
             xuiSetDefaultFont(context, unit_fonts[0]) == XUI_OK);
         desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){unit_fonts[0], unit_fonts[1], unit_fonts[0], unit_fonts[1], unit_fonts[0]};
         desc.onFont = unit_font; desc.fLineGap = 4;
@@ -149,11 +149,11 @@ static void document_grapheme_fonts(xui_surface target, xui_test_proxy_state_t* 
                         CHECK(xuiDocumentRendererGetCaretRect(renderer[variant], &at, &after) == XUI_OK);
                         unit_rect_equal(before, heads[variant]); unit_rect_equal(after, ends[variant]);
                     }
-                    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+                    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
                     unit_capture = 1; unit_calls = 0;
                     CHECK(xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 300, 200}, NULL, 0) == XUI_OK);
                     unit_capture = 0; draws[variant] = unit_calls; memcpy(records[variant], unit_journal, sizeof(unit_journal));
-                    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+                    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
                 }
                 unit_rect_equal(heads[0], heads[1]); unit_rect_equal(ends[0], ends[1]); unit_rect_equal(next[0], next[1]);
                 unit_rect_equal(rects[0][0], rects[1][0]); CHECK(draws[0] == draws[1] && draws[1] >= 2);
@@ -203,6 +203,6 @@ static void document_grapheme_fonts(xui_surface target, xui_test_proxy_state_t* 
         }
         xuiDestroy(context);
     }
-    proxy->tProxy = saved; saved.fontDestroy(&saved, unit_fonts[0]); saved.fontDestroy(&saved, unit_fonts[1]);
+    proxy->hooks = saved; saved.fontDestroy(&saved, unit_fonts[0]); saved.fontDestroy(&saved, unit_fonts[1]);
     puts("Cross-font graphemes: combining/ZWJ/RI, Rich/Markdown, font/script owners, empty carriers, spans/plain draw, wrap/reflow, caret/hit/ranges, font mutation/undo and seed/line OOM retry passed");
 }

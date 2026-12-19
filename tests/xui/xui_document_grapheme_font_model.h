@@ -14,7 +14,7 @@ static xui_font unit_font(xui_context context, const char* family,
     (void)context; (void)family; (void)size; (void)user;
     return unit_fonts[!!(marks & XUI_DOC_BOLD)];
 }
-static int unit_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int unit_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     xui_font font = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;

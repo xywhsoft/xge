@@ -5,12 +5,11 @@ static void text_format_literal_cases(void)
     static const uint64_t visual_edges[] = {0, 3, 5, 13};
     static const uint64_t source_edges[] = {0, 18};
     static const uint64_t live_edges[] = {0, 3, 5, 7, 9, 12, 14, 18};
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_document_transaction transaction; xui_doc_desc_t desc = {0};
     xui_doc_attributes_t attrs = {0}; xui_widget view; uint64_t paragraph, node; uint32_t mode;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -40,7 +39,7 @@ static void text_format_literal_cases(void)
             mode == XUI_DOC_VISUAL ? 4 : mode == XUI_DOC_SOURCE_TEXT ? 2 : 8, XUI_INTERNAL_TEXT_FORMAT);
         xuiWidgetDestroy(view);
     }
-    xuiDestroy(context); xuiDocumentRelease(document); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); xuiDocumentRelease(document); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document format literal units: adjacent equal-style runs, UTF8, bold, raw source and LIVE hidden/active regions passed.");
 }
 
@@ -48,12 +47,11 @@ static void text_format_attributes(void)
 {
     static const uint64_t edges[] = {0, 2, 3, 5, 6, 10, 12, 14, 19};
     const uint32_t red = XUI_COLOR_RGBA(200, 20, 30, 255), blue = XUI_COLOR_RGBA(10, 40, 220, 255);
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_document_transaction transaction;
     xui_doc_attributes_t attrs = {0}; xui_widget view; uint64_t paragraph, node;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -93,7 +91,7 @@ static void text_format_attributes(void)
     view = text_line_view(context, document, XUI_DOC_VISUAL, 600);
     text_unit_partition(view, "ABCDEFG\nH\nI\nJ\ncode\n", edges, sizeof(edges) / sizeof(*edges), XUI_INTERNAL_TEXT_FORMAT);
     xuiWidgetDestroy(view); xuiDestroy(context); xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document format effective attributes: inheritance/currentColor, language, underline/break, alignment, heading and code passed.");
 }
 
@@ -119,14 +117,13 @@ static void text_format_live_tail(xui_widget view, xui_document document)
 
 static void text_format_oom(int profile, uint32_t mode)
 {
-    text_paragraph_allocator allocator = {0}; xui_test_proxy_state_t proxy;
+    text_paragraph_allocator allocator = {0}; xui_test_recorder_t proxy;
     xui_context context; xui_font font; xui_document document; xui_widget view;
     xui_doc_desc_t desc = {0}; xui_internal_accessible_text_range* range;
     uint64_t revision, calls, live, first_end; int action, fault, actual, i;
     static const char source[] = "aa **bb** cc\n\nend\n";
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = (uint32_t)profile;
     desc.onAlloc = text_paragraph_alloc; desc.onFree = text_paragraph_free; desc.pAllocatorUser = &allocator;
@@ -159,19 +156,18 @@ static void text_format_oom(int profile, uint32_t mode)
         CHECK(allocator.calls == calls); range->ops->release(range); xuiWidgetDestroy(view);
     }
     xuiDestroy(context); xuiDocumentRelease(document); CHECK(!allocator.live);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Document format allocation faults: 3 operations x4 allocations, retry, warm queries and zero leaks: profile=%d mode=%u\n", profile, mode);
 }
 
 static void text_format_failed_live_rebuild(void)
 {
-    text_paragraph_allocator allocator = {0}; xui_test_proxy_state_t proxy;
+    text_paragraph_allocator allocator = {0}; xui_test_recorder_t proxy;
     xui_context context; xui_font font; xui_document document; xui_widget view;
     xui_doc_desc_t desc = {0}; xui_doc_range_t active;
     xui_internal_accessible_text_range* range; uint64_t calls, live;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
     desc.onAlloc = text_paragraph_alloc; desc.onFree = text_paragraph_free; desc.pAllocatorUser = &allocator;
@@ -194,7 +190,7 @@ static void text_format_failed_live_rebuild(void)
     CHECK(xuiDocumentViewSetSelection(view, &active) == XUI_OK);
     CHECK(range->ops->expand(range, XUI_INTERNAL_TEXT_FORMAT) == XUI_OK); offsets(range, 0, 14);
     range->ops->release(range); xuiWidgetDestroy(view); xuiDestroy(context); xuiDocumentRelease(document);
-    CHECK(!allocator.live); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(!allocator.live); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document format failed LIVE cache rebuild retains old cache and atomic range; restoring/rebuilding active block passed.");
 }
 
@@ -202,14 +198,13 @@ static void text_format_theme_refresh(void)
 {
     static const uint64_t split[] = {0, 1, 3}, merged[] = {0, 3};
     const uint32_t red = XUI_COLOR_RGBA(200, 20, 30, 255);
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font, large;
+    xui_test_recorder_t proxy; xui_context context; xui_font font, large;
     xui_document document; xui_document_transaction transaction;
     xui_doc_attributes_t attrs = {0}; xui_style_property_t property = {0};
     xui_widget view; uint64_t paragraph, node;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
-    CHECK(proxy.tProxy.fontCreateSized(&proxy.tProxy, &large, font, 28) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontCreateSized(&proxy.hooks, &large, font, 28) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -237,7 +232,7 @@ static void text_format_theme_refresh(void)
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     text_unit_partition(view, "ab\n", merged, 2, XUI_INTERNAL_TEXT_FORMAT);
     xuiWidgetDestroy(view); xuiDestroy(context); xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, large); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, large); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document format queries resolve theme/default-font changes before the layout/render pump passed.");
 }
 
@@ -250,14 +245,13 @@ static xui_font text_format_font(xui_context context, const char* family, uint32
 static void text_format_font_invalidation(void)
 {
     static const uint64_t split[] = {0, 1, 3}, merged[] = {0, 3};
-    xui_test_proxy_state_t proxy; xui_context context; text_format_font_selector selector = {0};
+    xui_test_recorder_t proxy; xui_context context; text_format_font_selector selector = {0};
     xui_document document; xui_document_transaction transaction;
     xui_doc_attributes_t attrs = {0}; xui_doc_view_desc_t desc = {0}; xui_widget view;
     uint64_t paragraph, node;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &selector.small, "test.ttf", 14, 0) == XUI_OK);
-    CHECK(proxy.tProxy.fontCreateSized(&proxy.tProxy, &selector.large, selector.small, 28) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &selector.small, "test.ttf", 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontCreateSized(&proxy.hooks, &selector.large, selector.small, 28) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, selector.small) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -278,21 +272,20 @@ static void text_format_font_invalidation(void)
     selector.split = 0; CHECK(xuiDocumentViewInvalidateFonts(view) == XUI_OK);
     text_unit_partition(view, "ab\n", merged, 2, XUI_INTERNAL_TEXT_FORMAT);
     xuiWidgetDestroy(view); xuiDestroy(context); xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, selector.large); proxy.tProxy.fontDestroy(&proxy.tProxy, selector.small);
+    proxy.hooks.fontDestroy(&proxy.hooks, selector.large); proxy.hooks.fontDestroy(&proxy.hooks, selector.small);
     puts("Document format font callback selection and explicit font invalidation refresh unchanged-descriptor cache passed.");
 }
 
 static void text_format_history(void)
 {
     static const uint64_t split[] = {0, 2, 4, 7}, merged[] = {0, 7};
-    text_paragraph_allocator allocator = {0}; xui_test_proxy_state_t proxy;
+    text_paragraph_allocator allocator = {0}; xui_test_recorder_t proxy;
     xui_context context; xui_font font; xui_document document, replacement;
     xui_document_transaction transaction; xui_doc_attributes_t attrs = {0}; xui_doc_desc_t desc = {0};
     xui_widget first, second; xui_internal_accessible_text_range* retained;
     uint64_t node, bytes = 77;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_RICH;
     desc.onAlloc = text_paragraph_alloc; desc.onFree = text_paragraph_free; desc.pAllocatorUser = &allocator;
@@ -325,7 +318,7 @@ static void text_format_history(void)
     xuiWidgetDestroy(first); CHECK(retained->ops->expand(retained, XUI_INTERNAL_TEXT_FORMAT) == XUI_DOC_ERROR_STALE);
     retained->ops->release(retained); xuiWidgetDestroy(second); xuiDestroy(context);
     xuiDocumentRelease(document); xuiDocumentRelease(replacement); CHECK(!allocator.live);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document format two views, attribute-only edit, shared Undo/Redo, retained range, replacement/destroy and zero leaks passed.");
 }
 
@@ -348,11 +341,10 @@ static void text_format_live_syntax(void)
     static const uint64_t quote[] = {0, 2, 5, 7, 9, 11, 15};
     const uint64_t* edges[] = {fenced, link, quote}; const size_t counts[] = {5, 8, 7};
     const uint64_t active_at[] = {13, 17, 11};
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_doc_desc_t desc = {0}; xui_widget view; unsigned i;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
     CHECK(xuiDocumentCreate(&desc, &document) == XUI_OK);
@@ -366,6 +358,6 @@ static void text_format_live_syntax(void)
         text_unit_partition(view, sources[i], edges[i], counts[i], XUI_INTERNAL_TEXT_FORMAT);
         xuiWidgetDestroy(view);
     }
-    xuiDestroy(context); xuiDocumentRelease(document); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); xuiDocumentRelease(document); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document LIVE format fenced code, link delimiters and quote continuation prefixes passed.");
 }

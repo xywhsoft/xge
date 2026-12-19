@@ -1,15 +1,15 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CHECK(e) do { if (!(e)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); exit(1); } } while (0)
-static int (*base_fill)(xui_proxy, xui_draw_context, xui_rect_t, uint32_t);
+static int (*base_fill)(xui_test_hooks, xui_draw_context, xui_rect_t, uint32_t);
 static struct fill_record { xui_rect_t rect; uint32_t color; } fills[128];
 static size_t fill_count;
-static int record_fill(xui_proxy p, xui_draw_context d, xui_rect_t rect, uint32_t color)
+static int record_fill(xui_test_hooks p, xui_draw_context d, xui_rect_t rect, uint32_t color)
 {
     if (fill_count < sizeof(fills) / sizeof(fills[0])) fills[fill_count++] = (struct fill_record){rect, color};
     return base_fill(p, d, rect, color);
@@ -206,7 +206,7 @@ int main(int argc, char** argv)
     const double width = 101.3, column_width = width / 3, row_height = 32.5;
     const uint32_t colors[] = {0x223344ffu, 0x334455ffu, 0x445566ffu,
         0x556677ffu, 0x667788ffu, 0x778899ffu};
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; xui_surface target;
+    xui_test_recorder_t proxy; xui_context context; xui_font font; xui_surface target;
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0};
     xui_doc_view_desc_t view_desc = {0}; xui_doc_cell_hit_t hit = {0};
@@ -222,10 +222,10 @@ int main(int argc, char** argv)
     };
     const uint32_t rows[] = {0, 0, 1, 2, 2, 2};
     const uint32_t columns[] = {0, 2, 2, 0, 1, 2};
-    xuiTestProxyInit(&proxy); base_fill = proxy.tProxy.drawRectFill;
-    proxy.tProxy.drawRectFill = record_fill;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "table-geometry.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); base_fill = proxy.hooks.drawRectFill;
+    proxy.hooks.drawRectFill = record_fill;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "table-geometry.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiTestSurfaceCreate(&proxy, &target, 160, 160, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
@@ -265,10 +265,10 @@ int main(int argc, char** argv)
     CHECK(xuiDocumentRendererHitTestCell(renderer, column_width, row_height, &hit) == XUI_OK && hit.iCellId == cells[0]);
     for (phase = 0; phase < 3; phase++) {
         fill_count = 0;
-        CHECK(proxy.tProxy.drawBegin(&proxy.tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -scrolls[phase],
             (xui_rect_t){0, 0, 160, 160}, NULL, 0) == XUI_OK);
-        CHECK(proxy.tProxy.drawEnd(&proxy.tProxy, draw) == XUI_OK);
+        CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
         for (i = 0; i < 6; i++) CHECK(has_fill(colors[i], expected[i].x, expected[i].y,
             expected[i].width, expected[i].height, scrolls[phase]));
     }
@@ -292,7 +292,7 @@ int main(int argc, char** argv)
     preferred_column_widths(context);
     if (argc > 1 && !strcmp(argv[1], "span")) large_row_span(context);
     xuiDestroy(context);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Unified Document table geometry: merged spans, fractionally aligned cell paint, renderer/view rect and padded-cell hit passed");
     return 0;
 }

@@ -19,14 +19,13 @@ static void text_paragraph_free(void* user, void* memory)
 static void text_paragraph_oom(int profile, uint32_t mode)
 {
     static const char source[] = "aa\n\nbb\n";
-    text_paragraph_allocator allocator = {0}; xui_test_proxy_state_t proxy;
+    text_paragraph_allocator allocator = {0}; xui_test_recorder_t proxy;
     xui_context context; xui_font font; xui_document document; xui_widget editor, view;
     xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0}; xui_doc_view_desc_t vd = {0};
     xui_internal_accessible_text_range* range;
     uint64_t revision, calls, live, first_end = mode == XUI_DOC_VISUAL ? 3 : 4; int action, actual;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = (uint32_t)profile;
     desc.onAlloc = text_paragraph_alloc; desc.onFree = text_paragraph_free; desc.pAllocatorUser = &allocator;
@@ -65,7 +64,7 @@ static void text_paragraph_oom(int profile, uint32_t mode)
         range->ops->release(range); xuiWidgetDestroy(view);
     }
     xuiDestroy(context); xuiDocumentRelease(document); CHECK(!allocator.live);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Document paragraph cache OOM/atomic/retry/no-query-alloc/leaks passed: profile=%d mode=%u\n", profile, mode);
 }
 static void text_paragraph_history(int profile, uint32_t mode)
@@ -73,15 +72,14 @@ static void text_paragraph_history(int profile, uint32_t mode)
     static const uint64_t semantic[] = {0, 3, 6}, source[] = {0, 4, 7};
     static const uint64_t added_semantic[] = {0, 3, 6, 9}, added_source[] = {0, 4, 8, 11};
     static const uint64_t replacement_semantic[] = {0, 2, 4}, replacement_source[] = {0, 3, 5};
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document, replacement; xui_document_transaction transaction;
     xui_doc_desc_t desc = {0}; xui_widget views[2];
     xui_doc_txn_desc_t txn_desc = {0};
     xui_internal_accessible_text_range* ranges[2]; uint64_t paragraph, a, b, length;
     int i, stage, visual = mode == XUI_DOC_VISUAL;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = (uint32_t)profile;
     CHECK(xuiDocumentCreate(&desc, &document) == XUI_OK);
@@ -142,12 +140,12 @@ static void text_paragraph_history(int profile, uint32_t mode)
         ranges[i]->ops->release(ranges[i]);
     }
     xuiDestroy(context); xuiDocumentRelease(document); xuiDocumentRelease(replacement);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Document paragraph two-view/edit/Undo/Redo/replacement/destroy passed: profile=%d mode=%u\n", profile, mode);
 }
 static void text_paragraph_source_scale(uint64_t bytes)
 {
-    text_paragraph_allocator allocator = {0}; xui_test_proxy_state_t proxy;
+    text_paragraph_allocator allocator = {0}; xui_test_recorder_t proxy;
     xui_context context; xui_font font; xui_document document; xui_widget view;
     xui_doc_desc_t desc = {0}; xui_doc_view_desc_t vd = {0}; xui_internal_accessible_text_range* range;
     uint64_t calls, first_end = bytes / 2 + 2, at; int i, actual;
@@ -155,9 +153,8 @@ static void text_paragraph_source_scale(uint64_t bytes)
     char* input = malloc((size_t)bytes + 1); CHECK(input);
     memset(input, 'a', (size_t)bytes); input[bytes] = 0;
     input[bytes / 2] = input[bytes / 2 + 1] = '\n';
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
     desc.onAlloc = text_paragraph_alloc; desc.onFree = text_paragraph_free; desc.pAllocatorUser = &allocator;
@@ -179,12 +176,12 @@ static void text_paragraph_source_scale(uint64_t bytes)
     CHECK(range->ops->move(range, XUI_INTERNAL_TEXT_PARAGRAPH, INT_MIN, &actual) == XUI_OK && actual == -2);
     CHECK(allocator.calls == calls);
     range->ops->release(range); xuiWidgetDestroy(view); xuiDestroy(context); xuiDocumentRelease(document);
-    CHECK(!allocator.live); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    CHECK(!allocator.live); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Document source paragraph %llu-byte start/separator/next/EOF cached no-query-alloc/leaks passed\n", (unsigned long long)bytes);
 }
 static void text_paragraph_cases(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_document_transaction transaction; xui_widget view;
     xui_doc_desc_t desc = {0}; uint64_t paragraph, table, row, cell;
     static const uint64_t wrap[] = {0, 7, 8, 11}, hard[] = {0, 5, 6, 8};
@@ -192,9 +189,8 @@ static void text_paragraph_cases(void)
     static const uint64_t raw[] = {0, 10, 18}, visual[] = {0, 5, 12};
     static const uint64_t leading[] = {0, 3, 10, 11}, unicode_edges[] = {0, 4, 9, 13};
     static const uint64_t blank[] = {0, 4}, definitions[] = {0, 14};
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -263,7 +259,7 @@ static void text_paragraph_cases(void)
         range->ops->release(range);
     }
     xuiWidgetDestroy(view); xuiDocumentRelease(document);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     text_paragraph_oom(XUI_DOCUMENT_RICH, XUI_DOC_VISUAL);
     text_paragraph_oom(XUI_DOCUMENT_MARKDOWN, XUI_DOC_VISUAL);
     text_paragraph_oom(XUI_DOCUMENT_MARKDOWN, XUI_DOC_SOURCE_TEXT);

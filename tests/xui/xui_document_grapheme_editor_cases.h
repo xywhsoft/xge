@@ -19,7 +19,7 @@ static void doc_grapheme_edit_plain(xui_document document, const char* expected)
     xuiDocumentFreeBuffer(text); xuiDocumentSnapshotRelease(snapshot);
 }
 static void document_cross_node_grapheme_editor(xui_context context,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     unsigned sample;
     for (sample = 0; sample < 2; sample++) {
@@ -77,7 +77,7 @@ static void document_cross_node_grapheme_editor(xui_context context,
         /* Pointer hit, editor selection and deletion share the renderer's
          * whole-grapheme endpoint rather than the middle style boundary. */
         content = xuiWidgetGetContentRect(editor);
-        CHECK(proxy->tProxy.fontGetMetrics(&proxy->tProxy, xuiGetDefaultFont(context), &metrics) == XUI_OK);
+        CHECK(proxy->hooks.fontGetMetrics(&proxy->hooks, xuiGetDefaultFont(context), &metrics) == XUI_OK);
         pointer.iSize = sizeof(pointer); pointer.pTarget = editor;
         pointer.iPointerId = 9; pointer.iPointerType = XUI_POINTER_TYPE_MOUSE;
         pointer.iButton = XUI_POINTER_BUTTON_LEFT;
@@ -102,13 +102,13 @@ static void document_cross_node_grapheme_editor(xui_context context,
     }
     puts("Cross-node grapheme editor: arrow, pointer hit, backspace/delete and one-step undo passed");
 }
-static void document_unicode_control_editor(xui_context context, xui_test_proxy_state_t* proxy)
+static void document_unicode_control_editor(xui_context context, xui_test_recorder_t* proxy)
 {
     static const char* const controls[] = {"\n", "\r", "\r\n", "\v", "\f",
         "\xc2\x85", "\xe2\x80\xa8", "\xe2\x80\xa9"};
     unsigned sample, source;
     xui_font_metrics_t metrics = {0};
-    CHECK(proxy->tProxy.fontGetMetrics(&proxy->tProxy, xuiGetDefaultFont(context), &metrics) == XUI_OK);
+    CHECK(proxy->hooks.fontGetMetrics(&proxy->hooks, xuiGetDefaultFont(context), &metrics) == XUI_OK);
     for (sample = 0; sample < sizeof(controls) / sizeof(*controls); sample++) for (source = 0; source < 2; source++) {
         xui_document document; xui_doc_desc_t profile = {0}; xui_doc_editor_desc_t desc = {0};
         xui_doc_range_t selection, moved; xui_doc_position_t hit; xui_widget editor;
@@ -167,12 +167,12 @@ static void document_unicode_control_editor(xui_context context, xui_test_proxy_
     puts("Unicode mandatory editor controls: Rich/SOURCE vertical navigation, second-line hit, whole-control backspace and exact undo passed");
 }
 
-static void document_trailing_line_editor(xui_context context, xui_test_proxy_state_t* proxy)
+static void document_trailing_line_editor(xui_context context, xui_test_recorder_t* proxy)
 {
     static const char* const controls[] = {"\n", "\r", "\r\n", "\v", "\f",
         "\xc2\x85", "\xe2\x80\xa8", "\xe2\x80\xa9"};
     unsigned sample, mode; xui_font_metrics_t metrics = {0};
-    CHECK(proxy->tProxy.fontGetMetrics(&proxy->tProxy, xuiGetDefaultFont(context), &metrics) == XUI_OK);
+    CHECK(proxy->hooks.fontGetMetrics(&proxy->hooks, xuiGetDefaultFont(context), &metrics) == XUI_OK);
     for (sample = 0; sample < sizeof(controls) / sizeof(*controls); sample++) for (mode = 0; mode < 5; mode++) {
         xui_document document; xui_doc_desc_t profile = {0}; xui_doc_editor_desc_t desc = {0}; xui_widget editor;
         xui_doc_range_t selection, moved; xui_doc_position_t hit; xui_event_t key = {0}; xui_rect_t content;
@@ -258,12 +258,12 @@ static void document_trailing_line_editor(xui_context context, xui_test_proxy_st
     puts("Document trailing-line editor: Rich/code/SOURCE/LIVE and HardBreak gap, vertical arrows, blank-row hit, input, whole-control backspace and undo passed");
 }
 
-static void document_blank_row_editor(xui_context context, xui_test_proxy_state_t* proxy)
+static void document_blank_row_editor(xui_context context, xui_test_recorder_t* proxy)
 {
     static const char* const controls[] = {"\n", "\r", "\r\n", "\v", "\f",
         "\xc2\x85", "\xe2\x80\xa8", "\xe2\x80\xa9"};
     unsigned sample, mode, row; xui_font_metrics_t metrics = {0};
-    CHECK(proxy->tProxy.fontGetMetrics(&proxy->tProxy, xuiGetDefaultFont(context), &metrics) == XUI_OK);
+    CHECK(proxy->hooks.fontGetMetrics(&proxy->hooks, xuiGetDefaultFont(context), &metrics) == XUI_OK);
     for (sample = 0; sample < sizeof(controls) / sizeof(*controls); sample++) for (mode = 0; mode < 5; mode++) {
         xui_document document; xui_doc_desc_t profile = {0}; xui_doc_editor_desc_t desc = {0}; xui_widget editor;
         uint64_t node_id = 1, paragraph = 0; char original[24], expected[32], buffer[32];
@@ -338,7 +338,7 @@ static void document_blank_row_editor(xui_context context, xui_test_proxy_state_
     puts("Document blank-row editor: eight controls in Rich/code/SOURCE/LIVE and HardBreak gaps, pointer input on both empty rows and exact undo passed");
 }
 
-static void document_format_editor(xui_context context, xui_test_proxy_state_t* proxy)
+static void document_format_editor(xui_context context, xui_test_recorder_t* proxy)
 {
     static const char* const formats[] = {"\xc2\xad", "\xe2\x80\x8b", "\xe2\x81\xa0", "\xef\xbb\xbf"};
     unsigned sample, mode; (void)proxy;
@@ -397,10 +397,10 @@ static void document_format_editor(xui_context context, xui_test_proxy_state_t* 
     }
     puts("Document format editor: SHY/ZWSP/WJ/FEFF in Rich and Markdown VISUAL/SOURCE/LIVE, raw-offset input, whole-format backspace and byte-exact undo passed");
 }
-static void document_soft_wrap_editor(xui_context context, xui_test_proxy_state_t* proxy)
+static void document_soft_wrap_editor(xui_context context, xui_test_recorder_t* proxy)
 {
     unsigned variant; xui_font_metrics_t metrics = {0};
-    CHECK(proxy->tProxy.fontGetMetrics(&proxy->tProxy, xuiGetDefaultFont(context), &metrics) == XUI_OK);
+    CHECK(proxy->hooks.fontGetMetrics(&proxy->hooks, xuiGetDefaultFont(context), &metrics) == XUI_OK);
     for (variant = 0; variant < 3; variant++) {
         xui_document document; xui_doc_desc_t profile = {0}; xui_doc_editor_desc_t desc = {0}; xui_widget editor;
         xui_doc_range_t selection, moved; xui_document_snapshot snapshot; uint64_t first, paragraph;

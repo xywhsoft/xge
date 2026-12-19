@@ -2,7 +2,7 @@
  * deterministic AV kerning and decoration callback probes. */
 static xui_font mixed_failure_font;
 static int mixed_failure_at, mixed_shape_calls;
-static int mixed_font_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int mixed_font_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     xui_font font = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
@@ -12,7 +12,7 @@ static int mixed_font_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, x
         ++mixed_shape_calls == mixed_failure_at) return XUI_ERROR_INVALID_STATE;
     return decoration_shape(proxy, pTextItem, shape);
 }
-static void document_mixed_font_shaping(xui_surface target, xui_test_proxy_state_t* proxy)
+static void document_mixed_font_shaping(xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font normal, large;
     xui_document document[2]; xui_document_renderer renderer[2]; uint64_t nodes[2][6] = {{0}};
@@ -20,16 +20,16 @@ static void document_mixed_font_shaping(xui_surface target, xui_test_proxy_state
     const uint32_t blue = XUI_COLOR_RGBA(20, 40, 180, 255), red = XUI_COLOR_RGBA(180, 20, 40, 255);
     static const char* const joined[] = {"AV ", "AV ", "AV"};
     static const char* const split[] = {"A", "V ", "A", "V ", "A", "V"};
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &normal, "normal.ttf", 20, 0) == XUI_OK &&
-        proxy->tProxy.fontLoadFile(&proxy->tProxy, &large, "large.ttf", 40, 0) == XUI_OK);
-    decoration_base_shape = proxy->tProxy.textShape; decoration_base_metrics = proxy->tProxy.fontGetMetrics;
-    decoration_base_line = proxy->tProxy.drawLine; decoration_base_spans = proxy->tProxy.drawTextSpans;
-    decoration_base_text = proxy->tProxy.drawText;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &normal, "normal.ttf", 20, 0) == XUI_OK &&
+        proxy->hooks.fontLoadFile(&proxy->hooks, &large, "large.ttf", 40, 0) == XUI_OK);
+    decoration_base_shape = proxy->hooks.textShape; decoration_base_metrics = proxy->hooks.fontGetMetrics;
+    decoration_base_line = proxy->hooks.drawLine; decoration_base_spans = proxy->hooks.drawTextSpans;
+    decoration_base_text = proxy->hooks.drawText;
     mixed_failure_font = large; mixed_failure_at = mixed_shape_calls = 0;
-    proxy->tProxy.textShape = mixed_font_shape; proxy->tProxy.fontGetMetrics = decoration_metrics;
-    proxy->tProxy.drawLine = decoration_line; proxy->tProxy.drawTextSpans = decoration_spans;
+    proxy->hooks.textShape = mixed_font_shape; proxy->hooks.fontGetMetrics = decoration_metrics;
+    proxy->hooks.drawLine = decoration_line; proxy->hooks.drawTextSpans = decoration_spans;
     decoration_invalid_metrics = decoration_metrics_error = decoration_line_error = 0;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    CHECK(xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, normal) == XUI_OK);
     desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){normal, large, normal, large, normal};
     desc.fLineGap = 4;
@@ -83,9 +83,9 @@ static void document_mixed_font_shaping(xui_surface target, xui_test_proxy_state
     {
         xui_draw_context draw;
         decoration_span_count = decoration_line_count = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[1], draw, 0, 0, (xui_rect_t){0, 0, 120, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && decoration_span_count == 3 &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && decoration_span_count == 3 &&
             decoration_line_count == 8 && decoration_has(0, 7, 34.5f, 1.5f, blue) &&
             decoration_has(7, 27, 34.5f, 1.5f, red) && decoration_has(27, 44, 34.5f, 1.5f, blue) &&
             decoration_has(44, 84, 34.5f, 1.5f, red) && decoration_has(27, 44, 27.5f, 2, blue) &&
@@ -152,9 +152,9 @@ static void document_mixed_font_shaping(xui_surface target, xui_test_proxy_state
         at = decoration_position(empty_document, empty, 0);
         CHECK(xuiDocumentRendererGetCaretRect(empty_renderer, &at, &caret) == XUI_OK && fabs(caret.height - 40) < .01);
         decoration_span_count = decoration_line_count = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(empty_renderer, draw, 0, 0, (xui_rect_t){0, 0, 120, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && decoration_span_count == 1 &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && decoration_span_count == 1 &&
             decoration_line_count == 2 && decoration_has(0, 7, 34.5f, 1.5f, blue) &&
             decoration_has(7, 17, 34.5f, 1.5f, red));
         xuiDocumentRendererRelease(empty_renderer); xuiDocumentRelease(empty_document);
@@ -162,9 +162,9 @@ static void document_mixed_font_shaping(xui_surface target, xui_test_proxy_state
     for (variant = 0; variant < 2; variant++) {
         xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
     }
-    xuiDestroy(context); proxy->tProxy.textShape = decoration_base_shape;
-    proxy->tProxy.fontGetMetrics = decoration_base_metrics; proxy->tProxy.drawLine = decoration_base_line;
-    proxy->tProxy.drawTextSpans = decoration_base_spans;
-    proxy->tProxy.fontDestroy(&proxy->tProxy, normal); proxy->tProxy.fontDestroy(&proxy->tProxy, large);
+    xuiDestroy(context); proxy->hooks.textShape = decoration_base_shape;
+    proxy->hooks.fontGetMetrics = decoration_base_metrics; proxy->hooks.drawLine = decoration_base_line;
+    proxy->hooks.drawTextSpans = decoration_base_spans;
+    proxy->hooks.fontDestroy(&proxy->hooks, normal); proxy->hooks.fontDestroy(&proxy->hooks, large);
     puts("Mixed font joint shaping: color boundaries, four widths, shared baseline, ranges, decorations, font mutation/undo and seed/line failures passed");
 }

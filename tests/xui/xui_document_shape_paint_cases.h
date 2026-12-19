@@ -7,7 +7,8 @@ static unsigned retained_paint_created,retained_paint_freed,retained_paint_drawn
 static int retained_paint_reject,retained_paint_fail;
 static void retained_paint_free(void* owned)
 {retained_paint_freed++;free(owned);}
-static int retained_paint_shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t* shape)
+XUI_TEST_PAINT_OWNER(retained_paint_free);
+static int retained_paint_shape(xui_test_hooks p,const xui_text_item_t* item,xui_text_shape_t* shape)
 {
     int result=retained_paint_base_shape(p,item,shape);
     if(result==XUI_OK && (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT)){
@@ -15,12 +16,12 @@ static int retained_paint_shape(xui_proxy p,const xui_text_item_t* item,xui_text
         CHECK(item->iTextSize==3);
         if(retained_paint_fail){retained_paint_fail=0;xuiTextShapeFree(shape);return XUI_ERROR_OUT_OF_MEMORY;}
         data=malloc(sizeof(*data));CHECK(data);memcpy(data->text,item->sText,3);data->text[3]=0;
-        shape->pPaint=data;shape->paintFree=retained_paint_free;shape->iPaintBytes=sizeof(*data);
+        shape->pPaint=data;shape->paintFree=retained_paint_free;shape->pPaintOwnership=&retained_paint_freeOps;shape->iPaintBytes=sizeof(*data);
         retained_paint_created++;
     }
     return result;
 }
-static int retained_paint_range(xui_proxy p,xui_draw_context draw,const xui_text_shape_t* shape,
+static int retained_paint_range(xui_test_hooks p,xui_draw_context draw,const xui_text_shape_t* shape,
     int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags)
 {
     retained_paint_test_data* data=shape->pPaint;
@@ -30,20 +31,20 @@ static int retained_paint_range(xui_proxy p,xui_draw_context draw,const xui_text
     if(retained_paint_reject)return XUI_ERROR_UNSUPPORTED;
     retained_paint_drawn++;return XUI_OK;
 }
-static int retained_paint_draw(xui_proxy p,xui_draw_context draw,const xui_text_item_t* item,
+static int retained_paint_draw(xui_test_hooks p,xui_draw_context draw,const xui_text_item_t* item,
     xui_rect_t rect,uint32_t color,uint32_t flags)
 {retained_paint_raw++;return retained_paint_base_draw(p,draw,item,rect,color,flags);}
-static void document_retained_paint_contract(xui_test_proxy_state_t* state)
+static void document_retained_paint_contract(xui_test_recorder_t* state)
 {
-    xui_proxy_t proxy=state->tProxy;xui_context context;xui_font font;xui_surface surface;
+    xui_test_hooks_t proxy=state->hooks;proxy.group=NULL;proxy.next=NULL;xui_context context;xui_font font;xui_surface surface;
     xui_document document;xui_document_snapshot snapshot;xui_document_renderer renderer;
     xui_doc_desc_t profile={0};unsigned pass;
     retained_paint_base_shape=proxy.textShape;retained_paint_base_draw=proxy.drawText;
     proxy.textShape=retained_paint_shape;proxy.drawText=retained_paint_draw;proxy.drawTextShapeRange=retained_paint_range;
     retained_paint_created=retained_paint_freed=retained_paint_drawn=retained_paint_raw=0;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK &&
+    CHECK(xuiTestCreate(&proxy, NULL, &context)==XUI_OK &&
         proxy.fontLoadFile(&proxy,&font,"retained-paint.ttf",20,0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK &&
-        xuiTestSurfaceCreate(state,&surface,160,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
+        proxy.surfaceCreateRGBA(&proxy,&surface,160,160,NULL,0,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
     profile.iSize=sizeof(profile);profile.iProfile=XUI_DOCUMENT_MARKDOWN;
     CHECK(xuiDocumentCreate(&profile,&document)==XUI_OK && xuiDocumentLoadMarkdown(document,"a b",3)==XUI_OK &&
         xuiDocumentAcquireSnapshot(document,&snapshot)==XUI_OK && xuiDocumentRendererCreate(context,NULL,&renderer)==XUI_OK &&

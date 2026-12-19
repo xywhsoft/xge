@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #define XUI_TAB_PREFIX_NO_MAIN
 #include "xui_document_tab_prefix_test.c"
 
@@ -311,9 +312,9 @@ static void unwrap_cancellation_sweeps(void)
 #ifdef XUI_QUOTE_TEST_EDITOR
 static void unwrap_editor(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; unsigned ci, gap, mode, total = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xui_test_recorder_t proxy; xui_context context; xui_font font; unsigned ci, gap, mode, total = 0;
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     for (ci = 0; ci < sizeof(unwrap_source_cases) / sizeof(unwrap_source_cases[0]); ci++)
     for (gap = 0; gap < 3; gap++)
     for (mode = 0; mode < 3; mode++) {
@@ -345,7 +346,7 @@ static void unwrap_editor(void)
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_REDO) == XUI_OK); copy_source(d, actual, sizeof(actual)); CHECK(!strcmp(actual, unwrap_source_cases[ci].expected));
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); total++;
     }
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Quote unwrap Editor: %u actual DLL VISUAL Query/Execute/Caret cases, 126 LIVE/SOURCE atomic refusals and three-mode history\n", total);
 }
 #endif

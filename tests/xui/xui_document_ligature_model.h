@@ -9,7 +9,7 @@ static unsigned ligature_caret_mode, ligature_bad_stop, ligature_oom_shape;
 static const char* const ligature_patterns[] = {"fi", "ffi", "e\xcc\x81i", "\xce\xb1\xce\xb2", "fi"};
 static const char* const ligature_sources[] = {"fiX", "ffiX", "e\xcc\x81iX", "\xce\xb1\xce\xb2X", "f\xe2\x81\xa0iX"};
 static const unsigned ligature_middle[] = {1, 1, 3, 2, 1};
-static int ligature_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int ligature_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;

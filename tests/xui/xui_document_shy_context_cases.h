@@ -29,7 +29,7 @@ static void shy_check_item(const xui_text_item_t* item,int paint)
     CHECK(!memcmp(item->sText,item->sContext+item->iContextOffset,(size_t)item->iTextSize));
     if(paint)shy_draws++;else shy_shapes++;
 }
-static int shy_shape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_t* out)
+static int shy_shape(xui_test_hooks proxy,const xui_text_item_t* item,xui_text_shape_t* out)
 {
     shy_check_item(item,0);
     if(shy_expected && shy_fail && item->sContext && (size_t)item->iContextSize==shy_expected_bytes+1){
@@ -37,9 +37,9 @@ static int shy_shape(xui_proxy proxy,const xui_text_item_t* item,xui_text_shape_
     }
     return shy_base_shape(proxy,item,out);
 }
-static int shy_draw(xui_proxy proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
+static int shy_draw(xui_test_hooks proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags)
 {shy_check_item(item,1);return shy_base_draw(proxy,dc,item,rect,color,flags);}
-static int shy_spans(xui_proxy proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
+static int shy_spans(xui_test_hooks proxy,xui_draw_context dc,const xui_text_item_t* item,xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
 {shy_check_item(item,1);return shy_base_spans(proxy,dc,item,rect,color,flags,spans,count);}
 static void shy_check_storage(xui_document_renderer renderer,int selected)
 {
@@ -64,7 +64,7 @@ static void shy_check_storage(xui_document_renderer renderer,int selected)
     printf("SHY owners=%zu retained=%zu allowance=%zu selected recipes=%zu copied=%llu\n",
         owners,retained,allowance,recipes,(unsigned long long)copied);
 }
-static void document_shy_context(xui_test_proxy_state_t* proxy)
+static void document_shy_context(xui_test_recorder_t* proxy)
 {
     const size_t repetitions=4096;size_t i;unsigned profile;
     char *source=malloc(repetitions*9+1),*display=malloc(repetitions*7+1);CHECK(source && display);
@@ -73,16 +73,16 @@ static void document_shy_context(xui_test_proxy_state_t* proxy)
         memcpy(display+i*7,"AVAV\xce\xbb ",7);
     }
     source[repetitions*9]=display[repetitions*7]=0;
-    shy_base_shape=proxy->tProxy.textShape;shy_base_draw=proxy->tProxy.drawText;shy_base_spans=proxy->tProxy.drawTextSpans;
-    proxy->tProxy.textShape=shy_shape;proxy->tProxy.drawText=shy_draw;
+    shy_base_shape=proxy->hooks.textShape;shy_base_draw=proxy->hooks.drawText;shy_base_spans=proxy->hooks.drawTextSpans;
+    proxy->hooks.textShape=shy_shape;proxy->hooks.drawText=shy_draw;
     for(profile=0;profile<2;profile++){
         xui_context context;xui_font font;xui_surface target;xui_document document;xui_document_snapshot snapshot;
         xui_document_renderer lazy,full;xui_doc_desc_t desc={0};uint64_t paragraph,node;
         xui_doc_position_t start,deep;xui_doc_rect_t first,actual,expected;xui_draw_context dc;
         doc_shape_context* owner;
-        proxy->tProxy.drawTextSpans=shy_spans;
-        CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy->tProxy)==XUI_OK &&
-            proxy->tProxy.fontLoadFile(&proxy->tProxy,&font,"shy.ttf",20,0)==XUI_OK &&
+        proxy->hooks.drawTextSpans=shy_spans;
+        CHECK(xuiTestCreate(&proxy->hooks, NULL, &context)==XUI_OK &&
+            proxy->hooks.fontLoadFile(&proxy->hooks,&font,"shy.ttf",20,0)==XUI_OK &&
             xuiSetDefaultFont(context,font)==XUI_OK && xuiTestSurfaceCreate(proxy,&target,320,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
         desc.iSize=sizeof(desc);desc.iProfile=profile?XUI_DOCUMENT_MARKDOWN:XUI_DOCUMENT_RICH;
         CHECK(xuiDocumentCreate(&desc,&document)==XUI_OK);
@@ -123,9 +123,9 @@ static void document_shy_context(xui_test_proxy_state_t* proxy)
             xuiDocumentRendererGetCaretRect(lazy,&start,&actual)==XUI_OK &&
             fabs(actual.x-first.x)<.001 && fabs(actual.y-first.y)<.001);
         owner=lazy->blocks[0].contexts[0];shy_check_storage(lazy,1);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy,&dc,target)==XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks,&dc,target)==XUI_OK &&
             xuiDocumentRendererDraw(lazy,dc,0,0,(xui_rect_t){0,0,320,160},NULL,0)==XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy,dc)==XUI_OK && shy_draws);
+            proxy->hooks.drawEnd(&proxy->hooks,dc)==XUI_OK && shy_draws);
         CHECK(xuiDocumentRendererGetCaretRect(lazy,&deep,&actual)==XUI_OK &&
             fabs(actual.x-expected.x)<.001 && fabs(actual.y-expected.y)<.001);
         CHECK(lazy->blocks[0].contexts[0]==owner);shy_check_storage(lazy,1);
@@ -135,14 +135,14 @@ static void document_shy_context(xui_test_proxy_state_t* proxy)
         /* The renderer owns its snapshot and can draw after the live document
          * has gone away. Each callback must also release its scratch lease. */
         xuiDocumentRelease(document);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy,&dc,target)==XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks,&dc,target)==XUI_OK &&
             xuiDocumentRendererDraw(lazy,dc,0,0,(xui_rect_t){0,0,320,160},NULL,0)==XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy,dc)==XUI_OK);
+            proxy->hooks.drawEnd(&proxy->hooks,dc)==XUI_OK);
         shy_check_storage(lazy,1);xuiDocumentRendererRelease(lazy);shy_expected=NULL;
         display[repetitions*7-1]=' ';display[repetitions*7]=0;
-        proxy->tProxy.surfaceDestroy(&proxy->tProxy,target);xuiDestroy(context);proxy->tProxy.fontDestroy(&proxy->tProxy,font);
+        proxy->hooks.surfaceDestroy(&proxy->hooks,target);xuiDestroy(context);proxy->hooks.fontDestroy(&proxy->hooks,font);
     }
-    proxy->tProxy.textShape=shy_base_shape;proxy->tProxy.drawText=shy_base_draw;proxy->tProxy.drawTextSpans=shy_base_spans;
+    proxy->hooks.textShape=shy_base_shape;proxy->hooks.drawText=shy_base_draw;proxy->hooks.drawTextSpans=shy_base_spans;
     free(source);free(display);
     puts("Document SHY context: Rich/Markdown spans, one paragraph scratch owner, literal callback context/item bytes, full/deep geometry, selected-hyphen shape OOM retry, width changes and snapshot lifetime passed");
 }

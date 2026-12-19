@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -68,7 +68,7 @@ int main(void)
 {
     const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
     xui_doc_editor_desc_t editor_desc = {.iSize = sizeof(editor_desc), .tView = {.iSize = sizeof(editor_desc.tView)}};
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context c = NULL;
     xui_widget editor, window, body, input, replacement, next, previous, replace;
     xui_document doc = NULL;
@@ -82,9 +82,9 @@ int main(void)
         memcpy(text + i * 7, "needle ", 7);
         if (i % 12 == 11) text[i * 7 + 6] = '\n';
     }
-    xuiTestProxyInit(&proxy);
-    REQUIRE(OK(xuiCreateEx(&desc, &c)) && OK(xuiSetProxy(c, &proxy.tProxy)));
-    REQUIRE(OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "probe.ttf", 14, 0)));
+    xuiTestRecorderInit(&proxy);
+    REQUIRE(OK(xuiCreateEx(&desc, &c)) && OK(xuiTestRecord(c, &proxy.hooks)));
+    REQUIRE(OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "probe.ttf", 14, 0)));
     REQUIRE(OK(xuiSetDefaultFont(c, font)) && OK(xuiInputViewport(c, 920, 660)));
     REQUIRE(OK(xuiDocumentCreate(NULL, &doc)));
     editor_desc.tView.pDocument = doc;
@@ -162,7 +162,7 @@ int main(void)
 done:
     if (c) CHECK(OK(xuiDestroyChecked(c)));
     if (doc) xuiDocumentRelease(doc);
-    if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Document Find result navigation: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

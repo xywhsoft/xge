@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #define main quote_nested_main
 #include "xui_document_quote_nested_test.c"
 #undef main
@@ -266,11 +267,11 @@ static void source_hidden_quote_case(void)
 #ifdef XUI_QUOTE_TEST_EDITOR
 static void source_editor_cases(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     size_t ci; unsigned reverse, gaps;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK &&
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     for (ci = 0; ci < sizeof(source_cases) / sizeof(source_cases[0]); ci++)
     for (reverse = 0; reverse < 2; reverse++)
@@ -310,7 +311,7 @@ static void source_editor_cases(void)
         copy_source(d, restored, sizeof(restored)); CHECK(!strcmp(restored, output));
         xuiWidgetDestroy(editor); xuiDocumentRelease(d);
     }
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Quote source editor: 72 Query/CanExecute/Wrap/Execute cases, valid selection, three views, shared Undo/Redo");
 }
 #endif

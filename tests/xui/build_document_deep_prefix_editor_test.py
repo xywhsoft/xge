@@ -20,7 +20,7 @@ sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 library = build / ('xge.dll' if os.name == 'nt' else 'libxge.so')
 config = build / 'xge_build_config.h'
 test = test_dir / 'xui_document_deep_prefix_editor_test.c'
-paths = {Path(__file__).resolve(), test, test_dir / 'xui_document_deep_prefix_editor_cases.h', library, config, root / 'src/xui/core/xui_unicode.c', root / 'tests/xui/xui_test_proxy.c'}
+paths = {Path(__file__).resolve(), test, test_dir / 'xui_document_deep_prefix_editor_cases.h', library, config, root / 'src/xui/core/xui_unicode.c', root / 'tests/xui/xui_test_recorder.c', root / 'tests/xui/xui_test_draw.c', root / 'tests/xui/run_internal.py', build / 'link.rsp'}
 paths.update(root.glob('include/*.h'))
 paths.update(root.glob('src/**/*.h'))
 paths.update(root.glob('extlibs/xrt/*.h'))
@@ -34,9 +34,7 @@ folder.mkdir(parents=True, exist_ok=False)
 with (folder / 'inputs.json').open('x', encoding='utf-8') as stream:
     json.dump(inputs, stream, indent=2)
 flags = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-    '-DXGE_DLL', '-DXUI_DLL', '-I' + str(root / 'include'), '-I' + str(root), '-I' + str(unicode_dir), '-include', str(config)]
-links = ([build / 'xge.lib', '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32',
-    '-lole32', '-lwinmm', '-lavrt'] if os.name == 'nt' else [library, '-lm', '-ldl', '-lpthread'])
+    '-I' + str(root / 'include'), '-I' + str(root), '-I' + str(unicode_dir), '-include', str(config)]
 env = os.environ.copy()
 key = 'PATH' if os.name == 'nt' else 'LD_LIBRARY_PATH'
 env[key] = str(build) + os.pathsep + env.get(key, '')
@@ -64,13 +62,13 @@ def run(name, command):
     return output
 
 executable = folder / ('deep-prefix-editor.exe' if os.name == 'nt' else 'deep-prefix-editor')
-run('compile', ['gcc', *flags, test, root / 'tests/xui/xui_test_proxy.c', root / 'src/xui/core/xui_unicode.c', *links, '-o', executable])
+run('compile', [sys.executable, root / 'tests/xui/run_internal.py', '--sdk', build, '--link', 'gcc', *flags, test, '-o', executable])
 output = run('editor672', [executable])
-assert 'Wide/deep prefix Editor: 672 independent-source external-command/three-mode/shared-history and visual-Enter/continued-input cases passed; proxy backend.' in output
+assert 'Wide/deep prefix Editor: 672 independent-source external-command/three-mode/shared-history and visual-Enter/continued-input cases passed; test recorder.' in output
 with (folder / 'report.json').open('x', encoding='utf-8') as stream:
     json.dump({'platform': sys.platform, 'checks': checks, 'inputs_sha256': sha(folder / 'inputs.json'),
         'library_sha256': sha(library), 'executable_sha256': sha(executable), 'editor_cases': 672,
         'external_paragraph_command_observer': True, 'visual_container_enter_and_continued_input': True,
-        'shared_history_and_three_modes': True, 'inputs_unchanged': True, 'backend': 'proxy',
+        'shared_history_and_three_modes': True, 'inputs_unchanged': True, 'backend': 'recorder',
         'physical_platform_acceptance': False, 'full_document_acceptance': False, 'status': 'passed'}, stream, indent=2)
 print(output.splitlines()[-1], flush=True)

@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,14 +18,14 @@ static void record_glyph(const char* text, xui_rect_t rect)
         draw_count < sizeof(draws) / sizeof(draws[0]));
     draws[draw_count].first = text[0]; draws[draw_count++].rect = rect;
 }
-static int record_text(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int record_text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
     record_glyph(text, rect);
     return base_text(p, d, pTextItem, rect, color, flags);
 }
-static int record_spans(xui_proxy p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int record_spans(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -59,7 +59,7 @@ int main(void)
 {
     static const double scrolls[] = {0, 600.25, 900.5};
     const float zoom = 1.25f, gap = .35f, spacing = .35f;
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font, sized;
+    xui_test_recorder_t proxy; xui_context context; xui_font font, sized;
     xui_surface target; xui_draw_context draw; xui_text_shape_t shape = {0};
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0};
@@ -67,12 +67,12 @@ int main(void)
     uint64_t paragraphs[PARAGRAPHS], text_nodes[PARAGRAPHS];
     double tops[PARAGRAPHS], height, line_height, glyph_width, expected_height = 0;
     int empty[PARAGRAPHS], exact, i, phase, split_round_cases = 0;
-    xuiTestProxyInit(&proxy);
-    base_text = proxy.tProxy.drawText; proxy.tProxy.drawText = record_text;
-    base_spans = proxy.tProxy.drawTextSpans; proxy.tProxy.drawTextSpans = record_spans;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "fractional.ttf", 14, 0) == XUI_OK);
-    CHECK(proxy.tProxy.fontCreateSized(&proxy.tProxy, &sized, font, 14 * zoom) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    base_text = proxy.hooks.drawText; proxy.hooks.drawText = record_text;
+    base_spans = proxy.hooks.drawTextSpans; proxy.hooks.drawTextSpans = record_spans;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "fractional.ttf", 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontCreateSized(&proxy.hooks, &sized, font, 14 * zoom) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &target, 360, 240, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     CHECK(xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=sized, .sText="A", .iTextSize=1, .iFlags=0}, &shape) == XUI_OK);
@@ -138,10 +138,10 @@ int main(void)
             }
         }
         draw_count = 0;
-        CHECK(proxy.tProxy.drawBegin(&proxy.tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -scroll,
             (xui_rect_t){0, 0, 320, 240}, NULL, 0) == XUI_OK);
-        CHECK(proxy.tProxy.drawEnd(&proxy.tProxy, draw) == XUI_OK);
+        CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
         CHECK(draw_count == expected_count);
         for (i = 0; i < (int)draw_count; i++) {
             CHECK(draws[i].first == expected[i].first);
@@ -153,8 +153,8 @@ int main(void)
     CHECK(split_round_cases > 0);
     CHECK(span_draw_count >= 2);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document); xuiDestroy(context);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, sized); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
+    proxy.hooks.fontDestroy(&proxy.hooks, sized); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Unified Document fractional geometry: 48 paragraphs, decimal spacing/zoom/scroll, line caret/hit and final-pixel rounding passed");
     return 0;
 }

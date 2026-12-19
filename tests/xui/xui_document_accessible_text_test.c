@@ -1,6 +1,6 @@
 #include "xui_document_ui.h"
 #include "../src/xui/accessibility/xui_accessibility_text_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +27,7 @@ static void value_free(void* user, void* pointer) { (void)user; free(pointer); }
 
 static void live_value_projection(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     xui_document document;
@@ -39,9 +39,9 @@ static void live_value_projection(void)
     xui_doc_editor_desc_t ed = {.iSize = sizeof(ed), .iMode = XUI_DOC_SOURCE_TEXT};
     int result;
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(&desc, &document) == XUI_OK);
     CHECK(xuiDocumentLoadMarkdown(document, markdown, sizeof(markdown) - 1) == XUI_OK);
@@ -78,7 +78,7 @@ static void live_value_projection(void)
 
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 static void text(xui_internal_accessible_text_range* range, const char* expected)
@@ -117,15 +117,14 @@ static void release_on_worker(xui_internal_accessible_text_range* range)
 #endif
 static void scenario(int profile, uint32_t mode)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document, replacement; xui_widget editor, view;
     xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0}; xui_doc_view_desc_t vd = {0};
     xui_internal_accessible_text_range *whole, *range, *clone, *caret, *point, *child, *reader;
     xui_rect_t rectangles[32], world, content; uint64_t first, last, length, total; int i, child_seen = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     CHECK(xuiSetViewportSize(context, 800, 600) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.iProfile = (uint32_t)profile;
     CHECK(xuiDocumentCreate(&desc, &document) == XUI_OK);
@@ -206,7 +205,7 @@ static void scenario(int profile, uint32_t mode)
     xuiDestroy(context);
     CHECK(clone->ops->getText(clone, NULL, 0, &length) == XUI_DOC_ERROR_STALE);
     release_on_worker(clone); xuiDocumentRelease(document); xuiDocumentRelease(replacement);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Tracked Document text ranges passed: profile=%d mode=%u\n", profile, mode);
 }
 static void offsets(xui_internal_accessible_text_range* range, uint64_t expected_first, uint64_t expected_last)
@@ -222,14 +221,13 @@ static void offsets(xui_internal_accessible_text_range* range, uint64_t expected
 static void navigation(int profile, uint32_t mode)
 {
     static const char source[]="hello,  world! e\xcc\x81 \xf0\x9f\x98\x80 ababa\n\nSECOND \xe2\x84\xaa \xce\xa3 \xcf\x83 \xcf\x82 a+b\n";
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_doc_desc_t desc={0}; xui_doc_editor_desc_t ed={0}; xui_doc_view_desc_t vd={0};
     xui_document document; xui_widget editor,view; xui_doc_range_t selected;
     xui_internal_accessible_text_range *whole,*range,*peer,*found,*reverse,*reader;
     uint64_t first,last,length; int equal,order,actual,unit;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context)==XUI_OK);
-    CHECK(xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(context,font)==XUI_OK);
     desc.iSize=sizeof(desc);desc.iProfile=(uint32_t)profile;
     CHECK(xuiDocumentCreate(&desc,&document)==XUI_OK);
@@ -319,7 +317,7 @@ static void navigation(int profile, uint32_t mode)
     xuiDestroy(context);
     CHECK(found->ops->move(found,XUI_INTERNAL_TEXT_WORD,1,&actual)==XUI_DOC_ERROR_STALE && actual==0);
     found->ops->release(found);xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    proxy.hooks.fontDestroy(&proxy.hooks,font);
     printf("Document text navigation passed: profile=%d mode=%u\n",profile,mode);
 }
 #include "xui_document_visual_line_cases.h"

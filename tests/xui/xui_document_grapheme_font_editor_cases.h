@@ -1,12 +1,12 @@
 #include "xui_document_grapheme_font_model.h"
-static void document_grapheme_font_editor(xui_test_proxy_state_t* proxy)
+static void document_grapheme_font_editor(xui_test_recorder_t* proxy)
 {
     static const uint32_t styles[] = {0, XUI_DOC_BOLD, XUI_DOC_SUPERSCRIPT, XUI_DOC_SUBSCRIPT};
     xui_context context; unsigned form, style;
-    unit_font_base_shape = proxy->tProxy.textShape; proxy->tProxy.textShape = unit_shape;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &unit_fonts[0], "unit-editor.ttf", 20, 0) == XUI_OK &&
-        proxy->tProxy.fontLoadFile(&proxy->tProxy, &unit_fonts[1], "unit-editor-bold.ttf", 40, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    unit_font_base_shape = proxy->hooks.textShape; proxy->hooks.textShape = unit_shape;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &unit_fonts[0], "unit-editor.ttf", 20, 0) == XUI_OK &&
+        proxy->hooks.fontLoadFile(&proxy->hooks, &unit_fonts[1], "unit-editor-bold.ttf", 40, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, unit_fonts[0]) == XUI_OK);
     for (unit_sample = 0; unit_sample < 3; unit_sample++) for (form = 0; form < 2; form++)
     for (style = 0; style < (form ? 2u : 4u); style++) {
@@ -92,7 +92,7 @@ static void document_grapheme_font_editor(xui_test_proxy_state_t* proxy)
         caret = xuiEditGetCaretRect(editor); CHECK(fabs((double)caret.fX - content.fX - advance) < .01);
         xuiWidgetDestroy(editor); xuiDocumentRelease(document);
     }
-    xuiDestroy(context); proxy->tProxy.textShape = unit_font_base_shape;
-    proxy->tProxy.fontDestroy(&proxy->tProxy, unit_fonts[0]); proxy->tProxy.fontDestroy(&proxy->tProxy, unit_fonts[1]);
+    xuiDestroy(context); proxy->hooks.textShape = unit_font_base_shape;
+    proxy->hooks.fontDestroy(&proxy->hooks, unit_fonts[0]); proxy->hooks.fontDestroy(&proxy->hooks, unit_fonts[1]);
     puts("Cross-font grapheme editor: combining/ZWJ/RI, Rich font/script and Markdown strong/entity splits, arrows, pointer, whole-unit backspace and exact undo passed");
 }

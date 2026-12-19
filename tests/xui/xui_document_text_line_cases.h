@@ -60,7 +60,7 @@ static xui_widget text_line_view(xui_context context, xui_document document, uin
 }
 static void text_line_cases(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_document document; xui_document_transaction transaction; xui_widget view;
     xui_doc_desc_t desc = {0}; uint64_t paragraph, table, row, cell;
     static const uint64_t wrap[] = {0, 3, 7, 8, 11};
@@ -71,9 +71,8 @@ static void text_line_cases(void)
     static const uint64_t inactive[] = {0, 10, 18};
     static const uint64_t fenced[] = {0, 4, 5, 15, 18, 23, 28};
     static const uint64_t definitions[] = {0, 14};
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
@@ -141,6 +140,6 @@ static void text_line_cases(void)
     view = text_line_view(context, document, XUI_DOC_LIVE_MARKDOWN, 100);
     text_line_partition(view, "[id]: /target\n", definitions, sizeof(definitions) / sizeof(*definitions));
     xuiWidgetDestroy(view); xuiDocumentRelease(document);
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document line units: wrapped/empty/hard-break/table/SOURCE/VISUAL/LIVE/CRLF/count/endpoints passed");
 }

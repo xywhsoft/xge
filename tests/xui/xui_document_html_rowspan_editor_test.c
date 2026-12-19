@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,11 +41,11 @@ static int clipboard_cases(void)
         "<table><tbody><tr><td rowspan='0'>A</td><td>B</td></tr><tr><td>C</td></tr></tbody></table>",
         "<table><thead><tr><th rowspan='0'>H</th><th>I</th></tr><tr><th>J</th></tr></thead><tbody><tr><td rowspan='0'>A</td><td>B</td></tr><tr><td>C</td></tr><tr><td>D</td></tr></tbody></table>"
     };
-    xui_test_proxy_state_t proxy; xui_context context=NULL; xui_font font=NULL;
+    xui_test_recorder_t proxy; xui_context context=NULL; xui_font font=NULL;
     unsigned i;
-    setvbuf(stdout,NULL,_IONBF,0);xuiTestProxyInit(&proxy);
-    EDIT_CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
-    EDIT_CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    setvbuf(stdout,NULL,_IONBF,0);xuiTestRecorderInit(&proxy);
+    EDIT_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
+    EDIT_CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     EDIT_CHECK(xuiSetDefaultFont(context,font)==XUI_OK);
     for(i=0;i<2;i++) {
         xui_document document=NULL,pasted=NULL;
@@ -56,7 +56,7 @@ static int clipboard_cases(void)
         EDIT_CHECK(xuiDocumentAcquireSnapshot(document,&before)==XUI_OK);
         EDIT_CHECK(xuiDocumentMarkSaved(document,before)==XUI_OK);
         editor=editor_create(context,document);
-        EDIT_CHECK(xuiTestProxySetClipboardText(&proxy,"fallback")==XUI_OK);
+        EDIT_CHECK(xuiTestRecorderSetClipboardText(&proxy,"fallback")==XUI_OK);
         proxy.iClipboardDocumentSize=0;proxy.iClipboardHtmlSize=strlen(html[i]);
         memcpy(proxy.arrClipboardHtml,html[i],proxy.iClipboardHtmlSize);
         EDIT_CHECK(xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_PASTE)==XUI_OK);
@@ -84,10 +84,10 @@ static int clipboard_cases(void)
         EDIT_CHECK(xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_UNDO)==XUI_OK && !xuiDocumentCanUndo(pasted));
         xuiWidgetDestroy(editor);xuiDocumentRelease(pasted);
         xuiDocumentSnapshotRelease(after);xuiDocumentSnapshotRelease(before);xuiDocumentRelease(document);
-        printf("HTML rowspan Editor case%u: HTML-only Paste, row-group spans, Copy/native Paste and one-step Undo/Redo passed; proxy backend\n",i);
+        printf("HTML rowspan Editor case%u: HTML-only Paste, row-group spans, Copy/native Paste and one-step Undo/Redo passed; test recorder\n",i);
     }
-    xuiDestroy(context);proxy.tProxy.fontDestroy(&proxy.tProxy,font);
-    puts("HTML rowspan Editor: two clipboard/history cases passed; proxy backend");
+    xuiDestroy(context);proxy.hooks.fontDestroy(&proxy.hooks,font);
+    puts("HTML rowspan Editor: two clipboard/history cases passed; test recorder");
     return 0;
 }
 
@@ -96,14 +96,14 @@ static int clipboard_cases(void)
 int main(void)
 {
     static const char html[]="<table><tbody><tr><td rowspan='0'>A</td><td>B</td></tr><tr><td>C</td></tr></tbody></table>";
-    xui_test_proxy_state_t proxy;xui_context context=NULL;xui_font font=NULL;xui_surface target=NULL;
+    xui_test_recorder_t proxy;xui_context context=NULL;xui_font font=NULL;xui_surface target=NULL;
     xui_document document=NULL;xui_document_fragment fragment=NULL;xui_document_transaction txn=NULL;
     xui_document_snapshot snapshot=NULL;xui_widget editor;
     uint64_t table,count,row0,row1,cells[3];unsigned width;
     xui_rect_i_t damage={0,0,640,400};
     clipboard_cases();
-    xuiTestProxyInit(&proxy);EDIT_CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
-    EDIT_CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy);EDIT_CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
+    EDIT_CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     EDIT_CHECK(xuiSetDefaultFont(context,font)==XUI_OK);
     EDIT_CHECK(xuiTestSurfaceCreate(&proxy,&target,640,400,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
     EDIT_CHECK(xuiDocumentCreate(NULL,&document)==XUI_OK);
@@ -151,15 +151,15 @@ int main(void)
             EDIT_CHECK(xuiDocumentRendererSetSnapshot(renderer,snapshot,NULL)==XUI_OK);
             EDIT_CHECK(xuiDocumentRendererLayout(renderer,width?640:240,0,400)==XUI_OK);
             xuiTestSurfaceReset(target);
-            EDIT_CHECK(proxy.tProxy.drawBegin(&proxy.tProxy,&draw,target)==XUI_OK);
+            EDIT_CHECK(proxy.hooks.drawBegin(&proxy.hooks,&draw,target)==XUI_OK);
             EDIT_CHECK(xuiDocumentRendererDraw(renderer,draw,0,0,(xui_rect_t){0,0,width?640:240,400},NULL,0)==XUI_OK);
-            EDIT_CHECK(proxy.tProxy.drawEnd(&proxy.tProxy,draw)==XUI_OK);
+            EDIT_CHECK(proxy.hooks.drawEnd(&proxy.hooks,draw)==XUI_OK);
             EDIT_CHECK(xuiTestSurfaceGetTextDrawCount(target)>=3);
             xuiDocumentRendererRelease(renderer);xuiDocumentSnapshotRelease(snapshot);
         }
     }
     xuiWidgetDestroy(editor);xuiDocumentRelease(document);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy,target);xuiDestroy(context);proxy.tProxy.fontDestroy(&proxy.tProxy,font);
-    puts("HTML rowspan Editor geometry:240/640 widths, merged cell bounds, lower-row hit and actual draw requests passed; proxy backend");
+    proxy.hooks.surfaceDestroy(&proxy.hooks,target);xuiDestroy(context);proxy.hooks.fontDestroy(&proxy.hooks,font);
+    puts("HTML rowspan Editor geometry:240/640 widths, merged cell bounds, lower-row hit and actual draw requests passed; test recorder");
     return 0;
 }

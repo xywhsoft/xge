@@ -24,14 +24,14 @@ static void ligature_draw_check(const char* text, int bytes, xui_rect_t rect)
             ligature_draw_wrap == 2 || (ligature_draw_wrap && ligature_draw_count) ? 10 : ligature_draw_width)) < .01);
     ligature_draw_count++;
 }
-static int ligature_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int ligature_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
     ligature_draw_check(text, (int)strlen(text), rect);
     return ligature_base_text(proxy, draw, pTextItem, rect, color, flags);
 }
-static int ligature_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int ligature_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -41,14 +41,14 @@ static int ligature_spans(xui_proxy proxy, xui_draw_context draw, const xui_text
     result = ligature_base_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
     ligature_draw_expected = expected; return result;
 }
-static void document_ligature_carets(xui_test_proxy_state_t* proxy)
+static void document_ligature_carets(xui_test_recorder_t* proxy)
 {
     xui_context context; xui_font font; xui_surface surface; unsigned variant, pass;
-    ligature_base_shape = proxy->tProxy.textShape; proxy->tProxy.textShape = ligature_shape;
-    ligature_base_text = proxy->tProxy.drawText; proxy->tProxy.drawText = ligature_text;
-    ligature_base_spans = proxy->tProxy.drawTextSpans; proxy->tProxy.drawTextSpans = ligature_spans;
-    CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "ligature.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
+    ligature_base_shape = proxy->hooks.textShape; proxy->hooks.textShape = ligature_shape;
+    ligature_base_text = proxy->hooks.drawText; proxy->hooks.drawText = ligature_text;
+    ligature_base_spans = proxy->hooks.drawTextSpans; proxy->hooks.drawTextSpans = ligature_spans;
+    CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "ligature.ttf", 20, 0) == XUI_OK &&
+        xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK && xuiTestSurfaceCreate(proxy, &surface, 320, 200, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     for (ligature_caret_mode = 0; ligature_caret_mode < 2; ligature_caret_mode++)
     for (ligature_sample = 0; ligature_sample < 5; ligature_sample++) for (variant = 0; variant < 6; variant++) {
@@ -129,9 +129,9 @@ static void document_ligature_carets(xui_test_proxy_state_t* proxy)
                 snprintf(displayed, sizeof(displayed), "%sX", ligature_patterns[ligature_sample]);
                 ligature_draw_expected = displayed; ligature_draw_left = left.x; ligature_draw_top = left.y;
                 ligature_draw_width = ligature_sample == 1 ? 28 : 22; ligature_draw_count = 0;
-                CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+                CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-                    proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && ligature_draw_count == (ligature_sample == 3 ? 2u : 1u));
+                    proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && ligature_draw_count == (ligature_sample == 3 ? 2u : 1u));
                 ligature_draw_expected = NULL;
             }
         }
@@ -152,9 +152,9 @@ static void document_ligature_carets(xui_test_proxy_state_t* proxy)
                     xuiDocumentRendererGetCaretRect(renderer, &end, &eof) == XUI_OK && fabs(eof.x - 10) < .01 && fabs(eof.y - (rows - 1) * 24) < .01);
                 ligature_draw_expected = source; ligature_draw_wrap = wrap; ligature_draw_count = 0;
                 ligature_draw_left = ligature_draw_top = 0; ligature_draw_width = ligature_sample == 1 ? 18 : 12;
-                CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK &&
+                CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 320, 200}, NULL, 0) == XUI_OK &&
-                    proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK && ligature_draw_count == rows);
+                    proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK && ligature_draw_count == rows);
                 ligature_draw_expected = NULL; ligature_draw_wrap = 0;
             }
             CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 200) == XUI_OK);
@@ -184,9 +184,9 @@ static void document_ligature_carets(xui_test_proxy_state_t* proxy)
         }
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
-    proxy->tProxy.textShape = ligature_base_shape;
-    proxy->tProxy.drawText = ligature_base_text; proxy->tProxy.drawTextSpans = ligature_base_spans;
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, surface);
-    xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
+    proxy->hooks.textShape = ligature_base_shape;
+    proxy->hooks.drawText = ligature_base_text; proxy->hooks.drawTextSpans = ligature_base_spans;
+    proxy->hooks.surfaceDestroy(&proxy->hooks, surface);
+    xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
     puts("Document ligature carets: Unicode grapheme stops inside merged clusters, Rich joined/split, Markdown visual/source/live and code reflow passed");
 }

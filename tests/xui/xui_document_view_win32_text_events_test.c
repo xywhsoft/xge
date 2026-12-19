@@ -10,7 +10,7 @@
 
 #include "xui_document_ui.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(e) do { if (!(e)) { \
@@ -362,7 +362,7 @@ static void run_projection(xui_widget view, xui_doc_position_t first_text,
         (unsigned long)checks, (unsigned long)failures);
 }
 
-static void run_provider(xui_widget view, xui_test_proxy_state_t* proxy,
+static void run_provider(xui_widget view, xui_test_recorder_t* proxy,
     xui_doc_position_t first_text, uint64_t last_paragraph, uint64_t last_text, int paragraphs)
 {
     const int samples = paragraphs > 256 ? 256 : paragraphs;
@@ -383,7 +383,7 @@ static void run_provider(xui_widget view, xui_test_proxy_state_t* proxy,
 
     for (int pass = 0; pass < 3; ++pass) {
         xui_accessible_node_t node = {.iSize = sizeof(node)};
-        xuiTestProxyResetTextCounters(proxy);
+        xuiTestRecorderResetTextCounters(proxy);
         started = milliseconds();
         for (int i = 0; i < samples; ++i) {
             int paragraph = samples == 1 ? 0 : (paragraphs - 1) * i / (samples - 1);
@@ -408,7 +408,7 @@ static void run_provider(xui_widget view, xui_test_proxy_state_t* proxy,
         }
         printf("provider: paragraphs=%d pass=%d reads=%d ms=%.3f shape_calls=%d shape_bytes=%zu\n",
             paragraphs, pass, 2 * samples, milliseconds() - started,
-            xuiTestProxyGetTextShapeCount(proxy), xuiTestProxyGetTextShapeBytes(proxy));
+            xuiTestRecorderGetTextShapeCount(proxy), xuiTestRecorderGetTextShapeBytes(proxy));
         fflush(stdout);
     }
 
@@ -493,13 +493,13 @@ int main(int argc, char** argv)
         WS_OVERLAPPEDWINDOW, 0, 0, 760, 460, NULL, NULL, wc.hInstance, NULL);
     RECT bounds;
     REQUIRE(window && GetClientRect(window, &bounds));
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_font font;
     xui_widget root, view;
     xui_document_transaction t;
-    xuiTestProxyInit(&proxy);
-    REQUIRE(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    REQUIRE(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    REQUIRE(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    REQUIRE(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0) == XUI_OK);
     REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiSetViewportSize(context, bounds.right, bounds.bottom) == XUI_OK);
     REQUIRE(xuiDocumentCreate(NULL, &document) == XUI_OK && xuiDocumentBeginTransaction(document, NULL, &t) == XUI_OK);
@@ -577,7 +577,7 @@ int main(int argc, char** argv)
 cleanup:
     xuiDestroy(context);
     xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     DestroyWindow(window);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();

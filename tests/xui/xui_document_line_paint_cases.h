@@ -6,7 +6,8 @@ static unsigned line_created,line_freed,line_cached,line_raw,line_shapes;
 static int line_fail_after,line_reject,line_draw_fail;
 static const line_paint_data* line_expected_raw;
 static void line_free(void* p){line_freed++;free(p);}
-static int line_shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t* out)
+XUI_TEST_PAINT_OWNER(line_free);
+static int line_shape(xui_test_hooks p,const xui_text_item_t* item,xui_text_shape_t* out)
 {
     int result;line_shapes++;result=line_base_shape(p,item,out);
     if(result==XUI_OK && (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT)){
@@ -15,11 +16,11 @@ static int line_shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t* 
         CHECK(item->iTextSize>0 && item->iTextSize<(int)sizeof(data->text));
         data=calloc(1,sizeof(*data));CHECK(data);data->bytes=item->iTextSize;
         memcpy(data->text,item->sText,(size_t)data->bytes);
-        out->pPaint=data;out->paintFree=line_free;out->iPaintBytes=sizeof(*data);line_created++;
+        out->pPaint=data;out->paintFree=line_free;out->pPaintOwnership=&line_freeOps;out->iPaintBytes=sizeof(*data);line_created++;
     }
     return result;
 }
-static int line_draw(xui_proxy p,xui_draw_context d,const xui_text_shape_t* shape,int start,int end,
+static int line_draw(xui_test_hooks p,xui_draw_context d,const xui_text_shape_t* shape,int start,int end,
     xui_rect_t rect,uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count)
 {
     line_paint_data* data=shape->pPaint;
@@ -30,25 +31,25 @@ static int line_draw(xui_proxy p,xui_draw_context d,const xui_text_shape_t* shap
     if(line_reject){line_expected_raw=data;return XUI_ERROR_UNSUPPORTED;}
     line_cached++;return XUI_OK;
 }
-static int line_raw_draw(xui_proxy p,xui_draw_context d,const xui_text_item_t* item,xui_rect_t rect,
+static int line_raw_draw(xui_test_hooks p,xui_draw_context d,const xui_text_item_t* item,xui_rect_t rect,
     uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
 {
     CHECK(line_expected_raw && item->iTextSize==line_expected_raw->bytes &&
         !memcmp(item->sText,line_expected_raw->text,(size_t)item->iTextSize));
     line_expected_raw=NULL;line_raw++;return line_base_spans(p,d,item,rect,color,flags,spans,count);
 }
-static void document_line_paint_contract(xui_test_proxy_state_t* state)
+static void document_line_paint_contract(xui_test_recorder_t* state)
 {
-    xui_proxy_t p=state->tProxy;xui_context c;xui_font font;xui_surface surface;
+    xui_test_hooks_t p=state->hooks;p.group=NULL;p.next=NULL;xui_context c;xui_font font;xui_surface surface;
     xui_document d;xui_document_snapshot snapshot;xui_document_renderer r;
     xui_doc_desc_t profile={.iSize=sizeof(profile),.iProfile=XUI_DOCUMENT_MARKDOWN};
     const char* text="\xce\xbb \xce\xbb \xce\xbb";
     line_base_shape=p.textShape;line_base_spans=p.drawTextSpans;
     p.textShape=line_shape;p.drawTextSpans=line_raw_draw;p.drawTextShapeRangeSpans=line_draw;
     line_created=line_freed=line_cached=line_raw=line_shapes=0;line_reject=line_draw_fail=0;line_expected_raw=NULL;
-    CHECK(xuiCreate(&c)==XUI_OK && xuiSetProxy(c,&p)==XUI_OK &&
+    CHECK(xuiTestCreate(&p, NULL, &c)==XUI_OK &&
         p.fontLoadFile(&p,&font,"final-row.ttf",20,0)==XUI_OK && xuiSetDefaultFont(c,font)==XUI_OK &&
-        xuiTestSurfaceCreate(state,&surface,160,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK &&
+        p.surfaceCreateRGBA(&p,&surface,160,160,NULL,0,XUI_SURFACE_USAGE_TARGET)==XUI_OK &&
         xuiDocumentCreate(&profile,&d)==XUI_OK && xuiDocumentLoadMarkdown(d,text,strlen(text))==XUI_OK &&
         xuiDocumentAcquireSnapshot(d,&snapshot)==XUI_OK && xuiDocumentRendererCreate(c,NULL,&r)==XUI_OK &&
         xuiDocumentRendererSetSnapshot(r,snapshot,NULL)==XUI_OK);xuiDocumentSnapshotRelease(snapshot);

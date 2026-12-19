@@ -8,7 +8,7 @@ static unsigned span_paint_shape_error;
 static unsigned span_paint_sample, span_paint_capture, span_paint_calls, span_paint_error;
 static struct { char text[32]; xui_rect_t rect, clip; uint32_t color, last; int clipped; } span_paint_journal[16];
 static const char* const span_paint_sources[] = {"AVX", "fiX", "e\xcc\x81iX"};
-static int span_paint_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int span_paint_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -35,7 +35,7 @@ static int span_paint_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, x
     }
     return result;
 }
-static int span_paint_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int span_paint_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -51,7 +51,7 @@ static int span_paint_text(xui_proxy proxy, xui_draw_context draw, const xui_tex
     return span_paint_base_text(proxy, draw, pTextItem, rect, color, flags);
 }
 static xui_draw_text_spans_proc span_paint_base_spans;
-static int span_paint_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* item,
+static int span_paint_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* item,
     xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     if (span_paint_capture) {
@@ -63,40 +63,40 @@ static int span_paint_spans(xui_proxy proxy, xui_draw_context draw, const xui_te
     }
     return span_paint_base_spans(proxy, draw, item, rect, color, flags, spans, count);
 }
-static int span_paint_clip_set(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect)
+static int span_paint_clip_set(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect)
 {
     int result = span_paint_base_clip_set(proxy, draw, rect);
     if (result == XUI_OK && span_paint_clip_error && !--span_paint_clip_error) return XUI_ERROR_INVALID_STATE;
     return result;
 }
-static int span_paint_clip_get(xui_proxy proxy, xui_draw_context draw, xui_rect_t* rect, int* clipped)
+static int span_paint_clip_get(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t* rect, int* clipped)
 {
     if (span_paint_get_error && !--span_paint_get_error) return XUI_ERROR_INVALID_STATE;
     return span_paint_base_clip_get(proxy, draw, rect, clipped);
 }
-static int span_paint_clip_clear(xui_proxy proxy, xui_draw_context draw)
+static int span_paint_clip_clear(xui_test_hooks proxy, xui_draw_context draw)
 {
     int result = span_paint_base_clip_clear(proxy, draw);
     if (result == XUI_OK && span_paint_clear_error && !--span_paint_clear_error) return XUI_ERROR_INVALID_STATE;
     return result;
 }
-static void document_span_paint(xui_test_proxy_state_t* proxy)
+static void document_span_paint(xui_test_recorder_t* proxy)
 {
     const uint32_t blue = 0xff3366ffu, red = 0xffdd4433u;
-    xui_proxy_t saved = proxy->tProxy; unsigned clipping, variant, pass;
+    xui_test_hooks_t saved = proxy->hooks; unsigned clipping, variant, pass;
     span_paint_base_shape = saved.textShape; span_paint_base_text = saved.drawText; span_paint_base_clip_set = saved.drawClipSet;
     span_paint_base_clip_get = saved.drawClipGet; span_paint_base_clip_clear = saved.drawClipClear;
     for (clipping = 0; clipping < 2; clipping++) {
         xui_context context; xui_font font; xui_surface surface; xui_surface_desc_t target = {0};
-        proxy->tProxy.textShape = span_paint_shape; proxy->tProxy.drawText = span_paint_text;
-        span_paint_base_spans = saved.drawTextSpans; proxy->tProxy.drawTextSpans = span_paint_spans;
-        proxy->tProxy.drawClipSet = span_paint_clip_set;
-        proxy->tProxy.drawClipGet = span_paint_clip_get; proxy->tProxy.drawClipClear = span_paint_clip_clear;
-        CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "spans.ttf", 20, 0) == XUI_OK &&
-            xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+        proxy->hooks.textShape = span_paint_shape; proxy->hooks.drawText = span_paint_text;
+        span_paint_base_spans = saved.drawTextSpans; proxy->hooks.drawTextSpans = span_paint_spans;
+        proxy->hooks.drawClipSet = span_paint_clip_set;
+        proxy->hooks.drawClipGet = span_paint_clip_get; proxy->hooks.drawClipClear = span_paint_clip_clear;
+        CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &font, "spans.ttf", 20, 0) == XUI_OK &&
+            xuiTestCreate(&proxy->hooks, NULL, &context) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
         target.iKind = XUI_SURFACE_KIND_TEXTURE; target.iFormat = XUI_SURFACE_FORMAT_RGBA8;
         target.iWidth = 320; target.iHeight = 200; target.iFlags = XUI_SURFACE_USAGE_TARGET;
-        CHECK(proxy->tProxy.surfaceCreate(&proxy->tProxy, &surface, &target) == XUI_OK);
+        CHECK(proxy->hooks.surfaceCreate(&proxy->hooks, &surface, &target) == XUI_OK);
         for (span_paint_sample = 0; span_paint_sample < 3; span_paint_sample++) for (variant = 0; variant < 6; variant++) {
             const char* body = span_paint_sources[span_paint_sample]; size_t bytes = strlen(body), middle = span_paint_sample == 2 ? 3 : 1;
             xui_document document; xui_document_snapshot snapshot; xui_document_renderer renderer;
@@ -150,8 +150,8 @@ static void document_span_paint(xui_test_proxy_state_t* proxy)
                         xuiDocumentSnapshotComparePositions(snapshot, &hit, &at, &order) == XUI_OK && !order);
                     xuiDocumentSnapshotRelease(snapshot);
                 }
-                CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK);
-                if (clipping) CHECK(proxy->tProxy.drawClipSet(&proxy->tProxy, draw, clip) == XUI_OK);
+                CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK);
+                if (clipping) CHECK(proxy->hooks.drawClipSet(&proxy->hooks, draw, clip) == XUI_OK);
                 span_paint_calls = 0; span_paint_capture = 1;
                 result = xuiDocumentRendererDraw(renderer, draw, 0, 0, clip, NULL, 0); span_paint_capture = 0;
                 {
@@ -167,13 +167,13 @@ static void document_span_paint(xui_test_proxy_state_t* proxy)
                     }
                     if (variant == 2) CHECK(span_paint_journal[0].color == blue &&
                         span_paint_journal[0].last == red && span_paint_journal[0].clipped);
-                    if (clipping) CHECK(proxy->tProxy.drawClipGet(&proxy->tProxy, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&clip, &restored, sizeof(clip)));
+                    if (clipping) CHECK(proxy->hooks.drawClipGet(&proxy->hooks, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&clip, &restored, sizeof(clip)));
                 }
                 if (clipping && !pass && !span_paint_sample && variant == 2) {
                     static const unsigned errors[] = {1, 2}; unsigned failure;
                     xui_rect_t original = {2, 3, 200, 80};
                     for (failure = 0; failure < sizeof(errors) / sizeof(*errors) + 1; failure++) {
-                        CHECK(proxy->tProxy.drawClipSet(&proxy->tProxy, draw, original) == XUI_OK);
+                        CHECK(proxy->hooks.drawClipSet(&proxy->hooks, draw, original) == XUI_OK);
                         span_paint_calls = 0; span_paint_capture = 1;
                         if (failure < sizeof(errors) / sizeof(*errors)) span_paint_clip_error = errors[failure];
                         else span_paint_error = 1;
@@ -181,23 +181,23 @@ static void document_span_paint(xui_test_proxy_state_t* proxy)
                         span_paint_capture = 0;
                         if (result != XUI_ERROR_INVALID_STATE) fprintf(stderr, "Span paint failure=%u result=%d clip-left=%u text-left=%u\n", failure, result, span_paint_clip_error, span_paint_error);
                         CHECK(result == XUI_ERROR_INVALID_STATE && !span_paint_clip_error && !span_paint_error &&
-                            proxy->tProxy.drawClipGet(&proxy->tProxy, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&original, &restored, sizeof(original)));
+                            proxy->hooks.drawClipGet(&proxy->hooks, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&original, &restored, sizeof(original)));
                         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0, clip, NULL, 0) == XUI_OK &&
-                            proxy->tProxy.drawClipGet(&proxy->tProxy, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&original, &restored, sizeof(original)));
+                            proxy->hooks.drawClipGet(&proxy->hooks, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&original, &restored, sizeof(original)));
                     }
                     span_paint_calls = 0; span_paint_capture = 1; span_paint_get_error = 1;
                     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0, clip, NULL, 0) == XUI_ERROR_INVALID_STATE &&
                         !span_paint_get_error && !span_paint_calls);
                     span_paint_capture = 0;
-                    CHECK(proxy->tProxy.drawClipGet(&proxy->tProxy, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&original, &restored, sizeof(original)));
-                    CHECK(proxy->tProxy.drawClipClear(&proxy->tProxy, draw) == XUI_OK);
+                    CHECK(proxy->hooks.drawClipGet(&proxy->hooks, draw, &restored, &has_clip) == XUI_OK && has_clip && !memcmp(&original, &restored, sizeof(original)));
+                    CHECK(proxy->hooks.drawClipClear(&proxy->hooks, draw) == XUI_OK);
                     span_paint_clear_error = 1;
                     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0, clip, NULL, 0) == XUI_ERROR_INVALID_STATE && !span_paint_clear_error &&
-                        proxy->tProxy.drawClipGet(&proxy->tProxy, draw, &restored, &has_clip) == XUI_OK && !has_clip);
+                        proxy->hooks.drawClipGet(&proxy->hooks, draw, &restored, &has_clip) == XUI_OK && !has_clip);
                     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0, clip, NULL, 0) == XUI_OK &&
-                        proxy->tProxy.drawClipGet(&proxy->tProxy, draw, &restored, &has_clip) == XUI_OK && !has_clip);
+                        proxy->hooks.drawClipGet(&proxy->hooks, draw, &restored, &has_clip) == XUI_OK && !has_clip);
                 }
-                CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+                CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
             }
             if (clipping && !span_paint_sample && variant == 1) {
                 uint64_t revision = xuiDocumentGetRevision(document);
@@ -211,8 +211,8 @@ static void document_span_paint(xui_test_proxy_state_t* proxy)
             }
             xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
         }
-        proxy->tProxy.surfaceDestroy(&proxy->tProxy, surface); xuiDestroy(context); proxy->tProxy.fontDestroy(&proxy->tProxy, font);
-        proxy->tProxy = saved;
+        proxy->hooks.surfaceDestroy(&proxy->hooks, surface); xuiDestroy(context); proxy->hooks.fontDestroy(&proxy->hooks, font);
+        proxy->hooks = saved;
     }
     puts("Document span paint: full-line kerning/ligatures/grapheme ownership, color spans, reflow and clip recovery passed");
 }

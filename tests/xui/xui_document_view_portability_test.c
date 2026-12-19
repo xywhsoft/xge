@@ -1,6 +1,6 @@
 #include "xui_document_ui.h"
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,13 +11,13 @@
 
 /* The headless UI test excludes PNG clipboard paths. Fail loudly if either
  * path becomes reachable instead of silently replacing XGE image behavior. */
-int xgeImageInfoMemory(const void* data, int size, int* width, int* height)
+int __wrap_xgeImageInfoMemory(const void* data, int size, int* width, int* height)
 {
     (void)data; (void)size; (void)width; (void)height;
     fprintf(stderr, "unexpected XGE image probe in headless DocumentView tests\n");
     abort();
 }
-int xgeImageEncodePNGEx(int width, int height, const void* pixels,
+int __wrap_xgeImageEncodePNGEx(int width, int height, const void* pixels,
     int stride, uint32_t flags, void** data, size_t* size)
 {
     (void)width; (void)height; (void)pixels; (void)stride;
@@ -27,7 +27,7 @@ int xgeImageEncodePNGEx(int width, int height, const void* pixels,
 }
 
 static void render_view(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy, xui_widget view)
+    xui_test_recorder_t* proxy, xui_widget view)
 {
     xui_rect_t rect = {0, 0, 320, 200};
     xui_rect_i_t damage = {0, 0, 320, 200};
@@ -84,7 +84,7 @@ static int document_view_find_text_x(xui_widget view, xui_doc_node_id text,
 }
 
 static void document_view_pointer_ownership(xui_context context,
-    xui_surface target, xui_test_proxy_state_t* proxy)
+    xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_document document;
     xui_document_transaction txn;
@@ -198,7 +198,7 @@ static void document_view_pointer_ownership(xui_context context,
 }
 
 static void document_editor_queued_pointer_ownership(xui_context context,
-    xui_surface target, xui_test_proxy_state_t* proxy)
+    xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_doc_desc_t md = {0};
     xui_doc_editor_desc_t desc = {0};
@@ -291,7 +291,7 @@ static void source_selection_collapse_prefix(xui_context context)
 }
 int main(void)
 {
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_context context;
     xui_font font;
     xui_surface target;
@@ -305,10 +305,9 @@ int main(void)
     xui_widget view, editor;
     uint64_t paragraph, text_id;
 
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &target, 320, 200,
         XUI_SURFACE_USAGE_TARGET) == XUI_OK);
@@ -696,9 +695,9 @@ int main(void)
         xuiWidgetDestroy(editor); xuiDocumentRelease(document);
     }
 
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Headless Rich/Markdown DocumentView and Editor visual/source/live input, task marker, vertical navigation, undo, hit and draw passed");
     return 0;
 }

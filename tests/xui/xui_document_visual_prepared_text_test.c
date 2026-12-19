@@ -1,6 +1,6 @@
 #include "xui_document_ui.h"
 #include "../src/xui/accessibility/xui_accessibility_text_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "xui_test_time.h"
 #include "../extlibs/xrt/xrt.h"
 #include <stdio.h>
@@ -40,7 +40,7 @@ static void* allocate(void* user,size_t bytes)
 static void deallocate(void* user,void* p)
 {visual_allocator* a=user;if(p){CHECK(atomic_fetch_sub(&a->live,1));free(p);}}
 typedef struct visual_fixture {
-    xui_context context;xui_test_proxy_state_t proxy;xui_font font;
+    xui_context context;xui_test_recorder_t proxy;xui_font font;
     xui_document document;xui_widget editor;visual_allocator allocator;
     xui_internal_accessible_text_range *whole,*retained;
     uint64_t generation,first,last;int observe,callbacks;
@@ -89,10 +89,9 @@ static void start(visual_fixture* f,const char* markdown)
     f->allocator.owner=xrtThreadCurrentId();atomic_init(&f->allocator.calls,0);atomic_init(&f->allocator.live,0);
     atomic_init(&f->allocator.fail_at,UINT64_MAX);atomic_init(&f->allocator.gate,0);
     atomic_init(&f->allocator.entered,0);atomic_init(&f->allocator.resume,0);atomic_init(&f->allocator.fail_worker,0);
-    xuiTestProxyInit(&f->proxy);CHECK(xuiCreate(&f->context)==XUI_OK);
-    CHECK(xuiSetProxy(f->context,&f->proxy.tProxy)==XUI_OK);
+    xuiTestRecorderInit(&f->proxy);CHECK(xuiTestCreate(&f->proxy.hooks, NULL, &f->context)==XUI_OK);
     CHECK(xuiSetViewportSize(f->context,800,600)==XUI_OK);
-    CHECK(f->proxy.tProxy.fontLoadFile(&f->proxy.tProxy,&f->font,"test.ttf",14,0)==XUI_OK);
+    CHECK(f->proxy.hooks.fontLoadFile(&f->proxy.hooks,&f->font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(f->context,f->font)==XUI_OK);
     desc.iSize=sizeof(desc);desc.iProfile=XUI_DOCUMENT_MARKDOWN;
     desc.onAlloc=allocate;desc.onFree=deallocate;desc.pAllocatorUser=&f->allocator;

@@ -10,7 +10,7 @@
 
 #include "xui_document_ui.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define REQUIRE(e) do { if (!(e)) { fprintf(stderr, "setup line %d: %s (Win32 %lu)\n", __LINE__, #e, GetLastError()); ExitProcess(2); } } while (0)
@@ -65,13 +65,13 @@ static void change_focus_during_reveal(void)
     }
 }
 
-static int measure_reentry(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_t* size)
+static int measure_reentry(xui_test_hooks proxy, const xui_text_item_t* item, xui_vec2_t* size)
 {
     change_focus_during_reveal();
     return measure(proxy, item, size);
 }
 
-static int shape_reentry(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* out)
+static int shape_reentry(xui_test_hooks proxy, const xui_text_item_t* item, xui_text_shape_t* out)
 {
     change_focus_during_reveal();
     return shape(proxy, item, out);
@@ -406,20 +406,20 @@ int main(int argc, char** argv)
     RECT bounds;
     REQUIRE(window && GetClientRect(window, &bounds));
 
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     xui_font font;
     const xui_doc_desc_t model = {.iSize = sizeof(model), .iProfile = XUI_DOCUMENT_MARKDOWN};
     char source[4096] = "[First-**Alias**](https://example.invalid/first)\n\n[Neighbor](https://example.invalid/next)\n\nPlain block\n\n";
     for (int i = 0; i < 40; ++i) strcat(source, "Viewport padding.\n\n");
     strcat(source, "[Far](https://example.invalid/far)\n");
     const char replacement[] = "[Fresh](https://example.invalid/fresh)\n";
-    xuiTestProxyInit(&proxy);
-    measure = proxy.tProxy.textMeasure;
-    proxy.tProxy.textMeasure = measure_reentry;
-    shape = proxy.tProxy.textShape;
-    proxy.tProxy.textShape = shape_reentry;
-    OK(xuiCreate(&context)); OK(xuiSetProxy(context, &proxy.tProxy));
-    OK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 16, 0));
+    xuiTestRecorderInit(&proxy);
+    measure = proxy.hooks.textMeasure;
+    proxy.hooks.textMeasure = measure_reentry;
+    shape = proxy.hooks.textShape;
+    proxy.hooks.textShape = shape_reentry;
+    OK(xuiTestCreate(&proxy.hooks, NULL, &context));
+    OK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 16, 0));
     OK(xuiSetDefaultFont(context, font)); OK(xuiSetViewportSize(context, bounds.right, bounds.bottom));
     OK(xuiDocumentCreate(&model, &original)); OK(xuiDocumentCreate(&model, &other));
     OK(xuiDocumentLoadMarkdown(original, source, strlen(source)));
@@ -462,7 +462,7 @@ int main(int argc, char** argv)
     CloseHandle(child.hProcess);
     OK(xuiDestroyChecked(context));
     xuiDocumentRelease(other); xuiDocumentRelease(original);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     DestroyWindow(window);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     CoUninitialize();

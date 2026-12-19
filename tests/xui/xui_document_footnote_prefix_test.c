@@ -1,3 +1,4 @@
+#include "xui_test_recorder.h"
 #define XUI_QUOTE_PREFIX_NO_MAIN
 #include "xui_document_quote_prefix_test.c"
 
@@ -244,9 +245,9 @@ static void foot_cancellation(void)
 #ifdef XUI_QUOTE_TEST_EDITOR
 static void foot_editor(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; unsigned ci, reverse, gaps, total = 0;
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK &&
-        proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xui_test_recorder_t proxy; xui_context context; xui_font font; unsigned ci, reverse, gaps, total = 0;
+    xuiTestRecorderInit(&proxy); CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK &&
+        proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     for (ci = 0; ci < sizeof(foot_cases) / sizeof(foot_cases[0]); ci++)
     for (reverse = 0; reverse < 2; reverse++)
     for (gaps = 0; gaps < 4; gaps++) {
@@ -268,7 +269,7 @@ static void foot_editor(void)
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_REDO) == XUI_OK); foot_equal_source(d, expected);
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); total++;
     }
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     printf("Footnote prefix editor: %u actual DLL Query-Execute-selection / full reload / three-mode shared history cases passed\n", total);
 }
 #endif

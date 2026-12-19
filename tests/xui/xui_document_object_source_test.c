@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -581,10 +581,10 @@ static void footnote_remove_editor_case(xui_context context)
 }
 int main(void)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "object-source.ttf", 14, 0) == XUI_OK);
+    xui_test_recorder_t proxy; xui_context context; xui_font font;
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "object-source.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiInputViewport(context, 640, 480) == XUI_OK);
     rich_case(context); markdown_case(context); markdown_backtick_case(context);
     object_insert_editor_case(context);
@@ -593,7 +593,7 @@ int main(void)
     footnote_editor_case(context);
     footnote_remove_editor_case(context);
     markdown_code_fence_case(); markdown_long_fence_case();
-    xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Document object source editing: Rich/Markdown math, Mermaid, HTML, code fences, atomic rejection and Undo passed");
     return 0;
 }
