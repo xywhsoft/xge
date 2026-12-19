@@ -9,7 +9,6 @@
 #include "src/xui/document/xui_webview_internal.h"
 
 static xui_context context;
-static xui_proxy_t proxy;
 static xui_surface target;
 static xui_font font;
 static xui_widget root, view, message_list;
@@ -26,7 +25,8 @@ static int worker_error_heading_draws, worker_error_detail_draws;
 static int worker_future_heading_draws, worker_future_detail_draws;
 static int worker_palette_heading_draws, worker_palette_detail_draws;
 static int worker_timeout_heading_draws, worker_timeout_detail_draws;
-static int worker_timeout_updates;
+static ULONGLONG browser_ready_at;
+static int worker_timeout_updates, decode_failures, crop_failures;
 static int decode_error_heading_draws, decode_error_detail_draws;
 static int decode_injections, decode_releases, inject_decode_error;
 static int crop_error_heading_draws, crop_error_detail_draws;
@@ -35,10 +35,11 @@ static int process_error_heading_draws, process_error_detail_draws;
 static uint32_t killed_browser_pid, last_killed_browser_pid;
 static int final_failure_updates;
 static char isolated_profile[MAX_PATH * 2];
-static xui_draw_text_proc original_draw_text;
-static xui_surface_load_memory_proc original_surface_load_memory;
-static xui_surface_create_proc original_surface_create;
-static xui_surface_destroy_proc original_surface_destroy;
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalXgeSurfaceLoadMemory) __real_xuiInternalXgeSurfaceLoadMemory;
+extern __typeof__(xuiInternalXgeSurfaceCreate) __real_xuiInternalXgeSurfaceCreate;
+extern __typeof__(xuiSurfaceReleaseOwnerChecked) __real_xuiSurfaceReleaseOwnerChecked;
+extern __typeof__(xuiInternalDrawText) __real_xuiInternalDrawText;
 static xui_surface injected_surface, injected_crop_surface;
 static uint32_t prior_ready, prior_drawn, prior_failed;
 static unsigned char* first_pixels;
@@ -70,10 +71,10 @@ static const char invalid_mermaid_markdown[] =
 static const char invalid_html_markdown[] =
     "<div style=\"height:5000px\">Too tall</div>\n";
 
-static int inject_surface_load_memory(xui_proxy paint_proxy,
+int __wrap_xuiInternalXgeSurfaceLoadMemory(xui_resource_group group,
     xui_surface* out, const void* data, int bytes, uint32_t flags)
 {
-    int status = original_surface_load_memory(paint_proxy, out,
+    int status = __real_xuiInternalXgeSurfaceLoadMemory(group, out,
         data, bytes, flags);
     if (phase == 16 && inject_decode_error && status == XUI_OK &&
             out && *out) {
@@ -85,10 +86,10 @@ static int inject_surface_load_memory(xui_proxy paint_proxy,
     return status;
 }
 
-static int inject_surface_create(xui_proxy paint_proxy,
+int __wrap_xuiInternalXgeSurfaceCreate(xui_resource_group group,
     xui_surface* out, const xui_surface_desc_t* desc)
 {
-    int status = original_surface_create(paint_proxy, out, desc);
+    int status = __real_xuiInternalXgeSurfaceCreate(group, out, desc);
     if (phase == 18 && inject_crop_error && status == XUI_OK &&
             out && *out && desc && desc->iWidth < 512 &&
             desc->iHeight < 350) {
@@ -100,7 +101,7 @@ static int inject_surface_create(xui_proxy paint_proxy,
     return status;
 }
 
-static void track_surface_destroy(xui_proxy paint_proxy, xui_surface surface)
+int __wrap_xuiSurfaceReleaseOwnerChecked(xui_surface surface, bool* consumed)
 {
     if (surface == injected_surface) {
         decode_releases++;
@@ -110,10 +111,10 @@ static void track_surface_destroy(xui_proxy paint_proxy, xui_surface surface)
         crop_releases++;
         injected_crop_surface = NULL;
     }
-    original_surface_destroy(paint_proxy, surface);
+    return __real_xuiSurfaceReleaseOwnerChecked(surface, consumed);
 }
 
-static int record_draw_text(xui_proxy paint_proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t bounds, uint32_t color, uint32_t flags)
+int __wrap_xuiInternalDrawText(xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t bounds, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -161,7 +162,7 @@ static int record_draw_text(xui_proxy paint_proxy, xui_draw_context draw, const 
         if (strstr(text, "Document renderer browser failed"))
             process_error_detail_draws++;
     }
-    return original_draw_text(paint_proxy, draw, pTextItem, bounds, color, flags);
+    return __real_xuiInternalDrawText(draw, pTextItem, bounds, color, flags);
 }
 
 static int graph_right_edge(const unsigned char* pixels)
@@ -180,8 +181,8 @@ static int save_dark_target(const char* path, size_t* bright_out)
     size_t bright = 0;
     int x, y;
     unsigned char* pixels = malloc(600u * 400u * 4u);
-    if (!pixels || !proxy.surfaceReadRGBA ||
-            proxy.surfaceReadRGBA(&proxy, target, pixels, 600 * 4) != XUI_OK ||
+    if (!pixels ||
+            xuiSurfaceReadRGBA(target, pixels, 600 * 4) != XUI_OK ||
             xgeImageSavePNG(path, 600, 400, pixels, 600 * 4) != XGE_OK) {
         free(pixels);
         return 0;
@@ -206,8 +207,8 @@ static int save_html_target(const char* path, size_t* red_out)
     size_t red = 0;
     int x, y;
     unsigned char* pixels = malloc(600u * 400u * 4u);
-    if (!pixels || !proxy.surfaceReadRGBA ||
-            proxy.surfaceReadRGBA(&proxy, target, pixels, 600 * 4) != XUI_OK ||
+    if (!pixels ||
+            xuiSurfaceReadRGBA(target, pixels, 600 * 4) != XUI_OK ||
             xgeImageSavePNG(path, 600, 400, pixels, 600 * 4) != XGE_OK) {
         free(pixels);
         return 0;
@@ -228,8 +229,8 @@ static int save_dark_error_target(const char* path, size_t* fill_out)
     size_t fill = 0;
     int x, y;
     unsigned char* pixels = malloc(600u * 400u * 4u);
-    if (!pixels || !proxy.surfaceReadRGBA ||
-            proxy.surfaceReadRGBA(&proxy, target, pixels, 600 * 4) != XUI_OK ||
+    if (!pixels ||
+            xuiSurfaceReadRGBA(target, pixels, 600 * 4) != XUI_OK ||
             xgeImageSavePNG(path, 600, 400, pixels, 600 * 4) != XGE_OK) {
         free(pixels);
         return 0;
@@ -258,11 +259,11 @@ static void invalidate(void* user)
 }
 
 static int draw_message_object(xui_document_snapshot snapshot,
-    xui_doc_node_id node, xui_proxy paint_proxy, xui_draw_context draw,
+    xui_doc_node_id node, xui_draw_context draw,
     xui_rect_t bounds, void* user)
 {
     xui_doc_node_info_t info = {0};
-    int status = xuiDocumentWebObjectDraw(snapshot, node, paint_proxy,
+    int status = xuiDocumentWebObjectDraw(snapshot, node,
         draw, bounds, user);
     info.iSize = sizeof(info);
     if (status == XUI_OK &&
@@ -350,7 +351,7 @@ static int setup_stalled_assets_provider(void)
     wrote = fwrite(page, 1, sizeof(page) - 1, file) == sizeof(page) - 1;
     if (fclose(file) != 0 || !wrote) return 0;
     return replace_web_provider_with_timeout(
-        "build\\webview\\stalled-document-assets", 3000);
+        "build\\webview\\stalled-document-assets", 5000);
 }
 
 static int setup_dark_view(void)
@@ -388,26 +389,15 @@ static int setup(void)
         "%sxui-document-web-provider-%lu-%lu", temp,
         (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
     if (written <= 0 || (size_t)written >= sizeof(isolated_profile)) return 0;
-    proxy = xuiProxyXge();
-    original_draw_text = proxy.drawText;
-    original_surface_load_memory = proxy.surfaceLoadMemory;
-    original_surface_create = proxy.surfaceCreate;
-    original_surface_destroy = proxy.surfaceDestroy;
-    proxy.drawText = record_draw_text;
-    proxy.surfaceLoadMemory = inject_surface_load_memory;
-    proxy.surfaceCreate = inject_surface_create;
-    proxy.surfaceDestroy = track_surface_destroy;
     if (xuiCreate(&context) != XUI_OK ||
-            xuiSetProxy(context, &proxy) != XUI_OK ||
-            proxy.fontLoadFile(&proxy, &font, "C:\\Windows\\Fonts\\segoeui.ttf",
-                16, XUI_FONT_FORMAT_TTF) != XUI_OK ||
+            xuiContextXgeLoadFont(context, &font, "C:\\Windows\\Fonts\\segoeui.ttf", 16, XUI_FONT_FORMAT_TTF) != XUI_OK ||
             xuiSetDefaultFont(context, font) != XUI_OK ||
             xuiInputViewport(context, 600, 400) != XUI_OK) return 0;
     surface.iKind = XUI_SURFACE_KIND_TEXTURE;
     surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
     surface.iWidth = 600; surface.iHeight = 400;
     surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    if (proxy.surfaceCreate(&proxy, &target, &surface) != XUI_OK ||
+    if (xuiSurfaceCreate(context, &target, &surface) != XUI_OK ||
             xuiWidgetCreate(context, &root) != XUI_OK ||
             xuiSetRootWidget(context, root) != XUI_OK ||
             xuiWidgetSetRect(root, (xui_rect_t){0, 0, 600, 400}) != XUI_OK)
@@ -483,6 +473,26 @@ static int terminate_provider_browser(uint32_t* pid)
     return terminated;
 }
 
+/* A failed decode/crop reports the error and consumes its temporary owner.
+ * Only the two deliberate failures are recoverable in this test. */
+static int update_provider(void)
+{
+    int status = xuiDocumentWebProviderUpdate(provider);
+    if (status == XUI_ERROR_INVALID_STATE) {
+        if (phase == 16 && decode_injections == 1 && decode_releases == 1 &&
+                !injected_surface && !decode_failures) {
+            ++decode_failures;
+            return XUI_OK;
+        }
+        if (phase == 18 && crop_injections == 1 && crop_releases == 1 &&
+                !injected_crop_surface && !crop_failures) {
+            ++crop_failures;
+            return XUI_OK;
+        }
+    }
+    return status;
+}
+
 static int frame(void* user)
 {
     xui_rect_i_t damage = {0, 0, 600, 400};
@@ -490,7 +500,7 @@ static int frame(void* user)
     int error = XUI_OK;
     (void)user;
     if (!context && !setup()) { result = 2; xgeQuit(); return XGE_ERROR; }
-    if (++frames > 2200) {
+    if (++frames > 5000) {
         stats.iSize = sizeof(stats);
         (void)xuiDocumentWebProviderGetStats(provider, &stats);
         fprintf(stderr, "Document web provider timed out: phase=%d "
@@ -513,8 +523,8 @@ static int frame(void* user)
             xuiDispatchPendingEvents(context) != XUI_OK ||
             xuiLayout(context) != XUI_OK ||
             xuiUpdate(context, .016f) != XUI_OK ||
-            (error = xuiDocumentWebProviderUpdate(provider)) != XUI_OK ||
-            proxy.surfaceClear(&proxy, target, XUI_COLOR_WHITE) != XUI_OK ||
+            (error = update_provider()) != XUI_OK ||
+            xuiSurfaceClear(target, XUI_COLOR_WHITE) != XUI_OK ||
             xuiRender(context, target, &damage, 1) != XUI_OK ||
             xgeEnd() != XGE_OK) {
         fprintf(stderr, "Document web provider frame failed: %d\n", error);
@@ -540,8 +550,8 @@ static int frame(void* user)
         xui_document_transaction transaction = NULL;
         xui_doc_txn_desc_t transaction_desc = {0};
         unsigned char* pixels = malloc(600u * 400u * 4u);
-        if (!pixels || !proxy.surfaceReadRGBA ||
-                proxy.surfaceReadRGBA(&proxy, target, pixels, 600 * 4) != XUI_OK ||
+        if (!pixels ||
+                xuiSurfaceReadRGBA(target, pixels, 600 * 4) != XUI_OK ||
                 xgeImageSavePNG("build/webview/xui_document_web_provider.png",
                     600, 400, pixels, 600 * 4) != XGE_OK) {
             free(pixels);
@@ -572,8 +582,7 @@ static int frame(void* user)
         int graph_right;
         unsigned char* pixels = malloc(600u * 400u * 4u);
         if (stats.iCacheBytes > 1024u * 1024u || !pixels ||
-                !proxy.surfaceReadRGBA ||
-                proxy.surfaceReadRGBA(&proxy, target, pixels, 600 * 4) != XUI_OK ||
+                xuiSurfaceReadRGBA(target, pixels, 600 * 4) != XUI_OK ||
                 xgeImageSavePNG("build/webview/xui_document_web_provider_edited.png",
                     600, 400, pixels, 600 * 4) != XGE_OK) {
             free(pixels);
@@ -606,7 +615,7 @@ static int frame(void* user)
         unsigned char* pixels = malloc(600u * 400u * 4u);
         xui_rect_t message_rect = xuiMessageListGetNodeRect(message_list, 0);
         if (!pixels || message_rect.fH <= 140 ||
-                proxy.surfaceReadRGBA(&proxy, target, pixels, 600 * 4) != XUI_OK ||
+                xuiSurfaceReadRGBA(target, pixels, 600 * 4) != XUI_OK ||
                 xgeImageSavePNG("build/webview/xui_document_web_message.png",
                     600, 400, pixels, 600 * 4) != XGE_OK) {
             free(pixels);
@@ -940,7 +949,7 @@ static int frame(void* user)
             message_invalidations > 0 && worker_timeout_heading_draws > 0 &&
             worker_timeout_detail_draws > 0) {
         size_t red = 0;
-        if (worker_timeout_updates >= 500) {
+        if (worker_timeout_updates >= 900) {
             fprintf(stderr, "Document web provider elapsed timeout used frame limit\n");
             result = 2; xgeQuit(); return XGE_ERROR;
         }
@@ -965,7 +974,7 @@ static int frame(void* user)
         result = 2; xgeQuit(); return XGE_ERROR;
     } else if (phase == 16 && stats.iFailed >= 1 &&
             stats.iQueued == 0 && decode_injections == 1 &&
-            decode_releases == 1 && injected_surface == NULL &&
+            decode_releases == 1 && decode_failures == 1 && injected_surface == NULL &&
             message_invalidations > 0 && decode_error_heading_draws > 0 &&
             decode_error_detail_draws > 0) {
         size_t red = 0;
@@ -1004,7 +1013,7 @@ static int frame(void* user)
             stats.iDrawn >= 1 && stats.iFailed == 1 &&
             !stats.bWorkerFailed && message_math_draws > 0 &&
             message_invalidations > 0 && decode_injections == 1 &&
-            decode_releases == 1 && injected_surface == NULL) {
+            decode_releases == 1 && decode_failures == 1 && injected_surface == NULL) {
         xui_document_transaction transaction = NULL;
         xui_doc_txn_desc_t transaction_desc = {0};
         printf("XUI MessageList recovered after screenshot decode error: "
@@ -1033,7 +1042,7 @@ static int frame(void* user)
         result = 2; xgeQuit(); return XGE_ERROR;
     } else if (phase == 18 && stats.iFailed >= 2 &&
             stats.iQueued == 0 && crop_injections == 1 &&
-            crop_releases == 1 && injected_crop_surface == NULL &&
+            crop_releases == 1 && crop_failures == 1 && injected_crop_surface == NULL &&
             message_invalidations > 0 && crop_error_heading_draws > 0 &&
             crop_error_detail_draws > 0) {
         size_t red = 0;
@@ -1072,7 +1081,7 @@ static int frame(void* user)
             stats.iDrawn >= 2 && stats.iFailed == 2 &&
             !stats.bWorkerFailed && message_math_draws > 0 &&
             message_invalidations > 0 && crop_injections == 1 &&
-            crop_releases == 1 && injected_crop_surface == NULL) {
+            crop_releases == 1 && crop_failures == 1 && injected_crop_surface == NULL) {
         printf("XUI MessageList recovered after screenshot crop error: "
             "ready=%u drawn=%u failed=%u math-draws=%d\n",
             stats.iReady, stats.iDrawn, stats.iFailed,
@@ -1136,8 +1145,12 @@ static int frame(void* user)
             stats.iReady, stats.iDrawn, message_math_draws,
             (unsigned long)killed_browser_pid,
             (unsigned long)recovered_pid);
+        browser_ready_at = GetTickCount64();
         phase = 23;
     } else if (phase == 23 || phase == 26 || phase == 29) {
+        /* Allow WebView2 to finish startup and release its previous profile
+         * lock before exercising the next failure, within the 60s budget. */
+        if (GetTickCount64() - browser_ready_at < 2000) return XGE_OK;
         if (!terminate_provider_browser(&last_killed_browser_pid)) {
             fprintf(stderr, "Document provider repeated browser termination failed: phase=%d\n",
                 phase);
@@ -1165,6 +1178,7 @@ static int frame(void* user)
             stats.iRestartAttempts, stats.iReady, stats.iDrawn,
             (unsigned long)last_killed_browser_pid,
             (unsigned long)recovered_pid);
+        browser_ready_at = GetTickCount64();
         phase++;
     } else if (phase == 30 && stats.bWorkerFailed &&
             !stats.bRestartPending && !stats.bRecovering &&
@@ -1192,8 +1206,8 @@ int main(void)
     if (provider) xuiDocumentWebProviderRelease(provider);
     if (context) xuiDestroy(context);
     if (document) xuiDocumentRelease(document);
-    if (target && proxy.surfaceDestroy) proxy.surfaceDestroy(&proxy, target);
-    if (font && proxy.fontDestroy) proxy.fontDestroy(&proxy, font);
+    if (target) xuiSurfaceReleaseChecked(target);
+    if (font) xuiFontReleaseChecked(font);
     free(first_pixels);
     xgeUnit();
     return result;

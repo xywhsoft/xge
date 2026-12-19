@@ -45,7 +45,6 @@ struct xui_doc_web_provider_t {
     xui_lifetime_link_t parent_watch,worker_watch;
     xui_lifetime_link_t* object_observers;
     unsigned working;
-    bool group_owned;
     xui_surface pending_surface,pending_crop;
     xui_context context;
     xui_widget parent, worker;
@@ -161,22 +160,18 @@ static void doc_web_set_error(doc_web_entry* entry, const xvalue* value)
 
 /* A valid native Surface owner is consumed independently from its cleanup
  * result. An unconsumed preflight failure keeps the actual slot for retry. */
-static int doc_web_surface_release(xui_doc_web_provider provider,xui_surface* slot)
+static int doc_web_surface_release(xui_surface* slot)
 {
     if(!*slot)return XUI_OK;
-    if(provider->group_owned){
-        bool consumed=false;
-        int status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
-        if(consumed)*slot=NULL;
-        return status;
-    }
-    xuiInternalXgeSurfaceDestroy(provider->group,*slot);*slot=NULL;
-    return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
+    bool consumed=false;
+    int status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
+    if(consumed)*slot=NULL;
+    return status;
 }
 
 static int doc_web_entry_clear(xui_doc_web_provider provider, doc_web_entry* entry)
 {
-    int status=doc_web_surface_release(provider,&entry->surface);
+    int status=doc_web_surface_release(&entry->surface);
     if(entry->surface)return status==XUI_OK ? XUI_STATUS_DEFERRED:status;
     if (provider->cache_bytes >= entry->surface_bytes)
         provider->cache_bytes -= entry->surface_bytes;
@@ -550,7 +545,7 @@ static int doc_web_crop_surface(xui_doc_web_provider provider,xui_surface_desc_t
         .iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED};
     int status=xuiInternalXgeSurfaceCreate(provider->group,&provider->pending_crop,&crop);
     if(status==XUI_OK && !provider->pending_crop)status=XUI_ERROR_BACKEND_FAILED;
-    if(status==XUI_OK && provider->group_owned &&
+    if(status==XUI_OK &&
         xuiInternalSurfaceGroup(provider->pending_crop)!=provider->group)status=XUI_ERROR_INVALID_ARGUMENT;
     if(status==XUI_OK && !doc_web_business_alive(provider))status=XUI_ERROR_INVALID_STATE;
     if(status==XUI_OK){
@@ -562,7 +557,7 @@ static int doc_web_crop_surface(xui_doc_web_provider provider,xui_surface_desc_t
     xerror* first=xrtTakeError();
     if(status==XUI_OK && first)status=XUI_ERROR_CALLBACK_FAILED;
     xui_cleanup_prefix_t prefix={0};xuiInternalCleanupPrefixBegin(provider->context,&prefix,status,first);
-    xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(provider,&provider->pending_surface),&status,&first);
+    xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(&provider->pending_surface),&status,&first);
     if(status==XUI_OK && provider->pending_surface)status=XUI_ERROR_BUSY;
     if(status==XUI_OK){provider->pending_surface=provider->pending_crop;provider->pending_crop=NULL;*desc=crop;}
     xuiInternalCleanupPrefixEnd(&prefix);xrtSetErrorTake(first);return status;
@@ -693,12 +688,12 @@ static bool doc_web_trace(const void* raw,xrtownershipvisitor visit,void* user)
 {
     const struct xui_doc_web_provider_t* provider=raw;
     if(provider->working)return false;
-    if(provider->group_owned && !visit(xuiInternalGroupOwnership(provider->group),user))return false;
+    if(provider->group && !visit(xuiInternalGroupOwnership(provider->group),user))return false;
     for(size_t i=0;i<provider->entry_count;++i)
-        if(provider->group_owned && provider->entries[i].surface &&
+        if(provider->entries[i].surface &&
             !visit(xuiSurfaceOwnership(provider->entries[i].surface),user))return false;
-    if(provider->group_owned && provider->pending_surface && !visit(xuiSurfaceOwnership(provider->pending_surface),user))return false;
-    if(provider->group_owned && provider->pending_crop && !visit(xuiSurfaceOwnership(provider->pending_crop),user))return false;
+    if(provider->pending_surface && !visit(xuiSurfaceOwnership(provider->pending_surface),user))return false;
+    if(provider->pending_crop && !visit(xuiSurfaceOwnership(provider->pending_crop),user))return false;
     return !provider->invalidate_owner.tReference.Data || visit(provider->invalidate_owner.tReference,user);
 }
 static int doc_web_ready(const void* raw)
@@ -716,9 +711,9 @@ static int doc_web_prepare(void* raw,bool* complete)
         if(next<0)xuiInternalContextCleanupOutcome(provider->context,next,&status,&first);
         if(provider->entries[i].surface)*complete=false;
     }
-    int next=doc_web_surface_release(provider,&provider->pending_surface);
+    int next=doc_web_surface_release(&provider->pending_surface);
     if(next<0)xuiInternalContextCleanupOutcome(provider->context,next,&status,&first);
-    next=doc_web_surface_release(provider,&provider->pending_crop);
+    next=doc_web_surface_release(&provider->pending_crop);
     if(next<0)xuiInternalContextCleanupOutcome(provider->context,next,&status,&first);
     if(provider->pending_surface || provider->pending_crop)*complete=false;
     if(*complete){provider->entry_count=0;provider->active=NULL;}
@@ -743,7 +738,7 @@ static int doc_web_finalize(void* raw)
     xui_doc_web_provider provider=raw;xui_context context=provider->context;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     xuiInternalCleanupAdd(&receipt,xuiInternalCallbackOwnerDropOutcome(context,&provider->invalidate_owner,receipt.status,receipt.error));
-    if(provider->group_owned)xuiInternalCleanupAdd(&receipt,xuiInternalGroupReleaseChecked(provider->group));
+    if(provider->group)xuiInternalCleanupAdd(&receipt,xuiInternalGroupReleaseChecked(provider->group));
     free(provider->user_data_folder);free(provider->assets_folder);free(provider);
     return xuiInternalCleanupEnd(context,&receipt);
 }
@@ -781,14 +776,9 @@ XUI_API int xuiDocumentWebProviderCreate(const xui_doc_web_provider_desc_t* desc
     provider->foreground=XUI_COLOR_RGBA(17,17,17,255);provider->background=XUI_COLOR_WHITE;
     provider->palette_generation=1;provider->timeout_ms=desc->iTimeoutMs ? desc->iTimeoutMs:DOC_WEB_DEFAULT_TIMEOUT_MS;
     provider->startup_started=xgeClockMicroseconds();
+    status=xuiInternalGroupAddRef(provider->context->pGroup);
+    if(status!=XUI_OK)return doc_web_construct_end(&scope,status,&watch,&alive,provider,out);
     provider->group=provider->context->pGroup;
-    if(!(provider->group))
-        return doc_web_construct_end(&scope,XUI_ERROR_NOT_INITIALIZED,&watch,&alive,provider,out);
-    if(provider->context->pGroup){
-        status=xuiInternalGroupAddRef(provider->group);
-        if(status!=XUI_OK)return doc_web_construct_end(&scope,status,&watch,&alive,provider,out);
-        provider->group_owned=true;
-    }
     provider->assets_folder=malloc(strlen(desc->sAssetsFolder)+1);
     if(provider->assets_folder)strcpy(provider->assets_folder,desc->sAssetsFolder);
     if(desc->sUserDataFolder){provider->user_data_folder=malloc(strlen(desc->sUserDataFolder)+1);if(provider->user_data_folder)strcpy(provider->user_data_folder,desc->sUserDataFolder);}
@@ -918,15 +908,15 @@ static int xuiDocumentWebProviderUpdate_impl(xui_doc_web_provider provider)
         if(!entry)return XUI_ERROR_INVALID_STATE;
         if(provider->pending_surface || provider->pending_crop){
             int cleanup=XUI_OK;xerror* first=NULL;
-            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(provider,&provider->pending_surface),&cleanup,&first);
-            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(provider,&provider->pending_crop),&cleanup,&first);
+            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(&provider->pending_surface),&cleanup,&first);
+            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(&provider->pending_crop),&cleanup,&first);
             xrtSetErrorTake(first);if(cleanup!=XUI_OK)return cleanup;
             if(provider->pending_surface || provider->pending_crop)return XUI_ERROR_BUSY;
         }
         result=state==XUI_WEB_REQUEST_COMPLETED ? xuiWebRequestGetResultPng(provider->capture,&png,&bytes):XUI_ERROR_BACKEND_FAILED;
         if(result==XUI_OK && bytes>DOC_WEB_MAX_PNG)result=XUI_ERROR_LIMIT_EXCEEDED;
         if(result==XUI_OK)result=xuiInternalXgeSurfaceLoadMemory(provider->group,&provider->pending_surface,png,(int)bytes,0);
-        if(result==XUI_OK && provider->group_owned && provider->pending_surface &&
+        if(result==XUI_OK && provider->pending_surface &&
             xuiInternalSurfaceGroup(provider->pending_surface)!=provider->group)result=XUI_ERROR_INVALID_ARGUMENT;
         if(result==XUI_OK && (!doc_web_business_alive(provider) || provider->active!=entry))result=XUI_ERROR_INVALID_STATE;
         if(result==XUI_OK){
@@ -936,7 +926,11 @@ static int xuiDocumentWebProviderUpdate_impl(xui_doc_web_provider provider)
         if(result==XUI_OK && (surface_desc.iWidth!=(entry->width>512 ? entry->width:512) ||
             surface_desc.iHeight!=(entry->height>350 ? entry->height:350)))result=XUI_ERROR_BACKEND_FAILED;
         if(result==XUI_OK && (!doc_web_business_alive(provider) || provider->active!=entry))result=XUI_ERROR_INVALID_STATE;
-        if(result==XUI_OK)result=doc_web_crop_surface(provider,&surface_desc,entry->width,entry->height);
+        bool crop_failed=false;
+        if(result==XUI_OK){
+            result=doc_web_crop_surface(provider,&surface_desc,entry->width,entry->height);
+            crop_failed=result!=XUI_OK;
+        }
         if(result==XUI_OK && (!doc_web_business_alive(provider) || provider->active!=entry))result=XUI_ERROR_INVALID_STATE;
         if(result==XUI_OK){
             surface_bytes=(size_t)surface_desc.iWidth*(size_t)surface_desc.iHeight*4;
@@ -946,9 +940,9 @@ static int xuiDocumentWebProviderUpdate_impl(xui_doc_web_provider provider)
         if(result!=XUI_OK){
             xerror* first=xrtTakeError();
             xui_cleanup_prefix_t prefix={0};xuiInternalCleanupPrefixBegin(provider->context,&prefix,result,first);
-            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(provider,&provider->pending_surface),&result,&first);
-            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(provider,&provider->pending_crop),&result,&first);
-            if(xuiInternalManagerAlive(&provider->owned))doc_web_active_fail(provider,"Document renderer screenshot failed");
+            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(&provider->pending_surface),&result,&first);
+            xuiInternalContextCleanupOutcome(provider->context,doc_web_surface_release(&provider->pending_crop),&result,&first);
+            if(xuiInternalManagerAlive(&provider->owned))doc_web_active_fail(provider,crop_failed ? "Document renderer crop failed":"Document renderer screenshot failed");
             xuiInternalCleanupPrefixEnd(&prefix);xrtClearError();xrtSetErrorTake(first);return result;
         }
         entry->surface=provider->pending_surface;provider->pending_surface=NULL;
