@@ -1260,7 +1260,12 @@ int xuiInternalInputImeEditTextComposition(xui_context pContext,
 int xuiInternalDocumentImeText(xui_widget pWidget, const char** psText,
     int* pLength, int* pStart, int* pEnd, uint64_t* pRevision);
 #endif
-int xuiInternalClipboardReadProxy(xui_proxy pProxy, char** psText, int* pTextSize);
+int xuiInternalClipboardPublish(xui_context context, const xui_clipboard_item_t* items, int count,
+	const xn_transfer_services_v1* services);
+double xuiInternalClockSeconds(xui_context context);
+void xuiInternalRequestFrame(xui_context context, float delay);
+int xuiInternalImeSetEnabled(xui_context context, int enabled);
+int xuiInternalImeSetCandidateRect(xui_context context, xui_rect_t rect);
 XUI_API int xuiInternalContextSetImeDetach(xui_context pContext, void (*onDetach)(xui_context pContext));
 int xuiInternalClipboardReadText(xui_context pContext, char** psText, int* pTextSize);
 int xuiInternalEditRegister(xui_widget pWidget, const xui_internal_edit_adapter_t* pAdapter,

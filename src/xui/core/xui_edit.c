@@ -371,8 +371,6 @@ int xuiInternalEditCutPlainText(xui_widget widget, int (*isProtected)(xui_widget
 	if ( first < 0 || last < first ) return XUI_ERROR_INVALID_STATE;
 
 	xui_context context = widget->pContext;
-	xui_proxy proxy = xuiInternalContextGetProxy(context);
-	if ( !proxy || !proxy->clipboardSetText ) return XUI_ERROR_UNSUPPORTED;
 	xui_call_scope_t scope = {0};
 	status = xuiCallScopeBegin(context, &scope);
 	if ( status != XUI_OK ) return status;
@@ -385,7 +383,7 @@ int xuiInternalEditCutPlainText(xui_widget widget, int (*isProtected)(xui_widget
 	else {
 		memcpy(selected, text + first, size);
 		selected[size] = '\0';
-		status = proxy->clipboardSetText(proxy, selected);
+		status = xuiClipboardSetText(context, selected);
 		if ( status == XUI_OK ) {
 			/* The clipboard callback may have changed the original edit target. */
 			int currentFirst, currentLast;

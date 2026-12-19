@@ -180,7 +180,6 @@ static int doc_view_edit_copy(xui_widget w)
     xui_document_fragment fragment = NULL;
     int order = 0, semantic_selection = 0;
     if (!v) return XUI_ERROR_INVALID_ARGUMENT;
-    if (!v->renderer->proxy->clipboardSetText) return XUI_ERROR_UNSUPPORTED;
     if (v->onBeforeSelection && (result = v->onBeforeSelection(w)) != XUI_OK) return result;
     result = doc_view_sync(v);
     if (result == XUI_OK) {
@@ -197,7 +196,7 @@ static int doc_view_edit_copy(xui_widget w)
                 semantic_selection = 1;
             if (memchr(text, 0, (size_t)bytes)) result = XUI_DOC_ERROR_UNREPRESENTABLE;
             else if (bytes || v->table_selection.iTableId || semantic_selection) {
-                if (semantic_selection && v->renderer->proxy->clipboardSetItems) {
+                if (semantic_selection) {
                     int capture = xuiDocumentFragmentCreateRange(
                         v->renderer->snapshot, &v->selection, &fragment);
                     int fatal_image = 0;
@@ -230,10 +229,10 @@ static int doc_view_edit_copy(xui_widget w)
                         {XUI_CLIPBOARD_FORMAT_HTML, html, (size_t)html_bytes},
                         {XUI_CLIPBOARD_FORMAT_IMAGE_PNG, image_png, image_png_bytes}
                     };
-                    result = v->renderer->proxy->clipboardSetItems(v->renderer->proxy,
+                    result = xuiClipboardSetItems(v->renderer->context,
                         items, image_png ? 4 : (html ? 3 : 2));
                 } else if (result == XUI_OK && (bytes || v->table_selection.iTableId))
-                    result = v->renderer->proxy->clipboardSetText(v->renderer->proxy, text);
+                    result = xuiClipboardSetText(v->renderer->context, text);
                 else if (result == XUI_OK && !v->table_selection.iTableId)
                     result = XUI_ERROR_UNSUPPORTED;
             }

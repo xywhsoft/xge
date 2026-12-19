@@ -6784,7 +6784,6 @@ void xuiInternalInputInvalidateImeOwner(xui_context pContext)
 static int __xuiInputSyncImeOperation(xui_context pContext, int bForceEnabled, int bForceRect)
 {
 	xui_widget pFocus;
-	xui_proxy pProxy;
 	xui_rect_t tRect;
 	xui_rect_t tOldRect;
 	int bEnabled;
@@ -6818,12 +6817,8 @@ static int __xuiInputSyncImeOperation(xui_context pContext, int bForceEnabled, i
 		pContext->tImeCandidateRect = tRect;
 		pContext->bHasImeCandidateRect = 1;
 	}
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL ) {
-		return XUI_OK;
-	}
 	if ( bForceEnabled || (bOldEnabled != bEnabled) ) {
-		iRet = pProxy->imeSetEnabled(pProxy, bEnabled);
+		iRet = xuiInternalImeSetEnabled(pContext, bEnabled);
 		if ( iRet == XUI_ERROR_UNSUPPORTED ) {
 			return XUI_OK;
 		}
@@ -6832,7 +6827,7 @@ static int __xuiInputSyncImeOperation(xui_context pContext, int bForceEnabled, i
 		}
 	}
 	if ( bEnabled && (bForceRect || !bOldEnabled || !bOldHasRect || !__xuiInputImeRectEqual(tOldRect, tRect)) ) {
-		iRet = pProxy->imeSetCandidateRect(pProxy, tRect);
+		iRet = xuiInternalImeSetCandidateRect(pContext, tRect);
 		if ( iRet == XUI_ERROR_UNSUPPORTED ) {
 			return XUI_OK;
 		}

@@ -1,4 +1,5 @@
 #include "xui.h"
+#include "xui_test_proxy.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -41,67 +42,6 @@ static int xuiTestFoldProvider(xui_code_document_t* pDocument, xui_code_fold_ran
 	}
 	return XUI_OK;
 }
-
-static int xuiTestClipboardSetText(xui_proxy pProxy, const char* sText)
-{
-	char* sClipboard;
-
-	if ( pProxy == NULL || pProxy->pUser == NULL || sText == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	sClipboard = (char*)pProxy->pUser;
-	strncpy(sClipboard, sText, 4095u);
-	sClipboard[4095] = '\0';
-	return XUI_OK;
-}
-
-static int xuiTestClipboardGetText(xui_proxy pProxy, char* sText, int iCapacity)
-{
-	const char* sClipboard;
-	int iLength;
-	int iCopy;
-
-	if ( pProxy == NULL || pProxy->pUser == NULL || sText == NULL || iCapacity <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	sClipboard = (const char*)pProxy->pUser;
-	iLength = (int)strlen(sClipboard);
-	iCopy = iLength;
-	if ( iCopy >= iCapacity ) iCopy = iCapacity - 1;
-	if ( iCopy > 0 ) memcpy(sText, sClipboard, (size_t)iCopy);
-	sText[iCopy] = '\0';
-	return iLength;
-}
-
-#ifndef XUI_CODE_COMMAND_TEST_PACKAGE
-int xuiInternalClipboardReadProxy(xui_proxy pProxy, char** psText, int* pTextSize)
-{
-	char sSmall[512];
-	char* sText;
-	int iLength;
-	int iRead;
-
-	if ( pProxy == NULL || psText == NULL || pTextSize == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	*psText = NULL;
-	*pTextSize = 0;
-	if ( pProxy->clipboardGetText == NULL ) return XUI_ERROR_UNSUPPORTED;
-	iLength = pProxy->clipboardGetText(pProxy, sSmall, (int)sizeof(sSmall));
-	if ( iLength < 0 ) return iLength;
-	sText = (char*)xrtMalloc((size_t)iLength + 1u);
-	if ( sText == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	if ( iLength < (int)sizeof(sSmall) ) {
-		memcpy(sText, sSmall, (size_t)iLength + 1u);
-		*psText = sText;
-		*pTextSize = iLength;
-		return XUI_OK;
-	}
-	iRead = pProxy->clipboardGetText(pProxy, sText, iLength + 1);
-	if ( iRead < 0 ) {
-		xrtFree(sText);
-		return iRead;
-	}
-	sText[iRead] = '\0';
-	*psText = sText;
-	*pTextSize = iRead;
-	return XUI_OK;
-}
-#endif
 
 static int xuiTestCommandDefaultRollback(xui_code_command_map pMap, int iExpectedCount)
 {
@@ -148,8 +88,8 @@ int main(void)
 	xui_code_selection_t tState;
 	xui_code_fold_range_t tFoldRange;
 	xui_code_key_binding_t tBinding;
-	xui_proxy_t tProxy;
-	char sClipboard[4096];
+	static xui_test_proxy_state_t state;
+	xui_context ui = NULL;
 	int iCommand;
 	int iHandled;
 	int iProviderSeen;
@@ -165,11 +105,7 @@ int main(void)
 	pSelection = NULL;
 	pFoldState = NULL;
 	pProviders = NULL;
-	memset(&tProxy, 0, sizeof(tProxy));
-	memset(sClipboard, 0, sizeof(sClipboard));
-	tProxy.pUser = sClipboard;
-	tProxy.clipboardSetText = xuiTestClipboardSetText;
-	tProxy.clipboardGetText = xuiTestClipboardGetText;
+	xuiTestProxyInit(&state);
 	iProviderSeen = 0;
 	iProviderData = 91;
 	iFailed = 0;
@@ -344,18 +280,20 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "select copy unsupported");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_COPY, &iHandled);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_UNSUPPORTED && iHandled == 0, "copy unsupported without widget clipboard");
-	tContext.pProxy = &tProxy;
+	XUI_TEST_CHECK(xuiCreate(&ui) == XUI_OK, "clipboard context");
+	XUI_TEST_CHECK(xuiSetProxy(ui, &state.tProxy) == XUI_OK, "test clipboard");
+	tContext.pContext = ui;
 	iRet = xuiCodeDocumentSetText(pDocument, "copy cut\npaste\n");
 	XUI_TEST_CHECK(iRet == XUI_OK, "clipboard document text");
 	iRet = xuiCodeSelectionSetRange(pSelection, pDocument, 0, 4);
 	XUI_TEST_CHECK(iRet == XUI_OK, "select copy range");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_COPY, &iHandled);
-	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(sClipboard, "copy") == 0, "copy command");
+	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(state.sClipboard, "copy") == 0, "copy command");
 	iRet = xuiCodeSelectionSetRange(pSelection, pDocument, 5, 8);
 	XUI_TEST_CHECK(iRet == XUI_OK, "select cut range");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_CUT, &iHandled);
-	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(sClipboard, "cut") == 0 && strcmp(xuiCodeDocumentGetText(pDocument), "copy \npaste\n") == 0, "cut command");
-	iRet = xuiTestClipboardSetText(&tProxy, "X\r\nY");
+	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(state.sClipboard, "cut") == 0 && strcmp(xuiCodeDocumentGetText(pDocument), "copy \npaste\n") == 0, "cut command");
+	iRet = xuiTestProxySetClipboardText(&state, "X\r\nY");
 	XUI_TEST_CHECK(iRet == XUI_OK, "set paste clipboard");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_PASTE, &iHandled);
 	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(xuiCodeDocumentGetText(pDocument), "copy X\nY\npaste\n") == 0, "paste command");
@@ -367,10 +305,10 @@ int main(void)
 	iRet = xuiCodeDocumentSetText(pDocument, "xy");
 	XUI_TEST_CHECK(iRet == XUI_OK, "stale copy shrink document");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_COPY, &iHandled);
-	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(sClipboard, "xy") == 0,
+	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(state.sClipboard, "xy") == 0,
 		"copy clamps stale selection");
 	iRet = xuiCodeCommandExecute(&tContext, XUI_CODE_COMMAND_CUT, &iHandled);
-	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(sClipboard, "xy") == 0 &&
+	XUI_TEST_CHECK(iRet == XUI_OK && iHandled == 1 && strcmp(state.sClipboard, "xy") == 0 &&
 		strcmp(xuiCodeDocumentGetText(pDocument), "") == 0, "cut clamps stale selection");
 
 	iRet = xuiCodeDocumentSetText(pDocument, "undo");
@@ -421,6 +359,7 @@ int main(void)
 		"group undo positions the caret after the first action's restored text");
 
 cleanup:
+	if ( ui ) xuiDestroy(ui);
 	xuiCodeProviderSetDestroy(pProviders);
 	xuiCodeFoldStateDestroy(pFoldState);
 	xuiCodeSelectionDestroy(pSelection);

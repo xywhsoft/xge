@@ -4953,19 +4953,14 @@ static int __xuiTerminalBuildModifiedTilde(char* sSeq, int iCapacity, int iPrefi
 
 static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* pData, bool bFromShortcut)
 {
-	xui_proxy pProxy;
 	char sSmall[4096];
 	char* sText;
 	int iLength;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->clipboardGetText == NULL) ) {
-		return bFromShortcut ? XUI_OK : XUI_ERROR_UNSUPPORTED;
-	}
 	memset(sSmall, 0, sizeof(sSmall));
-	iLength = pProxy->clipboardGetText(pProxy, sSmall, (int)sizeof(sSmall));
+	iLength = xuiClipboardGetText(xuiWidgetGetContext(pWidget), sSmall, (int)sizeof(sSmall));
 	if ( iLength <= 0 ) return bFromShortcut ? XUI_OK : iLength;
 	if ( iLength < (int)sizeof(sSmall) ) {
 		return xuiTerminalPasteText(pWidget, sSmall);
@@ -4975,7 +4970,7 @@ static int __xuiTerminalPasteClipboard(xui_widget pWidget, xui_terminal_data_t* 
 	if ( iLength == INT_MAX ) return bFromShortcut ? XUI_OK : XUI_ERROR_BUFFER_TOO_SMALL;
 	sText = (char*)xrtMalloc((size_t)iLength + 1u);
 	if ( sText == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	iRet = pProxy->clipboardGetText(pProxy, sText, iLength + 1);
+	iRet = xuiClipboardGetText(xuiWidgetGetContext(pWidget), sText, iLength + 1);
 	/* The clipboard can change between reading the length and fetching the text. */
 	if ( iRet > iLength ) iRet = XUI_ERROR_BUFFER_TOO_SMALL;
 	if ( iRet > 0 ) {
@@ -5968,7 +5963,6 @@ static int __xuiTerminalUpdateMenu(xui_widget pWidget, xui_terminal_data_t* pDat
 {
 	xui_menu_item_t arrItems[8];
 	xui_widget pMenu;
-	xui_proxy pProxy;
 	char sProbe[4];
 	int bHasSelection;
 	int bCanPaste;
@@ -5981,10 +5975,9 @@ static int __xuiTerminalUpdateMenu(xui_widget pWidget, xui_terminal_data_t* pDat
 	iEnabled = XUI_MENU_ITEM_ENABLED;
 	bHasSelection = (__xuiTerminalSelectionTextToBuffer(pData, NULL, 0) > 0);
 	bCanPaste = 0;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( bProbeClipboard && (pProxy != NULL) && (pProxy->clipboardGetText != NULL) ) {
+	if ( bProbeClipboard ) {
 		memset(sProbe, 0, sizeof(sProbe));
-		bCanPaste = (pProxy->clipboardGetText(pProxy, sProbe, (int)sizeof(sProbe)) > 0);
+		bCanPaste = (xuiClipboardGetText(xuiWidgetGetContext(pWidget), sProbe, (int)sizeof(sProbe)) > 0);
 		if ( !__xuiTerminalWidgetAlive(pWidget) || pData->pMenu != pMenu ||
 		     !xuiInternalWidgetIsValid(pMenu) ) return XUI_ERROR_INVALID_STATE;
 	}
@@ -8339,7 +8332,6 @@ XUI_API int xuiTerminalGetSelectionText(xui_widget pWidget, char* sBuffer, int i
 XUI_API int xuiTerminalCopySelection(xui_widget pWidget)
 {
 	xui_terminal_data_t* pData = __xuiTerminalGetData(pWidget);
-	xui_proxy pProxy;
 	char* sText;
 	int iNeeded;
 	int iRet;
@@ -8355,8 +8347,7 @@ XUI_API int xuiTerminalCopySelection(xui_widget pWidget)
 		xrtFree(sText);
 		return iRet;
 	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	iRet = (pProxy != NULL && pProxy->clipboardSetText != NULL) ? pProxy->clipboardSetText(pProxy, sText) : XUI_ERROR_UNSUPPORTED;
+	iRet = xuiClipboardSetText(xuiWidgetGetContext(pWidget), sText);
 	xrtFree(sText);
 	return iRet;
 }

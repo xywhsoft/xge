@@ -1877,17 +1877,12 @@ static int __xuiInputImplMoveSelectionToCursor(xui_widget pWidget, xui_input_dat
 
 static int __xuiInputCopySelection(xui_widget pWidget, xui_input_data_t* pData)
 {
-	xui_proxy pProxy;
 	int iStart;
 	int iEnd;
 	int iLen;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || pData->bPassword || !__xuiInputHasSelectionData(pData) ) {
-		return XUI_OK;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->clipboardSetText == NULL) ) {
 		return XUI_OK;
 	}
 	__xuiInputSelectionRange(pData, &iStart, &iEnd);
@@ -1898,7 +1893,7 @@ static int __xuiInputCopySelection(xui_widget pWidget, xui_input_data_t* pData)
 	}
 	memcpy(pData->sScratch, pData->sText + iStart, (size_t)iLen);
 	pData->sScratch[iLen] = '\0';
-	return pProxy->clipboardSetText(pProxy, pData->sScratch);
+	return xuiClipboardSetText(xuiWidgetGetContext(pWidget), pData->sScratch);
 }
 
 static int __xuiInputPasteClipboard(xui_widget pWidget, xui_input_data_t* pData)

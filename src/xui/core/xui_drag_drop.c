@@ -453,8 +453,7 @@ static int __xuiClipboardPublish(xui_context context,const xui_clipboard_item_t*
 {
     if(!__xuiTransferValid(services) || !items || count<=0 || count>64)return XUI_ERROR_INVALID_ARGUMENT;
     if(!__xuiDragContextReady(context))return XUI_ERROR_INVALID_STATE;
-    if(!context->tProxy.clipboardSetItemsWithTransfer)return XUI_ERROR_UNSUPPORTED;
-    return context->tProxy.clipboardSetItemsWithTransfer(&context->tProxy,items,count,services);
+    return xuiInternalClipboardPublish(context,items,count,services);
 }
 XUI_API int xuiClipboardSetItemsWithTransfer(xui_context context,const xui_clipboard_item_t* items,int count,const xn_transfer_services_v1* services)
 {
@@ -471,7 +470,7 @@ XUI_API int xuiClipboardCopyDataWithTransfer(xui_context context,xui_data_object
     xui_call_scope_t scope={0};int status=xuiCallScopeBegin(context,&scope);
     if(status!=XUI_OK)return status;
     xui_clipboard_transfer_t transfer={context,services};
-    status=context->tProxy.clipboardSetItemsWithTransfer ? __xuiDataSnapshotCopy(data,__xuiDataClipboardConsume,&transfer):XUI_ERROR_UNSUPPORTED;
+    status=__xuiDataSnapshotCopy(data,__xuiDataClipboardConsume,&transfer);
     xerror* error=xrtTakeError();status=xuiInternalCallScopeEndOutcome(&scope,status,&error);xrtSetErrorTake(error);return status;
 }
 #endif

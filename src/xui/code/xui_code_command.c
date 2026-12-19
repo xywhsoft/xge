@@ -364,17 +364,8 @@ static int __xuiCodeCommandSelectionRange(const xui_code_command_context_t* pCon
 	return xuiInternalCodeDocumentClampOffset(pContext->pDocument, *pEnd, 0, pEnd);
 }
 
-static int __xuiCodeCommandGetProxy(const xui_code_command_context_t* pContext, xui_proxy_t* pProxy)
-{
-	if ( (pContext == NULL) || (pProxy == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pContext->pProxy == NULL ) return XUI_ERROR_UNSUPPORTED;
-	*pProxy = *pContext->pProxy;
-	return XUI_OK;
-}
-
 static int __xuiCodeCommandCopySelection(const xui_code_command_context_t* pContext, int bCut)
 {
-	xui_proxy_t tProxy;
 	char* sCopy;
 	int iStart;
 	int iEnd;
@@ -389,9 +380,7 @@ static int __xuiCodeCommandCopySelection(const xui_code_command_context_t* pCont
 		return bCut ? xuiCodeEditingDeleteForward(pContext->pDocument,
 			pContext->pSelection, pContext->bReadonly) : XUI_OK;
 	}
-	iRet = __xuiCodeCommandGetProxy(pContext, &tProxy);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( tProxy.clipboardSetText == NULL ) return XUI_ERROR_UNSUPPORTED;
+	if ( !pContext->pContext ) return XUI_ERROR_UNSUPPORTED;
 	iLength = iEnd - iStart;
 	sCopy = (char*)xrtMalloc((size_t)iLength + 1u);
 	if ( sCopy == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -400,7 +389,7 @@ static int __xuiCodeCommandCopySelection(const xui_code_command_context_t* pCont
 		xrtFree(sCopy);
 		return iRet;
 	}
-	iRet = tProxy.clipboardSetText(&tProxy, sCopy);
+	iRet = xuiClipboardSetText(pContext->pContext, sCopy);
 	xrtFree(sCopy);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bCut ) return xuiCodeEditingDeleteForward(pContext->pDocument, pContext->pSelection, pContext->bReadonly);
@@ -409,17 +398,15 @@ static int __xuiCodeCommandCopySelection(const xui_code_command_context_t* pCont
 
 static int __xuiCodeCommandPasteClipboard(const xui_code_command_context_t* pContext)
 {
-	xui_proxy_t tProxy;
 	char* sText;
 	int iLength;
 	int iRet;
 
 	if ( (pContext == NULL) || (pContext->pDocument == NULL) || (pContext->pSelection == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pContext->bReadonly ) return XUI_ERROR_UNSUPPORTED;
-	iRet = __xuiCodeCommandGetProxy(pContext, &tProxy);
-	if ( iRet != XUI_OK ) return iRet;
+	if ( !pContext->pContext ) return XUI_ERROR_UNSUPPORTED;
 	sText = NULL;
-	iRet = xuiInternalClipboardReadProxy(&tProxy, &sText, &iLength);
+	iRet = xuiInternalClipboardReadText(pContext->pContext, &sText, &iLength);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiCodeEditingInsertText(pContext->pDocument, pContext->pSelection, sText, pContext->bReadonly);
 	xrtFree(sText);

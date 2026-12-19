@@ -6381,20 +6381,14 @@ XUI_API int xuiMessageListGetSelectedText(xui_widget pWidget, char* sBuffer, int
 XUI_API int xuiMessageListCopySelection(xui_widget pWidget)
 {
 	xui_message_list_data_t* pData = __xuiMessageListGetData(pWidget);
-	xui_proxy pProxy;
 	char* sText;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiMessageBuildAnySelectedText(pData, &sText);
 	if ( iRet != XUI_OK ) return iRet;
 	xui_context pContext = xuiWidgetGetContext(pWidget);
-	pProxy = xuiInternalContextGetProxy(pContext);
-	if ( pProxy == NULL || pProxy->clipboardSetText == NULL ) {
-		xrtFree(sText);
-		return XUI_ERROR_UNSUPPORTED;
-	}
 	xuiInternalOperationEnter(pContext);
-	iRet = pProxy->clipboardSetText(pProxy, sText);
+	iRet = xuiClipboardSetText(xuiWidgetGetContext(pWidget), sText);
 	xrtFree(sText);
 	if ( iRet == XUI_OK && __xuiMessageListAlive(pContext, pWidget, pData) )
 		(void)__xuiMessageNotify(pWidget, pData, XUI_MESSAGE_EVENT_COPY, pData->iSelected, NULL);

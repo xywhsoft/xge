@@ -1481,13 +1481,9 @@ static int __xuiProgressInit(xui_widget pWidget, void* pTypeData, const void* pC
 static void __xuiProgressRequestAnimationFrame(xui_widget pWidget,
 	float fDelaySeconds)
 {
-	xui_proxy pProxy;
 
 	if ( !xuiInternalWidgetIsValid(pWidget) ) return;
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy != NULL) && (pProxy->requestFrame != NULL) ) {
-		pProxy->requestFrame(pProxy, fDelaySeconds);
-	}
+	xuiInternalRequestFrame(xuiWidgetGetContext(pWidget), fDelaySeconds);
 }
 
 static const char* __xuiProgressAccessibleText(xui_widget pWidget,

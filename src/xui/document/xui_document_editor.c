@@ -2091,8 +2091,7 @@ static int doc_editor_copy(doc_editor_data* e)
     void* image_png = NULL; size_t image_png_bytes = 0;
     xui_document_fragment fragment = NULL;
     int order = 0, semantic_selection = 0;
-    xui_widget w = e->view.widget; xui_proxy proxy = e->view.renderer->proxy;
-    if (!proxy->clipboardSetText) return XUI_ERROR_UNSUPPORTED;
+    xui_widget w = e->view.widget; xui_context context = e->view.renderer->context;
     if (e->view.table_selection.iTableId) {
         const xui_doc_table_selection_t* selected = &e->view.table_selection;
         result = xuiDocumentSnapshotCopyTableMatrix(e->view.renderer->snapshot,
@@ -2109,7 +2108,7 @@ static int doc_editor_copy(doc_editor_data* e)
             xuiDocumentFreeBuffer(text); return XUI_DOC_ERROR_UNREPRESENTABLE;
         }
         if (bytes || e->view.table_selection.iTableId || semantic_selection) {
-            if (semantic_selection && proxy->clipboardSetItems) {
+            if (semantic_selection) {
                 int capture = xuiDocumentFragmentCreateRange(
                     e->view.renderer->snapshot, &e->view.selection, &fragment);
                 int fatal_image = 0;
@@ -2150,9 +2149,9 @@ static int doc_editor_copy(doc_editor_data* e)
                     {XUI_CLIPBOARD_FORMAT_HTML, html, (size_t)html_bytes},
                     {XUI_CLIPBOARD_FORMAT_IMAGE_PNG, image_png, image_png_bytes}
                 };
-                result = proxy->clipboardSetItems(proxy, items,
+                result = xuiClipboardSetItems(context, items,
                     image_png ? 4 : (html ? 3 : 2));
-            } else result = proxy->clipboardSetText(proxy, text);
+            } else result = xuiClipboardSetText(context, text);
             result = doc_editor_clipboard_result(e, w, epoch, result);
         }
         xuiDocumentFreeBuffer(native);
@@ -2164,7 +2163,7 @@ static int doc_editor_copy(doc_editor_data* e)
 }
 static int doc_editor_paste_fragment(doc_editor_data* e, int html)
 {
-    xui_proxy proxy = e->view.renderer->proxy;
+    xui_context context = e->view.renderer->context;
     xui_widget w = e->view.widget;
     uint64_t epoch = e->input_epoch;
     xui_document_fragment fragment = NULL;
@@ -2176,10 +2175,10 @@ static int doc_editor_paste_fragment(doc_editor_data* e, int html)
     char* payload;
     int bytes, read, result;
     if (e->view.renderer->mode != XUI_DOC_VISUAL ||
-        e->view.table_selection.iTableId || !proxy->clipboardGetData)
+        e->view.table_selection.iTableId)
         return XUI_ERROR_NOT_FOUND;
     e->in_clipboard = 1;
-    bytes = proxy->clipboardGetData(proxy, format, NULL, 0);
+    bytes = xuiClipboardGetData(context, format, NULL, 0);
     bytes = doc_editor_clipboard_result(e, w, epoch, bytes);
     if (bytes == XUI_ERROR_FILE_NOT_FOUND || bytes == XUI_ERROR_UNSUPPORTED || !bytes)
         return XUI_ERROR_NOT_FOUND;
@@ -2189,7 +2188,7 @@ static int doc_editor_paste_fragment(doc_editor_data* e, int html)
     payload = malloc((size_t)bytes);
     if (!payload) return XUI_ERROR_OUT_OF_MEMORY;
     e->in_clipboard = 1;
-    read = proxy->clipboardGetData(proxy, format, payload, (size_t)bytes);
+    read = xuiClipboardGetData(context, format, payload, (size_t)bytes);
     read = doc_editor_clipboard_result(e, w, epoch, read);
     if (read != bytes) {
         free(payload);
@@ -2219,7 +2218,6 @@ static int doc_editor_paste_fragment(doc_editor_data* e, int html)
 }
 static int doc_editor_paste_png(doc_editor_data* e)
 {
-    xui_proxy proxy = e->view.renderer->proxy;
     xui_widget w = e->view.widget;
     xui_context context = xuiWidgetGetContext(w);
     uint64_t epoch = e->input_epoch;
@@ -2234,10 +2232,10 @@ static int doc_editor_paste_png(doc_editor_data* e)
     char name[80];
     int bytes, read, width, height, result, attempt;
     if (e->view.renderer->mode != XUI_DOC_VISUAL ||
-        e->view.table_selection.iTableId || !proxy->clipboardGetData)
+        e->view.table_selection.iTableId)
         return XUI_ERROR_NOT_FOUND;
     e->in_clipboard = 1;
-    bytes = proxy->clipboardGetData(proxy, XUI_CLIPBOARD_FORMAT_IMAGE_PNG, NULL, 0);
+    bytes = xuiClipboardGetData(context, XUI_CLIPBOARD_FORMAT_IMAGE_PNG, NULL, 0);
     bytes = doc_editor_clipboard_result(e, w, epoch, bytes);
     if (bytes == XUI_ERROR_FILE_NOT_FOUND || bytes == XUI_ERROR_UNSUPPORTED || !bytes)
         return XUI_ERROR_NOT_FOUND;
@@ -2246,7 +2244,7 @@ static int doc_editor_paste_png(doc_editor_data* e)
     payload = malloc((size_t)bytes);
     if (!payload) return XUI_ERROR_OUT_OF_MEMORY;
     e->in_clipboard = 1;
-    read = proxy->clipboardGetData(proxy, XUI_CLIPBOARD_FORMAT_IMAGE_PNG,
+    read = xuiClipboardGetData(context, XUI_CLIPBOARD_FORMAT_IMAGE_PNG,
         payload, (size_t)bytes);
     read = doc_editor_clipboard_result(e, w, epoch, read);
     if (read != bytes) { free(payload); return read < 0 ? read : XUI_DOC_ERROR_STALE; }
@@ -2292,7 +2290,7 @@ static int doc_editor_paste_png(doc_editor_data* e)
 }
 static int doc_editor_paste(doc_editor_data* e, unsigned kind)
 {
-    xui_proxy proxy = e->view.renderer->proxy; xui_widget w = e->view.widget; uint64_t epoch = e->input_epoch;
+    xui_context context = e->view.renderer->context; xui_widget w = e->view.widget; uint64_t epoch = e->input_epoch;
     char* text; char query[1]; int bytes, read, result;
     result = doc_editor_paste_fragment(e, 0);
     if (result == XUI_ERROR_NOT_FOUND)
@@ -2300,14 +2298,13 @@ static int doc_editor_paste(doc_editor_data* e, unsigned kind)
     if (result == XUI_ERROR_NOT_FOUND)
         result = doc_editor_paste_png(e);
     if (result != XUI_ERROR_NOT_FOUND) return result;
-    if (!proxy->clipboardGetText) return XUI_ERROR_UNSUPPORTED;
-    e->in_clipboard = 1; bytes = proxy->clipboardGetText(proxy, query, sizeof(query));
+    e->in_clipboard = 1; bytes = xuiClipboardGetText(context, query, sizeof(query));
     bytes = doc_editor_clipboard_result(e, w, epoch, bytes); if (bytes < 0) return bytes;
     /* Empty clipboard content is a no-op, including a nonempty selection. */
     if (!bytes) return XUI_OK;
     if ((uint64_t)bytes > e->view.document->max_bytes || bytes == INT_MAX) return XUI_DOC_ERROR_LIMIT;
     text = malloc((size_t)bytes + 1); if (!text) return XUI_ERROR_OUT_OF_MEMORY;
-    e->in_clipboard = 1; read = proxy->clipboardGetText(proxy, text, bytes + 1);
+    e->in_clipboard = 1; read = xuiClipboardGetText(context, text, bytes + 1);
     read = doc_editor_clipboard_result(e, w, epoch, read);
     if (read < 0) result = read;
     else if (!read || read > bytes) result = XUI_DOC_ERROR_STALE;
@@ -2559,9 +2556,7 @@ static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_do
             e->view.renderer->snapshot->state->profile == XUI_DOCUMENT_RICH ?
             XUI_OK : XUI_DOC_ERROR_UNREPRESENTABLE;
     else if ((command == XUI_DOC_EDIT_COPY || command == XUI_DOC_EDIT_CUT) &&
-        ((!order && !e->view.table_selection.iTableId) ||
-            !e->view.renderer->proxy->clipboardSetText)) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
-    else if (command == XUI_DOC_EDIT_PASTE && !e->view.renderer->proxy->clipboardGetText) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
+        !order && !e->view.table_selection.iTableId) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
     else if ((command == XUI_DOC_EDIT_UNDO && !e->input && !xuiDocumentCanUndo(e->view.document)) || (command == XUI_DOC_EDIT_REDO && !xuiDocumentCanRedo(e->view.document))) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
     else if (command != XUI_DOC_EDIT_COPY && command != XUI_DOC_EDIT_SELECT_ALL && e->view.document->pending &&
         (!e->input || e->input->prepare != e->view.document->pending)) state->iDisabledReason = XUI_DOC_ERROR_BUSY;

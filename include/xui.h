@@ -3103,7 +3103,7 @@ struct xui_code_key_binding_t {
 struct xui_code_command_context_t {
 	uint32_t iSize; /* 0 或至少为 sizeof(xui_code_command_context_t)。 */
 	xui_widget_t* pWidget;
-	xui_proxy_t* pProxy;
+	xui_context_t* pContext; /* 剪贴板命令需要有效上下文。 */
 	xui_code_document_t* pDocument;
 	xui_code_selection_model_t* pSelection;
 	xui_code_fold_state_t* pFoldState;
@@ -6754,6 +6754,14 @@ XUI_API xui_proxy xuiGetProxyOwned(xui_context pContext);
 /* Request is logical only; the caller still owns the Context until its
  * checked destructor consumes it after active calls and retained data end. */
 XUI_API int xuiRequestClose(xui_context pContext);
+/* 写入 UTF-8 文本。系统剪贴板拒绝写入时返回错误，调用方不得继续剪切。 */
+XUI_API int xuiClipboardSetText(xui_context context, const char* text);
+/* 返回完整 UTF-8 字节数，不含结尾零。输出缓冲区至少需一个字节。 */
+XUI_API int xuiClipboardGetText(xui_context context, char* text, int capacity);
+/* 获取指定格式的数据，传入空缓冲区和零容量可查询所需大小。 */
+XUI_API int xuiClipboardGetData(xui_context context, const char* format, void* data, size_t capacity);
+/* 同时发布文档片段、图像和纯文本等多种格式。 */
+XUI_API int xuiClipboardSetItems(xui_context context, const xui_clipboard_item_t* items, int count);
 /* Unsupported when the optional backend capability is absent. Items are
  * prepared as one complete snapshot before the backend is called once;
  * text-only backends must reject multiple formats before publication.

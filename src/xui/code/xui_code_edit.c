@@ -4573,21 +4573,17 @@ static void __xuiCodeEditBuildIndent(xui_code_edit_data_t* pData, char* sIndent,
 	sIndent[iColumns] = '\0';
 }
 
-static int __xuiCodeEditCommandContext(xui_widget pWidget, xui_code_edit_data_t* pData, xui_proxy_t* pProxy, xui_code_command_context_t* pContext)
+static int __xuiCodeEditCommandContext(xui_widget pWidget, xui_code_edit_data_t* pData, xui_code_command_context_t* pContext)
 {
 	xui_code_language_t tLanguage;
 	xui_rect_t tRect;
 	const char* sLineComment;
 	float fLineHeight;
 	int iPageLines;
-	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || pContext == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(pContext, 0, sizeof(*pContext));
-	if ( pProxy != NULL ) {
-		iRet = xuiGetProxy(xuiWidgetGetContext(pWidget), pProxy);
-		if ( iRet == XUI_OK ) pContext->pProxy = pProxy;
-	}
+	pContext->pContext = xuiWidgetGetContext(pWidget);
 	pContext->iSize = sizeof(*pContext);
 	pContext->pWidget = pWidget;
 	pContext->pDocument = pData->pDocument;
@@ -5059,7 +5055,6 @@ static int __xuiCodeEditMoveBidi(xui_widget widget, xui_code_edit_data_t* data, 
 static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t* pData, int iCommand, const void* pCommandData, int* pHandled)
 {
 	xui_code_command_context_t tContext;
-	xui_proxy_t tProxy;
 	char* sClipboard;
 	char sIndent[16];
 	int iClipboardSize;
@@ -5163,10 +5158,9 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 	default:
 		break;
 	}
-	memset(&tProxy, 0, sizeof(tProxy));
 	memset(sIndent, 0, sizeof(sIndent));
 	__xuiCodeEditBuildIndent(pData, sIndent, (int)sizeof(sIndent));
-	iRet = __xuiCodeEditCommandContext(pWidget, pData, &tProxy, &tContext);
+	iRet = __xuiCodeEditCommandContext(pWidget, pData, &tContext);
 	if ( iRet != XUI_OK ) return iRet;
 	tContext.sIndent = sIndent;
 	tContext.pCommandData = pCommandData;
@@ -5196,7 +5190,7 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 			}
 			/* The provider has already seen this command; apply only the model fallback. */
 			pData->bBidiTrailing = false;
-			iRet = __xuiCodeEditCommandContext(pWidget, pData, &tProxy, &tContext);
+			iRet = __xuiCodeEditCommandContext(pWidget, pData, &tContext);
 			if ( iRet != XUI_OK ) return iRet;
 			tContext.sIndent = sIndent;
 			tContext.pCommandData = pCommandData;
@@ -5206,7 +5200,7 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 	if ( iCommand == XUI_CODE_COMMAND_PASTE ) {
 		sClipboard = NULL;
 		iClipboardSize = 0;
-		iRet = xuiInternalClipboardReadProxy(&tProxy, &sClipboard, &iClipboardSize);
+		iRet = xuiInternalClipboardReadText(tContext.pContext, &sClipboard, &iClipboardSize);
 		if ( iRet == XUI_OK && iClipboardSize > 0 ) {
 			iRet = __xuiCodeEditProcessTextInput(pWidget, pData, sClipboard,
 				iClipboardSize, XUI_CODE_INPUT_SOURCE_PASTE, NULL, NULL);
@@ -5243,7 +5237,7 @@ static int __xuiCodeEditExecuteCommand(xui_widget pWidget, xui_code_edit_data_t*
 				/* The provider has already seen the command and may have changed the editor inputs. */
 				pData->tWrapNavigation.bActive = 0;
 				__xuiCodeEditBuildIndent(pData, sIndent, (int)sizeof(sIndent));
-				iRet = __xuiCodeEditCommandContext(pWidget, pData, &tProxy, &tContext);
+				iRet = __xuiCodeEditCommandContext(pWidget, pData, &tContext);
 				if ( iRet == XUI_OK ) {
 					tContext.sIndent = sIndent;
 					tContext.pCommandData = pCommandData;

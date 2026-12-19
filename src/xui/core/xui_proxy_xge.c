@@ -1913,6 +1913,83 @@ static int __xuiProxyXgeManualDrawBegin(xui_proxy proxy,xui_draw_context* output
 	return __xuiXgeOwnedDrawBegin(proxy,output,target);
 }
 
+int xuiClipboardSetText(xui_context context, const char* text)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( !owner ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeClipboardSetText(owner, text);
+	if ( !owner || !owner->clipboardSetText ) return XUI_ERROR_UNSUPPORTED;
+	return owner->clipboardSetText(owner, text);
+}
+
+int xuiClipboardGetText(xui_context context, char* text, int capacity)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( !owner ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeClipboardGetText(owner, text, capacity);
+	if ( !owner || !owner->clipboardGetText ) return XUI_ERROR_UNSUPPORTED;
+	return owner->clipboardGetText(owner, text, capacity);
+}
+
+int xuiClipboardGetData(xui_context context, const char* format, void* data, size_t capacity)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( !owner ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeClipboardGetData(owner, format, data, capacity);
+	if ( !owner || !owner->clipboardGetData ) return XUI_ERROR_UNSUPPORTED;
+	return owner->clipboardGetData(owner, format, data, capacity);
+}
+
+int xuiClipboardSetItems(xui_context context, const xui_clipboard_item_t* items, int count)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( !owner ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeClipboardSetItems(owner, items, count);
+	if ( !owner || !owner->clipboardSetItems ) return XUI_ERROR_UNSUPPORTED;
+	return owner->clipboardSetItems(owner, items, count);
+}
+
+int xuiInternalClipboardPublish(xui_context context, const xui_clipboard_item_t* items, int count, const xn_transfer_services_v1* services)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeClipboardSetItemsWithTransfer(owner, items, count, services);
+	if ( !owner || !owner->clipboardSetItemsWithTransfer ) return XUI_ERROR_UNSUPPORTED;
+	return owner->clipboardSetItemsWithTransfer(owner, items, count, services);
+}
+
+int xuiInternalImeSetEnabled(xui_context context, int enabled)
+{
+	xui_proxy owner = context ? context->pOwnedProxy : NULL;
+	if ( !owner ) owner = xuiInternalContextGetProxy(context);
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeImeSetEnabled(owner, enabled);
+	if ( !owner || !owner->imeSetEnabled ) return XUI_OK;
+	return owner->imeSetEnabled(owner, enabled);
+}
+
+int xuiInternalImeSetCandidateRect(xui_context context, xui_rect_t rect)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeImeSetCandidateRect(owner, rect);
+	if ( !owner || !owner->imeSetCandidateRect ) return XUI_OK;
+	return owner->imeSetCandidateRect(owner, rect);
+}
+
+double xuiInternalClockSeconds(xui_context context)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( owner && context->bXgeDefault ) return __xuiProxyXgeClockSeconds(owner);
+	if ( !owner || !owner->clockSeconds ) return -1.0;
+	return owner->clockSeconds(owner);
+}
+
+void xuiInternalRequestFrame(xui_context context, float delay)
+{
+	xui_proxy owner = xuiInternalContextGetProxy(context);
+	if ( owner && context->bXgeDefault ) { __xuiProxyXgeRequestFrame(owner, delay); return; }
+	if ( !owner || !owner->requestFrame ) return;
+	owner->requestFrame(owner, delay);
+}
+
 int xuiInternalBeginCacheDraw(xui_proxy owner, xui_draw_context* draw, xui_surface target)
 {
 	if ( owner->drawBegin != __xuiProxyXgeManualDrawBegin || !xuiProxyIsOwned(owner) )

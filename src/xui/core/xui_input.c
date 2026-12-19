@@ -36,7 +36,7 @@ static char* __xuiInputStringDuplicate(const char* sText)
 	return sCopy;
 }
 
-int xuiInternalClipboardReadProxy(xui_proxy pProxy, char** psText, int* pTextSize)
+int xuiInternalClipboardReadText(xui_context pContext, char** psText, int* pTextSize)
 {
 	char sSmall[512];
 	char* sText;
@@ -45,12 +45,11 @@ int xuiInternalClipboardReadProxy(xui_proxy pProxy, char** psText, int* pTextSiz
 	int iRead;
 	int iAttempt;
 
-	if ( pProxy == NULL || psText == NULL || pTextSize == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !xuiInternalContextIsValid(pContext) || psText == NULL || pTextSize == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	*psText = NULL;
 	*pTextSize = 0;
-	if ( pProxy->clipboardGetText == NULL ) return XUI_ERROR_UNSUPPORTED;
 	memset(sSmall, 0, sizeof(sSmall));
-	iLength = pProxy->clipboardGetText(pProxy, sSmall, (int)sizeof(sSmall));
+	iLength = xuiClipboardGetText(pContext, sSmall, (int)sizeof(sSmall));
 	if ( iLength < 0 ) return iLength;
 	sText = (char*)xrtMalloc((size_t)iLength + 1u);
 	if ( sText == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -61,7 +60,11 @@ int xuiInternalClipboardReadProxy(xui_proxy pProxy, char** psText, int* pTextSiz
 		return XUI_OK;
 	}
 	for ( iAttempt = 0; iAttempt < 4; iAttempt++ ) {
-		iRead = pProxy->clipboardGetText(pProxy, sText, iLength + 1);
+		if ( iLength == INT_MAX ) {
+			xrtFree(sText);
+			return XUI_ERROR_OUT_OF_MEMORY;
+		}
+		iRead = xuiClipboardGetText(pContext, sText, iLength + 1);
 		if ( iRead < 0 ) {
 			xrtFree(sText);
 			return iRead;
@@ -82,12 +85,6 @@ int xuiInternalClipboardReadProxy(xui_proxy pProxy, char** psText, int* pTextSiz
 	}
 	xrtFree(sText);
 	return XUI_ERROR;
-}
-
-int xuiInternalClipboardReadText(xui_context pContext, char** psText, int* pTextSize)
-{
-	if ( !xuiInternalContextIsValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiInternalClipboardReadProxy(xuiInternalContextGetProxy(pContext), psText, pTextSize);
 }
 
 static int __xuiInputPositiveFloatValid(float fValue)

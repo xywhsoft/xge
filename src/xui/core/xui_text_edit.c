@@ -2640,17 +2640,12 @@ static int __xuiTextEditMoveSelectionToCursor(xui_widget pWidget,xui_text_edit_d
 
 static int __xuiTextEditCopySelection(xui_widget pWidget, xui_text_edit_data_t* pData)
 {
-	xui_proxy pProxy;
 	int iStart;
 	int iEnd;
 	int iLen;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || !__xuiTextEditHasSelectionData(pData) ) {
-		return XUI_OK;
-	}
-	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
-	if ( (pProxy == NULL) || (pProxy->clipboardSetText == NULL) ) {
 		return XUI_OK;
 	}
 	__xuiTextEditSelectionRange(pData, &iStart, &iEnd);
@@ -2661,7 +2656,7 @@ static int __xuiTextEditCopySelection(xui_widget pWidget, xui_text_edit_data_t* 
 	}
 	memcpy(pData->sScratch, pData->sText + iStart, (size_t)iLen);
 	pData->sScratch[iLen] = '\0';
-	return pProxy->clipboardSetText(pProxy, pData->sScratch);
+	return xuiClipboardSetText(xuiWidgetGetContext(pWidget), pData->sScratch);
 }
 
 static int __xuiTextEditNormalizeLineBreaks(xui_text_edit_data_t* pData, const char* sText, int iSize, char** psText, int* pSize)
