@@ -81,6 +81,11 @@ int main(int argc, char** argv)
 	CHECK(xuiRender(other, target, NULL, 0) == XUI_ERROR_INVALID_ARGUMENT);
 	CHECK(xuiContextXgeClearSurface(other, target, 0) == XUI_ERROR_INVALID_ARGUMENT);
 	OK(xuiContextXgeClearSurface(sibling, target, 0));
+	const xui_surface_vertex_t quad[4] = {
+		{2, 0, 0, 1, 0, 0, XUI_COLOR_WHITE}, {4, 0, 0, 1, 1, 0, XUI_COLOR_WHITE},
+		{4, 2, 0, 1, 1, 1, XUI_COLOR_WHITE}, {2, 2, 0, 1, 0, 1, XUI_COLOR_WHITE}
+	};
+	CHECK(xuiContextXgeDrawSurfaceQuad(sibling, foreign, quad, 0) == XUI_ERROR_INVALID_ARGUMENT);
 	OK(xuiDestroyChecked(sibling));
 
 	uint32_t before, after;
@@ -91,6 +96,9 @@ int main(int argc, char** argv)
 	CHECK(xuiDrawSurface(draw, foreign, rect, rect, XUI_COLOR_WHITE, 0) == XUI_ERROR_INVALID_ARGUMENT);
 	CHECK(xuiDrawSurface(draw, target, rect, rect, XUI_COLOR_WHITE, 0) == XUI_ERROR_INVALID_ARGUMENT);
 	OK(xuiDrawSurface(draw, source, (xui_rect_t){0, 0, 1, 1}, rect, XUI_COLOR_WHITE, 0));
+	CHECK(xuiDrawSurfaceQuad(draw, foreign, quad, 0) == XUI_ERROR_INVALID_ARGUMENT);
+	CHECK(xuiDrawSurfaceQuad(draw, target, quad, 0) == XUI_ERROR_INVALID_ARGUMENT);
+	OK(xuiDrawSurfaceQuad(draw, source, quad, 0));
 	xgeClipSetPixels((xge_rect_i_t){1, 1, 28, 28});
 	xge_camera_t saved = xgeCameraGet();
 	CHECK(xuiDrawVisitXge(draw, drawSample, target) == XUI_ERROR);
@@ -104,7 +112,7 @@ int main(int argc, char** argv)
 	CHECK(after == before + 1);
 	unsigned char pixels[32][32][4];
 	OK(xuiSurfaceReadRGBA(target, pixels, 32 * 4));
-	CHECK(pixels[0][0][1] == 255 && !pixels[3][3][3] && pixels[6][6][2] == 255 && pixels[22][22][0] == 255);
+	CHECK(pixels[0][0][1] == 255 && pixels[0][2][1] == 255 && !pixels[3][3][3] && pixels[6][6][2] == 255 && pixels[22][22][0] == 255);
 	OK(xuiSurfaceReleaseChecked(foreign));
 	OK(xuiSurfaceReleaseChecked(source));
 	OK(xuiSurfaceReleaseChecked(target));

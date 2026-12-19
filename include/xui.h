@@ -6695,6 +6695,7 @@ XUI_API int xuiContextXgeClearSurface(xui_context pContext, xui_surface pTarget,
 /* Draws a region of a surface from the context's default XGE proxy into the active XGE pass. */
 XUI_API int xuiContextXgeDrawSurface(xui_context pContext, xui_surface pSurface, xui_rect_t tSrc,
     xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
+XUI_API int xuiContextXgeDrawSurfaceQuad(xui_context pContext, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags);
 /* 创建独立的控件树，与已有上下文共享字体和图像。两个上下文可独立销毁。 */
 XUI_API int xuiCreateShared(xui_context pSource, const xui_context_desc_t* pDesc, xui_context* ppContext);
 
@@ -6724,6 +6725,7 @@ XUI_API int xuiTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize);
 XUI_API int xuiDrawBegin(xui_surface pTarget, xui_draw_context* ppDraw);
 XUI_API int xuiDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
 XUI_API int xuiDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
+XUI_API int xuiDrawSurfaceQuad(xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags);
 XUI_API int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags);
 /* 回调可直接使用当前 XGE Pass。离开时恢复相机、视口和裁剪。
  * 回调应配对结束自己开启的 Pass，不能结束借用的 Pass 或将其带出回调。 */

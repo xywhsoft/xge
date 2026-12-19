@@ -254,6 +254,26 @@ int xuiDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
+int xuiDrawSurfaceQuad(xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	xui_proxy pOwner = pDraw->tOwned.tResource.pProxy;
+	if ( !pVertices || pSurface == pDraw->tOwned.pTarget || __xuiSurfaceOwner(pSurface) != pOwner )
+		iRet = XUI_ERROR_INVALID_ARGUMENT;
+	else
+		iRet = __xuiProxyXgeDrawSurfaceQuad(pOwner, pDraw, pSurface, pVertices, iFlags);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiContextXgeDrawSurfaceQuad(xui_context pContext, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+{
+	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
+	if ( !pOwner || !pVertices || __xuiSurfaceOwner(pSurface) != pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiProxyXgeSurfaceDrawQuad(pOwner, pSurface, pVertices, iFlags);
+}
+
 int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem,
 	xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
