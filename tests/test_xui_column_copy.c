@@ -50,9 +50,8 @@ static int count_rows(xui_widget table, void* user)
 }
 int main(void)
 {
-    xui_proxy proxy=NULL;xui_context context=NULL;xui_widget table=NULL,grid=NULL;
-    assert(xuiProxyXgeCreate(&proxy)==XUI_OK);
-    assert(xuiCreateOwned(proxy,&context)==XUI_OK);
+    xui_context context=NULL;xui_widget table=NULL,grid=NULL;
+    assert(xuiCreate(&context)==XUI_OK);
     assert(xuiTableViewCreate(context,&table,NULL)==XUI_OK);
     char id[]="first",title[]="Original";
     xui_table_view_column_t column={0};column.sId=id;column.sTitle=title;column.fWidth=140;
@@ -92,6 +91,5 @@ int main(void)
     assert(xuiDestroyChecked(context)==XUI_OK);
     assert(column_allocation_count>=4 && live_column_allocations==0);
     printf("column storage allocations released: %d\n",column_allocation_count);
-    assert(xuiProxyReleaseChecked(proxy)==XUI_OK);
     return 0;
 }

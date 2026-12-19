@@ -20,7 +20,7 @@ def run(args):
 
 
 def test_files(path, seen):
-    if path in seen or not path.is_file() or not path.is_relative_to(HERE):
+    if path in seen or not path.is_file() or not path.is_relative_to(ROOT / "tests"):
         return
     seen.add(path)
     yield path

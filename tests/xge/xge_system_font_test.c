@@ -11,7 +11,6 @@ int main(void)
 	xge_system_font_desc_t desc={0};
 	xge_font_metrics_t metrics={0};
 	xge_font_t font;
-	xui_proxy proxy=NULL;
 	xui_context context=NULL;
 	xui_context_desc_t contextDesc;
 	int status;
@@ -42,22 +41,15 @@ int main(void)
 	xgeFontFree(&font);
 	xuiContextDescDefault(&contextDesc);
 	contextDesc.iSystemFontPolicy=XUI_SYSTEM_FONT_EAGER;
-	status=xuiProxyXgeCreate(&proxy);
-	if(status==XUI_OK)status=xuiCreateOwnedEx(proxy,&contextDesc,&context);
+	status=xuiCreateEx(&contextDesc,&context);
 	if(status!=XUI_OK || !context || !xuiGetDefaultFont(context)){
 		printf("xge_system_font_test: owned XUI eager=%d\n",status);
 		if(context)xuiDestroy(context);
-		if(proxy)xuiProxyReleaseChecked(proxy);
 		xgeUnit();return 1;
 	}
 	status=xuiDestroyChecked(context);
 	if(status!=XUI_OK){
 		printf("xge_system_font_test: context destroy=%d\n",status);
-		xuiProxyReleaseChecked(proxy);xgeUnit();return 1;
-	}
-	status=xuiProxyReleaseChecked(proxy);
-	if(status!=XUI_OK){
-		printf("xge_system_font_test: proxy release=%d\n",status);
 		xgeUnit();return 1;
 	}
 	xgeUnit();
