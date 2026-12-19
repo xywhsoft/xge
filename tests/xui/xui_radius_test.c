@@ -234,20 +234,24 @@ static void checkChart(void)
 		int green = pixels[(int)inside.fY][(int)inside.fX][1];
 		REQUIRE(green > 125 && green < 145 && pixels[(int)outside.fY][(int)outside.fX][1] < 60);
 	}
-	/* Refuse self-overlapping area bands before mutating data, mode or axis. */
-	xui_chart_point_t folded[] = {{.x = 0}, {.x = 2}, {.x = 1}};
-	REQUIRE(xuiChartSetSeriesData(chart, series, folded, 3) == XUI_ERROR_UNSUPPORTED);
-	REQUIRE(render() == 0);
-	OK(xuiChartSetXAxis(chart, XUI_CHART_AXIS_CATEGORY));
+	/* Dragging the last sample past its neighbour must not double-blend the overlap. */
+	xui_chart_point_t folded[] = {{.x = 0, .y = 1.5}, {.x = 1, .y = 1.5}, {.x = 0.2, .y = 0.9}};
 	OK(xuiChartSetSeriesData(chart, series, folded, 3));
-	REQUIRE(xuiChartSetXAxis(chart, XUI_CHART_AXIS_VALUE) == XUI_ERROR_UNSUPPORTED);
-	REQUIRE(xuiChartGetXAxis(chart) == XUI_CHART_AXIS_CATEGORY);
-	OK(xuiChartSetSeriesAreaFill(chart, series, 0, 0));
+	OK(xuiChartSetXAxis(chart, XUI_CHART_AXIS_CATEGORY));
 	OK(xuiChartSetXAxis(chart, XUI_CHART_AXIS_VALUE));
-	REQUIRE(xuiChartSetSeriesAreaFill(chart, series, 1, 0) == XUI_ERROR_UNSUPPORTED);
-	REQUIRE(!xuiChartGetSeriesAreaFill(chart, series, NULL));
-	OK(xuiChartSetSeriesData(chart, series, data, 3));
+	OK(xuiChartSetSeriesAreaFill(chart, series, 0, 0));
 	OK(xuiChartSetSeriesAreaFill(chart, series, 1, 0x00ff0080));
+	for ( int smooth = 0; smooth <= 1; smooth++ ) {
+		OK(xuiChartSetSeriesSmooth(chart, series, smooth));
+		REQUIRE(render() > 0);
+		xui_vec2_t sample;
+		OK(xuiChartDataToPixel(chart, 0.5, 0.4, &sample));
+		for ( int x = (int)sample.fX - 6; x < (int)sample.fX + 6; ++x ) {
+			int green = pixels[(int)sample.fY][x][1];
+			REQUIRE(green > 125 && green < 145);
+		}
+	}
+	OK(xuiChartSetSeriesData(chart, series, data, 3));
 	/* Far-off samples and a tiny, odd-length dash pattern must stay bounded. */
 	const float tiny[] = {1e-20f, 0.1f, 1e-18f};
 	OK(xuiChartSetSeriesDash(chart, series, tiny, 3));

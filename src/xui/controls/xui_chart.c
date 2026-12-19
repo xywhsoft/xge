@@ -69,6 +69,7 @@ typedef struct xui_chart_series_t {
 	xui_chart_point_t* pPoints;
 	int iCount;
 	int bXOrdered;
+	int bXReverses;
 	uint64_t iAccessibleLegendId;
 	xui_chart_point_id_run_t tAccessibleFirstRun;
 	xui_chart_point_id_run_t* pAccessibleRuns;
@@ -1333,6 +1334,44 @@ static int __xuiChartAreaSpan(xui_draw_context pDraw, xui_vec2_t a,
 	return xuiInternalDrawMeshTriangles(pDraw, vertices, 4, span, 6, 0);
 }
 
+/* A value axis may double back while editing. The union of all bands to
+ * zero at a given X is just [min(y, baseline), max(y, baseline)]. Collect
+ * this only for folded series so translucent paint is applied once per pixel.
+ * Clip before conversion to int even for very distant zoomed-out samples. */
+typedef struct xui_chart_band_t {
+	float top, bottom;
+} xui_chart_band_t;
+
+static void __xuiChartAccumulateBand(xui_chart_band_t* bands, int first, int count,
+	double scale, xui_vec2_t a, xui_vec2_t b)
+{
+	if ( a.fX == b.fX ) return;
+	double x0 = a.fX * scale - first - 0.5, x1 = b.fX * scale - first - 0.5;
+	int left = (int)ceil(fmin(count, fmax(0, fmin(x0, x1))));
+	int right = (int)ceil(fmin(count, fmax(0, fmax(x0, x1))));
+	for ( int i = left; i < right; ++i ) {
+		float y = (float)(a.fY + (i - x0) / (x1 - x0) * ((double)b.fY - a.fY));
+		bands[i].top = fminf(bands[i].top, y);
+		bands[i].bottom = fmaxf(bands[i].bottom, y);
+	}
+}
+
+static int __xuiChartPaintBands(xui_draw_context draw, const xui_chart_band_t* bands,
+	int first, int count, double scale, xui_rect_t plot, uint32_t color)
+{
+	for ( int i = 0; i < count; ) {
+		int start = i++;
+		while ( i < count && bands[i].top == bands[start].top && bands[i].bottom == bands[start].bottom ) i++;
+		float top = fmaxf(plot.fY, bands[start].top);
+		float bottom = fminf(plot.fY + plot.fH, bands[start].bottom);
+		if ( top >= bottom ) continue;
+		float left = (float)((first + start) / scale), right = (float)((first + i) / scale);
+		int ret = __xuiChartAreaSpan(draw, (xui_vec2_t){left, top}, (xui_vec2_t){right, top}, bottom, color);
+		if ( ret != XUI_OK ) return ret;
+	}
+	return XUI_OK;
+}
+
 typedef struct xui_chart_dash_t {
 	double lengths[XUI_CHART_DASH_CAPACITY];
 	double period;
@@ -1405,6 +1444,21 @@ static int __xuiChartDrawLineSeries(xui_draw_context pDraw, xui_chart_data_t* pD
 	}
 	if ( dash.count & 1 ) dash.period *= 2;
 	for ( int area = pSeries->bAreaFill; area >= 0 && count > 1; area-- ) {
+		xui_chart_band_t* bands = NULL;
+		int first = 0, columns = 0;
+		double scale = 1.0;
+		if ( area && pSeries->bXReverses && pData->iXAxisType == XUI_CHART_AXIS_VALUE ) {
+			xui_rect_t plot = pData->tPlotRect;
+			scale = xuiInternalDrawGroup(pDraw)->fRenderScale;
+			double left = round(plot.fX * scale), right = round((plot.fX + (double)plot.fW) * scale);
+			if ( right <= left ) continue;
+			if ( left < 0 || right > INT_MAX || right - left > SIZE_MAX / sizeof(*bands) ) return XUI_ERROR_LIMIT_EXCEEDED;
+			first = (int)left;
+			columns = (int)(right - left);
+			bands = xrtMalloc(columns * sizeof(*bands));
+			if ( !bands ) return XUI_ERROR_OUT_OF_MEMORY;
+			for ( int i = 0; i < columns; i++ ) bands[i] = (xui_chart_band_t){baseline, baseline};
+		}
 		xui_vec2_t a = __xuiChartLinePoint(pData, pSeries, 0), before = a;
 		xui_vec2_t b = __xuiChartLinePoint(pData, pSeries, 1);
 		for ( int i = 1; i < count; i++ ) {
@@ -1439,6 +1493,11 @@ static int __xuiChartDrawLineSeries(xui_draw_context pDraw, xui_chart_data_t* pD
 					end.fX = s*s*s*a.fX + 3*s*s*t*c1.fX + 3*s*t*t*c2.fX + t*t*t*b.fX;
 					end.fY = s*s*s*a.fY + 3*s*s*t*c1.fY + 3*s*t*t*c2.fY + t*t*t*b.fY;
 				}
+				if ( bands ) {
+					__xuiChartAccumulateBand(bands, first, columns, scale, start, end);
+					start = end;
+					continue;
+				}
 				int ret;
 				if ( area ) ret = __xuiChartAreaSpan(pDraw, start, end, baseline, fill);
 				else if ( dash.count ) ret = __xuiChartDashSpan(pDraw, pData->tPlotRect, &dash, start, end, stroke);
@@ -1449,6 +1508,11 @@ static int __xuiChartDrawLineSeries(xui_draw_context pDraw, xui_chart_data_t* pD
 			before = a;
 			a = b;
 			b = after;
+		}
+		if ( bands ) {
+			int ret = __xuiChartPaintBands(pDraw, bands, first, columns, scale, pData->tPlotRect, fill);
+			xrtFree(bands);
+			if ( ret != XUI_OK ) return ret;
 		}
 	}
 	if ( pSeries->iSymbol == XUI_CHART_SYMBOL_NONE ) return XUI_OK;
@@ -3618,20 +3682,6 @@ XUI_API int xuiChartGetColors(xui_widget pWidget, uint32_t* pBackground, uint32_
 	return XUI_OK;
 }
 
-/* A filled series must define a single band to the baseline. Either X
- * direction is valid, including vertical runs. Reversals need a fill rule. */
-static int __xuiChartAreaOrdered(const xui_chart_point_t* points, int count)
-{
-	int direction = 0;
-	for ( int i = 1; i < count; ++i ) {
-		if ( points[i].x == points[i - 1].x ) continue;
-		int step = points[i].x > points[i - 1].x ? 1 : -1;
-		if ( direction && step != direction ) return 0;
-		direction = step;
-	}
-	return 1;
-}
-
 XUI_API int xuiChartSetXAxis(xui_widget pWidget, int iAxisType)
 {
 	xui_chart_data_t* pData;
@@ -3639,13 +3689,6 @@ XUI_API int xuiChartSetXAxis(xui_widget pWidget, int iAxisType)
 	pData = __xuiChartGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iXAxisType == iAxisType ) return XUI_OK;
-	if ( iAxisType == XUI_CHART_AXIS_VALUE ) {
-		for ( int i = 0; i < pData->iSeriesCount; ++i ) {
-			xui_chart_series_t* series = &pData->arrSeries[i];
-			if ( series->bAreaFill && !__xuiChartAreaOrdered(series->pPoints, series->iCount) )
-				return XUI_ERROR_UNSUPPORTED;
-		}
-	}
 	pData->iXAxisType = iAxisType;
 	pData->bDataRangeValid = 0;
 	return __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_PLOT | XUI_CHART_DIRTY_OVERLAY, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -4103,7 +4146,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	uint64_t iFirstRetired = 0, iLastRetired = 0;
 #endif
 	int bSame;
-	int bXOrdered = 1;
+	int bXOrdered = 1, bDescending = 1;
 	int iRet;
 	int i;
 
@@ -4127,8 +4170,6 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 		}
 	}
 	if ( bSame ) return XUI_OK;
-	if ( pSeries->bAreaFill && pData->iXAxisType == XUI_CHART_AXIS_VALUE &&
-	     !__xuiChartAreaOrdered(pPoints, iCount) ) return XUI_ERROR_UNSUPPORTED;
 	pNew = NULL;
 	if ( iCount > 0 ) {
 		if ( (size_t)iCount > (size_t)-1 / sizeof(xui_chart_point_t) ) return XUI_ERROR_OUT_OF_MEMORY;
@@ -4141,7 +4182,10 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 				iPieCount++;
 				if ( pNew[i].value > fPieMax ) fPieMax = pNew[i].value;
 			}
-			if ( bXOrdered && i > 0 && pNew[i].x < pNew[i - 1].x ) bXOrdered = 0;
+			if ( i > 0 ) {
+				if ( pNew[i].x < pNew[i - 1].x ) bXOrdered = 0;
+				if ( pNew[i].x > pNew[i - 1].x ) bDescending = 0;
+			}
 			pNew[i].label = NULL;
 			if ( pPoints[i].label != NULL ) {
 				pNew[i].label = __xuiChartCopyString(pPoints[i].label);
@@ -4219,6 +4263,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 	pSeries->pPoints = pNew;
 	pSeries->iCount = iCount;
 	pSeries->bXOrdered = bXOrdered;
+	pSeries->bXReverses = !bXOrdered && !bDescending;
 	pData->bDataRangeValid = 0;
 	if ( pSeries->bVisible ) pData->tHover = (xui_chart_hit_t){0};
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
@@ -4262,8 +4307,6 @@ XUI_API int xuiChartSetSeriesAreaFill(xui_widget pWidget, int iSeries, int bEnab
 	if ( (pData == NULL) || (iSeries < 0) || (iSeries >= pData->iSeriesCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pSeries = &pData->arrSeries[iSeries];
 	if ( pSeries->iType != XUI_CHART_SERIES_LINE ) return XUI_ERROR_UNSUPPORTED;
-	if ( bEnabled && !pSeries->bAreaFill && pData->iXAxisType == XUI_CHART_AXIS_VALUE &&
-	     !__xuiChartAreaOrdered(pSeries->pPoints, pSeries->iCount) ) return XUI_ERROR_UNSUPPORTED;
 	bAreaFill = bEnabled ? 1 : 0;
 	iAreaColor = (iColor != 0u) ? iColor : __xuiChartColorWithAlphaScale(pSeries->iColor, 0.18f);
 	if ( pSeries->bAreaFill == bAreaFill && pSeries->iAreaColor == iAreaColor ) return XUI_OK;
