@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -73,7 +73,7 @@ static int __xuiTagInputSetTagsOomPreserves(xui_widget pWidget)
 }
 
 typedef struct tag_fixture_t {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pTag;
@@ -83,11 +83,10 @@ typedef struct tag_fixture_t {
 
 static int tag_fixture_init(tag_fixture_t* p)
 {
-	xuiTestProxyInit(&p->tProxy);
-	return xuiCreate(&p->pContext) == XUI_OK &&
-		xuiSetProxy(p->pContext, &p->tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&p->hooks);
+	return xuiTestCreate(&p->hooks.hooks, NULL, &p->pContext) == XUI_OK &&
 		xuiInputViewport(p->pContext, 600, 230) == XUI_OK &&
-		p->tProxy.tProxy.fontLoadMemory(&p->tProxy.tProxy, &p->pFont, "font", 4, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		p->hooks.hooks.fontLoadMemory(&p->hooks.hooks, &p->pFont, "font", 4, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		xuiSetDefaultFont(p->pContext, p->pFont) == XUI_OK &&
 		xuiWidgetCreate(p->pContext, &p->pRoot) == XUI_OK &&
 		xuiWidgetSetRect(p->pRoot, (xui_rect_t){0, 0, 600, 230}) == XUI_OK &&
@@ -296,14 +295,14 @@ static const char* tag_virtual_dpi(tag_fixture_t* p)
 		     xuiTagInputGetInputRect(p->pTag).fY <= tag.fY ||
 		     xuiInputGetSelection(p->pInput, &start, &end) != XUI_OK || start != 1 || end != 4 ||
 		     strcmp(xuiTagInputGetText(p->pTag), "draft") != 0 ) return "virtual DPI geometry or draft";
-		xuiTestProxyResetTextCounters(&p->tProxy);
+		xuiTestRecorderResetTextCounters(&p->hooks);
 		for ( int i = 0; i < 64; ++i ) {
 			if ( xuiLayout(p->pContext) != XUI_OK ||
 			     xuiWidgetGetAccessibleNode(p->pTag, 1, &node) != XUI_OK ||
 			     node.tBounds.fX != world.fX + tag.fX || node.tBounds.fY != world.fY + tag.fY ||
 			     node.tBounds.fW != tag.fW || node.tBounds.fH != tag.fH ) return "unstable warm accessible bounds";
 		}
-		int measures = xuiTestProxyGetTextMeasureCount(&p->tProxy);
+		int measures = xuiTestRecorderGetTextMeasureCount(&p->hooks);
 		printf("tag input virtual DPI: %.0f%%, 64 warm layouts/node queries, %d text measurements\n",
 			scales[dpi] * 100.0f, measures);
 		if ( measures != 0 ) return "warm layout or accessible queries measured text";
@@ -445,7 +444,7 @@ static const char* tag_capture_change(tag_fixture_t* p, int mode)
 	     xuiWidgetCreate(context, &other) != XUI_OK || xuiWidgetAddChild(p->pRoot, other) != XUI_OK ||
 	     xuiWidgetSetRect(other, (xui_rect_t){380, 60, 110, 80}) != XUI_OK || xuiLayout(context) != XUI_OK )
 		goto done;
-	if ( mode > 0 && (xuiDataObjectCreate(&t.data) != XUI_OK ||
+	if ( mode > 0 && (xuiDataObjectCreateOwned(&t.data) != XUI_OK ||
 	     xuiWidgetSetDragEnabled(p->pTag, 1) != XUI_OK || xuiWidgetSetDropEnabled(other, 1) != XUI_OK ||
 	     xuiWidgetSetEventHandler(p->pTag, XUI_EVENT_DRAG_BEGIN, tag_drag_event, &t) != XUI_OK ||
 	     xuiWidgetSetEventHandler(other, XUI_EVENT_DRAG_LEAVE, tag_drag_event, &t) != XUI_OK) ) goto done;
@@ -650,7 +649,7 @@ static const char* tag_delimiter_reentry(tag_fixture_t* p)
 {
 	tag_rewrite_t t = {0};
 	if ( xuiTagInputSetChange(p->pTag, tag_rewrite, &t) != XUI_OK ||
-	     xuiTestProxySetClipboardText(&p->tProxy, "first;stale;tail") != XUI_OK ||
+	     xuiTestRecorderSetClipboardText(&p->hooks, "first;stale;tail") != XUI_OK ||
 	     xuiEditPaste(p->pTag) != XUI_OK || t.iCalls != 1 || t.iStatus != XUI_OK ||
 	     strcmp(xuiTagInputGetText(p->pTag), "callback draft") != 0 ||
 	     xuiTagInputGetTagCount(p->pTag) != 1 || strcmp(xuiTagInputGetTag(p->pTag, 0), "first") != 0 )
@@ -661,7 +660,7 @@ static const char* tag_delimiter_reentry(tag_fixture_t* p)
 	     strcmp(xuiTagInputGetText(p->pTag), "stale;tail") != 0 || xuiTagInputGetTagCount(p->pTag) != 1 )
 		return "delimited reentry ignored an explicit write of identical remainder bytes";
 	if ( xuiTagInputSetChange(p->pTag, NULL, NULL) != XUI_OK || xuiTagInputSetText(p->pTag, "") != XUI_OK ||
-	     xuiTestProxySetClipboardText(&p->tProxy, ",;  ,raw;  ; , next,  tail") != XUI_OK ||
+	     xuiTestRecorderSetClipboardText(&p->hooks, ",;  ,raw;  ; , next,  tail") != XUI_OK ||
 	     xuiInputPaste(p->pInput) != XUI_OK || xuiUpdate(p->pContext, 0) != XUI_OK ||
 	     xuiTagInputGetTagCount(p->pTag) != 3 || strcmp(xuiTagInputGetTag(p->pTag, 1), "raw") != 0 ||
 	     strcmp(xuiTagInputGetTag(p->pTag, 2), "next") != 0 || strcmp(xuiTagInputGetText(p->pTag), "  tail") != 0 )
@@ -686,7 +685,7 @@ static const char* tag_disable_during_paste(tag_fixture_t* p)
 {
 	tag_disable_on_change_t t = {.pDisabled = p->pRoot};
 	if ( xuiTagInputSetChange(p->pTag, tag_disable_on_change, &t) != XUI_OK ||
-	     xuiTestProxySetClipboardText(&p->tProxy, "first;second;tail") != XUI_OK ||
+	     xuiTestRecorderSetClipboardText(&p->hooks, "first;second;tail") != XUI_OK ||
 	     xuiEditPaste(p->pTag) != XUI_OK || t.iStatus != XUI_OK ||
 	     xuiWidgetGetEffectiveEnabled(p->pTag) )
 		return "disable from the change callback failed";
@@ -762,7 +761,7 @@ static const char* tag_owned_lifetime(tag_fixture_t* p)
 	tag_owner_t t = {.iRefs = 1, .ppContext = &p->pContext};
 	xui_callback_owner_t tOwner = {{&t, &tOps}, tag_owner_hold, tag_owner_drop};
 	int iRet;
-	if ( xuiTestProxySetClipboardText(&p->tProxy, "first;never;tail") != XUI_OK ||
+	if ( xuiTestRecorderSetClipboardText(&p->hooks, "first;never;tail") != XUI_OK ||
 	     xuiTagInputSetChangeOwned(p->pTag, tag_close_context, &t, &tOwner) != XUI_OK )
 		return "owned callback setup";
 	iRet = xuiEditPaste(p->pTag);
@@ -800,7 +799,7 @@ static int tag_regressions(const char* sFilter)
 		iRan++;
 		sError = tag_fixture_init(&t) ? arr[i].test(&t) : "fixture creation failed";
 		if ( t.pContext != NULL ) xuiDestroy(t.pContext);
-		if ( t.pFont != NULL ) t.tProxy.tProxy.fontDestroy(&t.tProxy.tProxy, t.pFont);
+		if ( t.pFont != NULL ) t.hooks.hooks.fontDestroy(&t.hooks.hooks, t.pFont);
 		printf("tag_input %s: %s\n", arr[i].sName, sError != NULL ? sError : "passed");
 		if ( sError != NULL ) iFailed = 1;
 	}
@@ -809,7 +808,7 @@ static int tag_regressions(const char* sFilter)
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_tag_input_edit_t tEdit;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -850,15 +849,15 @@ int main(int argc, char** argv)
 	iDestroyCount = 0;
 	iFailed = 0;
 	memset(&tEdit, 0, sizeof(tEdit));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 360.0f, 120.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "input viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "font", 4, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "font", 4, 16.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -945,7 +944,7 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK, "limited paste attach");
 	pProbeInput = xuiTagInputGetInputWidget(pProbe);
 	XUI_TEST_CHECK(pProbeInput != NULL, "limited paste input");
-	iRet = xuiTestProxySetClipboardText(&tState, "One,Two,");
+	iRet = xuiTestRecorderSetClipboardText(&tState, "One,Two,");
 	if ( iRet == XUI_OK ) iRet = xuiEditPaste(pProbe);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiTagInputGetTagCount(pProbe) == 1 &&
 		strcmp(xuiTagInputGetTag(pProbe, 0), "One") == 0 &&
@@ -1012,10 +1011,10 @@ int main(int argc, char** argv)
 	tClose = xuiTagInputGetCloseRect(pTagInput, 0);
 	XUI_TEST_CHECK(tClose.fW > 0.0f && tClose.fH > 0.0f, "close rect");
 	tFullRect = (xui_rect_i_t){0, 0, 360, 120};
-	xuiTestProxyResetTextCounters(&tState);
+	xuiTestRecorderResetTextCounters(&tState);
 	iRet = xuiRender(pContext, pTarget, &tFullRect, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "render");
-	XUI_TEST_CHECK(xuiTestProxyGetTextMeasureCount(&tState) == 0,
+	XUI_TEST_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 0,
 		"render reuses tag geometry measured during layout");
 	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pTagInput, 0) != NULL, "normal cache");
 	XUI_TEST_CHECK(tState.iLastTextDrawSize >= 0, "tag text draws use bounded byte lengths");
@@ -1261,13 +1260,13 @@ int main(int argc, char** argv)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;

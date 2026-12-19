@@ -1677,17 +1677,20 @@ int xuiInternalClipboardPublish(xui_context context, const xui_clipboard_item_t*
 	return owner ? __xuiXgeClipboardSetItemsWithTransfer(owner, items, count, services) : XUI_ERROR_UNSUPPORTED;
 }
 
+/* Offscreen and inactive contexts keep their own focus and candidate
+ * geometry. Only the current input client may change the host IME. */
+static xui_context g_xuiXgeImeTextContext;
+
 int xuiInternalImeSetEnabled(xui_context context, int enabled)
 {
-	xui_resource_group owner = context ? context->pGroup : NULL;
-	if ( !owner ) owner = xuiInternalContextGroup(context);
-	return owner ? __xuiXgeImeSetEnabled(owner, enabled) : XUI_OK;
+	if ( !context || context != g_xuiXgeImeTextContext ) return XUI_OK;
+	return __xuiXgeImeSetEnabled(context->pGroup, enabled);
 }
 
 int xuiInternalImeSetCandidateRect(xui_context context, xui_rect_t rect)
 {
-	xui_resource_group owner = xuiInternalContextGroup(context);
-	return owner ? __xuiXgeImeSetCandidateRect(owner, rect) : XUI_OK;
+	if ( !context || context != g_xuiXgeImeTextContext ) return XUI_OK;
+	return __xuiXgeImeSetCandidateRect(context->pGroup, rect);
 }
 
 double xuiInternalClockSeconds(xui_context context)
@@ -2396,7 +2399,6 @@ typedef struct xui_xge_ime_ui_t {
 
 #define XUI_XGE_IME_TEXT_WINDOW_BYTES (64 * 1024)
 
-static xui_context g_xuiXgeImeTextContext;
 static xui_xge_ime_ui_t g_xuiXgeImeUi;
 static char* g_xuiXgeImeSnapshotText;
 static int g_xuiXgeImeSnapshotCapacity;
@@ -3158,6 +3160,8 @@ static int __xuiXgeBindImeTextClient(xui_context pContext)
 		tClient.onSnapshot = __xuiXgeImeTextSnapshot;
 		iRet = xgeImeSetTextClient(&tClient);
 		if ( iRet != XGE_OK && iRet != XGE_ERROR_UNSUPPORTED && iRet != XGE_ERROR_NOT_INITIALIZED ) return iRet;
+		iRet = xuiInternalInputSyncIme(pContext);
+		if ( iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) ) return iRet;
 	}
 #if XUI_ENABLE_POPUP && XUI_ENABLE_LIST_VIEW
 	if ( xgeImeGetMode() == XGE_IME_MODE_FULL ) {

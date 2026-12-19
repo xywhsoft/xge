@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #ifdef _WIN32
 #include "xge.h"
@@ -235,7 +235,7 @@ static int __xuiVirtualJoystickTestPointer(xui_context pContext, void* pWindow,
 			iEvent == XUI_EVENT_POINTER_MOVE ? WM_MOUSEMOVE : WM_LBUTTONUP;
 		SendMessageW((HWND)pWindow, iMessage, iMessage == WM_LBUTTONUP ? 0 : MK_LBUTTON,
 			MAKELPARAM(iX, iY));
-		return xuiProxyXgePumpInputRect(pContext, (xui_rect_t){0, 0, 320, 240});
+		return xuiPumpInputRect(pContext, (xui_rect_t){0, 0, 320, 240});
 	}
 #else
 	(void)pWindow;
@@ -447,7 +447,7 @@ static int __xuiVirtualJoystickDragReentry(int iMode)
 		xuiWidgetSetRect(t.pSource, (xui_rect_t){220, 10, 80, 180}) == XUI_OK &&
 		xuiWidgetCreate(t.pContext, &pOther) == XUI_OK && xuiWidgetAddChild(pRoot, pOther) == XUI_OK &&
 		xuiWidgetSetRect(pOther, (xui_rect_t){320, 10, 90, 180}) == XUI_OK &&
-		xuiDataObjectCreate(&t.pObject) == XUI_OK &&
+		xuiDataObjectCreateOwned(&t.pObject) == XUI_OK &&
 		xuiVirtualJoystickSetChange(t.pJoystick, __xuiVirtualJoystickChanged, &iChanges) == XUI_OK,
 		"drag reentry fixture");
 	pDrag = bSteal ? t.pSource : t.pJoystick;
@@ -540,7 +540,7 @@ static int __xuiVirtualJoystickBench(xui_context pContext, xui_widget pJoystick,
 
 int main(int argc, char** argv)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pJoystick;
@@ -594,11 +594,11 @@ int main(int argc, char** argv)
 	iDestroyChanges = 0;
 	iRootEscapeCount = 0;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 260.0f, 240.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -1189,7 +1189,7 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
 		g_xuiVirtualJoystickRenderCount == 0,
 		"unchanged borrowed joystick surface reuses cache");
-	iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pCustomSurface,
+	iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pCustomSurface,
 		(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 	if ( iRet == XUI_OK ) iRet = __xuiVirtualJoystickRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_xuiVirtualJoystickRenderCount > 0,
@@ -1212,13 +1212,13 @@ int main(int argc, char** argv)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pCustomSurface != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pCustomSurface);
+		tState.hooks.surfaceDestroy(&tState.hooks, pCustomSurface);
 	}
 	if ( iFailed ) {
 		return 1;

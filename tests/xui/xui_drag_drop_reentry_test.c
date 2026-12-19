@@ -24,7 +24,14 @@ typedef struct test_case_t {
 	int bInternal;
 } test_case_t;
 
+typedef struct payload_owner_t {
+	size_t refs;
+	void (*release)(void*);
+	void* user;
+} payload_owner_t;
+
 typedef struct test_state_t {
+	payload_owner_t oldOwner, newOwner;
 	const test_case_t* pCase;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -50,17 +57,49 @@ typedef struct test_state_t {
 	} \
 } while ( 0 )
 
-static int read_payload(const char* sFormat, void* pOutput, size_t iCapacity,
-	size_t* pOutputSize, void* pUser)
+static int read_payload(const xstrview* format, xui_data_output_t* output, void* user)
 {
-	const char sText[] = "retained payload";
-	(void)sFormat;
-	(void)pUser;
-	*pOutputSize = sizeof(sText);
-	if ( pOutput == NULL ) return XUI_OK;
-	if ( iCapacity < sizeof(sText) ) return XUI_ERROR_BUFFER_TOO_SMALL;
-	memcpy(pOutput, sText, sizeof(sText));
-	return XUI_OK;
+	static const char text[] = "retained payload";
+	(void)format;
+	(void)user;
+	return xuiDataOutputSet(output, text, sizeof(text));
+}
+
+static bool retain_payload(const void* identity)
+{
+	++((payload_owner_t*)identity)->refs;
+	return true;
+}
+
+static bool release_payload(const void* identity)
+{
+	payload_owner_t* owner = (payload_owner_t*)identity;
+	if ( !owner->refs ) return false;
+	if ( !--owner->refs ) owner->release(owner->user);
+	return true;
+}
+
+static bool payload_count(const void* identity, size_t* output)
+{
+	*output = ((const payload_owner_t*)identity)->refs;
+	return true;
+}
+
+static bool payload_trace(const void* identity, xrtownershipvisitor visitor, void* user)
+{
+	(void)identity;
+	(void)visitor;
+	(void)user;
+	return true;
+}
+
+static int install_payload(xui_data_object data, payload_owner_t* state, void (*release)(void*), void* user)
+{
+	static const xrtownershipops ops = {payload_count, payload_trace};
+	const xui_callback_owner_t owner = {{state, &ops}, retain_payload, release_payload};
+	state->release = release;
+	state->user = user;
+	return xuiDataObjectSetProviderOwned(data, XUI_DATA_FORMAT_TEXT_UTF8, read_payload, user, &owner);
 }
 
 static void free_payload(void* pUser)
@@ -246,13 +285,11 @@ static int setup(test_state_t* pState)
 		if ( xuiPopupCreate(pState->pContext, &pState->pPopup, &tPopup) != XUI_OK ||
 			xuiPopupSetOpen(pState->pPopup, 1) != XUI_OK ) return 0;
 	}
-	if ( xuiDataObjectCreate(&pState->pOld) != XUI_OK ) return 0;
+	if ( xuiDataObjectCreateOwned(&pState->pOld) != XUI_OK ) return 0;
 	pState->bCallerOwnsOld = 1;
-	if ( xuiDataObjectSetProvider(pState->pOld, XUI_DATA_FORMAT_TEXT_UTF8,
-		read_payload, free_old_payload, pState) != XUI_OK ) return 0;
-	if ( xuiDataObjectCreate(&pState->pNew) != XUI_OK ) return 0;
-	if ( xuiDataObjectSetProvider(pState->pNew, XUI_DATA_FORMAT_TEXT_UTF8,
-		read_payload, free_payload, &pState->iNewFree) != XUI_OK ) return 0;
+	if ( install_payload(pState->pOld, &pState->oldOwner, free_old_payload, pState) != XUI_OK ) return 0;
+	if ( xuiDataObjectCreateOwned(&pState->pNew) != XUI_OK ) return 0;
+	if ( install_payload(pState->pNew, &pState->newOwner, free_payload, &pState->iNewFree) != XUI_OK ) return 0;
 	xuiClearEvents(pState->pContext);
 	return 1;
 }

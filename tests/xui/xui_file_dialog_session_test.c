@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -51,7 +51,7 @@ static int post_key(int type, int code, uint32_t modifiers, uint32_t flags)
 
 static int pump_keys(xui_context context, int code)
 {
-	int status = xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, 800, 560});
+	int status = xuiPumpInputRect(context, (xui_rect_t){0, 0, 800, 560});
 	if (status != XUI_OK) fprintf(stderr, "XGE key %d pump status %d\n", code, status);
 	return status == XUI_OK;
 }
@@ -334,7 +334,7 @@ static void invalidated(void* raw)
 	*probe->dialog = NULL;
 }
 
-static void show_owner_drop(xui_proxy proxy, xui_font font, int action)
+static void show_owner_drop(xui_test_hooks proxy, xui_font font, int action)
 {
 	xui_context context = NULL;
 	xui_file_dialog dialog = NULL;
@@ -344,7 +344,7 @@ static void show_owner_drop(xui_proxy proxy, xui_font font, int action)
 	static const xrtownershipops ops = {count, trace};
 	xui_callback_owner_t owner = {{&probe, &ops}, hold, drop};
 	xui_file_dialog_desc_t desc = {.iSize = sizeof(desc), .sInitialDir = FIXTURE, .pFont = font};
-	REQUIRE(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, proxy) == XUI_OK);
+	REQUIRE(xuiTestCreate(proxy, NULL, &context) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(context, 800, 560) == XUI_OK);
 	REQUIRE(xuiFileDialogCreate(context, &dialog, &desc) == XUI_OK);
 	REQUIRE(xuiFileDialogLifetimeWatch(dialog, &watch, invalidated, &probe) == XUI_OK);
@@ -396,7 +396,7 @@ static xui_draw_surface_proc original_surface;
 static xui_rect_t icons[2], bounds[2];
 static int draws[2];
 
-static int observe_surface(xui_proxy proxy, xui_draw_context draw, xui_surface surface,
+static int observe_surface(xui_test_hooks proxy, xui_draw_context draw, xui_surface surface,
 	xui_rect_t src, xui_rect_t dst, uint32_t color, uint32_t flags)
 {
 	for (int i = 0; i < 2; ++i) if (src.fX == icons[i].fX && src.fY == icons[i].fY &&
@@ -438,23 +438,23 @@ static int touch(const char* path)
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context = NULL;
 	xui_widget root = NULL;
 	xui_surface target = NULL;
 	xui_font font = NULL;
 	int owned_fixture = 0, engine_ready = 0;
 	xge_desc_t engine = {.iRunMode = XGE_RUN_MANUAL};
-	xuiTestProxyInit(&proxy);
+	xuiTestRecorderInit(&proxy);
 	REQUIRE((owned_fixture = CreateDirectoryA(FIXTURE, NULL) != 0));
 	REQUIRE(CreateDirectoryA(SUB, NULL) && touch(FILE_A) && touch(FILE_B));
 	REQUIRE((engine_ready = xgeInit(&engine) == XGE_OK));
 	REQUIRE(xuiCreate(&context) == XUI_OK);
-	original_surface = proxy.tProxy.drawSurface;
-	proxy.tProxy.drawSurface = observe_surface;
-	REQUIRE(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	original_surface = proxy.hooks.drawSurface;
+	proxy.hooks.drawSurface = observe_surface;
+	REQUIRE(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
 	REQUIRE(xuiSetViewportSize(context, 800, 560) == XUI_OK);
-	REQUIRE(proxy.tProxy.fontLoadMemory(&proxy.tProxy, &font, "body", 4, 18, XUI_FONT_FORMAT_TTF) == XUI_OK);
+	REQUIRE(proxy.hooks.fontLoadMemory(&proxy.hooks, &font, "body", 4, 18, XUI_FONT_FORMAT_TTF) == XUI_OK);
 	REQUIRE(xuiSetDefaultFont(context, font) == XUI_OK);
 	REQUIRE(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
 	keyboard(context);
@@ -472,11 +472,11 @@ int main(void)
 	const float dpis[] = {1, 1.25f, 1.5f, 2};
 	for (size_t i = 0; i < sizeof(dpis) / sizeof(*dpis); ++i) render_rows(context, target, dpis[i]);
 	CHECK(xgeInputEventPendingCount() == 0);
-	for (int action = REOPEN; action <= DESTROY_CONTEXT; ++action) show_owner_drop(&proxy.tProxy, font, action);
+	for (int action = REOPEN; action <= DESTROY_CONTEXT; ++action) show_owner_drop(&proxy.hooks, font, action);
 cleanup:
-	if (target) proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+	if (target) proxy.hooks.surfaceDestroy(&proxy.hooks, target);
 	if (context) xuiDestroy(context);
-	if (font) proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+	if (font) proxy.hooks.fontDestroy(&proxy.hooks, font);
 	if (engine_ready) xgeUnit();
 	if (owned_fixture) {
 		DeleteFileA(FILE_B);

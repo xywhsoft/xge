@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +14,7 @@ static HWND g_window;
 enum { WIDTH = 560, HEIGHT = 360 };
 
 typedef struct fixture_t {
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	xui_context context;
 	xui_widget root, bar, file, edit, recent, deep;
 	xui_widget selected;
@@ -69,8 +69,8 @@ static int setup(fixture_t* f)
 		{.sText = "&Edit", .iState = XUI_MENUBAR_ITEM_ENABLED},
 		{.sText = "&View", .iState = XUI_MENUBAR_ITEM_ENABLED, .iValue = 3},
 	};
-	xuiTestProxyInit(&f->proxy);
-	if (xuiCreate(&f->context) || xuiSetProxy(f->context, &f->proxy.tProxy) ||
+	xuiTestRecorderInit(&f->proxy);
+	if (xuiCreate(&f->context) || xuiTestRecord(f->context, &f->proxy.hooks) ||
 	    xuiInputViewport(f->context, WIDTH, HEIGHT) || xuiWidgetCreate(f->context, &f->root) ||
 	    xuiWidgetSetRect(f->root, (xui_rect_t){0, 0, WIDTH, HEIGHT}) ||
 	    xuiWidgetSetFocusable(f->root, 1) || xuiSetRootWidget(f->context, f->root) ||
@@ -122,7 +122,7 @@ static int key_ex(fixture_t* f, int code, uint32_t mods)
 		SendMessageW(g_window, WM_KEYDOWN, vk, 1 | (scan << 16));
 		SendMessageW(g_window, WM_KEYUP, vk, 1 | (scan << 16) | 0xc0000000u);
 		if (!SetKeyboardState(original)) return XUI_ERROR_INVALID_STATE;
-		return xuiProxyXgePumpInput(f->context);
+		return xuiPumpInput(f->context);
 	}
 #endif
 	int ret = xuiInputKeyDown(f->context, code, mods);
@@ -153,7 +153,7 @@ static int mouse(fixture_t* f, int action, xui_widget widget, int index, int hel
 		SendMessageW(g_window, messages[action],
 			(held || action == DOWN ? MK_LBUTTON : 0) | (action == RIGHT_DOWN ? MK_RBUTTON : 0),
 			MAKELPARAM(MulDiv(x, client.right, WIDTH), MulDiv(y, client.bottom, HEIGHT)));
-		return xuiProxyXgePumpInput(f->context);
+		return xuiPumpInput(f->context);
 	}
 #endif
 	switch (action) {
@@ -405,7 +405,7 @@ static int begin_menu_drag(xui_widget menu, const xui_event_t* event, void* user
 {
 	fixture_t* f = user;
 	xui_data_object data = NULL;
-	int status = xuiDataObjectCreate(&data);
+	int status = xuiDataObjectCreateOwned(&data);
 	(void)event;
 	if (status == XUI_OK) {
 		status = xuiDragBegin(f->context, menu, data, XUI_DRAG_EFFECT_COPY, XUI_DRAG_EFFECT_COPY);

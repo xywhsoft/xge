@@ -1,9 +1,9 @@
 /* Drive the real TSF text store and XGE input queue without a keyboard/IME.
  * The production XUI objects are linked directly so no test-only ABI is needed.
- * Rendering uses the deterministic proxy; this is not physical IME acceptance. */
+ * Rendering uses the test recorder; this is not physical IME acceptance. */
 #include "single/xge.c"
 #include "xui_document_ui.h"
-#include "tests/xui/xui_test_proxy.h"
+#include "tests/xui/xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +13,7 @@ static unsigned checks;
 #define CHECK(e) do { checks++; if (!(e)) { fprintf(stderr,"IME bridge line %d: %s\n",__LINE__,#e); exit(1); } } while (0)
 static void pump(xui_context context)
 {
-    CHECK(xuiProxyXgePumpInputRect(context,(xui_rect_t){0,0,800,500})==XUI_OK);
+    CHECK(xuiPumpInputRect(context,(xui_rect_t){0,0,800,500})==XUI_OK);
     CHECK(xuiDispatchPendingEvents(context)==XUI_OK);
 }
 static void flush(xui_widget editor)
@@ -114,13 +114,13 @@ static void run_mode(int mode)
 {
     const char* source="first\n\n中文 **bold** target 😀\n";
     xui_context context; xui_widget editor; xui_document document;
-    xui_test_proxy_state_t proxy; xui_font font; xui_doc_editor_desc_t ed={0};xui_doc_desc_t dd={0};
+    xui_test_recorder_t proxy; xui_font font; xui_doc_editor_desc_t ed={0};xui_doc_desc_t dd={0};
     char *before,*expected; const char* text; int first,last;uint64_t revision;
     dd.iSize=sizeof(dd);dd.iProfile=XUI_DOCUMENT_MARKDOWN;
     CHECK(xuiDocumentCreate(mode==0?NULL:&dd,&document)==XUI_OK);
     if(mode)CHECK(xuiDocumentLoadMarkdown(document,source,strlen(source))==XUI_OK);
-    xuiTestProxyInit(&proxy);CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy);CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(context,font)==XUI_OK && xuiSetViewportSize(context,800,500)==XUI_OK);
     ed.iSize=sizeof(ed);ed.tView.iSize=sizeof(ed.tView);ed.tView.pDocument=document;
     ed.iMode=mode==1?XUI_DOC_SOURCE_TEXT:mode==3?XUI_DOC_LIVE_MARKDOWN:XUI_DOC_VISUAL;
@@ -159,18 +159,18 @@ static void run_mode(int mode)
     CHECK(!strcmp(xuiEditGetText(editor),before));
     empty_replacement(context,editor,document);
     free(expected);free(before);xuiDestroy(context);xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    proxy.hooks.fontDestroy(&proxy.hooks,font);
     puts(mode==0?"Rich native IME bridge passed":mode==1?"Source native IME bridge passed":mode==2?"Visual native IME bridge passed":"Live native IME bridge passed");
 }
 static void focus_switch(int mode,int scenario)
 {
     xui_context context;xui_widget root,editors[2];xui_document documents[2];
-    xui_test_proxy_state_t proxy;xui_font font;xui_doc_editor_desc_t desc={0};
+    xui_test_recorder_t proxy;xui_font font;xui_doc_editor_desc_t desc={0};
     xge_tsf_text_store_t* store=&g_xgeWin32Ime.tTextStore;
     WINBOOL ok=FALSE;TS_TEXTCHANGE change;LONG first,last;uint64_t revisions[2];int i;
     xui_doc_desc_t document_desc={0};xge_input_event_t event={0};
-    xuiTestProxyInit(&proxy);CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy);CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(context,font)==XUI_OK && xuiSetViewportSize(context,800,500)==XUI_OK);
     CHECK(xuiPanelCreate(context,&root,NULL)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK);
     CHECK(xuiWidgetSetRect(root,(xui_rect_t){0,0,800,500})==XUI_OK);
@@ -241,20 +241,20 @@ static void focus_switch(int mode,int scenario)
     CHECK(!strcmp(xuiEditGetText(editors[1]),"正确\n") && xuiDocumentGetRevision(documents[1])==revisions[1]+1);
     CHECK(!strcmp(xuiEditGetText(editors[0]),"target\n") && xuiDocumentGetRevision(documents[0])==revisions[0]);
     xuiDestroy(context);for(i=0;i<2;i++)xuiDocumentRelease(documents[i]);
-    proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    proxy.hooks.fontDestroy(&proxy.hooks,font);
     puts("Native IME session change cancels stale commit and accepts fresh composition");
 }
 static void context_switch(int destroy_previous)
 {
     xui_context contexts[2];xui_widget editors[2];xui_document documents[2];
-    xui_test_proxy_state_t proxy;xui_font font;xui_doc_editor_desc_t desc={0};
+    xui_test_recorder_t proxy;xui_font font;xui_doc_editor_desc_t desc={0};
     xge_tsf_text_store_t* store=&g_xgeWin32Ime.tTextStore;
     WINBOOL ok=FALSE;TS_TEXTCHANGE change;LONG first,last;uint64_t revisions[2];int i;
-    xuiTestProxyInit(&proxy);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     desc.iSize=sizeof(desc);desc.tView.iSize=sizeof(desc.tView);desc.iMode=XUI_DOC_VISUAL;
     for(i=0;i<2;i++) {
-        CHECK(xuiCreate(&contexts[i])==XUI_OK && xuiSetProxy(contexts[i],&proxy.tProxy)==XUI_OK);
+        CHECK(xuiTestCreate(&proxy.hooks, NULL, &contexts[i])==XUI_OK);
         CHECK(xuiSetDefaultFont(contexts[i],font)==XUI_OK && xuiSetViewportSize(contexts[i],800,500)==XUI_OK);
         CHECK(xuiDocumentCreate(NULL,&documents[i])==XUI_OK);desc.tView.pDocument=documents[i];
         CHECK(xuiDocumentEditorCreate(contexts[i],&desc,&editors[i])==XUI_OK);
@@ -285,13 +285,13 @@ static void context_switch(int destroy_previous)
     CHECK(!strcmp(xuiEditGetText(editors[1]),"正确\n") && xuiDocumentGetRevision(documents[1])==revisions[1]+1);
     CHECK(xuiDocumentGetRevision(documents[0])==revisions[0]);
     for(i=0;i<2;i++) { if(contexts[i])xuiDestroy(contexts[i]);xuiDocumentRelease(documents[i]); }
-    proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    proxy.hooks.fontDestroy(&proxy.hooks,font);
     puts("Native IME context switch or destruction rejects stale commit");
 }
 static void window_boundary(void)
 {
     xui_context context; xui_document document; xui_widget editor;
-    xui_test_proxy_state_t proxy; xui_font font;xui_doc_desc_t dd={0};xui_doc_editor_desc_t ed={0};
+    xui_test_recorder_t proxy; xui_font font;xui_doc_desc_t dd={0};xui_doc_editor_desc_t ed={0};
     char* source=malloc(72016);char* window=NULL;int i,bytes,start=72000;
     xge_tsf_text_store_t* store=&g_xgeWin32Ime.tTextStore;
     CHECK(source);
@@ -299,8 +299,8 @@ static void window_boundary(void)
     strcpy(source+start,"target!\n");
     dd.iSize=sizeof(dd);dd.iProfile=XUI_DOCUMENT_MARKDOWN;
     CHECK(xuiDocumentCreate(&dd,&document)==XUI_OK && xuiDocumentLoadMarkdown(document,source,strlen(source))==XUI_OK);
-    xuiTestProxyInit(&proxy);CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy);CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(context,font)==XUI_OK && xuiSetViewportSize(context,800,500)==XUI_OK);
     ed.iSize=sizeof(ed);ed.tView.iSize=sizeof(ed.tView);ed.tView.pDocument=document;ed.iMode=XUI_DOC_SOURCE_TEXT;
     CHECK(xuiDocumentEditorCreate(context,&ed,&editor)==XUI_OK && xuiSetRootWidget(context,editor)==XUI_OK);
@@ -316,7 +316,7 @@ static void window_boundary(void)
     CHECK(xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_UNDO)==XUI_OK);
     strcpy(source+start,"target!\n");CHECK(!strcmp(xuiEditGetText(editor),source));
     xrtFree(window);free(source);xuiDestroy(context);xuiDocumentRelease(document);
-    proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    proxy.hooks.fontDestroy(&proxy.hooks,font);
     puts("Native IME 64KB UTF-8 snapshot window and document offset passed");
 }
 int main(void)

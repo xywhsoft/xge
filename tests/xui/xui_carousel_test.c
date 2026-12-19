@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -99,11 +99,11 @@ static xui_draw_rect_stroke_proc g_onCarouselStroke;
 static int g_iCarouselFocusStrokes;
 static const uint32_t g_iCarouselFocusColor = XUI_COLOR_RGBA(31, 85, 143, 249);
 
-static int __xuiCarouselStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect,
+static int __xuiCarouselStroke(xui_test_hooks hooks, xui_draw_context pDraw, xui_rect_t tRect,
 	float fWidth, uint32_t iColor)
 {
 	if ( iColor == g_iCarouselFocusColor ) g_iCarouselFocusStrokes++;
-	return g_onCarouselStroke(pProxy, pDraw, tRect, fWidth, iColor);
+	return g_onCarouselStroke(hooks, pDraw, tRect, fWidth, iColor);
 }
 
 #define CAROUSEL_CASE(expr, msg) do { \
@@ -113,7 +113,7 @@ static int __xuiCarouselStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rec
 
 static int __xuiCarouselContainerTest(void)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot, pClip, pCarousel, pChild, pOutside, pOutgoing, pChrome;
 	xui_surface pTarget = NULL;
@@ -126,10 +126,10 @@ static int __xuiCarouselContainerTest(void)
 	int iCases = 0, iFailed = 0;
 	int iCut;
 
-	xuiTestProxyInit(&tProxy);
-	g_onCarouselStroke = tProxy.tProxy.drawRectStroke;
-	tProxy.tProxy.drawRectStroke = __xuiCarouselStroke;
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	g_onCarouselStroke = hooks.hooks.drawRectStroke;
+	hooks.hooks.drawRectStroke = __xuiCarouselStroke;
+	XUI_TEST_CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 400, 200) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pClip) == XUI_OK && xuiWidgetAddChild(pRoot, pClip) == XUI_OK &&
@@ -216,7 +216,7 @@ static int __xuiCarouselContainerTest(void)
 		"undrawn single-page indicator must not steal the child press");
 	XUI_TEST_CHECK(__xuiCarouselPress(pContext, 140, 113, 0) == XUI_OK &&
 		xuiCarouselSetFocusColor(pCarousel, g_iCarouselFocusColor) == XUI_OK &&
-		xuiTestSurfaceCreate(&tProxy, &pTarget, 400, 200, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
+		xuiTestSurfaceCreate(&hooks, &pTarget, 400, 200, XUI_SURFACE_USAGE_TARGET) == XUI_OK &&
 		xuiSetFocusWidget(pContext, pCarousel) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
 		"focus paint fixture");
 	g_iCarouselFocusStrokes = 0;
@@ -234,7 +234,7 @@ static int __xuiCarouselContainerTest(void)
 		xuiGetFocusWidget(pContext) == NULL, "disabled and hidden ancestors do not steal focus back");
 
 cleanup:
-	if ( pTarget != NULL ) tProxy.tProxy.surfaceDestroy(&tProxy.tProxy, pTarget);
+	if ( pTarget != NULL ) hooks.hooks.surfaceDestroy(&hooks.hooks, pTarget);
 	if ( pContext != NULL ) xuiDestroy(pContext);
 	printf("carousel container: %d/%d passed\n", iCases - iFailed, iCases);
 	return iFailed != 0;
@@ -242,7 +242,7 @@ cleanup:
 
 static int __xuiCarouselNestedWheelTest(void)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot, pOuter, pCarousel, pInner, pPage;
 	xui_carousel_desc_t tCarousel = {.iSize = sizeof(tCarousel), .iPageCount = 2};
@@ -256,8 +256,8 @@ static int __xuiCarouselNestedWheelTest(void)
 	const float arrOuterEnd[] = {30, 50, 10};
 	int iCases = 0, iFailed = 0;
 
-	xuiTestProxyInit(&tProxy);
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	XUI_TEST_CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 400, 240) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 400, 240}) == XUI_OK &&
@@ -344,15 +344,15 @@ static void __xuiContainerRecapture(xui_widget pWidget, int iOld, int iNew, void
 }
 
 typedef struct xui_carousel_resource_test_t {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_surface_create_proc onCreate;
 	int iCreated;
 } xui_carousel_resource_test_t;
 
-static int __xuiCarouselCountSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
+static int __xuiCarouselCountSurfaceCreate(xui_test_hooks hooks, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
 {
-	xui_carousel_resource_test_t* pTest = (xui_carousel_resource_test_t*)pProxy->pUser;
-	int iRet = pTest->onCreate(pProxy, ppSurface, pDesc);
+	xui_carousel_resource_test_t* pTest = (xui_carousel_resource_test_t*)hooks->pUser;
+	int iRet = pTest->onCreate(hooks, ppSurface, pDesc);
 	if ( iRet == XUI_OK && *ppSurface != NULL ) pTest->iCreated++;
 	return iRet;
 }
@@ -371,21 +371,21 @@ static int __xuiCarouselResourceTest(void)
 	xui_rect_i_t tFull = {0, 0, 400, 200};
 	int iCreated, iDestroyed, iFailed = 0;
 
-	xuiTestProxyInit(&tTest.tState);
-	xui_proxy pProxy = &tTest.tState.tProxy;
+	xuiTestRecorderInit(&tTest.tState);
+	xui_test_hooks hooks = &tTest.tState.hooks;
 	tTest.iCreated = 0;
-	tTest.onCreate = pProxy->surfaceCreate;
-	pProxy->surfaceCreate = __xuiCarouselCountSurfaceCreate;
-	XUI_TEST_CHECK(pProxy->fontLoadMemory(pProxy, &pFont, "carousel", 8, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK,
+	tTest.onCreate = hooks->surfaceCreate;
+	hooks->surfaceCreate = __xuiCarouselCountSurfaceCreate;
+	XUI_TEST_CHECK(hooks->fontLoadMemory(hooks, &pFont, "carousel", 8, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK,
 		"load borrowed carousel font");
 	tDesc.pFont = pFont;
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, pProxy) == XUI_OK &&
+	XUI_TEST_CHECK(xuiTestCreate(hooks, NULL, &pContext) == XUI_OK &&
 		xuiSetViewportSize(pContext, 400, 200) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiCarouselCreate(pContext, &pCarousel, &tDesc) == XUI_OK && xuiWidgetAddChild(pRoot, pCarousel) == XUI_OK &&
 		xuiWidgetSetRect(pCarousel, (xui_rect_t){20, 20, 300, 140}) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pChild) == XUI_OK && xuiCarouselAddPageChild(pCarousel, 2, pChild) == XUI_OK &&
-		pProxy->surfaceCreate(pProxy, &pTarget, &tTarget) == XUI_OK && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK,
+		hooks->surfaceCreate(hooks, &pTarget, &tTarget) == XUI_OK && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK,
 		"warm carousel resource fixture");
 	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pCarousel, 0) != NULL, "carousel cache exists");
 	iCreated = tTest.iCreated;
@@ -412,8 +412,8 @@ static int __xuiCarouselResourceTest(void)
 
 cleanup:
 	if ( pContext != NULL ) xuiDestroy(pContext);
-	if ( pTarget != NULL ) pProxy->surfaceDestroy(pProxy, pTarget);
-	if ( pFont != NULL && tTest.tState.iFontDestroyCount == 0 ) pProxy->fontDestroy(pProxy, pFont);
+	if ( pTarget != NULL ) hooks->surfaceDestroy(hooks, pTarget);
+	if ( pFont != NULL && tTest.tState.iFontDestroyCount == 0 ) hooks->fontDestroy(hooks, pFont);
 	printf("Carousel resource teardown: %d/%d surfaces created/destroyed; %d font destroys\n",
 		tTest.iCreated, tTest.tState.iSurfaceDestroyCount, tTest.tState.iFontDestroyCount);
 	return iFailed || tTest.iCreated != tTest.tState.iSurfaceDestroyCount || tTest.tState.iFontDestroyCount != 1;
@@ -423,7 +423,7 @@ enum { XUI_CAPTURE_TRANSFER, XUI_CAPTURE_DRAG_LEAVE, XUI_CAPTURE_RESTART };
 
 static int __xuiContainerCaptureTest(int bPage, int iCase)
 {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot, pControl, pOther;
 	xui_container_drag_test_t tDrag = {.bPage = bPage};
@@ -435,8 +435,8 @@ static int __xuiContainerCaptureTest(int bPage, int iCase)
 	int iFirst = bPage ? 1 : 0;
 	int iFailed = 0;
 
-	xuiTestProxyInit(&tProxy);
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&hooks);
+	XUI_TEST_CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 760, 200) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pOther) == XUI_OK && xuiWidgetAddChild(pRoot, pOther) == XUI_OK &&
@@ -463,7 +463,7 @@ static int __xuiContainerCaptureTest(int bPage, int iCase)
 		/* The input pump starts a drag on the hit widget, not its ancestor. */
 		XUI_TEST_CHECK(bPage || xuiWidgetSetHitTestVisible(xuiCarouselGetPageWidget(pControl, 0), 0) == XUI_OK,
 			"hit Carousel itself for drag setup");
-		XUI_TEST_CHECK(xuiDataObjectCreate(&tDrag.pData) == XUI_OK &&
+		XUI_TEST_CHECK(xuiDataObjectCreateOwned(&tDrag.pData) == XUI_OK &&
 			xuiWidgetSetDragEnabled(pControl, 1) == XUI_OK && xuiWidgetSetDropEnabled(pOther, 1) == XUI_OK &&
 			xuiWidgetSetEventHandler(pControl, XUI_EVENT_DRAG_BEGIN, __xuiContainerDragEvent, &tDrag) == XUI_OK &&
 			xuiWidgetSetEventHandler(pOther, XUI_EVENT_DRAG_LEAVE, __xuiContainerDragEvent, &tDrag) == XUI_OK,
@@ -528,7 +528,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tProxyState;
+	xui_test_recorder_t tProxyState;
 	xui_carousel_test_state_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
@@ -564,15 +564,15 @@ int main(void)
 	pFontAlt = NULL;
 	iFailed = 0;
 	memset(&tState, 0, sizeof(tState));
-	xuiTestProxyInit(&tProxyState);
+	xuiTestRecorderInit(&tProxyState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tProxyState.tProxy);
+	iRet = xuiTestRecord(pContext, &tProxyState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
-	iRet = tProxyState.tProxy.fontLoadMemory(&tProxyState.tProxy, &pFont, "carousel", 8, 14.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tProxyState.hooks.fontLoadMemory(&tProxyState.hooks, &pFont, "carousel", 8, 14.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
-	iRet = tProxyState.tProxy.fontLoadMemory(&tProxyState.tProxy, &pFontAlt,
+	iRet = tProxyState.hooks.fontLoadMemory(&tProxyState.hooks, &pFontAlt,
 		"carousel-alt", 12, 16.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFontAlt != NULL, "alternate font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
@@ -965,16 +965,16 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tProxyState.tProxy.surfaceDestroy(&tProxyState.tProxy, pTarget);
+		tProxyState.hooks.surfaceDestroy(&tProxyState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
 	}
 	if ( pFont != NULL ) {
-		tProxyState.tProxy.fontDestroy(&tProxyState.tProxy, pFont);
+		tProxyState.hooks.fontDestroy(&tProxyState.hooks, pFont);
 	}
 	if ( pFontAlt != NULL ) {
-		tProxyState.tProxy.fontDestroy(&tProxyState.tProxy, pFontAlt);
+		tProxyState.hooks.fontDestroy(&tProxyState.hooks, pFontAlt);
 	}
 	iFailed |= __xuiCarouselContainerTest();
 	iFailed |= __xuiCarouselNestedWheelTest();

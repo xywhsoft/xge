@@ -194,7 +194,7 @@ static int treeDragReplacement(int iOperation)
 		xuiWidgetSetDragEnabled(tDrag.pTree, 1) == XUI_OK && xuiWidgetSetDropEnabled(pTarget, 1) == XUI_OK &&
 		xuiWidgetSetEventCallback(tDrag.pTree, treeDragSource, &tDrag) == XUI_OK &&
 		xuiWidgetSetEventCallback(pTarget, treeDragTarget, &tDrag) == XUI_OK &&
-		xuiDataObjectCreate(&tDrag.pObject) == XUI_OK, "drag replacement fixture");
+		xuiDataObjectCreateOwned(&tDrag.pObject) == XUI_OK, "drag replacement fixture");
 	tPressedRow = xuiTreeViewGetItemRect(tDrag.pTree, bAppend ? 2 : !bReveal);
 	tWorld = xuiWidgetGetWorldRect(tDrag.pTree);
 	CHECK(xuiInputPointerDown(tDrag.pContext, 85, (int)(tWorld.fY + tPressedRow.fY + tPressedRow.fH / 2), iLeft, iLeft) == XUI_OK &&

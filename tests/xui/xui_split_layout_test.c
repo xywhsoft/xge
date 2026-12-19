@@ -1,6 +1,6 @@
 #include "xui.h"
 #include "xge.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -125,14 +125,14 @@ static int __xuiSplitPumpXgePointer(xui_context pContext, int iType,
 	tEvent.fY = fY;
 	iRet = xgeInputEventPost(&tEvent);
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInput(pContext);
+	iRet = xuiPumpInput(pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiDispatchPendingEvents(pContext);
 }
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pSplit;
@@ -214,11 +214,11 @@ int main(void)
 	iFailed = 0;
 	memset(&tDestroyState, 0, sizeof(tDestroyState));
 	memset(&tDestroyContextState, 0, sizeof(tDestroyContextState));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 640.0f, 360.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
@@ -566,17 +566,17 @@ int main(void)
 		fX * 2.0f, fY * 2.0f, XGE_MOUSE_LEFT,
 		XGE_KEY_MOD_CTRL | XGE_KEY_MOD_SHIFT);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiSplitLayoutGetActiveDivider(pNestedSplit) == 0,
-		"xge proxy nested vertical down");
+		"XGE nested vertical down");
 	XUI_TEST_CHECK(iPointerModifiers == (XUI_MOD_CTRL | XUI_MOD_SHIFT),
-		"xge proxy maps pointer modifiers");
+		"XGE maps pointer modifiers");
 	iRet = __xuiSplitPumpXgePointer(pContext, XGE_EVENT_MOUSE_MOVE,
 		(fX + 28.0f) * 2.0f, fY * 2.0f, XGE_MOUSE_LEFT, XGE_KEY_MOD_CTRL);
-	XUI_TEST_CHECK(iRet == XUI_OK, "xge proxy nested vertical move");
+	XUI_TEST_CHECK(iRet == XUI_OK, "XGE nested vertical move");
 	iRet = __xuiSplitPumpXgePointer(pContext, XGE_EVENT_MOUSE_UP,
 		(fX + 28.0f) * 2.0f, fY * 2.0f, 0u, 0u);
 	XUI_TEST_CHECK(iRet == XUI_OK &&
 		__xuiSplitNear(xuiSplitLayoutGetPaneFixedSize(pNestedSplit, 0), 138.0f),
-		"xge proxy nested vertical drag follows pointer");
+		"XGE nested vertical drag follows pointer");
 
 	iRet = xuiSplitLayoutSetOrientation(pNestedSplit, XUI_ORIENTATION_HORIZONTAL);
 	if ( iRet == XUI_OK ) iRet = xuiSplitLayoutSetPaneFixedSize(pNestedSplit, 0, 50.0f);
@@ -591,15 +591,15 @@ int main(void)
 	iRet = __xuiSplitPumpXgePointer(pContext, XGE_EVENT_MOUSE_DOWN,
 		fX * 2.0f, fY * 2.0f, XGE_MOUSE_LEFT, 0u);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiSplitLayoutGetActiveDivider(pNestedSplit) == 0,
-		"xge proxy nested horizontal down");
+		"XGE nested horizontal down");
 	iRet = __xuiSplitPumpXgePointer(pContext, XGE_EVENT_MOUSE_MOVE,
 		fX * 2.0f, (fY + 22.0f) * 2.0f, XGE_MOUSE_LEFT, 0u);
-	XUI_TEST_CHECK(iRet == XUI_OK, "xge proxy nested horizontal move");
+	XUI_TEST_CHECK(iRet == XUI_OK, "XGE nested horizontal move");
 	iRet = __xuiSplitPumpXgePointer(pContext, XGE_EVENT_MOUSE_UP,
 		fX * 2.0f, (fY + 22.0f) * 2.0f, 0u, 0u);
 	XUI_TEST_CHECK(iRet == XUI_OK &&
 		__xuiSplitNear(xuiSplitLayoutGetPaneFixedSize(pNestedSplit, 0), fDragBefore + 22.0f),
-		"xge proxy nested horizontal drag follows pointer");
+		"XGE nested horizontal drag follows pointer");
 
 	iRet = xuiSplitLayoutSetPaneMode(pNestedSplit, 0, XUI_SPLIT_PANE_GROW);
 	if ( iRet == XUI_OK ) iRet = xuiSplitLayoutSetPaneMode(pNestedSplit, 1, XUI_SPLIT_PANE_GROW);
@@ -944,7 +944,7 @@ int main(void)
 
 cleanup:
 	if ( pTarget != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pTarget);
+		tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);

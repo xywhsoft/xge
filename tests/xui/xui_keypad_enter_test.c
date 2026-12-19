@@ -1,6 +1,6 @@
 #include "xge.h"
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -52,7 +52,7 @@ static int key(xui_context context, int code, uint32_t modifiers, int repeat)
     event.iFlags = XGE_INPUT_EVENT_FLAG_SYNTHETIC;
     if (status == XGE_OK) status = xgeInputEventPost(&event);
     if (status == XGE_OK)
-        status = xuiProxyXgePumpInputRect(context, (xui_rect_t){0, 0, 800, 600});
+        status = xuiPumpInputRect(context, (xui_rect_t){0, 0, 800, 600});
     return status;
 }
 
@@ -61,15 +61,14 @@ int main(void)
     int failed = 0, initialized = 0;
     xui_context context = NULL;
     xui_widget root = NULL, probe = NULL, input = NULL, editor = NULL;
-    xui_test_proxy_state_t proxy;
+    xui_test_recorder_t proxy;
     key_log log = {0};
     xge_desc_t engine = {0};
     engine.iRunMode = XGE_RUN_MANUAL;
     CHECK(xgeInit(&engine) == XGE_OK);
     initialized = 1;
-    xuiTestProxyInit(&proxy);
-    CHECK(xuiCreate(&context) == XUI_OK);
-    CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    xuiTestRecorderInit(&proxy);
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     CHECK(xuiSetViewportSize(context, 800, 600) == XUI_OK);
     CHECK(xuiWidgetCreate(context, &root) == XUI_OK);
     CHECK(xuiSetRootWidget(context, root) == XUI_OK);

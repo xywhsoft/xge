@@ -6,7 +6,7 @@
 #include <psapi.h>
 #include <uiautomation.h>
 #include "xui_native_accessibility_internal.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "xui_tree_view_cache_probe.h"
 
 #include <limits.h>
@@ -761,7 +761,7 @@ static DWORD WINAPI owner_thread(void* user)
 	WNDCLASSW wc = {.lpfnWndProc = window_proc, .hInstance = GetModuleHandleW(NULL),
 		.lpszClassName = L"XUI.TreeView.Round77"};
 	fixture_t f = {.mode = owner->mode};
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 	HANDLE mapping = NULL;
 	CHECK(SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
@@ -781,9 +781,8 @@ static DWORD WINAPI owner_thread(void* user)
 	RECT rect;
 	CHECK(window && GetClientRect(window, &rect));
 	SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)&f);
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&f.context));
-	OK(xuiSetProxy(f.context, &proxy.tProxy));
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &f.context));
 	OK(xuiSetViewportSize(f.context, rect.right, rect.bottom));
 	OK(xuiTreeViewCreate(f.context, &f.tree, NULL));
 	if (f.mode == RETIREMENT || f.mode == PUBLICATION_REENTRY) {
@@ -800,7 +799,7 @@ static DWORD WINAPI owner_thread(void* user)
 		OK(xuiWidgetSetDropEnabled(drop, 1));
 		OK(xuiWidgetSetEventCallback(f.tree, tree_drag_source, &f));
 		OK(xuiWidgetSetEventCallback(drop, tree_drag_target, &f));
-		OK(xuiDataObjectCreate(&f.drag));
+		OK(xuiDataObjectCreateOwned(&f.drag));
 	} else {
 		OK(xuiSetRootWidget(f.context, f.tree));
 		OK(xuiWidgetSetRect(f.tree, (xui_rect_t){0, 0, rect.right, rect.bottom}));

@@ -157,7 +157,7 @@ static int __captureCancelTest(int iMode)
 	CHECK(xuiWidgetSetDragEnabled(t.pSource, 1) == XUI_OK && xuiWidgetSetDropEnabled(t.pTarget, 1) == XUI_OK &&
 		xuiWidgetSetEventCallback(t.pSource, __sourceEvent, &t.tLog) == XUI_OK &&
 		xuiWidgetSetEventCallback(t.pTarget, __reentrantLeave, &t) == XUI_OK &&
-		xuiDataObjectCreate(&t.tLog.pData) == XUI_OK && xuiLayout(pContext) == XUI_OK, "capture cancel handlers");
+		xuiDataObjectCreateOwned(&t.tLog.pData) == XUI_OK && xuiLayout(pContext) == XUI_OK, "capture cancel handlers");
 	if ( bTransfer ) t.pExpectedCapture = t.pTarget;
 	CHECK(xuiInputPointerDownEx(pContext, t.iPointer, t.iType, 20, 20, iLeft, iLeft) == XUI_OK &&
 		__dispatch(pContext) == XUI_OK &&
@@ -239,7 +239,7 @@ static int __dropReentryTest(int iMode)
 	CHECK(xuiWidgetSetDragEnabled(pSource, 1) == XUI_OK && xuiWidgetSetDropEnabled(pTarget, 1) == XUI_OK &&
 		xuiWidgetSetEventCallback(pSource, __sourceEvent, &t.tLog) == XUI_OK &&
 		xuiWidgetSetEventCallback(pTarget, __reentrantDrop, &t) == XUI_OK &&
-		xuiDataObjectCreate(&t.tLog.pData) == XUI_OK && xuiLayout(pContext) == XUI_OK, "reentrant drop handlers");
+		xuiDataObjectCreateOwned(&t.tLog.pData) == XUI_OK && xuiLayout(pContext) == XUI_OK, "reentrant drop handlers");
 	CHECK(xuiInputPointerDownEx(pContext, iPointer, iType, 20, 20, iLeft, iLeft) == XUI_OK && __dispatch(pContext) == XUI_OK &&
 		xuiInputPointerMoveEx(pContext, iPointer, iType, 145, 25, iLeft) == XUI_OK && __dispatch(pContext) == XUI_OK &&
 		xuiDragIsActive(pContext), "start reentrant drop");
@@ -305,7 +305,7 @@ int main(void)
 		"source handler");
 	CHECK(xuiWidgetSetEventCallback(pTarget, __targetEvent, &tLog) == XUI_OK,
 		"target handler");
-	CHECK(xuiDataObjectCreate(&tLog.pData) == XUI_OK, "create data");
+	CHECK(xuiDataObjectCreateOwned(&tLog.pData) == XUI_OK, "create data");
 	CHECK(xuiDataObjectSet(tLog.pData, XUI_DATA_FORMAT_TEXT_UTF8,
 		sPayload, sizeof(sPayload)) == XUI_OK, "set data");
 	xuiClearEvents(pContext);
@@ -330,7 +330,7 @@ int main(void)
 	CHECK(xuiDragGetEffect(pContext) == XUI_DRAG_EFFECT_COPY, "drop effect");
 	CHECK(!xuiDragIsActive(pContext), "drag ended");
 
-	CHECK(xuiDataObjectCreate(&pExternal) == XUI_OK, "external data");
+	CHECK(xuiDataObjectCreateOwned(&pExternal) == XUI_OK, "external data");
 	CHECK(xuiDataObjectSet(pExternal, XUI_DATA_FORMAT_TEXT_UTF8,
 		sPayload, sizeof(sPayload)) == XUI_OK, "external payload");
 	iRet = xuiDragExternalEvent(pContext, XUI_DRAG_EXTERNAL_ENTER,

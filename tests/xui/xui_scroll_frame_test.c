@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -155,7 +155,7 @@ static int __xuiScrollFrameCheckDragReentry(int iCase)
 	XUI_TEST_CHECK(xuiWidgetSetDragEnabled(pBar, bTransfer) == XUI_OK && xuiWidgetSetDropEnabled(pTarget, 1) == XUI_OK &&
 		xuiWidgetSetEventCallback(pBar, __xuiScrollFrameDragSource, &tState) == XUI_OK &&
 		xuiWidgetSetEventCallback(pTarget, __xuiScrollFrameDropTarget, &tState) == XUI_OK &&
-		xuiDataObjectCreate(&tState.pObject) == XUI_OK, "install scrollbar drag callbacks");
+		xuiDataObjectCreateOwned(&tState.pObject) == XUI_OK, "install scrollbar drag callbacks");
 	tThumb = xuiScrollBarGetThumbRect(pBar);
 	tWorld = xuiWidgetGetWorldRect(pBar);
 	iX = (int)(tWorld.fX + tThumb.fX + tThumb.fW / 2);
@@ -314,7 +314,7 @@ cleanup:
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pFrame;
@@ -370,11 +370,11 @@ int main(void)
 	iChanged = 0;
 	iFailed = 0;
 	memset(&tDestroy, 0, sizeof(tDestroy));
-	xuiTestProxyInit(&tState);
+	xuiTestRecorderInit(&tState);
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && pContext != NULL, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 320.0f, 260.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
