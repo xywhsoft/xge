@@ -68,12 +68,14 @@ int main(void)
     assert(xgeTextureCreateRGBAOwned(&state.preload,1,1,white,sizeof(white))==XGE_OK);
     assert(xgeInit(&desc)==XGE_OK && xgeRun(render,&state)==XGE_OK && state.calls==1);
     assert(xgeGraphicsOwnedResourceCount()==2 && xgeUnitChecked()==XGE_ERROR_BUSY);
+    assert(xrtGetError() && xrtErrorCode(xrtGetError())==XGE_ERROR_BUSY);xrtClearError();
     assert(xgeInit(&desc)==XGE_ERROR_BUSY && xgeRun(render,&state)==XGE_ERROR_BUSY && state.calls==1);
     /* Physical backend has ended: releasing old handles must not call GL. */
     xgeTextureFree(state.texture);xgeShaderFree(state.shader);
     assert(!xgeGraphicsOwnedResourceCount() && xgeUnitChecked()==XGE_OK);
     assert(xgeInit(&desc)==XGE_OK && xgeRun(unfinished_frame,&state)==XGE_OK && state.calls==2);
     assert(xgeGraphicsOwnedResourceCount()==1 && xgeUnitChecked()==XGE_ERROR_BUSY);
+    assert(xrtGetError() && xrtErrorCode(xrtGetError())==XGE_ERROR_BUSY);xrtClearError();
     bool consumed=false;
     assert(xgePassReleaseOwnerChecked(state.pass,&consumed)==XGE_ERROR_NOT_INITIALIZED && consumed);
     assert(!xgeGraphicsOwnedResourceCount() && xgePassIsIdle());
