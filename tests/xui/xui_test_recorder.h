@@ -1,7 +1,7 @@
 #ifndef XUI_TEST_RECORDER_H
 #define XUI_TEST_RECORDER_H
 
-#include "xui_resource_group.h"
+#include "../../src/xui/core/xui_resource_group.h"
 
 /* Deterministic white-box observations and fault injection. These hooks are
  * linked only into tests. No installed API can select or replace a renderer. */
