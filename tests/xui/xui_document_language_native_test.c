@@ -1,3 +1,9 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalDrawText) __real_xuiInternalDrawText;
+extern __typeof__(xuiInternalXgeDrawTextShapeRange) __real_xuiInternalXgeDrawTextShapeRange;
+extern __typeof__(xuiInternalXgeDrawTextShapeRangeSpans) __real_xuiInternalXgeDrawTextShapeRangeSpans;
+extern __typeof__(xuiInternalDrawTextSpans) __real_xuiInternalDrawTextSpans;
+extern __typeof__(xuiInternalXgeTextShape) __real_xuiInternalXgeTextShape;
 /* locl oracle uses independent literal glyphs, not a second language request. */
 #include "xge.h"
 #include "xui_document_ui.h"
@@ -8,7 +14,6 @@
 enum { W = 320, H = 128 };
 static unsigned form, pass, cases, shapes, painted;
 #define CHECK(e) do { if (!(e)) { fprintf(stderr,"%s:%d: %s (form=%u pass=%u)\n",__FILE__,__LINE__,#e,form,pass); exit(1); } } while(0)
-static xui_proxy_t original;
 typedef struct language_paint {
     xui_font font; xui_rect_t rect; uint32_t color, flags, shape_flags;
     unsigned glyph, count; float offset;
@@ -36,11 +41,11 @@ static unsigned language_letters(const xui_text_item_t* item)
     if (count) { CHECK(item->iSize == sizeof(*item)); (void)language_glyph(item->sLanguage); }
     return count;
 }
-static int language_shape(xui_proxy proxy, const xui_text_item_t* item, xui_text_shape_t* out)
+int __wrap_xuiInternalXgeTextShape(const xui_text_item_t* item, xui_text_shape_t* out)
 {
     unsigned letters=language_letters(item);int result;
     if (letters) shapes++;
-    result=original.textShape(proxy,item,out);
+    result=__real_xuiInternalXgeTextShape(item, out);
     if(result==XUI_OK && letters && out->pPaint){
         unsigned i;
         for(i=0;i<256;i++)if(!retained_inputs[i].key || retained_inputs[i].key==out->pPaint)break;
@@ -61,23 +66,20 @@ static void language_capture(const xui_text_item_t* item, xui_rect_t rect, uint3
     paints[painted++] = (language_paint){item->pFont, rect, color, flags, item->iFlags,
         language_glyph(item->sLanguage), count, item->fDrawOffsetX};
 }
-static int language_draw(xui_proxy proxy, xui_draw_context dc, const xui_text_item_t* item,
-    xui_rect_t rect, uint32_t color, uint32_t flags)
+int __wrap_xuiInternalDrawText(xui_draw_context dc, const xui_text_item_t* item, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     language_capture(item, rect, color, flags);
-    return original.drawText(proxy, dc, item, rect, color, flags);
+    return __real_xuiInternalDrawText(dc, item, rect, color, flags);
 }
-static int language_spans(xui_proxy proxy, xui_draw_context dc, const xui_text_item_t* item,
-    xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+int __wrap_xuiInternalDrawTextSpans(xui_draw_context dc, const xui_text_item_t* item, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     if (count) color = spans[0].iColor;
     language_capture(item, rect, color, flags);
-    return original.drawTextSpans(proxy, dc, item, rect, color, flags, spans, count);
+    return __real_xuiInternalDrawTextSpans(dc, item, rect, color, flags, spans, count);
 }
-static int language_range(xui_proxy proxy,xui_draw_context dc,const xui_text_shape_t* shape,
-    int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags)
+int __wrap_xuiInternalXgeDrawTextShapeRange(xui_draw_context dc, const xui_text_shape_t* shape, int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
-    int result=original.drawTextShapeRange(proxy,dc,shape,start,end,rect,color,flags);
+    int result=__real_xuiInternalXgeDrawTextShapeRange(dc, shape, start, end, rect, color, flags);
     if(result==XUI_OK){
         unsigned i;
         for(i=0;i<256;i++)if(retained_inputs[i].key==shape->pPaint)break;
@@ -88,11 +90,9 @@ static int language_range(xui_proxy proxy,xui_draw_context dc,const xui_text_sha
     }
     return result;
 }
-static int language_range_spans(xui_proxy proxy,xui_draw_context dc,const xui_text_shape_t* shape,
-    int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags,float offset,
-    const xui_text_paint_span_t* spans,int count)
+int __wrap_xuiInternalXgeDrawTextShapeRangeSpans(xui_draw_context dc, const xui_text_shape_t* shape, int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags, float offset, const xui_text_paint_span_t* spans, int count)
 {
-    int result=original.drawTextShapeRangeSpans(proxy,dc,shape,start,end,rect,color,flags,offset,spans,count);
+    int result=__real_xuiInternalXgeDrawTextShapeRangeSpans(dc, shape, start, end, rect, color, flags, offset, spans, count);
     if(result==XUI_OK){
         unsigned i;
         for(i=0;i<256;i++)if(retained_inputs[i].key==shape->pPaint)break;
@@ -136,22 +136,17 @@ static void language_update(xui_document document, uint64_t node, const char* la
 }
 static int language_frame(void* user)
 {
-    float size = *(float*)user; xui_proxy_t proxy = original = xuiProxyXge();
+    float size = *(float*)user;
     xui_context context; xui_font font; xui_surface targets[2];
     xui_surface_desc_t surface = {0}; unsigned char actual[W*H*4], expected[W*H*4];
-    proxy.textShape = language_shape; proxy.drawText = language_draw; proxy.drawTextSpans = language_spans;
-    proxy.drawTextShapeRange=language_range;
-    proxy.drawTextShapeRangeSpans=language_range_spans;
+
     memset(retained_inputs,0,sizeof(retained_inputs));
-#ifdef TEST_DRAW_TEXT_ONLY
-    proxy.drawTextSpans = NULL;
-#endif
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
-        proxy.fontLoadFile(&proxy, &font, "tests/xge/data/xge_context_fixture.ttf", size, 0) == XUI_OK &&
+    CHECK(xuiCreate(&context) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &font, "tests/xge/data/xge_context_fixture.ttf", size, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     surface.iWidth = W; surface.iHeight = H; surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    CHECK(proxy.surfaceCreate(&proxy, &targets[0], &surface) == XUI_OK &&
-        proxy.surfaceCreate(&proxy, &targets[1], &surface) == XUI_OK);
+    CHECK(xuiSurfaceCreate(context, &targets[0], &surface) == XUI_OK &&
+        xuiSurfaceCreate(context, &targets[1], &surface) == XUI_OK);
     for (form = 0; form < 7; form++) {
         xui_document document; xui_document_snapshot snapshot; xui_document_renderer renderer;
         xui_doc_desc_t profile = {0}; xui_doc_renderer_desc_t desc = {0};
@@ -208,10 +203,10 @@ static int language_frame(void* user)
             if (!pass || pass == 2) CHECK(shapes);
             double em = split ? (pass >= 3 ? 1.3 : 1.2) : form == 6 ? 1.2 : pass >= 3 ? 1.2 : 1.5;
             CHECK(fabs((b.x - a.x) - em * size) < .003);
-            CHECK(proxy.surfaceClear(&proxy, targets[0], 0) == XUI_OK && proxy.drawBegin(&proxy, &dc, targets[0]) == XUI_OK &&
+            CHECK(xuiSurfaceClear(targets[0], 0) == XUI_OK && xuiDrawBegin(targets[0], &dc) == XUI_OK &&
                 xuiDocumentRendererDraw(renderer, dc, 0, 0, (xui_rect_t){0, 0, W, H}, NULL, 0) == XUI_OK &&
-                proxy.drawEnd(&proxy, dc) == XUI_OK && painted);
-            CHECK(original.surfaceClear(&original, targets[1], 0) == XUI_OK && original.drawBegin(&original, &dc, targets[1]) == XUI_OK);
+                xuiDrawReleaseChecked(dc) == XUI_OK && painted);
+            CHECK(xuiSurfaceClear(targets[1], 0) == XUI_OK && xuiDrawBegin(targets[1], &dc) == XUI_OK);
             for (unsigned i = 0; i < painted; i++) {
                 language_paint* paint = &paints[i]; char pua[64]; CHECK(paint->count <= 16);
                 for (unsigned j = 0; j < paint->count; j++) {
@@ -220,20 +215,20 @@ static int language_frame(void* user)
                     CHECK(paint->glyph == glyph);
                     pua[j*3] = (char)0xee; pua[j*3+1] = (char)0x84; pua[j*3+2] = (char)(0x80 + glyph); letters++;
                 }
-                CHECK(original.drawText(&original, dc, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
+                CHECK(__real_xuiInternalDrawText(dc, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
                     .pFont=paint->font, .sText=pua, .iTextSize=(int)paint->count*3, .iFlags=paint->shape_flags,
                     .fDrawOffsetX=paint->offset}, paint->rect, paint->color, paint->flags) == XUI_OK);
             }
-            CHECK(letters == 3 && original.drawEnd(&original, dc) == XUI_OK &&
-                original.surfaceReadRGBA(&original, targets[0], actual, W*4) == XUI_OK &&
-                original.surfaceReadRGBA(&original, targets[1], expected, W*4) == XUI_OK);
+            CHECK(letters == 3 && xuiDrawReleaseChecked(dc) == XUI_OK &&
+                xuiSurfaceReadRGBA(targets[0], actual, W*4) == XUI_OK &&
+                xuiSurfaceReadRGBA(targets[1], expected, W*4) == XUI_OK);
             for (unsigned i = 0; i < W*H; i++) { CHECK(actual[i*4+3] == expected[i*4+3]); ink += actual[i*4+3] > 0; }
             CHECK(ink > 20); cases++;
         }
         xuiDocumentRendererRelease(renderer);
     }
-    proxy.surfaceDestroy(&proxy, targets[0]); proxy.surfaceDestroy(&proxy, targets[1]);
-    xuiDestroy(context); proxy.fontDestroy(&proxy, font);
+    xuiSurfaceReleaseChecked(targets[0]); xuiSurfaceReleaseChecked(targets[1]);
+    xuiDestroy(context); xuiFontReleaseChecked(font);
     printf("Native Document language: %u cumulative cases at %g; en/tr/und locl glyphs, same-font boundaries, ZWJ projection, Rich/Markdown Visual/Source/Live/code, reflow, font/language/color invalidation and released Document; exact whole-frame GPU alpha passed\n", cases, (double)size);
     xgeQuit(); return XGE_OK;
 }

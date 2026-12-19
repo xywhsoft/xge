@@ -36,16 +36,13 @@ static unsigned scalar_bytes(unsigned char head)
 
 static int frame(void* user)
 {
-    xui_proxy_t proxy=xuiProxyXge();xui_context context;xui_font font;
+    xui_context context;xui_font font;
     xui_surface target; xui_surface_desc_t surface={0}; xui_rect_i_t damage={0,0,400,240};
     float size=*(float*)user;unsigned cases=0;
-#ifdef TEST_DRAW_TEXT_ONLY
-    proxy.drawTextSpans=NULL;
-#endif
-    CHECK(proxy.fontLoadFile(&proxy,&font,"tests/xge/data/xge_opentype_fixture.ttf",size,0)==XUI_OK &&
-        xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK && xuiContextXgeLoadFont(context, &font, "tests/xge/data/xge_opentype_fixture.ttf", size, 0)==XUI_OK &&
+        xuiSetDefaultFont(context,font)==XUI_OK);
     surface.iWidth=400;surface.iHeight=240;surface.iFlags=XUI_SURFACE_USAGE_TARGET;
-    CHECK(proxy.surfaceCreate(&proxy,&target,&surface)==XUI_OK);
+    CHECK(xuiSurfaceCreate(context, &target, &surface)==XUI_OK);
     for(sample=0;sample<sizeof(samples)/sizeof(*samples);sample++)for(form=0;form<5;form++){
         const char* text=samples[sample].text;unsigned length=(unsigned)strlen(text),at=0,parts=0,mode=form<3?XUI_DOC_VISUAL:form==3?XUI_DOC_SOURCE_TEXT:XUI_DOC_LIVE_MARKDOWN;
         uint64_t ids[16]={0};xui_document document;xui_widget editor;xui_doc_editor_desc_t desc={0};
@@ -108,7 +105,7 @@ static int frame(void* user)
         CHECK(xuiSetRootWidget(context,NULL)==XUI_OK);xuiWidgetDestroy(editor);
         xuiDocumentRelease(document);cases++;
     }
-    proxy.surfaceDestroy(&proxy,target);xuiDestroy(context);proxy.fontDestroy(&proxy,font);
+    xuiSurfaceReleaseChecked(target);xuiDestroy(context);xuiFontReleaseChecked(font);
     printf("Native Document Unicode 17: %u cases at size=%g; ordinary ZWJ, Indic, new conjoining properties, mixed scripts, split colors, Rich/Markdown/Source/Live, GPU draw/hit, movement, Delete/Backspace and Undo/Redo passed\n",cases,(double)size);
     xgeQuit();return XGE_OK;
 }

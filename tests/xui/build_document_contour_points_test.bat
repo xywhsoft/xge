@@ -15,11 +15,11 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_TEST_CONTOUR_PO
 if %errorlevel% neq 0 exit /b 1
 build\document\xge_rtl_contour_points_test.exe
 if %errorlevel% neq 0 exit /b 1
-gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_TEST_CONTOUR_POINTS @config/includes.rsp tests\xui\xui_document_opentype_test.c build\xge.lib -o build\document\xui_document_contour_points_test.exe -lm
+python tests/xui/run_internal.py --sdk build --link gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_TEST_CONTOUR_POINTS tests\xui\xui_document_opentype_test.c -o build\document\xui_document_contour_points_test.exe -lm
 if %errorlevel% neq 0 exit /b 1
 build\document\xui_document_contour_points_test.exe
 if %errorlevel% neq 0 exit /b 1
-gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_TEST_CONTOUR_POINTS @config/includes.rsp tests\xui\xui_document_bidi_test.c build\xge.lib -o build\document\xui_document_rtl_contour_points_test.exe -lm
+python tests/xui/run_internal.py --sdk build --link gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_TEST_CONTOUR_POINTS tests\xui\xui_document_bidi_test.c -o build\document\xui_document_rtl_contour_points_test.exe -lm
 if %errorlevel% neq 0 exit /b 1
 build\document\xui_document_rtl_contour_points_test.exe
 exit /b %errorlevel%

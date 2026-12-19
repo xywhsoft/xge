@@ -7,14 +7,6 @@
 #include <string.h>
 #define CHECK(e) do { if (!(e)) { fprintf(stderr,"%s:%d: %s\n",__FILE__,__LINE__,#e); exit(1); } } while(0)
 enum { W=128,H=100 };
-#ifdef TEST_LEGACY_LIGATURE_PAINT
-static xui_draw_text_spans_proc real_spans;
-static int legacy_spans(xui_proxy p, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
-{
-
-    return real_spans(p, draw, pTextItem, rect, count?spans[count-1].iColor:color, flags, NULL, 0);
-}
-#endif
 static void plain(xui_document d,const char* expected)
 {
     xui_document_snapshot s; char* text; uint64_t bytes;
@@ -36,16 +28,13 @@ static uint64_t insert(xui_document_transaction t,uint64_t parent,const char* te
 #include "xui_document_ligature_mark_cases.h"
 static int frame(void* user)
 {
-    xui_proxy_t proxy=xuiProxyXge(); xui_context context; xui_font font; xui_text_shape_t shape={0};
+    xui_context context; xui_font font; xui_text_shape_t shape={0};
     xui_doc_renderer_desc_t desc={0}; xui_document d[3]; xui_document_renderer r[3]; xui_surface surface[3];
     uint64_t ids[3][3]={{0}}; xui_doc_rect_t carets[3][4]; unsigned char pixels[3][W*H*4];
     const uint32_t colors[]={XUI_COLOR_RGBA(20,40,200,255),XUI_COLOR_RGBA(200,20,40,255),XUI_COLOR_RGBA(20,200,40,255)};
     unsigned v,k,pass; unsigned colored[3]={0}; float size=*(float*)user;
-#ifdef TEST_LEGACY_LIGATURE_PAINT
-    real_spans=proxy.drawTextSpans; proxy.drawTextSpans=legacy_spans;
-#endif
-    CHECK(proxy.fontLoadFile(&proxy,&font,XGE_TEST_OPENTYPE_FIXTURE,size,0)==XUI_OK);
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK && xuiContextXgeLoadFont(context, &font, XGE_TEST_OPENTYPE_FIXTURE, size, 0)==XUI_OK);
+    CHECK(xuiSetDefaultFont(context,font)==XUI_OK);
     CHECK(xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText="ffi", .iTextSize=3, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &shape)==XUI_OK);
     CHECK(shape.iClusterCount==1 && shape.iCaretCount==2 && shape.pCarets[0].iTextOffset==1 && shape.pCarets[1].iTextOffset==2);
     CHECK(fabs(shape.pCarets[0].fAdvance-size*.25)<.001 && fabs(shape.pCarets[1].fAdvance-size*.8)<.001);
@@ -73,7 +62,7 @@ static int frame(void* user)
             xuiDocumentRendererSetSnapshot(r[v],s,NULL)==XUI_OK); xuiDocumentSnapshotRelease(s);
         target.iKind=XUI_SURFACE_KIND_TEXTURE; target.iFormat=XUI_SURFACE_FORMAT_RGBA8; target.iWidth=W; target.iHeight=H;
         target.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-        CHECK(proxy.surfaceCreate(&proxy,&surface[v],&target)==XUI_OK);
+        CHECK(xuiSurfaceCreate(context, &surface[v], &target)==XUI_OK);
     }
     for(pass=0;pass<3;pass++) for(v=0;v<3;v++) {
         xui_draw_context draw;
@@ -94,9 +83,9 @@ static int frame(void* user)
             xui_doc_rect_t rects[4]; uint64_t total;
             CHECK(xuiDocumentRendererGetRangeRects(r[v],&range,rects,4,&total)==XUI_OK && total==1 && fabs(rects[0].width-size*.25)<.001);
         }
-        CHECK(proxy.surfaceClear(&proxy,surface[v],0)==XUI_OK && proxy.drawBegin(&proxy,&draw,surface[v])==XUI_OK &&
-            xuiDocumentRendererDraw(r[v],draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && proxy.drawEnd(&proxy,draw)==XUI_OK &&
-            proxy.surfaceReadRGBA(&proxy,surface[v],pixels[v],W*4)==XUI_OK);
+        CHECK(xuiSurfaceClear(surface[v], 0)==XUI_OK && xuiDrawBegin(surface[v], &draw)==XUI_OK &&
+            xuiDocumentRendererDraw(r[v],draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && xuiDrawReleaseChecked(draw)==XUI_OK &&
+            xuiSurfaceReadRGBA(surface[v], pixels[v], W*4)==XUI_OK);
     }
     for(k=0;k<W*H;k++) {
         unsigned char* p=pixels[1]+k*4; unsigned zone;
@@ -134,9 +123,9 @@ static int frame(void* user)
         CHECK(xgeTextShape(&shaped,&run)==XGE_OK);
         decoration.iSize=sizeof(decoration); decoration.iType=XGE_TEXT_DECORATION_UNDERLINE; decoration.iColor=colors[1];
         decoration.iFlags=XGE_TEXT_DECORATION_RANGE|XGE_TEXT_DECORATION_SCREEN_SPACE; decoration.iStart=1; decoration.iEnd=2; decoration.fThickness=2;
-        CHECK(proxy.surfaceClear(&proxy,surface[0],0)==XUI_OK && proxy.drawBegin(&proxy,&draw,surface[0])==XUI_OK);
+        CHECK(xuiSurfaceClear(surface[0], 0)==XUI_OK && xuiDrawBegin(surface[0], &draw)==XUI_OK);
         xgeGlyphRunDrawDecorated(&run,0,0,colors[0],XGE_DRAW_SCREEN_SPACE,&decoration,1);
-        CHECK(proxy.drawEnd(&proxy,draw)==XUI_OK && proxy.surfaceReadRGBA(&proxy,surface[0],pixels[0],W*4)==XUI_OK);
+        CHECK(xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReadRGBA(surface[0], pixels[0], W*4)==XUI_OK);
         for(k=0;k<W*H;k++) {
             unsigned char* p=pixels[0]+k*4; int x=(int)(k%W);
             if(p[3]<128 || p[0]<=p[2]+80)continue;
@@ -163,9 +152,9 @@ static int frame(void* user)
         CHECK(xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_UNDO)==XUI_OK); plain(d[0],"ffi\n");
         xuiWidgetDestroy(editor);
     }
-    document_ligature_marks(context,&proxy,&desc,surface,size,0);
-    for(v=0;v<3;v++) { proxy.surfaceDestroy(&proxy,surface[v]); xuiDocumentRendererRelease(r[v]); xuiDocumentRelease(d[v]); }
-    xuiDestroy(context); proxy.fontDestroy(&proxy,font);
+    document_ligature_marks(context,&desc,surface,size,0);
+    for(v=0;v<3;v++) { xuiSurfaceReleaseChecked(surface[v]); xuiDocumentRendererRelease(r[v]); xuiDocumentRelease(d[v]); }
+    xuiDestroy(context); xuiFontReleaseChecked(font);
     puts("Native Document OpenType: Rich joined/split colors and Markdown, VISUAL/SOURCE/LIVE GDEF caret/hit/ranges/reflow, identical alpha and three-color GPU pixels, partial native underline, Editor arrows/delete/insert/Undo passed");
     xgeQuit(); return XGE_OK;
 }

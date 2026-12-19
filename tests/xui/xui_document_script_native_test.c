@@ -7,15 +7,15 @@
 enum { W=400,H=160 };
 static unsigned sample, form;
 #define CHECK(e) do { if (!(e)) { fprintf(stderr,"%s:%d: %s (sample=%u form=%u)\n",__FILE__,__LINE__,#e,sample,form); exit(1); } } while(0)
-typedef struct sample_t {const char* text; unsigned glyphs[5],count,rtl;} sample_t;
+typedef struct sample_t {const char* text; unsigned glyphs[5],count,rtl;unsigned runs[3];} sample_t;
 static const sample_t samples[]={
-    {"a(\xce\xbb)a",{2,12,3,13,2},5,0}, {"(\xce\xbb)a",{14,3,15,2},4,0},
-    {"a\xe3\x80\x88\xce\xbb\xe3\x80\x89" "a",{2,12,3,13,2},5,0},
-    {"\xe3\x80\x88\xce\xbb\xe3\x80\x89" "a",{14,3,15,2},4,0},
-    {"a\xe3\x83\xbc\xe3\x82\xab",{2,16,5},3,0}, {"\xe3\x83\xbc\xe3\x82\xab",{16,5},2,0},
-    {"\xe3\x81\x82\xe3\x83\xbc" "a",{4,16,2},3,0},
-    {"\xdc\x90\xd9\x80\xdc\x90",{7,17,7},3,1}, {"\xd9\x80\xdc\x90",{17,7},2,1},
-    {"\xd9\x80\xd8\xa8",{9,8},2,1}
+    {"a(\xce\xbb)a",{2,12,3,13,2},5,0,{2,1,2}}, {"(\xce\xbb)a",{14,3,15,2},4,0,{3,1}},
+    {"a\xe3\x80\x88\xce\xbb\xe3\x80\x89" "a",{2,12,3,13,2},5,0,{2,1,2}},
+    {"\xe3\x80\x88\xce\xbb\xe3\x80\x89" "a",{14,3,15,2},4,0,{3,1}},
+    {"a\xe3\x83\xbc\xe3\x82\xab",{2,16,5},3,0,{1,2}}, {"\xe3\x83\xbc\xe3\x82\xab",{16,5},2,0,{2}},
+    {"\xe3\x81\x82\xe3\x83\xbc" "a",{4,16,2},3,0,{2,1}},
+    {"\xdc\x90\xd9\x80\xdc\x90",{7,17,7},3,1,{3}}, {"\xd9\x80\xdc\x90",{17,7},2,1,{2}},
+    {"\xd9\x80\xd8\xa8",{9,8},2,1,{2}}
 };
 static unsigned scalar_bytes(unsigned char c){return c<128?1:c<224?2:c<240?3:4;}
 static xui_doc_position_t position(xui_document document,uint64_t node,uint64_t offset,unsigned mode)
@@ -26,23 +26,20 @@ static xui_doc_position_t position(xui_document document,uint64_t node,uint64_t 
 }
 static int frame(void* user)
 {
-    xui_proxy_t proxy=xuiProxyXge();xui_context context;xui_font font;
+    xui_context context;xui_font font;
     xui_surface targets[2];xui_surface_desc_t surface={0};float size=*(float*)user;
     unsigned pass,cases=0;unsigned char actual[W*H*4],expected[W*H*4];
-#ifdef TEST_DRAW_TEXT_ONLY
-    proxy.drawTextSpans=NULL;
-#endif
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK);
+    CHECK(xuiCreate(&context)==XUI_OK);
     surface.iWidth=W;surface.iHeight=H;surface.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    CHECK(proxy.surfaceCreate(&proxy,&targets[0],&surface)==XUI_OK && proxy.surfaceCreate(&proxy,&targets[1],&surface)==XUI_OK);
+    CHECK(xuiSurfaceCreate(context, &targets[0], &surface)==XUI_OK && xuiSurfaceCreate(context, &targets[1], &surface)==XUI_OK);
     for(pass=0;pass<2;pass++){
         if(pass)CHECK(xgeFontFallbackSet("tests/xge/data/xge_script_fixture.ttf",size)==XGE_OK);
-        CHECK(proxy.fontLoadFile(&proxy,&font,pass?"tests/xge/data/xge_script_no_alaph.ttf":"tests/xge/data/xge_script_fixture.ttf",size,0)==XUI_OK);
+        CHECK(xuiContextXgeLoadFont(context, &font, pass?"tests/xge/data/xge_script_no_alaph.ttf":"tests/xge/data/xge_script_fixture.ttf", size, 0)==XUI_OK);
         CHECK(xuiSetDefaultFont(context,font)==XUI_OK);
         for(sample=0;sample<sizeof(samples)/sizeof(*samples);sample++)for(form=0;form<5;form++){
             const sample_t* value=&samples[sample];unsigned length=(unsigned)strlen(value->text),at=0,parts=0,i;
             unsigned mode=form<3?XUI_DOC_VISUAL:form==3?XUI_DOC_SOURCE_TEXT:XUI_DOC_LIVE_MARKDOWN;
-            uint64_t ids[8]={0},last_bytes=0;char reference[16]={0};double width=0;
+            uint64_t ids[8]={0},last_bytes=0;char reference[16]={0};double width=0,advance[6]={0};
             xui_document document;xui_document_snapshot snapshot;xui_document_renderer renderer;
             xui_doc_desc_t profile={0};xui_doc_renderer_desc_t desc={0};xui_doc_position_t start,end,hit;
             xui_doc_rect_t first,last,clicked;xui_draw_context draw;
@@ -51,6 +48,7 @@ static int frame(void* user)
                 reference[i*3+1]=(char)(0x80|((cp>>6)&63));reference[i*3+2]=(char)(0x80|(cp&63));
                 width+=value->glyphs[i]==12||value->glyphs[i]==13?.3:value->glyphs[i]==14||value->glyphs[i]==15?.45:
                     value->glyphs[i]==16?.9:value->glyphs[i]==17?.8:value->glyphs[i]==9?.5:.6;
+                advance[i+1]=width*size;
             }
             profile.iSize=sizeof(profile);profile.iProfile=form>=2?XUI_DOCUMENT_MARKDOWN:XUI_DOCUMENT_RICH;
             CHECK(xuiDocumentCreate(&profile,&document)==XUI_OK);
@@ -81,19 +79,32 @@ static int frame(void* user)
             CHECK(fabs(fabs(last.x-first.x)-width*size)<.002 && fabs(last.y-first.y)<.001);
             CHECK(xuiDocumentRendererHitTest(renderer,last.x,last.y+last.height*.5,&hit)==XUI_OK &&
                 xuiDocumentRendererGetCaretRect(renderer,&hit,&clicked)==XUI_OK && fabs(clicked.x-last.x)<.002);
-            CHECK(proxy.surfaceClear(&proxy,targets[0],0)==XUI_OK && proxy.drawBegin(&proxy,&draw,targets[0])==XUI_OK &&
-                xuiDocumentRendererDraw(renderer,draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && proxy.drawEnd(&proxy,draw)==XUI_OK &&
-                proxy.surfaceReadRGBA(&proxy,targets[0],actual,W*4)==XUI_OK);
-            CHECK(proxy.surfaceClear(&proxy,targets[1],0)==XUI_OK && proxy.drawBegin(&proxy,&draw,targets[1])==XUI_OK &&
-                proxy.drawText(&proxy, draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=reference, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP|(value->rtl?XUI_TEXT_RTL:0)) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){(float)fmin(first.x,last.x),(float)first.y,(float)(width*size),(float)first.height}, XUI_COLOR_RGBA(255,255,255,255), XUI_TEXT_CLIP|(value->rtl?XUI_TEXT_RTL:0))==XUI_OK && proxy.drawEnd(&proxy,draw)==XUI_OK &&
-                proxy.surfaceReadRGBA(&proxy,targets[1],expected,W*4)==XUI_OK);
+            CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
+                xuiDocumentRendererDraw(renderer,draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && xuiDrawReleaseChecked(draw)==XUI_OK &&
+                xuiSurfaceReadRGBA(targets[0], actual, W*4)==XUI_OK);
+            CHECK(xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &draw)==XUI_OK &&
+                draw!=NULL);
+            /* Shape the literal PUA aliases in independent script runs.
+             * XGE snaps glyphs for an integral origin but preserves fractional
+             * origins, e.g. the second run of a(λ)a starts at 33.3 at 37 px. */
+            for(unsigned part=0,glyph=0;glyph<value->count;part++){
+                CHECK(part<3 && value->runs[part] && glyph+value->runs[part]<=value->count);
+                double x=fmin(first.x,last.x)+advance[glyph];
+                xui_rect_t rect={(int)floor(x+.5),(int)floor(first.y+.5),W,H};
+                xui_text_item_t item={.iSize=sizeof(item),.pFont=font,.sText=reference+glyph*3,
+                    .iTextSize=(int)value->runs[part]*3,.fDrawOffsetX=(float)(x-rect.fX),
+                    .iFlags=XUI_TEXT_SHAPE_DEFAULT|(value->rtl?XUI_TEXT_SHAPE_RTL:0)};
+                CHECK(xuiDrawText(draw,&item,rect,XUI_COLOR_WHITE,value->rtl?XUI_TEXT_RTL:0)==XUI_OK);
+                glyph+=value->runs[part];
+            }
+            CHECK(xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReadRGBA(targets[1],expected,W*4)==XUI_OK);
             {unsigned drawn=0;for(i=0;i<W*H;i++){if(actual[i*4+3]!=expected[i*4+3])fprintf(stderr,"alpha mismatch pixel=%u got=%u expected=%u\n",i,actual[i*4+3],expected[i*4+3]);
                 CHECK(actual[i*4+3]==expected[i*4+3]);drawn+=actual[i*4+3]>0;}CHECK(drawn>20);}
             xuiDocumentRendererRelease(renderer);xuiDocumentRelease(document);cases++;
         }
-        proxy.fontDestroy(&proxy,font);xgeFontFallbackClear();
+        xuiFontReleaseChecked(font);xgeFontFallbackClear();
     }
-    proxy.surfaceDestroy(&proxy,targets[0]);proxy.surfaceDestroy(&proxy,targets[1]);xuiDestroy(context);
+    xuiSurfaceReleaseChecked(targets[0]);xuiSurfaceReleaseChecked(targets[1]);xuiDestroy(context);
     printf("Native Document Script_Extensions: %u cases at %g; Rich whole/split colors, Markdown Visual/Source/Live, caret/hit, full/partial fallback, independent per-glyph widths and exact GPU alpha passed\n",cases,(double)size);
     xgeQuit();return XGE_OK;
 }

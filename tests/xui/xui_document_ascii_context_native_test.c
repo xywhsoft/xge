@@ -1,3 +1,8 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalDrawText) __real_xuiInternalDrawText;
+extern __typeof__(xuiInternalXgeDrawTextShapeRange) __real_xuiInternalXgeDrawTextShapeRange;
+extern __typeof__(xuiInternalXgeDrawTextShapeRangeSpans) __real_xuiInternalXgeDrawTextShapeRangeSpans;
+extern __typeof__(xuiInternalXgeTextShape) __real_xuiInternalXgeTextShape;
 /* Actual GPU output is compared to literal PUA glyph aliases in a project-owned
  * font. The oracle never shapes a clipped substring of the contextual text. */
 #include "../src/xui/document/xui_document_layout_internal.h"
@@ -8,46 +13,41 @@
 #include <string.h>
 enum { W=160,H=160 };
 #define CHECK(e) do{if(!(e)){fprintf(stderr,"ASCII retained paint line %d: %s\n",__LINE__,#e);exit(1);}}while(0)
-static xui_proxy_t original;
 static unsigned retained_draws,raw_draws,shapes;
 static xui_rect_t rows[2];
-static int capture_shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t* shape)
-{shapes++;return original.textShape(p,item,shape);}
-static int capture_raw(xui_proxy p,xui_draw_context draw,const xui_text_item_t* item,
-    xui_rect_t rect,uint32_t color,uint32_t flags)
-{raw_draws++;return original.drawText(p,draw,item,rect,color,flags);}
-static int capture_range(xui_proxy p,xui_draw_context draw,const xui_text_shape_t* shape,
-    int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags)
+int __wrap_xuiInternalXgeTextShape(const xui_text_item_t* item, xui_text_shape_t* shape)
+{shapes++;return __real_xuiInternalXgeTextShape(item, shape);}
+int __wrap_xuiInternalDrawText(xui_draw_context draw, const xui_text_item_t* item, xui_rect_t rect, uint32_t color, uint32_t flags)
+{raw_draws++;return __real_xuiInternalDrawText(draw, item, rect, color, flags);}
+int __wrap_xuiInternalXgeDrawTextShapeRange(xui_draw_context draw, const xui_text_shape_t* shape, int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     CHECK(retained_draws<2 && start==(retained_draws?2:0) && end==(retained_draws?3:2));
     rows[retained_draws++]=rect;
-    return original.drawTextShapeRange(p,draw,shape,start,end,rect,color,flags);
+    return __real_xuiInternalXgeDrawTextShapeRange(draw, shape, start, end, rect, color, flags);
 }
-static int capture_range_spans(xui_proxy p,xui_draw_context draw,const xui_text_shape_t* shape,
-    int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags,float offset,
-    const xui_text_paint_span_t* spans,int count)
+int __wrap_xuiInternalXgeDrawTextShapeRangeSpans(xui_draw_context draw, const xui_text_shape_t* shape, int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags, float offset, const xui_text_paint_span_t* spans, int count)
 {
     CHECK(retained_draws<2 && start==(retained_draws?2:0) && end==(retained_draws?3:2));
     rows[retained_draws++]=rect;
     CHECK(offset==0);
-    return original.drawTextShapeRangeSpans(p,draw,shape,start,end,rect,color,flags,offset,spans,count);
+    return __real_xuiInternalXgeDrawTextShapeRangeSpans(draw, shape, start, end, rect, color, flags, offset, spans, count);
 }
-static void pixels_equal(xui_proxy p,xui_surface actual,xui_surface expected)
+static void pixels_equal(xui_surface actual, xui_surface expected)
 {
     unsigned char a[W*H*4],b[W*H*4];unsigned i,ink=0;
-    CHECK(p->surfaceReadRGBA(p,actual,a,W*4)==XUI_OK && p->surfaceReadRGBA(p,expected,b,W*4)==XUI_OK);
+    CHECK(xuiSurfaceReadRGBA(actual, a, W*4)==XUI_OK && xuiSurfaceReadRGBA(expected, b, W*4)==XUI_OK);
     for(i=0;i<sizeof(a);i++){
         if(a[i]!=b[i])fprintf(stderr,"pixel byte %u: %u != %u\n",i,a[i],b[i]);
         CHECK(a[i]==b[i]);if(i%4==3 && a[i])ink++;
     }
     CHECK(ink>20);
 }
-static void literal(xui_proxy p,xui_draw_context draw,xui_font font,const char* text,xui_rect_t rect)
+static void literal(xui_draw_context draw, xui_font font, const char* text, xui_rect_t rect)
 {
-    CHECK(original.drawText(p,draw,&(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,
-        .sText=text,.iTextSize=-1,.iFlags=XUI_TEXT_SHAPE_DEFAULT},rect,UINT32_C(0xff314159),XUI_TEXT_CLIP)==XUI_OK);
+    CHECK(__real_xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,
+        .sText=text,.iTextSize=-1,.iFlags=XUI_TEXT_SHAPE_DEFAULT}, rect, UINT32_C(0xff314159), XUI_TEXT_CLIP)==XUI_OK);
 }
-static void document_cases(xui_proxy p,xui_context context,xui_font font,xui_surface* targets)
+static void document_cases(xui_context context, xui_font font, xui_surface* targets)
 {
     unsigned profile,pass;
     for(profile=0;profile<2;profile++){
@@ -94,64 +94,64 @@ static void document_cases(xui_proxy p,xui_context context,xui_font font,xui_sur
                 renderer->blocks[0].cache_bytes>=renderer->blocks[0].runs[0].shape.iPaintBytes+
                     renderer->blocks[0].fragment_capacity*sizeof(doc_fragment));
             retained_draws=raw_draws=0;measured=shapes;
-            CHECK(p->surfaceClear(p,targets[0],0)==XUI_OK && p->drawBegin(p,&draw,targets[0])==XUI_OK &&
+            CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
                 xuiDocumentRendererDraw(renderer,draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK &&
-                p->drawEnd(p,draw)==XUI_OK && retained_draws==2 && raw_draws==0 && shapes==measured);
-            CHECK(p->surfaceClear(p,targets[1],0)==XUI_OK && p->drawBegin(p,&draw,targets[1])==XUI_OK);
-            literal(p,draw,font,"\xee\x90\x84 ",rows[0]);literal(p,draw,font,"\xee\x90\x85",rows[1]);
-            CHECK(p->drawEnd(p,draw)==XUI_OK);pixels_equal(p,targets[0],targets[1]);
+                xuiDrawReleaseChecked(draw)==XUI_OK && retained_draws==2 && raw_draws==0 && shapes==measured);
+            CHECK(xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &draw)==XUI_OK);
+            literal(draw, font, "\xee\x90\x84 ", rows[0]);literal(draw, font, "\xee\x90\x85", rows[1]);
+            CHECK(xuiDrawReleaseChecked(draw)==XUI_OK);pixels_equal(targets[0], targets[1]);
         }
         xuiDocumentRelease(document); /* Renderer owns the immutable snapshot. */
         CHECK(xuiDocumentRendererLayout(renderer,45,0,H)==XUI_OK);
         retained_draws=raw_draws=0;
-        {xui_draw_context draw;CHECK(p->surfaceClear(p,targets[0],0)==XUI_OK && p->drawBegin(p,&draw,targets[0])==XUI_OK &&
-            xuiDocumentRendererDraw(renderer,draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && p->drawEnd(p,draw)==XUI_OK);}
-        CHECK(retained_draws==2);pixels_equal(p,targets[0],targets[1]);xuiDocumentRendererRelease(renderer);
+        {xui_draw_context draw;CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
+            xuiDocumentRendererDraw(renderer,draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && xuiDrawReleaseChecked(draw)==XUI_OK);}
+        CHECK(retained_draws==2);pixels_equal(targets[0], targets[1]);xuiDocumentRendererRelease(renderer);
     }
 }
-static void lifetime_and_cuts(xui_proxy p,xui_surface* targets,xui_font reference)
+static void lifetime_and_cuts(xui_context context, xui_surface* targets, xui_font reference)
 {
     xui_font font;xui_text_shape_t a={0},b={0},ligature={0},empty={0};xui_draw_context draw;
     char source[]="a b";xui_text_item_t item={0};xui_rect_t rect={0,0,42,50};
-    CHECK(p->fontLoadFile(p,&font,"tests/xge/data/xge_ascii_context_fixture.ttf",40,0)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(context, &font, "tests/xge/data/xge_ascii_context_fixture.ttf", 40, 0)==XUI_OK);
     item.iSize=sizeof(item);item.pFont=font;item.sText=source;item.iTextSize=3;
     item.iFlags=XUI_TEXT_SHAPE_DEFAULT|XUI_TEXT_SHAPE_RETAIN_PAINT;
-    CHECK(original.textShape(p,&item,&a)==XUI_OK && original.textShape(p,&item,&b)==XUI_OK);
+    CHECK(__real_xuiInternalXgeTextShape(&item, &a)==XUI_OK && __real_xuiInternalXgeTextShape(&item, &b)==XUI_OK);
     item.sText="fi";item.iTextSize=2;
-    CHECK(original.textShape(p,&item,&ligature)==XUI_OK && ligature.iClusterCount==1);
-    CHECK(original.drawTextShapeRange(p,NULL,&ligature,0,1,rect,~0u,0)==XUI_ERROR_UNSUPPORTED &&
-        original.drawTextShapeRange(p,NULL,&ligature,1,2,rect,~0u,0)==XUI_ERROR_UNSUPPORTED &&
-        original.drawTextShapeRange(p,NULL,&ligature,-1,2,rect,~0u,0)==XUI_ERROR_INVALID_ARGUMENT);
-    item.sText="";item.iTextSize=0;CHECK(original.textShape(p,&item,&empty)==XUI_OK && !empty.pPaint);
-    memset(source,'x',3);p->fontDestroy(p,font); /* Neither source bytes nor the caller's font lifetime are borrowed. */
+    CHECK(__real_xuiInternalXgeTextShape(&item, &ligature)==XUI_OK && ligature.iClusterCount==1);
+    CHECK(__real_xuiInternalXgeDrawTextShapeRange(NULL, &ligature, 0, 1, rect, ~0u, 0)==XUI_ERROR_UNSUPPORTED &&
+        __real_xuiInternalXgeDrawTextShapeRange(NULL, &ligature, 1, 2, rect, ~0u, 0)==XUI_ERROR_UNSUPPORTED &&
+        __real_xuiInternalXgeDrawTextShapeRange(NULL, &ligature, -1, 2, rect, ~0u, 0)==XUI_ERROR_INVALID_ARGUMENT);
+    item.sText="";item.iTextSize=0;CHECK(__real_xuiInternalXgeTextShape(&item, &empty)==XUI_OK && !empty.pPaint);
+    memset(source,'x',3);xuiFontReleaseChecked(font); /* Neither source bytes nor the caller's font lifetime are borrowed. */
     xuiTextShapeFree(&b);
-    CHECK(p->surfaceClear(p,targets[0],0)==XUI_OK && p->drawBegin(p,&draw,targets[0])==XUI_OK &&
-        original.drawTextShapeRange(p,draw,&a,0,2,rect,UINT32_C(0xff314159),XUI_TEXT_CLIP)==XUI_OK &&
-        p->drawEnd(p,draw)==XUI_OK && p->surfaceClear(p,targets[1],0)==XUI_OK &&
-        p->drawBegin(p,&draw,targets[1])==XUI_OK);
-    literal(p,draw,reference,"\xee\x90\x84 ",rect);CHECK(p->drawEnd(p,draw)==XUI_OK);
-    pixels_equal(p,targets[0],targets[1]);xuiTextShapeFree(&a);
+    CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
+        __real_xuiInternalXgeDrawTextShapeRange(draw, &a, 0, 2, rect, UINT32_C(0xff314159), XUI_TEXT_CLIP)==XUI_OK &&
+        xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceClear(targets[1], 0)==XUI_OK &&
+        xuiDrawBegin(targets[1], &draw)==XUI_OK);
+    literal(draw, reference, "\xee\x90\x84 ", rect);CHECK(xuiDrawReleaseChecked(draw)==XUI_OK);
+    pixels_equal(targets[0], targets[1]);xuiTextShapeFree(&a);
     /* The last outstanding shape still keeps the primary/fallback carriers alive. */
-    CHECK(p->surfaceClear(p,targets[0],0)==XUI_OK && p->drawBegin(p,&draw,targets[0])==XUI_OK &&
-        original.drawTextShapeRange(p,draw,&ligature,0,2,rect,UINT32_C(0xff314159),XUI_TEXT_CLIP)==XUI_OK &&
-        p->drawEnd(p,draw)==XUI_OK && p->surfaceClear(p,targets[1],0)==XUI_OK && p->drawBegin(p,&draw,targets[1])==XUI_OK);
-    literal(p,draw,reference,"\xee\x90\x88",rect);CHECK(p->drawEnd(p,draw)==XUI_OK);
-    pixels_equal(p,targets[0],targets[1]);xuiTextShapeFree(&ligature);xuiTextShapeFree(&ligature);xuiTextShapeFree(&empty);
+    CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
+        __real_xuiInternalXgeDrawTextShapeRange(draw, &ligature, 0, 2, rect, UINT32_C(0xff314159), XUI_TEXT_CLIP)==XUI_OK &&
+        xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &draw)==XUI_OK);
+    literal(draw, reference, "\xee\x90\x88", rect);CHECK(xuiDrawReleaseChecked(draw)==XUI_OK);
+    pixels_equal(targets[0], targets[1]);xuiTextShapeFree(&ligature);xuiTextShapeFree(&ligature);xuiTextShapeFree(&empty);
 }
 static int frame(void* ignored)
 {
-    xui_proxy_t proxy=original=xuiProxyXge();xui_context context;xui_font font;
+    xui_context context;xui_font font;
     xui_surface targets[2];xui_surface_desc_t desc={0};(void)ignored;
-    proxy.textShape=capture_shape;proxy.drawText=capture_raw;proxy.drawTextShapeRange=capture_range;
-    proxy.drawTextShapeRangeSpans=capture_range_spans;
-    CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy)==XUI_OK &&
-        proxy.fontLoadFile(&proxy,&font,"tests/xge/data/xge_ascii_context_fixture.ttf",40,0)==XUI_OK &&
+
+    CHECK(xuiCreate(&context)==XUI_OK && xuiContextXgeLoadFont(context, &font, "tests/xge/data/xge_ascii_context_fixture.ttf", 40, 0)==XUI_OK &&
         xuiSetDefaultFont(context,font)==XUI_OK);
     desc.iWidth=W;desc.iHeight=H;desc.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    CHECK(proxy.surfaceCreate(&proxy,&targets[0],&desc)==XUI_OK && proxy.surfaceCreate(&proxy,&targets[1],&desc)==XUI_OK);
-    document_cases(&proxy,context,font,targets);xuiDestroy(context);
-    lifetime_and_cuts(&proxy,targets,font);
-    proxy.surfaceDestroy(&proxy,targets[0]);proxy.surfaceDestroy(&proxy,targets[1]);proxy.fontDestroy(&proxy,font);
+    CHECK(xuiSurfaceCreate(context, &targets[0], &desc)==XUI_OK && xuiSurfaceCreate(context, &targets[1], &desc)==XUI_OK);
+    document_cases(context, font, targets);
+    xui_context resources=NULL;CHECK(xuiCreateShared(context,NULL,&resources)==XUI_OK);
+    xuiDestroy(context);
+    lifetime_and_cuts(resources, targets, font);xuiDestroy(resources);
+    xuiSurfaceReleaseChecked(targets[0]);xuiSurfaceReleaseChecked(targets[1]);xuiFontReleaseChecked(font);
     puts("Native retained ASCII paint: Rich/Markdown wrapping, affinity, width-only reflow, cache accounting, no draw reshaping, released Document/context/font/source, multiple owners and ligature-cut rejection; exact full RGBA oracle passed");
     xgeQuit();return XGE_OK;
 }

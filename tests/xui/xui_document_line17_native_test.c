@@ -1,3 +1,5 @@
+#include "xui_native_draw.h"
+extern __typeof__(xuiInternalXgeTextShape) __real_xuiInternalXgeTextShape;
 /* The reference image uses literal PUA glyphs at specified positions; it
  * never asks a line-breaking engine to choose reference rows. */
 #include "xge.h"
@@ -7,13 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 enum { W=100,H=100 };
-static unsigned backend,form,sample,pass,cases;
-#define CHECK(e) do { if (!(e)) { fprintf(stderr,"Line17:%d backend=%u form=%u sample=%u pass=%u: %s\n",__LINE__,backend,form,sample,pass,#e);exit(1); } } while (0)
-static xui_proxy_t original;
-static int shape(xui_proxy p,const xui_text_item_t* item,xui_text_shape_t* out)
+static unsigned discard_paint,form,sample,pass,cases;
+#define CHECK(e) do { if (!(e)) { fprintf(stderr,"Line17:%d discard_paint=%u form=%u sample=%u pass=%u: %s\n",__LINE__,discard_paint,form,sample,pass,#e);exit(1); } } while (0)
+int __wrap_xuiInternalXgeTextShape(const xui_text_item_t* item, xui_text_shape_t* out)
 {
-    int result=original.textShape(p,item,out);
-    if(backend>=4 && result==XUI_OK && out->pPaint){out->paintFree(out->pPaint);out->pPaint=NULL;out->paintFree=NULL;out->iPaintBytes=0;}
+    int result=__real_xuiInternalXgeTextShape(item, out);
+    if(discard_paint && result==XUI_OK && out->pPaint){out->paintFree(out->pPaint);out->pPaint=NULL;out->paintFree=NULL;out->iPaintBytes=0;}
     return result;
 }
 typedef struct line_case_t {
@@ -33,24 +34,23 @@ static xui_doc_position_t position(xui_document_snapshot s,unsigned mode,uint64_
         .iNodeId=mode>=XUI_DOC_SOURCE_TEXT?1:leaf,.iOffset=mode>=XUI_DOC_SOURCE_TEXT?source:local,.iAffinity=XUI_DOC_BEFORE};
     return p;
 }
-static void literal(xui_proxy p,xui_draw_context dc,xui_font font,unsigned id,double x,double y)
+static void literal(xui_draw_context dc, xui_font font, unsigned id, double x, double y)
 {
     unsigned cp=0xe900+id; char text[]={(char)(0xe0|cp>>12),(char)(0x80|((cp>>6)&63)),(char)(0x80|(cp&63)),0};
     xui_text_item_t item={.iSize=sizeof(item),.pFont=font,.sText=text,.iTextSize=3,.iFlags=XUI_TEXT_SHAPE_DEFAULT};
-    CHECK(original.drawText(p,dc,&item,(xui_rect_t){(float)x,(float)y,W,H-(float)y},UINT32_C(0xff314159),0)==XUI_OK);
+    CHECK(xuiInternalDrawText(dc, &item, (xui_rect_t){(float)x,(float)y,W,H-(float)y}, UINT32_C(0xff314159), 0)==XUI_OK);
 }
 static int frame(void* unused)
 {
-    xui_font font;xui_surface targets[2];xui_context context;xui_proxy_t p=original=xuiProxyXge();
+    xui_font font;xui_surface targets[2];xui_context context;
+    xui_context resources=NULL;CHECK(xuiCreate(&resources)==XUI_OK);
     xui_surface_desc_t surface={.iWidth=W,.iHeight=H,.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED};
     (void)unused;
-    CHECK(p.fontLoadFile(&p,&font,"tests/xge/data/xge_line17_fixture.ttf",20,0)==XUI_OK &&
-        p.surfaceCreate(&p,&targets[0],&surface)==XUI_OK && p.surfaceCreate(&p,&targets[1],&surface)==XUI_OK);
-    for(backend=0;backend<6;backend++){
-        p=original;p.textShape=shape;
-        if(backend&1)p.drawTextSpans=NULL;
-        if(backend>=2){p.textShapeRangeMeasure=NULL;p.drawTextShapeRangeSpans=NULL;}
-        CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&p)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
+    CHECK(xuiContextXgeLoadFont(resources, &font, "tests/xge/data/xge_line17_fixture.ttf", 20, 0)==XUI_OK &&
+        xuiSurfaceCreate(resources, &targets[0], &surface)==XUI_OK && xuiSurfaceCreate(resources, &targets[1], &surface)==XUI_OK);
+    for(discard_paint=0;discard_paint<2;discard_paint++){
+
+        CHECK(xuiCreateShared(resources,NULL,&context)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
         for(form=0;form<5;form++)for(sample=0;sample<sizeof(fixtures)/sizeof(*fixtures);sample++){
             const line_case_t* f=&fixtures[sample];xui_document d;xui_document_snapshot s;xui_document_renderer r;uint64_t para,leaf[3];
             unsigned mode=form<3?XUI_DOC_VISUAL:form==3?XUI_DOC_SOURCE_TEXT:XUI_DOC_LIVE_MARKDOWN;
@@ -90,12 +90,12 @@ static int frame(void* unused)
                     CHECK(xuiDocumentRendererHitTest(r,x-.2,y+10,&hit)==XUI_OK && xuiDocumentRendererGetCaretRect(r,&hit,&clicked)==XUI_OK &&
                         fabs(clicked.x-x)<.01 && fabs(clicked.y-y)<.01);
                 }
-                CHECK(p.surfaceClear(&p,targets[0],0)==XUI_OK && p.drawBegin(&p,&dc,targets[0])==XUI_OK &&
-                    xuiDocumentRendererDraw(r,dc,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && p.drawEnd(&p,dc)==XUI_OK &&
-                    p.surfaceClear(&p,targets[1],0)==XUI_OK && p.drawBegin(&p,&dc,targets[1])==XUI_OK);
-                for(unsigned i=0;i<3;i++)literal(&p,dc,font,f->glyph[i],(wrapped?f->columns[i]:i)*10,wrapped?f->rows[i]*20:0);
+                CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &dc)==XUI_OK &&
+                    xuiDocumentRendererDraw(r,dc,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && xuiDrawReleaseChecked(dc)==XUI_OK &&
+                    xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &dc)==XUI_OK);
+                for(unsigned i=0;i<3;i++)literal(dc, font, f->glyph[i], (wrapped?f->columns[i]:i)*10, wrapped?f->rows[i]*20:0);
                 unsigned char a[W*H*4],b[W*H*4];unsigned ink=0;
-                CHECK(p.drawEnd(&p,dc)==XUI_OK && p.surfaceReadRGBA(&p,targets[0],a,W*4)==XUI_OK && p.surfaceReadRGBA(&p,targets[1],b,W*4)==XUI_OK);
+                CHECK(xuiDrawReleaseChecked(dc)==XUI_OK && xuiSurfaceReadRGBA(targets[0], a, W*4)==XUI_OK && xuiSurfaceReadRGBA(targets[1], b, W*4)==XUI_OK);
                 for(unsigned i=0;i<sizeof(a);i++){if(a[i]!=b[i])fprintf(stderr,"RGBA byte=%u got=%u expected=%u\n",i,a[i],b[i]);CHECK(a[i]==b[i]);ink+=i%4==3 && a[i]>0;}
                 CHECK(ink>20);cases++;
             }
@@ -103,8 +103,9 @@ static int frame(void* unused)
         }
         xuiDestroy(context);
     }
-    p.surfaceDestroy(&p,targets[0]);p.surfaceDestroy(&p,targets[1]);p.fontDestroy(&p,font);
-    printf("Unicode17 Document: %u independent complete RGBA cases; word-initial HY/HH and noninitial hyphens, Rich split items/Markdown VISUAL/SOURCE/LIVE, six paint routes, literal carets/hit, reflow/invalidation/released Document passed\n",cases);
+    xuiSurfaceReleaseChecked(targets[0]);xuiSurfaceReleaseChecked(targets[1]);xuiFontReleaseChecked(font);
+    xuiDestroy(resources);
+    printf("Unicode17 Document: %u independent complete RGBA cases; word-initial HY/HH and noninitial hyphens, Rich split items/Markdown VISUAL/SOURCE/LIVE, retained and geometry-only routes, literal carets/hit, reflow/invalidation/released Document passed\n",cases);
     xgeQuit();return XGE_OK;
 }
 int main(void)

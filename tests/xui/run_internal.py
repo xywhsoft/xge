@@ -18,15 +18,19 @@ def run(args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
-def includes_recorder(path, seen):
+def test_files(path, seen):
     if path in seen or not path.is_file() or not path.is_relative_to(HERE):
-        return False
+        return
     seen.add(path)
-    if path.name == "xui_test_recorder.h":
-        return True
+    yield path
     includes = re.findall(r'(?m)^\s*#\s*include\s+"([^"]+\.[ch])"', path.read_text(encoding="utf-8-sig"))
-    return any(includes_recorder((base / name).resolve(), seen)
-               for name in includes for base in (path.parent, ROOT))
+    for name in includes:
+        for base in (path.parent, ROOT):
+            yield from test_files((base / name).resolve(), seen)
+
+
+def includes_recorder(path):
+    return any(part.name == "xui_test_recorder.h" for part in test_files(path, set()))
 
 
 def link(sdk, compiler, args, recorder):
@@ -48,9 +52,8 @@ def link(sdk, compiler, args, recorder):
         "xui_text_bidi_test.c": ("src/xui/core/xui_text_bidi.c", "XUI_BIDI_TEST_ALLOCATOR"),
     }
     extra = []
-    for path in sources:
-        if not path.is_file():
-            continue
+    seen = set()
+    for path in (part for src in sources for part in test_files(src.resolve(), seen)):
         code = path.read_text(encoding="utf-8-sig")
         for source in re.findall(r'(?m)^\s*#\s*include\s+"(?:\.\./)*((?:single|src)/[^"]+\.c)"', code):
             obj = source.replace("/", "_") + ".o"
@@ -62,11 +65,12 @@ def link(sdk, compiler, args, recorder):
         obj = source.replace("/", "_") + ".o"
         lines = [line for line in lines if not line.endswith(obj + '"')]
         extra.extend(["-D" + define, source])
+    if windows:
+        extra.extend(["-lcomctl32", "-lopengl32"])
     if recorder:
         draw = HERE / "xui_test_draw.c"
         extra.extend(["-Wno-unused-function", HERE / "xui_test_recorder.c", draw])
-        if windows:
-            extra.extend(["-lcomctl32", "-lopengl32"])
+
         symbols = sorted(set(re.findall(r"\b__wrap_(xui\w+)\(", draw.read_text(encoding="utf-8"))))
         lines.extend('"-Wl,--wrap=' + name + '"' for name in symbols)
     with tempfile.TemporaryDirectory(prefix="xui-test-") as tmp:
@@ -79,7 +83,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("test", nargs="?", help="source file stem in tests/xui")
     parser.add_argument("--sdk", help="shared SDK build directory including link.rsp and its objects")
-    parser.add_argument("--link", nargs=argparse.REMAINDER, help="link a recorder suite using the given compiler and flags")
+    parser.add_argument("--link", nargs=argparse.REMAINDER, help="link a white-box suite using the given compiler and flags")
     args = parser.parse_args()
     if not args.sdk:
         run([sys.executable, "tools/build/build.py", "default"])
@@ -87,7 +91,8 @@ def main():
     if args.link:
         if args.test:
             parser.error("Specify a test name or --link")
-        link(sdk, args.link[0], args.link[1:], True)
+        link(sdk, args.link[0], args.link[1:], any(
+            includes_recorder((ROOT / arg).resolve()) for arg in args.link[1:] if arg.endswith(".c")))
         return
     if not args.test:
         parser.error("Missing test name")
@@ -97,7 +102,7 @@ def main():
     exe = sdk / (args.test + ".exe")
     link(sdk, "gcc", ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Wno-unused-function",
                       "-Wno-unused-parameter", "-Wno-cast-function-type", source, "-o", exe],
-         includes_recorder(source, set()))
+         includes_recorder(source))
     run([exe])
 
 

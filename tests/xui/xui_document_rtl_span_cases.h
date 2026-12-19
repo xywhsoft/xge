@@ -1,5 +1,5 @@
 /* Independent RTL subset origins and UBA L1 geometry, using literal glyphs. */
-static void rtl_range_cases(xui_proxy p,xui_font reference,float size,xui_surface* targets)
+static void rtl_range_cases(xui_context context,xui_font reference,float size,xui_surface* targets)
 {
     static const int ranges[][2]={{0,2},{0,3},{3,5},{2,5},{0,5}};
     static const float shifts[]={0,-.25f,.25f};
@@ -8,30 +8,30 @@ static void rtl_range_cases(xui_proxy p,xui_font reference,float size,xui_surfac
     xui_text_paint_span_t spans[]={{sizeof(*spans),0,2,UINT32_C(0xff2040c8)},
         {sizeof(*spans),2,3,UINT32_C(0xffc82040)},{sizeof(*spans),3,5,UINT32_C(0xff20c840)}};
     memcpy(input,SPAN_BODY,sizeof(input));
-    CHECK(p->fontLoadFile(p,&font,SPAN_FONT,size,0)==XUI_OK && original.textShape(p,
+    CHECK(xuiContextXgeLoadFont(context, &font, SPAN_FONT, size, 0)==XUI_OK && __real_xuiInternalXgeTextShape(
         &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,.sText=input,.iTextSize=5,
         .iFlags=XUI_TEXT_SHAPE_DEFAULT|XUI_TEXT_SHAPE_RTL|XUI_TEXT_SHAPE_RETAIN_PAINT},&shape)==XUI_OK && shape.pPaint);
-    memset(input,0,sizeof(input));p->fontDestroy(p,font);
+    memset(input,0,sizeof(input));xuiFontReleaseChecked(font);
     for(unsigned range=0;range<5;range++)for(unsigned pass=0;pass<3;pass++){
         int start=ranges[range][0],end=ranges[range][1];double width=0,x[3]={0};
         xui_vec2_t measured={0};xui_draw_context draw;unsigned before=shapes;
         xui_rect_t clip={11,0,W-11,H};
         for(int i=2;i>=0;i--)if((int)span_offsets[i]>=start && (int)span_offsets[i+1]<=end){x[i]=width;width+=advances[i];}
-        CHECK(original.textShapeRangeMeasure(p,&shape,start,end,&measured)==XUI_OK &&
+        CHECK(xuiTextShapeRangeMeasure(&shape,start,end,&measured)==XUI_OK &&
             fabs(measured.fX-width)<.001 && measured.fY>0);
-        CHECK(p->surfaceClear(p,targets[0],0)==XUI_OK && p->drawBegin(p,&draw,targets[0])==XUI_OK &&
-            p->drawClipSet(p,draw,clip)==XUI_OK && original.drawTextShapeRangeSpans(p,draw,&shape,start,end,
+        CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
+            xuiDrawClipSet(draw, clip)==XUI_OK && __real_xuiInternalXgeDrawTextShapeRangeSpans(draw,&shape,start,end,
                 (xui_rect_t){7,0,W-7,H},~0u,XUI_TEXT_CLIP,shifts[pass],spans,3)==XUI_OK &&
-            p->drawEnd(p,draw)==XUI_OK && shapes==before);
-        CHECK(p->surfaceClear(p,targets[1],0)==XUI_OK && p->drawBegin(p,&draw,targets[1])==XUI_OK && p->drawClipSet(p,draw,clip)==XUI_OK);
+            xuiDrawReleaseChecked(draw)==XUI_OK && shapes==before);
+        CHECK(xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &draw)==XUI_OK && xuiDrawClipSet(draw, clip)==XUI_OK);
         for(unsigned i=0;i<3;i++)if(i!=1 && (int)span_offsets[i]>=start && (int)span_offsets[i+1]<=end)
-            literal(p,draw,reference,i?SPAN_PUA_CONTEXT_LAST:SPAN_PUA_CONTEXT_FIRST,7+shifts[pass]+x[i],0,spans[i].iColor);
-        CHECK(p->drawEnd(p,draw)==XUI_OK);equal_pixels(p,targets[0],targets[1]);
+            literal(draw,reference,i?SPAN_PUA_CONTEXT_LAST:SPAN_PUA_CONTEXT_FIRST,7+shifts[pass]+x[i],0,spans[i].iColor);
+        CHECK(xuiDrawReleaseChecked(draw)==XUI_OK);equal_pixels(targets[0],targets[1]);
     }
-    {xui_vec2_t empty={1,1};CHECK(original.textShapeRangeMeasure(p,&shape,2,2,&empty)==XUI_OK && empty.fX==0 && empty.fY>0);}
+    {xui_vec2_t empty={1,1};CHECK(xuiTextShapeRangeMeasure(&shape,2,2,&empty)==XUI_OK && empty.fX==0 && empty.fY>0);}
     xuiTextShapeFree(&shape);
 }
-static void rtl_mixed_cases(xui_proxy p,xui_context context,xui_font font,float size,xui_surface* targets)
+static void rtl_mixed_cases(xui_context context,xui_font font,float size,xui_surface* targets)
 {
     static const char text[]="i \xd7\x90 \xd7\x91 i";
     static const unsigned offsets[]={0,1,2,4,5,7,8,9},visual[]={0,1,4,3,2,5,6};
@@ -87,12 +87,12 @@ static void rtl_mixed_cases(xui_proxy p,xui_context context,xui_font font,float 
             }
             if(pass==2)xuiDocumentRelease(d);
             before=shapes;raw=retained=0;
-            CHECK(p->surfaceClear(p,targets[0],0)==XUI_OK && p->drawBegin(p,&draw,targets[0])==XUI_OK &&
-                xuiDocumentRendererDraw(r,draw,ox,0,clip,NULL,0)==XUI_OK && p->drawEnd(p,draw)==XUI_OK && raw==0 && shapes==before && retained>0);
-            CHECK(p->surfaceClear(p,targets[1],0)==XUI_OK && p->drawBegin(p,&draw,targets[1])==XUI_OK && p->drawClipSet(p,draw,clip)==XUI_OK);
+            CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
+                xuiDocumentRendererDraw(r,draw,ox,0,clip,NULL,0)==XUI_OK && xuiDrawReleaseChecked(draw)==XUI_OK && raw==0 && shapes==before && retained>0);
+            CHECK(xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &draw)==XUI_OK && xuiDrawClipSet(draw, clip)==XUI_OK);
             for(unsigned i=0;i<7;i++)if(i==0 || i==2 || i==4 || i==6)
-                literal(p,draw,font,i==2?SPAN_PUA_CONTEXT_FIRST:i==4?SPAN_PUA_CONTEXT_LAST:"\xee\x98\x89",ox+x[i],block->fragments[i].y,colors[i]);
-            CHECK(p->drawEnd(p,draw)==XUI_OK);equal_pixels(p,targets[0],targets[1]);
+                literal(draw,font,i==2?SPAN_PUA_CONTEXT_FIRST:i==4?SPAN_PUA_CONTEXT_LAST:"\xee\x98\x89",ox+x[i],block->fragments[i].y,colors[i]);
+            CHECK(xuiDrawReleaseChecked(draw)==XUI_OK);equal_pixels(targets[0],targets[1]);
         }xuiDocumentRendererRelease(r);
     }
 }

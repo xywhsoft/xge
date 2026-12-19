@@ -1742,11 +1742,9 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         size_t span_end;
         if (!doc_layout_paintable(block, &block->fragments[i])) { i++; continue; }
         span_end = doc_layout_shape_stop(block, i, end, SIZE_MAX,NULL);
-        /* A complete cached run is a usable first line plan. Contextual
-         * advances may differ, but the final row shaping/replan below must
-         * still consume the retained context before publication. Avoid an
-         * extra whole-span pass solely because another script occurs later
-         * in the paragraph. Cross-node and continuation spans still seed. */
+        /* A multi-fragment script run can cross a soft wrap. Retain its
+         * complete shaping span just as for multiple styled nodes. Shaping
+         * each final row alone loses contextual substitutions across spaces. */
         {
             size_t origin=i;
             /* Deletion projection can start with controls from another font.
@@ -1757,6 +1755,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             run=&block->runs[doc_fragment_paint_run(&block->fragments[origin])];
         }
         if (!projected && !run->shape.pPaint && !block->layout_bidi &&
+            (span_end == i + 1 || !block->layout_context || !block->layout_context->scripts) &&
             i == run->first_fragment && span_end == run->end_fragment) {
             i = span_end; spans++; continue;
         }
