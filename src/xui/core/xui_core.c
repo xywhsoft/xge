@@ -3860,32 +3860,16 @@ static xui_rect_t __xuiCoreIntersectRect(xui_rect_t tA, xui_rect_t tB)
 
 static int __xuiCoreClipDamageToTarget(const xui_surface_desc_t* pDesc, xui_rect_i_t* pRect)
 {
-	int iLeft;
-	int iTop;
-	int iRight;
-	int iBottom;
-
-	iLeft = pRect->iX;
-	iTop = pRect->iY;
-	iRight = pRect->iX + pRect->iW;
-	iBottom = pRect->iY + pRect->iH;
-	if ( iLeft < 0 ) {
-		iLeft = 0;
-	}
-	if ( iTop < 0 ) {
-		iTop = 0;
-	}
-	if ( iRight > pDesc->iWidth ) {
-		iRight = pDesc->iWidth;
-	}
-	if ( iBottom > pDesc->iHeight ) {
-		iBottom = pDesc->iHeight;
-	}
-	pRect->iX = iLeft;
-	pRect->iY = iTop;
-	pRect->iW = iRight - iLeft;
-	pRect->iH = iBottom - iTop;
-	return __xuiRectValid(*pRect);
+	int64_t right = (int64_t)pRect->iX + pRect->iW;
+	int64_t bottom = (int64_t)pRect->iY + pRect->iH;
+	if ( pRect->iX < 0 ) pRect->iX = 0;
+	if ( pRect->iY < 0 ) pRect->iY = 0;
+	if ( right > pDesc->iWidth ) right = pDesc->iWidth;
+	if ( bottom > pDesc->iHeight ) bottom = pDesc->iHeight;
+	if ( right <= pRect->iX || bottom <= pRect->iY ) return 0;
+	pRect->iW = (int)right - pRect->iX;
+	pRect->iH = (int)bottom - pRect->iY;
+	return 1;
 }
 
 static int __xuiCoreRectContains(xui_rect_t tOuter, xui_rect_t tInner)
@@ -4044,6 +4028,69 @@ static int __xuiCoreComposeRenderTree(xui_context pContext, xui_surface pTarget,
 	return XUI_OK;
 }
 
+/* Internal damage is already merged. For external damage preserve holes in
+ * the union and never blend a translucent source into the same pixel twice.
+ * Keep small lists on the stack and finish partitioning before any writes. */
+typedef struct xui_damage_parts_t {
+	xui_rect_i_t local[XUI_CONTEXT_DAMAGE_INLINE];
+	xui_rect_i_t* data;
+	int used, capacity;
+} xui_damage_parts_t;
+
+static int __xuiDamageAppend(xui_damage_parts_t* list, xui_rect_i_t rect)
+{
+	if ( list->used == list->capacity ) {
+		if ( list->capacity > INT_MAX / 2 || (size_t)list->capacity > SIZE_MAX / sizeof(rect) / 2 )
+			return XUI_ERROR_OUT_OF_MEMORY;
+		int capacity = list->capacity * 2;
+		xui_rect_i_t* more = xrtMalloc((size_t)capacity * sizeof(rect));
+		if ( !more ) return XUI_ERROR_OUT_OF_MEMORY;
+		memcpy(more, list->data, (size_t)list->used * sizeof(rect));
+		if ( list->data != list->local ) xrtFree(list->data);
+		list->data = more;
+		list->capacity = capacity;
+	}
+	list->data[list->used++] = rect;
+	return XUI_OK;
+}
+
+static int __xuiComposeExternalDamage(xui_context context, xui_surface target,
+	const xui_surface_desc_t* desc, const xui_rect_i_t* rects, int count)
+{
+	xui_damage_parts_t list = {.capacity = XUI_CONTEXT_DAMAGE_INLINE};
+	int result;
+	list.data = list.local;
+	for ( int i = 0; i < count; ++i ) {
+		xui_rect_i_t rect = rects[i];
+		if ( !__xuiCoreClipDamageToTarget(desc, &rect) ) continue;
+		/* The prefix [0, start) is disjoint and immutable. A reverse walk
+		 * skips pieces already subtracted from the current cover. */
+		int start = list.used;
+		result = __xuiDamageAppend(&list, rect);
+		if ( result != XUI_OK ) goto done;
+		for ( int j = 0; j < start && list.used > start; ++j ) {
+			xui_rect_t cover = __xuiCoreRectFromInt(list.data[j]);
+			for ( int k = list.used - 1; k >= start; --k ) {
+				xui_rect_t parts[4];
+				int n = xuiInternalRectSubtract(__xuiCoreRectFromInt(list.data[k]), cover, parts);
+				if ( !n ) {
+					list.data[k] = list.data[--list.used];
+					continue;
+				}
+				list.data[k] = xuiInternalRectToDamage(parts[0]);
+				for ( int m = 1; m < n; ++m ) {
+					result = __xuiDamageAppend(&list, xuiInternalRectToDamage(parts[m]));
+					if ( result != XUI_OK ) goto done;
+				}
+			}
+		}
+	}
+	result = __xuiCoreComposeRenderTree(context, target, desc, list.data, list.used);
+done:
+	if ( list.data != list.local ) xrtFree(list.data);
+	return result;
+}
+
 static int __xuiRenderOperation(xui_context pContext, xui_surface pTarget, const xui_rect_i_t* pRects, int iRectCount)
 {
 	xui_surface_desc_t tDesc;
@@ -4119,7 +4166,9 @@ static int __xuiRenderOperation(xui_context pContext, xui_surface pTarget, const
 			pRenderRects = &tInlineRect;
 			iRenderRectCount = 1;
 		}
-		iRet = __xuiCoreComposeRenderTree(pContext, pTarget, &tDesc, pRenderRects, iRenderRectCount);
+		iRet = iRectCount > 1 ?
+			__xuiComposeExternalDamage(pContext, pTarget, &tDesc, pRenderRects, iRenderRectCount) :
+			__xuiCoreComposeRenderTree(pContext, pTarget, &tDesc, pRenderRects, iRenderRectCount);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}

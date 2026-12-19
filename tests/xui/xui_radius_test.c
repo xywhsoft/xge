@@ -132,6 +132,29 @@ static void compose(xui_widget button)
 	xgeRenderTargetFree(&host);
 }
 
+/* Overlap covers the antialiased toggle corners. Preserve untouched holes. */
+static void overlappingDamage(void)
+{
+	xui_rect_i_t damage[] = {
+		{130, 10, 18, 18}, {118, 6, 55, 32}, {125, 5, 45, 33}, {118, 6, 55, 32},
+		{-8, 12, 62, 21}, {18, 0, 8, 42}, {4, 22, 82, 4}, {98, 8, 8, 12},
+		{14, 94, 61, 8}, {36, 60, 12, 65}, {2147483640, 2, 40, 12}, {140, 8, 14, 30}
+	};
+	int count = (int)(sizeof(damage) / sizeof(damage[0]));
+	OK(xuiSurfaceClear(target, 0));
+	OK(xuiRender(ui, target, damage, count));
+	OK(xuiSurfaceReadRGBA(target, pixels, W * 4));
+	for ( int y = 0; y < H; ++y ) for ( int x = 0; x < W; ++x ) {
+		int covered = 0;
+		for ( int i = 0; i < count; ++i ) {
+			xui_rect_i_t r = damage[i];
+			covered |= x >= r.iX && x - r.iX < r.iW && y >= r.iY && y - r.iY < r.iH;
+		}
+		if ( covered ) REQUIRE(!memcmp(pixels[y][x], reference[y][x], 4));
+		else REQUIRE(!pixels[y][x][3]);
+	}
+}
+
 static int inputDependentPaint(xui_widget w, xui_draw_context draw, uint32_t id, void* user)
 {
 	(void)id;
@@ -358,6 +381,7 @@ int main(void)
 	OK(xuiGetCacheStats(ui, &final));
 	REQUIRE(initial.iSurfaceCount == final.iSurfaceCount && initial.iUsedBytes == final.iUsedBytes);
 	compose(button);
+	overlappingDamage();
 	checkStateCache(button);
 #if XUI_ENABLE_CHART
 	checkChart();
