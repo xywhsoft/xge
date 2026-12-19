@@ -76,8 +76,13 @@ static int create_fixture(fixture_t* f, xui_proxy proxy, xui_flow_graph graph, i
 		.iBackgroundColor = background, .iGridColor = background, .iNodeColor = node_color,
 		.iSelectedNodeColor = selected, .iPortColor = port_color, .iEdgeColor = edge_color};
 	xui_widget root, clip;
-	return OK(xuiCreateEx(&ctx, &f->ui)) && OK(xuiSetProxy(f->ui, proxy)) &&
-		OK(xuiSetViewportSize(f->ui, WIDTH, HEIGHT)) && OK(proxy->surfaceCreate(proxy, &f->target, &surface)) &&
+	if (proxy) {
+		if (!OK(xuiCreateEx(&ctx, &f->ui)) || !OK(xuiSetProxy(f->ui, proxy)) ||
+		    !OK(proxy->surfaceCreate(proxy, &f->target, &surface))) return 0;
+	} else if (!OK(xuiCreateXgeEx(&ctx, &f->ui)) || !OK(xuiSurfaceCreate(f->ui, &f->target, &surface))) {
+		return 0;
+	}
+	return OK(xuiSetViewportSize(f->ui, WIDTH, HEIGHT)) &&
 		OK(xuiWidgetCreate(f->ui, &root)) && OK(xuiSetRootWidget(f->ui, root)) &&
 		OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL)) &&
 		OK(xuiWidgetCreate(f->ui, &clip)) && OK(xuiWidgetAddChild(root, clip)) &&
@@ -90,7 +95,8 @@ static int create_fixture(fixture_t* f, xui_proxy proxy, xui_flow_graph graph, i
 static void destroy_fixture(fixture_t* f, xui_proxy proxy)
 {
 	if (f->ui) CHECK(OK(xuiDestroyChecked(f->ui)));
-	if (f->target) proxy->surfaceDestroy(proxy, f->target);
+	if (f->target && proxy) proxy->surfaceDestroy(proxy, f->target);
+	else if (f->target) CHECK(OK(xuiSurfaceReleaseChecked(f->target)));
 }
 
 static int add_node(xui_flow_graph graph, const char* id, float x, float y, float w, float h, int* index)
@@ -153,11 +159,13 @@ static void sample(const char* name, int x, int y, uint32_t expected)
 	}
 }
 
-static int draw_pixels(const fixture_t* f, xui_proxy proxy, void* pixels)
+static int draw_pixels(const fixture_t* f, void* pixels, int repaint)
 {
-	commands = (commands_t){0};
-	return OK(proxy->surfaceClear(proxy, f->target, 0)) && OK(xuiRender(f->ui, f->target, &damage, 1)) &&
-		OK(proxy->surfaceReadRGBA(proxy, f->target, pixels, WIDTH * 4));
+	xui_render_stats_t stats = {.iSize = sizeof(stats)};
+	return OK(xuiSurfaceClear(f->target, 0)) && OK(xuiRender(f->ui, f->target, &damage, 1)) &&
+		OK(xuiGetRenderStats(f->ui, &stats)) && !stats.iRecoveredErrors &&
+		(stats.iUpdatedCaches > 0) == repaint && stats.iDrawnCaches > 0 &&
+		OK(xuiSurfaceReadRGBA(f->target, pixels, WIDTH * 4));
 }
 
 static void count(const char* phase, int nodes, int edges, int ports, int max_fills)
@@ -167,16 +175,38 @@ static void count(const char* phase, int nodes, int edges, int ports, int max_fi
 	CHECK(commands.nodes == nodes && commands.edges == edges && commands.ports == ports && commands.fills <= max_fills);
 }
 
-static void pixel_cases(void)
+/* Count the same fixture independently. The native pass is checked through
+ * actual pixels and cache statistics and never installs drawing callbacks. */
+static void command_cases(void)
 {
-	xui_proxy_t proxy = xuiProxyXge();
+	static xui_test_proxy_state_t state;
 	xui_flow_graph graph = NULL;
 	fixture_t f = {0};
-	capture(&proxy);
-	REQUIRE(create_pixel_graph(&graph) && create_fixture(&f, &proxy, graph, 1));
+	xuiTestProxyInit(&state);
+	capture(&state.tProxy);
+	REQUIRE(create_pixel_graph(&graph) && create_fixture(&f, &state.tProxy, graph, 1));
+	commands = (commands_t){0};
+	REQUIRE(OK(xuiRender(f.ui, f.target, &damage, 1)));
+	count("cold", 2, 1, 4, 24);
+	commands = (commands_t){0};
+	REQUIRE(OK(xuiRender(f.ui, f.target, &damage, 1)));
+	count("warm retained", 0, 0, 0, 0);
+	commands = (commands_t){0};
+	REQUIRE(OK(xuiWidgetInvalidate(f.canvas, XUI_WIDGET_DIRTY_CACHE)) &&
+		OK(xuiRender(f.ui, f.target, &damage, 1)));
+	count("warm repaint", 2, 1, 4, 24);
+cleanup:
+	destroy_fixture(&f, &state.tProxy);
+	if (graph) CHECK(OK(xuiFlowGraphDestroyChecked(graph)));
+}
+
+static void pixel_cases(void)
+{
+	xui_flow_graph graph = NULL;
+	fixture_t f = {0};
+	REQUIRE(create_pixel_graph(&graph) && create_fixture(&f, NULL, graph, 1));
 	/* No layout, render preparation, hit test, or input primes the first frame. */
-	REQUIRE(draw_pixels(&f, &proxy, cold));
-	count("native cold", 2, 1, 4, 24);
+	REQUIRE(draw_pixels(&f, cold, 1));
 	sample("background", 32, 32, background);
 	sample("offscreen endpoints still connect", 80, 98, edge_color);
 	sample("node paints over edge", 144, 98, selected);
@@ -188,16 +218,14 @@ static void pixel_cases(void)
 	sample("input port 0", 112, 110, port_color);
 	sample("output port 1", 176, 119, port_color);
 	sample("input port 2", 112, 127, port_color);
-	REQUIRE(draw_pixels(&f, &proxy, next));
-	count("native warm retained", 0, 0, 0, 0);
+	REQUIRE(draw_pixels(&f, next, 0));
 	CHECK(memcmp(cold, next, sizeof(cold)) == 0);
-	REQUIRE(OK(xuiWidgetInvalidate(f.canvas, XUI_WIDGET_DIRTY_CACHE)) && draw_pixels(&f, &proxy, next));
-	count("native warm repaint", 2, 1, 4, 24);
+	REQUIRE(OK(xuiWidgetInvalidate(f.canvas, XUI_WIDGET_DIRTY_CACHE)) && draw_pixels(&f, next, 1));
 	CHECK(memcmp(cold, next, sizeof(cold)) == 0);
 	printf("native %dx%d RGBA: cold/retained/repaint byte comparison, cold digest %08x\n",
 		WIDTH, HEIGHT, pixel_digest(cold, sizeof(cold)));
 cleanup:
-	destroy_fixture(&f, &proxy);
+	destroy_fixture(&f, NULL);
 	if (graph) CHECK(OK(xuiFlowGraphDestroyChecked(graph)));
 }
 
@@ -280,6 +308,7 @@ int main(int argc, char** argv)
 	if (argc == 2 && strcmp(argv[1], "--cost") == 0) {
 		cost_cases();
 	} else if (argc == 1) {
+		command_cases();
 		const xge_desc_t desc = {.iWidth = WIDTH, .iHeight = HEIGHT, .iFlags = XGE_INIT_OFFSCREEN,
 			.iRunMode = XGE_RUN_GAME_LOOP, .sTitle = "FlowGraph cold paint"};
 		status = xgeInit(&desc);
