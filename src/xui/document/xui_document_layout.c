@@ -382,12 +382,41 @@ static double doc_layout_baseline(double ascent, double height, uint32_t marks)
     if (marks & XUI_DOC_SUBSCRIPT) return fmax(0, ascent - height * .3);
     return ascent;
 }
+/* A long paragraph can be measured in slices. Shape a plain, single-script
+ * slice with the paragraph context up front so the joint pass can reuse it.
+ * Remapped or directional text still needs the resolved display fragments. */
+static int doc_layout_shape_run(xui_document_renderer r, doc_render_run* run,
+    const doc_paragraph_projection* paragraph, const char* text)
+{
+    const doc_shape_context* context = paragraph ? paragraph->shaping : NULL;
+    int bytes = (int)run->bytes;
+    if (paragraph && paragraph->cut_count && !paragraph->bidi && context &&
+        context->scripts && !context->source_map && bytes) {
+        int offset = (int)(text - paragraph->text), i;
+        const unsigned char* scripts = context->scripts + offset;
+        for (i = 0; i < bytes; i++)
+            if (scripts[i] != scripts[0] || (unsigned char)text[i] < 32 || (unsigned char)text[i] > 126) break;
+        if (i == bytes) {
+            xui_text_item_t item = {.iSize=sizeof(item), .pFont=run->font, .sText=run->text,
+                .iTextSize=bytes, .sLanguage=run->attrs.sLanguage,
+                .iFlags=XUI_TEXT_SHAPE_DEFAULT | XUI_TEXT_SHAPE_RETAIN_PAINT};
+            if (XGE_ENABLE_HARFBUZZ) {
+                item.sContext = context->text; item.iContextSize = (int)context->bytes;
+                item.iContextOffset = offset; item.iScript = doc_context_script(context, offset, 0);
+            }
+            run->contextual_shape = 1;
+            int result = xuiTextShape(r->context, &item, &run->shape);
+            return result == XUI_OK ? xuiInternalTextShapeCaretFragments(run->text, bytes, &run->shape) : result;
+        }
+    }
+    return xuiInternalTextShapeProjection(r->context, run->font, run->text, bytes, run->attrs.sLanguage, &run->shape);
+}
 static int doc_layout_run(xui_document_renderer r, doc_render_block* b, doc_node* n,
-    uint32_t heading, const char* generated, uint64_t generated_bytes,
-    uint64_t base_offset)
+    uint32_t heading, const char* generated, uint64_t bytes,
+    uint64_t base_offset, const doc_paragraph_projection* paragraph)
 {
     doc_render_run* run; xui_text_shape_t* shape; doc_fragment f = {0};
-    uint64_t bytes = generated ? generated_bytes : doc_seq_size(n->text); int result, i;
+    int result, i;
     if (bytes > INT_MAX || b->run_cursor >= UINT32_MAX) return XUI_DOC_ERROR_LIMIT;
     if (b->reflow) {
         xui_doc_attributes_t attrs = doc_effective_text_attrs(r->snapshot->state, n);
@@ -415,10 +444,14 @@ static int doc_layout_run(xui_document_renderer r, doc_render_block* b, doc_node
         result=doc_layout_text_font(r,&run->attrs,heading,&run->font);
         if(result!=XUI_OK)return result;
         run->text = malloc((size_t)bytes + 1); if (!run->text) return XUI_ERROR_OUT_OF_MEMORY;
-        if (generated) memcpy(run->text, generated, (size_t)bytes); else doc_seq_read(n->text, 0, run->text, bytes);
+        if (generated) memcpy(run->text, generated, (size_t)bytes);
+        else {
+            result = doc_seq_read(b->source_line ? doc_render_source(r) : n->text, base_offset, run->text, bytes);
+            if (result != XUI_OK) { free(run->text); run->text = NULL; return result; }
+        }
         run->text[bytes] = 0;
         b->run_count++;
-        result = xuiInternalTextShapeProjection(r->context, run->font, run->text, (int)bytes, run->attrs.sLanguage, &run->shape);
+        result = doc_layout_shape_run(r, run, paragraph, generated);
         if (result != XUI_OK) return result;
         r->stats.iShapedBytes += bytes;
         r->stats.iTextRunBytes += bytes;
@@ -494,9 +527,9 @@ static int doc_layout_inline_is_run(uint32_t kind)
 static int doc_layout_inline(xui_document_renderer r, doc_render_block* b, doc_node* n, uint32_t heading, double width)
 {
     doc_fragment f = {0};
-    if (doc_layout_inline_is_run(n->kind)) return doc_layout_run(r, b, n, heading, NULL, 0, 0);
+    if (doc_layout_inline_is_run(n->kind)) return doc_layout_run(r, b, n, heading, NULL, doc_seq_size(n->text), 0, NULL);
     if (n->kind == XUI_DOC_SOFT_BREAK || n->kind == XUI_DOC_HARD_BREAK)
-        return doc_layout_run(r, b, n, heading, " ", 1, 0);
+        return doc_layout_run(r, b, n, heading, " ", 1, 0, NULL);
     f.node = n->id; f.kind = n->kind; f.run = UINT32_MAX;
     f.height = 20 * r->desc.fZoom; f.baseline = f.height * .8;
     {
@@ -735,32 +768,6 @@ static int doc_layout_bidi_levels(const doc_render_block* block, size_t first, s
         block->fragments[hyphen].bidi_level = block->fragments[hyphen - 1].bidi_level;
     xuiInternalTextBidiLineFree(&line); return XUI_OK;
 }
-static int doc_layout_run_slice(xui_document_renderer r, doc_render_block* block,
-    doc_node* child, uint32_t heading, uint64_t start, uint64_t bytes)
-{
-    uint64_t total = doc_seq_size(child->text);
-    char* text; int result;
-    if (start > total || bytes > total - start || bytes > INT_MAX)
-        return XUI_DOC_ERROR_LIMIT;
-    if (block->reflow) {
-        if (block->run_cursor >= block->run_count) return XUI_DOC_ERROR_STALE;
-        /* doc_layout_run validates the exact node/range/font before reusing
-         * this text; width changes need no source copy or new shaping. */
-        return doc_layout_run(r, block, child, heading,
-            block->runs[block->run_cursor].text, bytes, start);
-    }
-    if (!start && bytes == total)
-        return doc_layout_run(r, block, child, heading, NULL, 0, 0);
-    text = malloc((size_t)bytes + 1);
-    if (!text) return XUI_ERROR_OUT_OF_MEMORY;
-    result = doc_seq_read(child->text, start, text, bytes);
-    if (result == XUI_OK) {
-        text[bytes] = 0;
-        result = doc_layout_run(r, block, child, heading, text, bytes, start);
-    }
-    free(text);
-    return result;
-}
 /* A paragraph's shaping cuts are derived once from its full Unicode break
  * stream. Prefix and complete layouts use the same cuts, so run-wide shaper
  * metrics cannot change the geometry of an already committed segment. */
@@ -785,21 +792,17 @@ static int doc_layout_paragraph_inlines(xui_document_renderer r,
         if (doc_layout_inline_is_run(child->kind)) {
             uint64_t at = span->start > start ? span->start : start;
             uint64_t end = span->end < cutoff ? span->end : cutoff;
-            if (at == end)
-                result = doc_layout_run_slice(r, block, child, heading,
-                    at - span->start, 0);
-            else result = XUI_OK;
-            while (result == XUI_OK && at < end) {
+            do {
                 uint64_t next = end;
                 while (cut_index < projection->cut_count &&
                     projection->cuts[cut_index] <= at) cut_index++;
                 if (cut_index < projection->cut_count &&
                     projection->cuts[cut_index] < next)
                     next = projection->cuts[cut_index];
-                result = doc_layout_run_slice(r, block, child, heading,
-                    at - span->start, next - at);
+                result = doc_layout_run(r, block, child, heading, projection->text + at,
+                    next - at, at - span->start, projection);
                 at = next;
-            }
+            } while (result == XUI_OK && at < end);
         } else if (span->end <= cutoff)
             result = doc_layout_inline(r, block, child, heading, width);
         else result = XUI_DOC_ERROR_SCHEMA;
@@ -1753,7 +1756,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             run=&block->runs[doc_fragment_paint_run(&block->fragments[origin])];
         }
         if (!projected && !run->shape.pPaint && !block->layout_bidi &&
-            (span_end == i + 1 || !block->layout_context || !block->layout_context->scripts) &&
+            (span_end == i + 1 || run->contextual_shape || !block->layout_context || !block->layout_context->scripts) &&
             i == run->first_fragment && span_end == run->end_fragment) {
             i = span_end; spans++; continue;
         }
@@ -1772,9 +1775,9 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             uint32_t* offsets=NULL;
             /* Isolated ASCII in a Unicode paragraph can resolve to another
              * script (for example paired Greek brackets). Borrow its shape
-             * only when the paragraph has no script-resolution map. */
+             * only with matching context or without a script-resolution map. */
             if(!projected && !block->layout_bidi && i==run->first_fragment && span_end==run->end_fragment && run->shape.pPaint &&
-                (!block->layout_context || !block->layout_context->scripts))
+                (run->contextual_shape || !block->layout_context || !block->layout_context->scripts))
                 source_run=doc_fragment_paint_run(&block->fragments[i])+1;
             else{
                 result=doc_render_work_shape_begin(r,&captured);if(result!=XUI_OK)goto done;
@@ -2351,24 +2354,6 @@ rollback:
     b->cache_bytes = doc_render_block_cache_bytes(b);
     return result;
 }
-static int doc_layout_line_chunk(xui_document_renderer r, doc_render_block* b,
-    doc_node* node, uint64_t start, uint64_t end)
-{
-    uint64_t bytes = end - start;
-    doc_sequence* source = b->source_line ? doc_render_source(r) : node->text;
-    char* text;
-    int result;
-    if (bytes > INT_MAX) return XUI_DOC_ERROR_LIMIT;
-    text = malloc((size_t)bytes + 1);
-    if (!text) return XUI_ERROR_OUT_OF_MEMORY;
-    result = doc_seq_read(source, start, text, bytes);
-    if (result == XUI_OK) {
-        text[bytes] = 0;
-        result = doc_layout_run(r, b, node, 0, text, bytes, start);
-    }
-    free(text);
-    return result;
-}
 static void doc_layout_line_size(xui_document_renderer r, doc_render_block* b,
     doc_node* node, double inner_width, double line_height)
 {
@@ -2421,7 +2406,7 @@ int doc_layout_line_prefix(xui_document_renderer r, doc_render_block* b,
     doc_render_block_free(r,b);
     b->lines_sorted = 1;
     b->width = 0;
-    result = doc_layout_line_chunk(r, b, node, b->text_start, cutoff);
+    result = doc_layout_run(r, b, node, 0, NULL, cutoff - b->text_start, b->text_start, NULL);
     if (result != XUI_OK) goto fail;
     line_height = doc_layout_lines(r, b, 0,
         b->source_line ? 0 : b->indent + 8, 0,
@@ -2481,7 +2466,7 @@ int doc_layout_line_extend(xui_document_renderer r, doc_render_block* b,
         size_t first = b->fragment_count;
         uint64_t next = b->text_end - cutoff <= 8192 ?
             b->text_end : cutoff + 8192;
-        result = doc_layout_line_chunk(r, b, node, cutoff, next);
+        result = doc_layout_run(r, b, node, 0, NULL, next - cutoff, cutoff, NULL);
         if (result != XUI_OK) goto rollback;
         for (i = first; i < b->fragment_count; i++)
             exact_width += b->fragments[i].width;
@@ -2714,16 +2699,8 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width)
         doc_node* node = doc_index_get(r->snapshot->state->index, b->node);
         uint64_t bytes = b->text_end - b->text_start;
         double inner_width = fmax(1, width - b->indent), h, line_gap;
-        char* text;
         if (!node || node->kind != XUI_DOC_CODE_BLOCK) return XUI_DOC_ERROR_STALE;
-        if (bytes > INT_MAX) return XUI_DOC_ERROR_LIMIT;
-        text = malloc((size_t)bytes + 1); if (!text) return XUI_ERROR_OUT_OF_MEMORY;
-        result = doc_seq_read(node->text, b->text_start, text, bytes);
-        if (result == XUI_OK) {
-            text[bytes] = 0;
-            result = doc_layout_run(r, b, node, 0, text, bytes, b->text_start);
-        }
-        free(text);
+        result = doc_layout_run(r, b, node, 0, NULL, bytes, b->text_start, NULL);
         if (result == XUI_OK) result = doc_layout_row_graphemes(r, b, &row_bidi);
         b->layout_bidi = row_bidi;
         if (result == XUI_OK && (row_bidi || (b->layout_context && b->layout_context->scripts))) result = doc_layout_paint_group(r, b, 0, b->fragment_count, DBL_MAX);
@@ -2738,12 +2715,9 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width)
                     node->attrs->fParagraphSpacing : r->desc.fParagraphGap) * r->desc.fZoom : 0);
         }
     } else if (b->source_line) {
-        doc_node source_node = {0}; uint64_t bytes = b->source_end - b->source_start; char* text;
-        if (bytes > INT_MAX) return XUI_DOC_ERROR_LIMIT;
-        text = malloc((size_t)bytes + 1); if (!text) return XUI_ERROR_OUT_OF_MEMORY;
-        doc_seq_read(doc_render_source(r), b->source_start, text, bytes); text[bytes] = 0;
+        doc_node source_node = {0}; uint64_t bytes = b->source_end - b->source_start;
         source_node.id = DOC_ROOT; source_node.kind = XUI_DOC_TEXT; source_node.attrs = &doc_source_line_attrs;
-        result = doc_layout_run(r, b, &source_node, 0, text, bytes, b->source_start); free(text);
+        result = doc_layout_run(r, b, &source_node, 0, NULL, bytes, b->source_start, NULL);
         if (result == XUI_OK) result = doc_layout_row_graphemes(r, b, &row_bidi);
         b->layout_bidi = row_bidi;
         if (result == XUI_OK && (row_bidi || (b->layout_context && b->layout_context->scripts))) result = doc_layout_paint_group(r, b, 0, b->fragment_count, DBL_MAX);

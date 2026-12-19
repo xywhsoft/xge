@@ -467,7 +467,7 @@ static void paragraph_prefix_geometry(xui_context context, const char* pattern,
     xuiDocumentRendererRelease(renderer); xuiDocumentSnapshotRelease(snapshot);
     xuiDocumentRelease(document); free(first); free(second);
 }
-static void unicode_run_metrics_prefix(void)
+static void unicode_run_metrics_prefix(int retained)
 {
     static const char pattern[] = "Alpha beta gamma. ";
     const size_t unit = sizeof(pattern) - 1, lead = unit * 4000,
@@ -487,6 +487,7 @@ static void unicode_run_metrics_prefix(void)
     for (i = 0; i < suffix; i += unit) memcpy(text + lead + 3 + i, pattern, unit);
     text[bytes] = 0;
     xuiTestRecorderInit(&proxy);
+    if (retained) xuiTestRecorderEnableRetainedText(&proxy);
     scale_base_shape = proxy.hooks.textShape;
     proxy.hooks.textShape = scale_late_tall_shape;
     CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
@@ -506,6 +507,9 @@ static void unicode_run_metrics_prefix(void)
     if(stats.iShapedBytes>=bytes/4)fprintf(stderr,"Unicode metrics prefix: source=%zu shaped=%llu run=%llu limit=%zu\n",bytes,
         (unsigned long long)stats.iShapedBytes,(unsigned long long)stats.iTextRunBytes,bytes/4);
     CHECK(stats.iShapedBytes < bytes / 4);
+    /* The first ASCII slice has one resolved script even though a later
+     * character requires a paragraph script map. Its paint can be shared. */
+    if (retained) CHECK(stats.iShapedBytes == stats.iTextRunBytes && proxy.iRetainedPaintCreated);
     CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK && !exact);
     near_pos = position(document, text_id, unit * 30);
     middle_pos = position(document, text_id, unit * 500);
@@ -658,7 +662,8 @@ static void unicode_run_metrics_prefix(void)
     xuiDocumentRendererRelease(renderer); xuiDocumentSnapshotRelease(snapshot);
     xuiDocumentRelease(document); xuiDestroy(context);
     proxy.hooks.fontDestroy(&proxy.hooks, font); free(text);
-    printf("Unicode long paragraph: initial=%llu first_extend=%llu second_extend=%llu, late tall glyph keeps prefix geometry\n",
+    CHECK(proxy.iRetainedPaintCreated == proxy.iRetainedPaintFreed);
+    printf("Unicode long paragraph (retained=%d): initial=%llu first_extend=%llu second_extend=%llu, late tall glyph keeps prefix geometry\n", retained,
         (unsigned long long)stats.iShapedBytes,
         (unsigned long long)(extended.iShapedBytes - stats.iShapedBytes),
         (unsigned long long)(extended2.iShapedBytes - extended.iShapedBytes));
@@ -2126,7 +2131,8 @@ int main(void)
         "A\xcc\x81" "A\xcc\x81" "A\xcc\x81" "A\xcc\x81", 1);
     paragraph_prefix_geometry(context, "\xd8\xa8\xd8\xa8\xd8\xa8"
         "\xd8\xa8\xd8\xa8\xd8\xa8\xd8\xa8\xd8\xa8\xd8\xa8", 0);
-    unicode_run_metrics_prefix();
+    unicode_run_metrics_prefix(0);
+    unicode_run_metrics_prefix(1);
     inline_object_geometry_continue(context);
     unbreakable_paragraph(context);
     underestimated_prefix_scroll(context);
