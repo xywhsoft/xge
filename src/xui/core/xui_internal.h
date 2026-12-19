@@ -2,6 +2,7 @@
 #define XUI_INTERNAL_H
 
 #include "xui.h"
+#include "xui_native_draw.h"
 #include "xui_xrt_port.h"
 #include "xui_unicode_core.h"
 #include "xui_owned_manager.h"

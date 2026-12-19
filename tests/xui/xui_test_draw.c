@@ -1,6 +1,7 @@
 /* Link-time drawing substitute for suites that omit the XGE translation unit.
  * Native silhouettes and clip restoration are tested in xui_radius_test.c. */
 #include "xui_box.h"
+#include "xui_native_draw.h"
 #include "xui_xge_features.h"
 
 int xuiInternalDrawBox(xui_proxy proxy, xui_draw_context draw, xui_rect_t rect,
@@ -43,4 +44,89 @@ int xuiInternalXgeDrawBuiltinIcon(xui_proxy proxy, xui_draw_context draw,
 	(void)rect;
 	(void)color;
 	return XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
+{
+	return pProxy && pProxy->drawPoint ? pProxy->drawPoint(pProxy, pDraw, fX, fY, fSize, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+{
+	return pProxy && pProxy->drawLine ? pProxy->drawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+{
+	return pProxy && pProxy->drawTriangleFill ? pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawTriangleStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+{
+	return pProxy && pProxy->drawTriangleStroke ? pProxy->drawTriangleStroke(pProxy, pDraw, tA, tB, tC, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+{
+	return pProxy && pProxy->drawRectFill ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+{
+	return pProxy && pProxy->drawRectStroke ? pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+{
+	return pProxy && pProxy->drawCircleFill ? pProxy->drawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+{
+	return pProxy && pProxy->drawCircleStroke ? pProxy->drawCircleStroke(pProxy, pDraw, fX, fY, fRadius, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+{
+	return pProxy && pProxy->drawClearRect ? pProxy->drawClearRect(pProxy, pDraw, tRect, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawMeshTriangles(xui_proxy pProxy, xui_draw_context pDraw, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags)
+{
+	return pProxy && pProxy->drawMeshTriangles ? pProxy->drawMeshTriangles(pProxy, pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+{
+	return pProxy && pProxy->drawSurface ? pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+{
+	return pProxy && pProxy->drawSurfaceQuad ? pProxy->drawSurfaceQuad(pProxy, pDraw, pSurface, pVertices, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+{
+	return pProxy && pProxy->drawText ? pProxy->drawText(pProxy, pDraw, pTextItem, tRect, iColor, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawTextSpans(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags, const xui_text_paint_span_t* pSpans, int iSpanCount)
+{
+	return pProxy && pProxy->drawTextSpans ? pProxy->drawTextSpans(pProxy, pDraw, pTextItem, tRect, iColor, iFlags, pSpans, iSpanCount) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawClipGet(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t* pRect, int* pHasClip)
+{
+	return pProxy && pProxy->drawClipGet ? pProxy->drawClipGet(pProxy, pDraw, pRect, pHasClip) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawClipSet(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect)
+{
+	return pProxy && pProxy->drawClipSet ? pProxy->drawClipSet(pProxy, pDraw, tRect) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalDrawClipClear(xui_proxy pProxy, xui_draw_context pDraw)
+{
+	return pProxy && pProxy->drawClipClear ? pProxy->drawClipClear(pProxy, pDraw) : XUI_ERROR_UNSUPPORTED;
 }

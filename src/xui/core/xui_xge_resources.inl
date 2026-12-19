@@ -236,7 +236,7 @@ int xuiDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( tRect.fW > 0 && tRect.fH > 0 )
-		iRet = __xuiProxyXgeDrawClearRect(pDraw->tOwned.tResource.pProxy, pDraw, tRect, iColor);
+		iRet = xuiInternalDrawClearRect(pDraw->tOwned.tResource.pProxy, pDraw, tRect, iColor);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -250,7 +250,7 @@ int xuiDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc
 	if ( pSurface == pDraw->tOwned.pTarget || __xuiSurfaceOwner(pSurface) != pOwner )
 		iRet = XUI_ERROR_INVALID_ARGUMENT;
 	else
-		iRet = __xuiProxyXgeDrawSurface(pOwner, pDraw, pSurface, tSrc, tDst, iColor, iFlags);
+		iRet = xuiInternalDrawSurface(pOwner, pDraw, pSurface, tSrc, tDst, iColor, iFlags);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -263,7 +263,7 @@ int xuiDrawSurfaceQuad(xui_draw_context pDraw, xui_surface pSurface, const xui_s
 	if ( !pVertices || pSurface == pDraw->tOwned.pTarget || __xuiSurfaceOwner(pSurface) != pOwner )
 		iRet = XUI_ERROR_INVALID_ARGUMENT;
 	else
-		iRet = __xuiProxyXgeDrawSurfaceQuad(pOwner, pDraw, pSurface, pVertices, iFlags);
+		iRet = xuiInternalDrawSurfaceQuad(pOwner, pDraw, pSurface, pVertices, iFlags);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
@@ -285,7 +285,7 @@ int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem,
 	if ( __xuiFontOwner(pTextItem->pFont) != pOwner )
 		iRet = XUI_ERROR_INVALID_ARGUMENT;
 	else
-		iRet = __xuiProxyXgeDrawText(pOwner, pDraw, pTextItem, tRect, iColor, iFlags);
+		iRet = xuiInternalDrawText(pOwner, pDraw, pTextItem, tRect, iColor, iFlags);
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 

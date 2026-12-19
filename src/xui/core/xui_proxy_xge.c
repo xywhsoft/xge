@@ -1800,7 +1800,6 @@ static int __xuiProxyXgeTextMeasure(xui_proxy pProxy, const xui_text_item_t* pTe
 static int __xuiProxyXgeDrawBegin(xui_proxy,xui_draw_context*,xui_surface);
 static int __xuiProxyXgeDrawEnd(xui_proxy,xui_draw_context);
 static int __xuiProxyXgeDrawEndOutcome(xui_proxy,xui_draw_context,int);
-static int __xuiProxyXgeDrawText(xui_proxy, xui_draw_context, const xui_text_item_t* pTextItem, xui_rect_t, uint32_t, uint32_t);
 static int __xuiProxyXgeTextDraw(xui_proxy pProxy, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xge_text_shape_desc_t desc;xui_draw_context draw;int result;
@@ -1809,7 +1808,7 @@ static int __xuiProxyXgeTextDraw(xui_proxy pProxy, xui_surface pTarget, const xu
     if(pTextItem->iFlags & XUI_TEXT_SHAPE_RANGE)return __xuiProxyXgeTextRangeSurfaceDraw(pProxy,pTarget,pTextItem,tRect,iColor,iFlags);
     if(tRect.fW<=0 || tRect.fH<=0)return XGE_OK;
     result=__xuiProxyXgeDrawBegin(pProxy,&draw,pTarget);if(result!=XGE_OK)return result;
-    result=__xuiProxyXgeDrawText(pProxy,draw,pTextItem,tRect,iColor,iFlags);
+    result=xuiInternalDrawText(pProxy,draw,pTextItem,tRect,iColor,iFlags);
     return __xuiProxyXgeDrawEndOutcome(pProxy,draw,result);
 }
 
@@ -1909,8 +1908,10 @@ static int __xuiProxyXgeManualDrawBegin(xui_proxy proxy,xui_draw_context* output
 	*output=draw;return XUI_OK;
 }
 
-static int __xuiProxyXgeDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+int xuiInternalDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawClearRect != xuiInternalDrawClearRect )
+		return pProxy->drawClearRect ? pProxy->drawClearRect(pProxy, pDraw, tRect, iColor) : XUI_ERROR_UNSUPPORTED;
 	int iRet;
 
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
@@ -1924,8 +1925,10 @@ static int __xuiProxyXgeDrawClearRect(xui_proxy pProxy, xui_draw_context pDraw, 
 	return iRet;
 }
 
-static int __xuiProxyXgeDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+int xuiInternalDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawSurface != xuiInternalDrawSurface )
+		return pProxy->drawSurface ? pProxy->drawSurface(pProxy, pDraw, pSurface, tSrc, tDst, iColor, iFlags) : XUI_ERROR_UNSUPPORTED;
 	int iRet;
 
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
@@ -1938,8 +1941,10 @@ static int __xuiProxyXgeDrawSurface(xui_proxy pProxy, xui_draw_context pDraw, xu
 	return iRet;
 }
 
-static int __xuiProxyXgeDrawSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+int xuiInternalDrawSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawSurfaceQuad != xuiInternalDrawSurfaceQuad )
+		return pProxy->drawSurfaceQuad ? pProxy->drawSurfaceQuad(pProxy, pDraw, pSurface, pVertices, iFlags) : XUI_ERROR_UNSUPPORTED;
 	int iRet;
 
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
@@ -1952,8 +1957,10 @@ static int __xuiProxyXgeDrawSurfaceQuad(xui_proxy pProxy, xui_draw_context pDraw
 	return iRet;
 }
 
-static int __xuiProxyXgeDrawMeshTriangles(xui_proxy pProxy, xui_draw_context pDraw, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags)
+int xuiInternalDrawMeshTriangles(xui_proxy pProxy, xui_draw_context pDraw, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawMeshTriangles != xuiInternalDrawMeshTriangles )
+		return pProxy->drawMeshTriangles ? pProxy->drawMeshTriangles(pProxy, pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags) : XUI_ERROR_UNSUPPORTED;
 	xge_shape_vertex_t arrStackVertices[XUI_PROXY_XGE_MESH_STACK_VERTICES];
 	xge_shape_vertex_t* pXgeVertices;
 	int bHeapVertices;
@@ -2122,8 +2129,10 @@ static int __xuiProxyXgeDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, co
 
 
 #endif
-static int __xuiProxyXgeDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
+int xuiInternalDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawPoint != xuiInternalDrawPoint )
+		return pProxy->drawPoint ? pProxy->drawPoint(pProxy, pDraw, fX, fY, fSize, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2137,8 +2146,10 @@ static int __xuiProxyXgeDrawPoint(xui_proxy pProxy, xui_draw_context pDraw, floa
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+int xuiInternalDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawLine != xuiInternalDrawLine )
+		return pProxy->drawLine ? pProxy->drawLine(pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2152,8 +2163,10 @@ static int __xuiProxyXgeDrawLine(xui_proxy pProxy, xui_draw_context pDraw, float
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+int xuiInternalDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawTriangleFill != xuiInternalDrawTriangleFill )
+		return pProxy->drawTriangleFill ? pProxy->drawTriangleFill(pProxy, pDraw, tA, tB, tC, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2166,8 +2179,10 @@ static int __xuiProxyXgeDrawTriangleFill(xui_proxy pProxy, xui_draw_context pDra
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawTriangleStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+int xuiInternalDrawTriangleStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawTriangleStroke != xuiInternalDrawTriangleStroke )
+		return pProxy->drawTriangleStroke ? pProxy->drawTriangleStroke(pProxy, pDraw, tA, tB, tC, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2181,8 +2196,10 @@ static int __xuiProxyXgeDrawTriangleStroke(xui_proxy pProxy, xui_draw_context pD
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+int xuiInternalDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawRectFill != xuiInternalDrawRectFill )
+		return pProxy->drawRectFill ? pProxy->drawRectFill(pProxy, pDraw, tRect, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2196,8 +2213,10 @@ static int __xuiProxyXgeDrawRectFill(xui_proxy pProxy, xui_draw_context pDraw, x
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+int xuiInternalDrawRectStroke(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawRectStroke != xuiInternalDrawRectStroke )
+		return pProxy->drawRectStroke ? pProxy->drawRectStroke(pProxy, pDraw, tRect, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2311,8 +2330,10 @@ int xuiInternalFillBoxPart(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t 
 	return XUI_OK;
 }
 
-static int __xuiProxyXgeDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+int xuiInternalDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawCircleFill != xuiInternalDrawCircleFill )
+		return pProxy->drawCircleFill ? pProxy->drawCircleFill(pProxy, pDraw, fX, fY, fRadius, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2326,8 +2347,10 @@ static int __xuiProxyXgeDrawCircleFill(xui_proxy pProxy, xui_draw_context pDraw,
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+int xuiInternalDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawCircleStroke != xuiInternalDrawCircleStroke )
+		return pProxy->drawCircleStroke ? pProxy->drawCircleStroke(pProxy, pDraw, fX, fY, fRadius, fWidth, iColor) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2342,14 +2365,17 @@ static int __xuiProxyXgeDrawCircleStroke(xui_proxy pProxy, xui_draw_context pDra
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawTextSpans(xui_proxy, xui_draw_context, const xui_text_item_t* pTextItem, xui_rect_t, uint32_t, uint32_t, const xui_text_paint_span_t*, int);
-static int __xuiProxyXgeDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+int xuiInternalDrawText(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-    return __xuiProxyXgeDrawTextSpans(pProxy,pDraw,pTextItem,tRect,iColor,iFlags,NULL,0);
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawText != xuiInternalDrawText )
+		return pProxy->drawText ? pProxy->drawText(pProxy, pDraw, pTextItem, tRect, iColor, iFlags) : XUI_ERROR_UNSUPPORTED;
+    return xuiInternalDrawTextSpans(pProxy,pDraw,pTextItem,tRect,iColor,iFlags,NULL,0);
 }
 
-static int __xuiProxyXgeDrawTextSpans(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags, const xui_text_paint_span_t* pSpans, int iSpanCount)
+int xuiInternalDrawTextSpans(xui_proxy pProxy, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags, const xui_text_paint_span_t* pSpans, int iSpanCount)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawTextSpans != xuiInternalDrawTextSpans )
+		return pProxy->drawTextSpans ? pProxy->drawTextSpans(pProxy, pDraw, pTextItem, tRect, iColor, iFlags, pSpans, iSpanCount) : XUI_ERROR_UNSUPPORTED;
 
 	xge_text_shape_desc_t tDesc;
 	xge_glyph_run_t tRun;
@@ -2454,8 +2480,10 @@ static int __xuiProxyXgeDrawTextSpans(xui_proxy pProxy, xui_draw_context pDraw, 
 	return iRet;
 }
 
-static int __xuiProxyXgeDrawClipGet(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t* pRect, int* pHasClip)
+int xuiInternalDrawClipGet(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t* pRect, int* pHasClip)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawClipGet != xuiInternalDrawClipGet )
+		return pProxy->drawClipGet ? pProxy->drawClipGet(pProxy, pDraw, pRect, pHasClip) : XUI_ERROR_UNSUPPORTED;
 	xge_rect_i_t tClip;
 
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) || (pRect == NULL) || (pHasClip == NULL) ) {
@@ -2471,8 +2499,10 @@ static int __xuiProxyXgeDrawClipGet(xui_proxy pProxy, xui_draw_context pDraw, xu
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawClipSet(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect)
+int xuiInternalDrawClipSet(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRect)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawClipSet != xuiInternalDrawClipSet )
+		return pProxy->drawClipSet ? pProxy->drawClipSet(pProxy, pDraw, tRect) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -2482,8 +2512,10 @@ static int __xuiProxyXgeDrawClipSet(xui_proxy pProxy, xui_draw_context pDraw, xu
 	return XGE_OK;
 }
 
-static int __xuiProxyXgeDrawClipClear(xui_proxy pProxy, xui_draw_context pDraw)
+int xuiInternalDrawClipClear(xui_proxy pProxy, xui_draw_context pDraw)
 {
+	if ( pProxy && pProxy->drawBegin != __xuiProxyXgeManualDrawBegin && pProxy->drawClipClear != xuiInternalDrawClipClear )
+		return pProxy->drawClipClear ? pProxy->drawClipClear(pProxy, pDraw) : XUI_ERROR_UNSUPPORTED;
 	if ( (pProxy == NULL) || !__xuiProxyXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
@@ -3740,27 +3772,27 @@ static xui_proxy_t __xuiProxyXgeCore(void)
 	tProxy.textDraw = __xuiProxyXgeTextDraw;
 	tProxy.drawBegin = __xuiProxyXgeManualDrawBegin;
 	tProxy.drawEnd = __xuiProxyXgeDrawEnd;
-	tProxy.drawClearRect = __xuiProxyXgeDrawClearRect;
-	tProxy.drawSurface = __xuiProxyXgeDrawSurface;
-	tProxy.drawSurfaceQuad = __xuiProxyXgeDrawSurfaceQuad;
-	tProxy.drawMeshTriangles = __xuiProxyXgeDrawMeshTriangles;
+	tProxy.drawClearRect = xuiInternalDrawClearRect;
+	tProxy.drawSurface = xuiInternalDrawSurface;
+	tProxy.drawSurfaceQuad = xuiInternalDrawSurfaceQuad;
+	tProxy.drawMeshTriangles = xuiInternalDrawMeshTriangles;
 #if XGE_ENABLE_SHAPE_EX
 	tProxy.drawPath = __xuiProxyXgeDrawPath;
 	tProxy.drawSvgPath = __xuiProxyXgeDrawSvgPath;
 #endif
-	tProxy.drawPoint = __xuiProxyXgeDrawPoint;
-	tProxy.drawLine = __xuiProxyXgeDrawLine;
-	tProxy.drawTriangleFill = __xuiProxyXgeDrawTriangleFill;
-	tProxy.drawTriangleStroke = __xuiProxyXgeDrawTriangleStroke;
-	tProxy.drawRectFill = __xuiProxyXgeDrawRectFill;
-	tProxy.drawRectStroke = __xuiProxyXgeDrawRectStroke;
-	tProxy.drawCircleFill = __xuiProxyXgeDrawCircleFill;
-	tProxy.drawCircleStroke = __xuiProxyXgeDrawCircleStroke;
-	tProxy.drawText = __xuiProxyXgeDrawText;
-	tProxy.drawTextSpans = __xuiProxyXgeDrawTextSpans;
-	tProxy.drawClipGet = __xuiProxyXgeDrawClipGet;
-	tProxy.drawClipSet = __xuiProxyXgeDrawClipSet;
-	tProxy.drawClipClear = __xuiProxyXgeDrawClipClear;
+	tProxy.drawPoint = xuiInternalDrawPoint;
+	tProxy.drawLine = xuiInternalDrawLine;
+	tProxy.drawTriangleFill = xuiInternalDrawTriangleFill;
+	tProxy.drawTriangleStroke = xuiInternalDrawTriangleStroke;
+	tProxy.drawRectFill = xuiInternalDrawRectFill;
+	tProxy.drawRectStroke = xuiInternalDrawRectStroke;
+	tProxy.drawCircleFill = xuiInternalDrawCircleFill;
+	tProxy.drawCircleStroke = xuiInternalDrawCircleStroke;
+	tProxy.drawText = xuiInternalDrawText;
+	tProxy.drawTextSpans = xuiInternalDrawTextSpans;
+	tProxy.drawClipGet = xuiInternalDrawClipGet;
+	tProxy.drawClipSet = xuiInternalDrawClipSet;
+	tProxy.drawClipClear = xuiInternalDrawClipClear;
 	tProxy.textShape = __xuiProxyXgeTextShape;
 	tProxy.drawTextShapeRange = __xuiProxyXgeDrawTextShapeRange;
 	tProxy.textShapeRangeMeasure = __xuiProxyXgeTextShapeRangeMeasure;
