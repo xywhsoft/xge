@@ -83,7 +83,7 @@ static int frame(void *unused)
     xge_texture_t image={0}, decoded={0};
     xge_render_target_t source={0}, target={0}, nested={0}, window={0}, captured={0};
     xge_pass_t pass={0}; xge_shader_t shader={0}, mixed={0}; xge_material_t material={0};
-    xui_proxy_t proxy=xuiProxyXge(); xui_surface surface=NULL, copy=NULL;
+    xui_context ui=NULL; xui_draw_context draw=NULL; xui_surface surface=NULL, copy=NULL;
     xge3d_renderer *renderer=NULL; xge3d_target *target3d=NULL;
     xge3d_scene *scene=NULL; xge3d_mesh *mesh3d=NULL;
     void *png=NULL; size_t png_size=0;
@@ -171,22 +171,27 @@ static int frame(void *unused)
     /* XUI target-to-target cropping, mirroring and arbitrary quads share XGE rules. */
     xui_surface_desc_t sd={0}; sd.iKind=XUI_SURFACE_KIND_TEXTURE; sd.iFormat=XUI_SURFACE_FORMAT_RGBA8;
     sd.iWidth=sd.iHeight=8; sd.iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED;
-    OK(proxy.surfaceCreate(&proxy,&surface,&sd)); OK(proxy.surfaceCreate(&proxy,&copy,&sd));
-    OK(proxy.surfaceUpdateRGBA(&proxy,surface,(xui_rect_i_t){0,0,8,8},pattern,32));
+    OK(xuiCreate(&ui));
+    OK(xuiSurfaceCreate(ui, &surface, &sd)); OK(xuiSurfaceCreate(ui, &copy, &sd));
+    OK(xuiSurfaceUpdateRGBA(surface, (xui_rect_i_t){0,0,8,8}, pattern, 32));
     for (int flip=0;flip<4;++flip) {
         uint32_t f=(flip&1?XUI_SURFACE_DRAW_FLIP_X:0)|(flip&2?XUI_SURFACE_DRAW_FLIP_Y:0);
-        OK(proxy.surfaceClear(&proxy,copy,0));
-        OK(proxy.surfaceDrawTo(&proxy,copy,surface,(xui_rect_t){1,1,4,3},(xui_rect_t){0,0,4,3},0xffffffffu,f));
-        OK(proxy.surfaceReadRGBA(&proxy,copy,pixels,32)); CHECK(same_crop(pixels,32,1,1,4,3,flip));
+        OK(xuiSurfaceClear(copy, 0));
+        OK(xuiDrawBegin(copy,&draw));
+        OK(xuiDrawSurface(draw,surface,(xui_rect_t){1,1,4,3},(xui_rect_t){0,0,4,3},0xffffffffu,f));
+        OK(xuiDrawReleaseChecked(draw)); draw=NULL;
+        OK(xuiSurfaceReadRGBA(copy, pixels, 32)); CHECK(same_crop(pixels,32,1,1,4,3,flip));
         xui_surface_vertex_t quad[4]={0};
         for (int i=0;i<4;++i) {
             quad[i].fX=(i&1)?8:0; quad[i].fY=(i&2)?8:0;
             quad[i].fW=1; quad[i].fU=(i&1)?1:0; quad[i].fV=(i&2)?1:0;
             quad[i].iColor=0xffffffffu;
         }
-        OK(proxy.surfaceClear(&proxy,copy,0));
-        OK(proxy.surfaceDrawQuadTo(&proxy,copy,surface,quad,f|XUI_SURFACE_DRAW_SCREEN_SPACE));
-        OK(proxy.surfaceReadRGBA(&proxy,copy,pixels,32)); CHECK(same_crop(pixels,32,0,0,8,8,flip));
+        OK(xuiSurfaceClear(copy, 0));
+        OK(xuiDrawBegin(copy,&draw));
+        OK(xuiDrawSurfaceQuad(draw,surface,quad,f|XUI_SURFACE_DRAW_SCREEN_SPACE));
+        OK(xuiDrawReleaseChecked(draw)); draw=NULL;
+        OK(xuiSurfaceReadRGBA(copy, pixels, 32)); CHECK(same_crop(pixels,32,0,0,8,8,flip));
     }
     /* The 3D target's displayed image must match its own normalized readback. */
     OK(xge3dRendererCreate(&renderer)); OK(xge3dTargetCreate(8,8,&target3d)); OK(xge3dSceneCreate(&scene));
@@ -222,7 +227,10 @@ static int frame(void *unused)
     failed=0;
 cleanup:
     if (pass.bActive) xgePassEnd(&pass);
-    if (copy) proxy.surfaceDestroy(&proxy,copy); if (surface) proxy.surfaceDestroy(&proxy,surface);
+    if (draw) xuiDrawReleaseChecked(draw);
+    if (copy) xuiSurfaceReleaseChecked(copy);
+    if (surface) xuiSurfaceReleaseChecked(surface);
+    if (ui) xuiDestroy(ui);
     xgeMaterialFree(&material); xgeShaderFree(&shader); xgeShaderFree(&mixed);
     xge3dMeshFree(mesh3d); xge3dSceneFree(scene); xge3dTargetFree(target3d); xge3dRendererFree(renderer);
     xgeTextureFree(&image); xgeTextureFree(&decoded);

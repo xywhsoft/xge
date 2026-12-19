@@ -61,14 +61,13 @@ static int mixed_xui(xge3d_renderer *r, xge3d_scene *scene, const xge3d_render_d
     xui_context ui=NULL;
     xui_surface surface=NULL;
     xui_widget button=NULL;
-    xui_proxy_t proxy=xuiProxyXge();
     int ok=0;
-    CHECK(xuiCreate(&ui)==XUI_OK && xuiSetProxy(ui,&proxy)==XUI_OK);
+    CHECK(xuiCreate(&ui)==XUI_OK);
     CHECK(xuiInputViewport(ui,128,64)==XUI_OK);
     xui_surface_desc_t sd={0}; sd.iKind=XUI_SURFACE_KIND_TEXTURE;
     sd.iFormat=XUI_SURFACE_FORMAT_RGBA8; sd.iWidth=128; sd.iHeight=64;
     sd.iFlags=XUI_SURFACE_ALPHA_PREMULTIPLIED|XUI_SURFACE_USAGE_TARGET;
-    CHECK(proxy.surfaceCreate(&proxy,&surface,&sd)==XUI_OK);
+    CHECK(xuiSurfaceCreate(ui, &surface, &sd)==XUI_OK);
     xui_button_desc_t bd={0}; bd.iSize=sizeof(bd); bd.sText="";
     CHECK(xuiButtonCreate(ui,&button,&bd)==XUI_OK);
     CHECK(xuiSetRootWidget(ui,button)==XUI_OK);
@@ -78,18 +77,18 @@ static int mixed_xui(xge3d_renderer *r, xge3d_scene *scene, const xge3d_render_d
     CHECK(xuiButtonSetColors(button,green,green,green,green,green)==XUI_OK);
     xui_rect_i_t rect={0,0,128,64};
     CHECK(xuiRender(ui,surface,&rect,1)==XUI_OK);
-    CHECK(proxy.surfaceReadRGBA(&proxy,surface,pixels,512)==XUI_OK);
+    CHECK(xuiSurfaceReadRGBA(surface, pixels, 512)==XUI_OK);
     CHECK(pixels[(32*128+64)*4+1]>250);
     CHECK(xge3dRender(r,scene,desc,NULL)==XGE_OK);
     CHECK(xuiButtonSetColors(button,purple,purple,purple,purple,purple)==XUI_OK);
     CHECK(xuiRender(ui,surface,&rect,1)==XUI_OK);
-    CHECK(proxy.surfaceReadRGBA(&proxy,surface,pixels,512)==XUI_OK);
+    CHECK(xuiSurfaceReadRGBA(surface, pixels, 512)==XUI_OK);
     CHECK(pixels[(32*128+64)*4]>250 && pixels[(32*128+64)*4+1]<3 && pixels[(32*128+64)*4+2]>250);
     CHECK(xgeImageSavePNG("artifacts/xge-3d/p1-mixed-xui.png",128,64,pixels,512)==XGE_OK);
     ok=1;
 done:
     if (ui) xuiDestroy(ui);
-    if (surface) proxy.surfaceDestroy(&proxy,surface);
+    if (surface) xuiSurfaceReleaseChecked(surface);
     return ok;
 }
 #endif
