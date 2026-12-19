@@ -27,12 +27,12 @@ static int __xuiProxyXgeRangeAcquire(xui_proxy proxy,const xui_text_item_t* inpu
         full=*item;full.iFlags=(full.iFlags & ~XUI_TEXT_SHAPE_RANGE)|XUI_TEXT_SHAPE_RETAIN_PAINT;
         full.iRangeStart=full.iRangeEnd=0;full.pShape=NULL;
         full.pPaintSpans=NULL;full.iPaintSpanCount=0;
-        result=__xuiProxyXgeTextShape(proxy,&full,owned);if(result!=XUI_OK){xuiTextShapeFree(owned);return result;}
+        result=xuiInternalXgeTextShape(proxy,&full,owned);if(result!=XUI_OK){xuiTextShapeFree(owned);return result;}
         *shape=owned;
     }
     if(item->iRangeStart==item->iRangeEnd){size->fY=(*shape)->fHeight;return XUI_OK;}
     result=__xuiProxyXgeShapeRange(*shape,item->iRangeStart,item->iRangeEnd,&paint,&first,&last);
-    if(result==XUI_OK)result=__xuiProxyXgeTextShapeRangeMeasure(proxy,*shape,item->iRangeStart,item->iRangeEnd,size);
+    if(result==XUI_OK)result=xuiInternalXgeTextShapeRangeMeasure(proxy,*shape,item->iRangeStart,item->iRangeEnd,size);
     if(result!=XUI_OK)xuiTextShapeFree(owned);
     return result;
 }

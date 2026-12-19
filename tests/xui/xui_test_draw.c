@@ -204,3 +204,139 @@ int xuiInternalDrawClipClear(xui_proxy pProxy, xui_draw_context pDraw)
 {
 	return pProxy && pProxy->drawClipClear ? pProxy->drawClipClear(pProxy, pDraw) : XUI_ERROR_UNSUPPORTED;
 }
+
+int xuiInternalXgeSurfaceCreate(xui_proxy pProxy, xui_surface* ppSurface, const xui_surface_desc_t* pDesc)
+{
+	return pProxy && pProxy->surfaceCreate ? pProxy->surfaceCreate(pProxy, ppSurface, pDesc) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeSurfaceCreateRGBA(xui_proxy pProxy, xui_surface* ppSurface, int iWidth, int iHeight, const void* pPixels, int iStride, uint32_t iFlags)
+{
+	return pProxy && pProxy->surfaceCreateRGBA ? pProxy->surfaceCreateRGBA(pProxy, ppSurface, iWidth, iHeight, pPixels, iStride, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeSurfaceLoadFile(xui_proxy pProxy, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
+{
+	return pProxy && pProxy->surfaceLoadFile ? pProxy->surfaceLoadFile(pProxy, ppSurface, sPath, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeSurfaceLoadMemory(xui_proxy pProxy, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
+{
+	return pProxy && pProxy->surfaceLoadMemory ? pProxy->surfaceLoadMemory(pProxy, ppSurface, pData, iSize, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeSurfaceGetDesc(xui_proxy pProxy, xui_surface pSurface, xui_surface_desc_t* pDesc)
+{
+	return pProxy && pProxy->surfaceGetDesc ? pProxy->surfaceGetDesc(pProxy, pSurface, pDesc) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeSurfaceReadRGBA(xui_proxy pProxy, xui_surface pSurface, void* pPixels, int iStride)
+{
+	return pProxy && pProxy->surfaceReadRGBA ? pProxy->surfaceReadRGBA(pProxy, pSurface, pPixels, iStride) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeSurfaceGetGeneration(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+{
+	return pProxy && pProxy->surfaceGetGeneration ? pProxy->surfaceGetGeneration(pProxy, pSurface, pGeneration) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeSurfaceDrawTo(xui_proxy pProxy, xui_surface pTarget, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags)
+{
+	return pProxy && pProxy->surfaceDrawTo ? pProxy->surfaceDrawTo(pProxy, pTarget, pSurface, tSrc, tDst, iColor, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+void xuiInternalXgeSurfaceDestroy(xui_proxy pProxy, xui_surface pSurface)
+{
+	if ( pProxy && pProxy->surfaceDestroy ) pProxy->surfaceDestroy(pProxy, pSurface);
+}
+
+int xuiInternalXgeSurfaceClear(xui_proxy pProxy, xui_surface pTarget, uint32_t iColor)
+{
+	return pProxy && pProxy->surfaceClear ? pProxy->surfaceClear(pProxy, pTarget, iColor) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeFontGetMetrics(xui_proxy pProxy, xui_font pFont, xui_font_metrics_t* pMetrics)
+{
+	return pProxy && pProxy->fontGetMetrics ? pProxy->fontGetMetrics(pProxy, pFont, pMetrics) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeFontCreateSized(xui_proxy pProxy, xui_font* ppFont, xui_font pSource, float fSize)
+{
+	return pProxy && pProxy->fontCreateSized ? pProxy->fontCreateSized(pProxy, ppFont, pSource, fSize) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeFontLoadSystem(xui_proxy pProxy,xui_font* ppFont,const xui_system_font_desc_t* pDesc)
+{
+	return pProxy && pProxy->fontLoadSystem ? pProxy->fontLoadSystem(pProxy, ppFont, pDesc) : XUI_ERROR_UNSUPPORTED;
+}
+
+void xuiInternalXgeFontDestroy(xui_proxy pProxy, xui_font pFont)
+{
+	if ( pProxy && pProxy->fontDestroy ) pProxy->fontDestroy(pProxy, pFont);
+}
+
+int xuiInternalXgeTextShape(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_text_shape_t* pShape)
+{
+	return pProxy && pProxy->textShape ? pProxy->textShape(pProxy, pTextItem, pShape) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeTextMeasure(xui_proxy pProxy, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
+{
+	return pProxy && pProxy->textMeasure ? pProxy->textMeasure(pProxy, pTextItem, pSize) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeTextDraw(xui_proxy pProxy, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+{
+	return pProxy && pProxy->textDraw ? pProxy->textDraw(pProxy, pTarget, pTextItem, tRect, iColor, iFlags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeDrawTextShapeRangeSpans(xui_proxy proxy,xui_draw_context draw,
+    const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
+    uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count)
+{
+	return proxy && proxy->drawTextShapeRangeSpans ? proxy->drawTextShapeRangeSpans(proxy, draw, shape, start, end, rect, color, flags, offset, spans, count) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeDrawTextShapeRange(xui_proxy proxy,xui_draw_context draw,
+    const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags)
+{
+	return proxy && proxy->drawTextShapeRange ? proxy->drawTextShapeRange(proxy, draw, shape, start, end, rect, color, flags) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeTextShapeRangeMeasure(xui_proxy proxy,const xui_text_shape_t* shape,
+    int start,int end,xui_vec2_t* size)
+{
+	return proxy && proxy->textShapeRangeMeasure ? proxy->textShapeRangeMeasure(proxy, shape, start, end, size) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeDrawBegin(xui_proxy proxy,xui_draw_context* output,xui_surface target)
+{
+	return proxy && proxy->drawBegin ? proxy->drawBegin(proxy, output, target) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeDrawEnd(xui_proxy pProxy, xui_draw_context pDraw)
+{
+	return pProxy && pProxy->drawEnd ? pProxy->drawEnd(pProxy, pDraw) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeDrawPath(xui_proxy pProxy, xui_draw_context pDraw, const xui_path_command_t* pCommands, int iCommandCount, const xui_path_style_t* pStyle, float fTolerance)
+{
+	return pProxy && pProxy->drawPath ? pProxy->drawPath(pProxy, pDraw, pCommands, iCommandCount, pStyle, fTolerance) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeDrawSvgPath(xui_proxy pProxy, xui_draw_context pDraw, const char* sPath, xui_rect_t tViewBox, xui_rect_t tTarget, const xui_path_style_t* pStyle, float fTolerance)
+{
+	return pProxy && pProxy->drawSvgPath ? pProxy->drawSvgPath(pProxy, pDraw, sPath, tViewBox, tTarget, pStyle, fTolerance) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeZstdDecompress(xui_proxy owner, void* output, int capacity, const void* input, int size, int* written)
+{
+	return owner && owner->zstdDecompress ? owner->zstdDecompress(owner, output, capacity, input, size, written) : XUI_ERROR_UNSUPPORTED;
+}
+
+int xuiInternalXgeLoadSvgIcon(xui_proxy owner, xui_surface* output, const char* path,
+	const void* memory, int size, int width, int height)
+{
+	if ( path ) return owner->surfaceLoadSvgFile(owner, output, path, width, height, 0);
+	return owner->surfaceLoadSvgMemory(owner, output, memory, size, width, height, 0);
+}

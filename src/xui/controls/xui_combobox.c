@@ -1640,7 +1640,7 @@ static int __xuiComboBoxContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	pSize->fY = 28.0f;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (tResolved.pFont != NULL) &&
-	     (pProxy->fontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
+	     (xuiInternalXgeFontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
 	     (tMetrics.fLineHeight > 0.0f) ) {
 		pSize->fY = __xuiComboBoxMaxFloat(28.0f, tMetrics.fLineHeight + 10.0f);
 	}

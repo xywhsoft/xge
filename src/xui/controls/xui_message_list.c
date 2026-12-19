@@ -1278,7 +1278,7 @@ static float __xuiMessageTextWidth(xui_widget pWidget, xui_font pFont, const cha
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) ) {
 		tSize = (xui_vec2_t){0.0f, 0.0f};
-		if ( pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK ) {
+		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK ) {
 			return tSize.fX;
 		}
 	}
@@ -1292,7 +1292,7 @@ static float __xuiMessageLineHeight(xui_context pContext, xui_font pFont)
 	pProxy = xuiInternalContextGetProxy(pContext);
 	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (pFont != NULL) ) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
+		if ( xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
 			return tMetrics.fLineHeight;
 		}
 	}

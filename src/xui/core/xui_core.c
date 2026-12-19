@@ -1285,7 +1285,7 @@ int xuiInternalSurfaceDependencySync(xui_proxy pProxy, xui_surface pSurface,
 			}
 		}
 		if ( !bGenerationValid &&
-		     pProxy->surfaceGetGeneration(pProxy, pSurface, &iGeneration) == XUI_OK ) {
+		     xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, &iGeneration) == XUI_OK ) {
 			bGenerationValid = 1;
 		}
 	}
@@ -2107,7 +2107,7 @@ static void __xuiContextDestroyFonts(xui_context pContext)
             if(result==XUI_OK && (status!=XUI_OK || error)){result=status!=XUI_OK ? status:XUI_ERROR_CALLBACK_FAILED;first=error;}
             else xrtErrorFree(error);
         }else if(pContext->bHasProxy && pContext->tProxy.fontDestroy){
-            pContext->tProxy.fontDestroy(&pContext->tProxy,systemFont);
+            xuiInternalXgeFontDestroy(xuiInternalContextGetProxy(pContext),systemFont);
             xerror* error=xrtTakeError();
             if(result==XUI_OK && error){result=XUI_ERROR_CALLBACK_FAILED;first=error;}
             else xrtErrorFree(error);
@@ -2675,7 +2675,7 @@ static void __xuiSystemFontDiscard(xui_context pContext,xui_font pFont)
 		bool consumed=false;
 		int status=xuiFontReleaseOwnerChecked(pFont,&consumed);
 		if(status!=XUI_OK)xuiInternalContextRecordFailure(pContext,status);
-	}else if(pContext->tProxy.fontDestroy)pContext->tProxy.fontDestroy(&pContext->tProxy,pFont);
+	}else if(pContext->tProxy.fontDestroy)xuiInternalXgeFontDestroy(xuiInternalContextGetProxy(pContext),pFont);
 }
 
 XUI_API int xuiEnsureDefaultFont(xui_context pContext)
@@ -2697,7 +2697,7 @@ XUI_API int xuiEnsureDefaultFont(xui_context pContext)
 	pContext->bSystemFontLoading=1;
 	desc.iSize=sizeof(desc);
 	desc.fSize=pContext->tCreateDesc.fSystemFontSize;
-	result=pContext->tProxy.fontLoadSystem(&pContext->tProxy,&font,&desc);
+	result=xuiInternalXgeFontLoadSystem(xuiInternalContextGetProxy(pContext),&font,&desc);
 	if(result==XUI_OK && !font)result=XUI_ERROR_BACKEND_FAILED;
 	if(result!=XUI_OK){
 		__xuiSystemFontDiscard(pContext,font);
@@ -3274,7 +3274,7 @@ XUI_API int xuiPainterBegin(xui_context pContext, xui_surface pTarget, xui_paint
 	pPainter->iMagic = XUI_PAINTER_MAGIC;
 	pPainter->pContext = pContext;
 	pPainter->pTarget = pTarget;
-	iRet = pProxy->drawBegin(pProxy, &pPainter->pDraw, pTarget);
+	iRet = xuiInternalXgeDrawBegin(pProxy, &pPainter->pDraw, pTarget);
 	if ( iRet != XUI_OK ) {
 		pPainter->iMagic = 0;
 		xrtFree(pPainter);
@@ -3296,7 +3296,7 @@ XUI_API int xuiPainterEnd(xui_painter pPainter)
 	if ( pProxy == NULL ) {
 		iRet = XUI_ERROR_NOT_INITIALIZED;
 	} else {
-		iRet = pProxy->drawEnd(pProxy, pPainter->pDraw);
+		iRet = xuiInternalXgeDrawEnd(pProxy, pPainter->pDraw);
 	}
 	pPainter->iMagic = 0;
 	xrtFree(pPainter);
@@ -3444,7 +3444,7 @@ int xuiInternalDrawPath(xui_proxy pProxy, xui_draw_context pDraw, xui_path pPath
 		return XUI_OK;
 	}
 	if ( !pProxy->drawPath ) return XUI_ERROR_UNSUPPORTED;
-	return pProxy->drawPath(pProxy, pDraw, pPath->pCommands, pPath->iCommandCount, pStyle, fTolerance);
+	return xuiInternalXgeDrawPath(pProxy, pDraw, pPath->pCommands, pPath->iCommandCount, pStyle, fTolerance);
 }
 
 int xuiInternalDrawDisclosureChevron(xui_proxy pProxy, xui_draw_context pDraw,
@@ -3506,7 +3506,7 @@ XUI_API int xuiPainterDrawSvgPath(xui_painter pPainter, const char* sPath, xui_r
 	pProxy = xuiInternalContextGetProxy(pPainter->pContext);
 	if ( !pProxy ) return XUI_ERROR_NOT_INITIALIZED;
 	if ( !pProxy->drawSvgPath ) return XUI_ERROR_UNSUPPORTED;
-	return pProxy->drawSvgPath(pProxy, pPainter->pDraw, sPath, tViewBox, tTarget, pStyle, fTolerance);
+	return xuiInternalXgeDrawSvgPath(pProxy, pPainter->pDraw, sPath, tViewBox, tTarget, pStyle, fTolerance);
 }
 
 XUI_API int xuiPainterFillRect(xui_painter pPainter, xui_rect_t tRect, uint32_t iColor)
@@ -4115,7 +4115,7 @@ static int __xuiRenderOperation(xui_context pContext, xui_surface pTarget, const
 		}
 	}
 	memset(&tDesc, 0, sizeof(tDesc));
-	iRet = pContext->tProxy.surfaceGetDesc(&pContext->tProxy, pTarget, &tDesc);
+	iRet = xuiInternalXgeSurfaceGetDesc(xuiInternalContextGetProxy(pContext), pTarget, &tDesc);
 	if ( iRet != XUI_OK ) {
 		xuiInternalReportError(pContext, NULL, iRet, XUI_ERROR_STAGE_RENDER, 0,
 			"render.target", "The target surface description could not be read.");

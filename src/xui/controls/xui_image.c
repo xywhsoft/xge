@@ -192,7 +192,7 @@ static int __xuiImageReadSurfaceGeneration(xui_widget pWidget, xui_surface pSurf
 	}
 	pProxy = __xuiImageProxy(pWidget);
 	return (pProxy != NULL) && (pProxy->surfaceGetGeneration != NULL) &&
-		(pProxy->surfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
+		(xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
 }
 
 static int __xuiImageSurfaceDesc(xui_widget pWidget, xui_surface pSurface, xui_surface_desc_t* pDesc)
@@ -210,7 +210,7 @@ static int __xuiImageSurfaceDesc(xui_widget pWidget, xui_surface pSurface, xui_s
 	if ( (pProxy == NULL) || (pProxy->surfaceGetDesc == NULL) ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
-	return pProxy->surfaceGetDesc(pProxy, pSurface, pDesc);
+	return xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, pDesc);
 }
 
 static xui_vec2_t __xuiImageNaturalSize(xui_widget pWidget, xui_surface pSurface)

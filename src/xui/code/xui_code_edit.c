@@ -871,7 +871,7 @@ static float __xuiCodeEditLineHeight(xui_widget pWidget, xui_code_edit_data_t* p
 	pFont = __xuiCodeEditResolveFont(pWidget, pData);
 	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL && pFont != NULL ) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
+		if ( xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
 			return (tMetrics.fLineHeight > 18.0f) ? tMetrics.fLineHeight : 18.0f;
 		}
 	}
@@ -890,7 +890,7 @@ static float __xuiCodeEditFontLineHeight(xui_widget pWidget, xui_code_edit_data_
 	pFont = __xuiCodeEditResolveFont(pWidget, pData);
 	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL && pFont != NULL ) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
+		if ( xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
 			return tMetrics.fLineHeight;
 		}
 	}
@@ -910,7 +910,7 @@ static float __xuiCodeEditLineTextOffsetY(xui_widget pWidget, xui_code_edit_data
 	pFont = __xuiCodeEditResolveFont(pWidget, pData);
 	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL && pFont != NULL ) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK ) {
+		if ( xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK ) {
 			fGlyphHeight = (tMetrics.fDescent < 0.0f) ?
 				(tMetrics.fAscent - tMetrics.fDescent) :
 				(tMetrics.fAscent + tMetrics.fDescent);
@@ -940,7 +940,7 @@ static float __xuiCodeEditCaretHeight(xui_widget pWidget, xui_code_edit_data_t* 
 	pFont = __xuiCodeEditResolveFont(pWidget, pData);
 	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL && pFont != NULL ) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK ) {
+		if ( xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK ) {
 			fGlyphHeight = (tMetrics.fDescent < 0.0f) ? (tMetrics.fAscent - tMetrics.fDescent) : (tMetrics.fAscent + tMetrics.fDescent);
 			if ( fGlyphHeight <= 0.0f ) fGlyphHeight = tMetrics.fAscent - tMetrics.fDescent;
 			if ( fGlyphHeight <= 0.0f ) fGlyphHeight = tMetrics.fSize;
@@ -965,7 +965,7 @@ static float __xuiCodeEditColumnWidth(xui_widget pWidget, xui_code_edit_data_t* 
 	pFont = __xuiCodeEditResolveFont(pWidget, pData);
 	if ( pProxy != NULL && pProxy->textMeasure != NULL && pFont != NULL ) {
 		memset(&tSize, 0, sizeof(tSize));
-		if ( pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText="M", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > 0.0f ) {
+		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText="M", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > 0.0f ) {
 			return (tSize.fX > 8.0f) ? tSize.fX : 8.0f;
 		}
 	}
@@ -1501,7 +1501,7 @@ static float __xuiCodeEditMeasureTextRange(xui_proxy pProxy, xui_font pFont, con
 	}
 	sMeasure[iLength] = '\0';
 	memset(&tSize, 0, sizeof(tSize));
-	iRet = pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sMeasure, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
+	iRet = xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sMeasure, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
 	if ( sMeasure != sSmall ) xrtFree(sMeasure);
 	if ( iRet != XUI_OK || tSize.fX < 0.0f ) return fFallbackWidth;
 	return tSize.fX;
@@ -2030,7 +2030,7 @@ static int __xuiCodeEditShapeText(xui_proxy pProxy, xui_font pFont, const char* 
 	int i;
 
 	if ( pProxy == NULL || pFont == NULL || sText == NULL || iTextSize < 0 || pShape == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pProxy->textShape != NULL ) return pProxy->textShape(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=iTextSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pShape);
+	if ( pProxy->textShape != NULL ) return xuiInternalXgeTextShape(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=iTextSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pShape);
 	if ( pProxy->textMeasure == NULL ) return XUI_ERROR_UNSUPPORTED;
 	memset(pShape, 0, sizeof(*pShape));
 	pShape->iSize = sizeof(*pShape);
@@ -2054,7 +2054,7 @@ static int __xuiCodeEditShapeText(xui_proxy pProxy, xui_font pFont, const char* 
 		memcpy(sUtf8, sText + iAt, (size_t)iBytes);
 		sUtf8[iBytes] = '\0';
 		memset(&tSize, 0, sizeof(tSize));
-		if ( pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sUtf8, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) != XUI_OK ) { xuiTextShapeFree(pShape); return XUI_ERROR_UNSUPPORTED; }
+		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sUtf8, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) != XUI_OK ) { xuiTextShapeFree(pShape); return XUI_ERROR_UNSUPPORTED; }
 		pShape->pClusters[i].iSize = sizeof(pShape->pClusters[i]);
 		pShape->pClusters[i].iTextStart = iAt;
 		pShape->pClusters[i].iTextEnd = iNext;
@@ -2099,7 +2099,7 @@ static int __xuiCodeEditMeasureInlay(xui_proxy proxy, xui_font font,
 	xui_text_item_t item = {.iSize = sizeof(item), .pFont = font, .sText = inlay->sLabel,
 		.iTextSize = inlay->iBytes, .iFlags = XUI_TEXT_SHAPE_DEFAULT};
 	xui_vec2_t size = {0};
-	int status = proxy->textMeasure(proxy, &item, &size);
+	int status = xuiInternalXgeTextMeasure(proxy, &item, &size);
 	if ( status != XUI_OK ) return status;
 	if ( !isfinite(size.fX) || size.fX < 0.0f ) return XUI_ERROR_INVALID_STATE;
 	*width = ceilf(size.fX) + 8.0f;

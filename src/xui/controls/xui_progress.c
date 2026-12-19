@@ -799,7 +799,7 @@ static xui_rect_t __xuiProgressSurfaceSrc(xui_proxy pProxy, xui_surface pSurface
 		memset(&tDesc, 0, sizeof(tDesc));
 		if ( (pProxy != NULL) &&
 		     (pProxy->surfaceGetDesc != NULL) &&
-		     (pProxy->surfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) &&
+		     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) &&
 		     (tDesc.iWidth > 0) && (tDesc.iHeight > 0) &&
 		     (tDesc.iWidth <= (int)XUI_LAYOUT_UNBOUNDED) &&
 		     (tDesc.iHeight <= (int)XUI_LAYOUT_UNBOUNDED) ) {
@@ -1056,7 +1056,7 @@ static int __xuiProgressReadSurfaceGeneration(xui_widget pWidget, xui_surface pS
 	}
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	return (pProxy != NULL) && (pProxy->surfaceGetGeneration != NULL) &&
-		(pProxy->surfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
+		(xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
 }
 
 static int __xuiProgressUpdatePatchGeneration(xui_widget pWidget, int bHasPatch,
@@ -1240,7 +1240,7 @@ static int __xuiProgressDrawUnclippedFillText(xui_widget pWidget, xui_progress_d
 	 * replaces the template or reformats the display during a callback. */
 	if ( pData->sPaintingText != NULL ) return XUI_ERROR_BUSY;
 	pData->sPaintingText = sText;
-	if ( pProxy->textMeasure != NULL && pProxy->textMeasure(pProxy, &tItem, &tSize) != XUI_OK ) {
+	if ( pProxy->textMeasure != NULL && xuiInternalXgeTextMeasure(pProxy, &tItem, &tSize) != XUI_OK ) {
 		tSize = (xui_vec2_t){0};
 	}
 	if ( __xuiProgressFallbackPaintCurrent(pWidget, pData, pContext, iWidgetGeneration, iDpiGeneration, iFont, sText) ) {

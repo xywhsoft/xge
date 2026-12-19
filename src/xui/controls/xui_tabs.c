@@ -1789,7 +1789,7 @@ static int __xuiTabsDrawVerticalText(xui_proxy pProxy, xui_draw_context pDraw, x
 	fLine = 14.0f;
 	memset(&tMetrics, 0, sizeof(tMetrics));
 	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL &&
-	     pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK &&
+	     xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK &&
 	     tMetrics.fLineHeight > 0.0f ) fLine = tMetrics.fLineHeight;
 	iTextSize = (int)strlen(sText);
 	fY = tRect.fY;

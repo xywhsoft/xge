@@ -1590,7 +1590,7 @@ static float __xuiTimeLineMeasureRulerLabel(xui_timeline_view_data_t* pData, xui
 	xui_vec2_t tSize;
 	if ( pWidth->iLabel == iLabel ) return pWidth->fWidth;
 	if ( pItem->pFont != NULL && pProxy->textMeasure != NULL &&
-	     pProxy->textMeasure(pProxy, pItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
+	     xuiInternalXgeTextMeasure(pProxy, pItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
 		pWidth->iLabel = iLabel;
 		pWidth->fWidth = tSize.fX;
 		return tSize.fX;

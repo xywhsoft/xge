@@ -171,7 +171,7 @@ static int doc_image_job_surface_release(xui_doc_image_request job)
         if(consumed)job->surface=NULL;
         return status;
     }
-    xui_proxy proxy=doc_image_job_proxy(job->context);proxy->surfaceDestroy(proxy,job->surface);job->surface=NULL;
+    xui_proxy proxy=doc_image_job_proxy(job->context);xuiInternalXgeSurfaceDestroy(proxy,job->surface);job->surface=NULL;
     return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
 }
 static bool doc_image_job_trace(const void* raw,xrtownershipvisitor visit,void* user)
@@ -279,7 +279,7 @@ static bool doc_image_finish(xui_doc_image_request job)
     if(result==XUI_OK){
         xui_proxy proxy=doc_image_job_proxy(job->context);
         if(!proxy || !proxy->surfaceCreateRGBA)result=XUI_ERROR_NOT_INITIALIZED;
-        else result=proxy->surfaceCreateRGBA(proxy,&job->surface,job->image.iWidth,job->image.iHeight,
+        else result=xuiInternalXgeSurfaceCreateRGBA(proxy,&job->surface,job->image.iWidth,job->image.iHeight,
             job->image.pPixels,job->image.iStride,XUI_SURFACE_ALPHA_PREMULTIPLIED);
         if(result==XUI_OK && (!xuiInternalManagerAlive(&job->owned) || !doc_image_context_alive(job->context)))result=XUI_ERROR_INVALID_STATE;
         if(result==XUI_OK && (!job->surface || (job->context->pOwnedProxy && xuiSurfaceGetProxy(job->surface)!=proxy)))result=XUI_ERROR_INVALID_ARGUMENT;

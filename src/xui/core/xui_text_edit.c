@@ -1616,7 +1616,7 @@ static float __xuiTextEditLineHeight(xui_widget pWidget, xui_font pFont, float f
 	fHeight = 16.0f;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (pFont != NULL) &&
-	     (pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) &&
+	     (xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) &&
 	     (tMetrics.fLineHeight > 0.0f) ) {
 		fHeight = tMetrics.fLineHeight;
 	}
@@ -3224,7 +3224,7 @@ static int __xuiTextEditContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	pSize->fY = 120.0f;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (tResolved.pFont != NULL) &&
-	     (pProxy->fontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
+	     (xuiInternalXgeFontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
 	     (tMetrics.fLineHeight > 0.0f) ) {
 		pSize->fY = tMetrics.fLineHeight * 6.0f + tResolved.fLineGap * 5.0f;
 	}
@@ -3725,7 +3725,7 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 						XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 					if ( iRet == XUI_ERROR_UNSUPPORTED ) pPaintEntry = NULL;
 				} else if ( pPaintEntry != NULL && pPaintEntry->tShape.pPaint != NULL ) {
-					iRet = pProxy->drawTextShapeRange(pProxy, pDraw, &pPaintEntry->tShape,
+					iRet = xuiInternalXgeDrawTextShapeRange(pProxy, pDraw, &pPaintEntry->tShape,
 						0, pPaintEntry->iTextSize, tLine, iText,
 						XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 					if ( iRet == XUI_ERROR_UNSUPPORTED ) pPaintEntry = NULL;

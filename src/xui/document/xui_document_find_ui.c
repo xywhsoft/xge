@@ -120,7 +120,7 @@ static int doc_find_ui_line_height(xui_context c, xui_font font)
     xui_proxy proxy = xuiInternalContextGetProxy(c);
     xui_font_metrics_t metrics = {0};
     if (font && proxy && proxy->fontGetMetrics &&
-        proxy->fontGetMetrics(proxy, font, &metrics) == XUI_OK &&
+        xuiInternalXgeFontGetMetrics(proxy, font, &metrics) == XUI_OK &&
         isfinite(metrics.fLineHeight) && metrics.fLineHeight >= 1 &&
         metrics.fLineHeight <= XUI_LAYOUT_UNBOUNDED)
         return (int)ceilf(metrics.fLineHeight);

@@ -935,7 +935,7 @@ static int __xuiVirtualJoystickResolveSurfaceSource(xui_proxy pProxy,
 	}
 	if ( pProxy->surfaceGetDesc == NULL ) return XUI_ERROR_UNSUPPORTED;
 	memset(&tDesc, 0, sizeof(tDesc));
-	iRet = pProxy->surfaceGetDesc(pProxy, pSurface, &tDesc);
+	iRet = xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (tDesc.iWidth <= 0) || (tDesc.iHeight <= 0) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;

@@ -1784,7 +1784,7 @@ static int __xuiIconPickerContentMeasure(xui_widget pWidget, xui_vec2_t tConstra
 	__xuiIconPickerResolve(pWidget, pData, &tResolved);
 	pFont = tResolved.pFont;
 	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL && pFont != NULL &&
-	     pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK ) {
+	     xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK ) {
 		pSize->fY = __xuiIconPickerMax(32.0f, tMetrics.fLineHeight + 12.0f);
 	}
 	pSize->fX = xuiInternalSnapSize(pSize->fX);

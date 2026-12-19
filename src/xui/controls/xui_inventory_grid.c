@@ -1638,7 +1638,7 @@ static xui_vec2_t __xuiInventoryMeasureText(xui_proxy pProxy, xui_font pFont, co
 	if ( (sText == NULL) || (sText[0] == '\0') || (pProxy == NULL) || (pProxy->textMeasure == NULL) || (pFont == NULL) ) {
 		return tSize;
 	}
-	(void)pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
+	(void)xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
 	return tSize;
 }
 
@@ -1802,7 +1802,7 @@ static int __xuiInventoryTooltipPaint(xui_context pContext, xui_widget pOwner, x
 	if ( (pSlot->pIcon != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 		if ( pProxy->surfaceGetDesc != NULL ) {
-			(void)pProxy->surfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
+			(void)xuiInternalXgeSurfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
 		}
 		tSrc = pSlot->tIconSrc;
 		if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
@@ -2091,7 +2091,7 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_proxy pProxy, xui_draw
 	if ( (pSlot->pIcon != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 		if ( pProxy->surfaceGetDesc != NULL ) {
-			(void)pProxy->surfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
+			(void)xuiInternalXgeSurfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
 		}
 		tSrc = pSlot->tIconSrc;
 		if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {
@@ -2243,7 +2243,7 @@ static int __xuiInventoryDrawDragPreview(xui_proxy pProxy, xui_draw_context pDra
 	if ( (pSlot->pIcon != NULL) && (pProxy != NULL) ) {
 		memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
 		if ( pProxy->surfaceGetDesc != NULL ) {
-			(void)pProxy->surfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
+			(void)xuiInternalXgeSurfaceGetDesc(pProxy, pSlot->pIcon, &tSurfaceDesc);
 		}
 		tSrc = pSlot->tIconSrc;
 		if ( (tSrc.fW <= 0.0f) || (tSrc.fH <= 0.0f) ) {

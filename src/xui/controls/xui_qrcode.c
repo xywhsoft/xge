@@ -201,7 +201,7 @@ static int __xuiQrCodeReadSurfaceGeneration(xui_widget pWidget, xui_surface pSur
 	}
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	return pProxy != NULL && pProxy->surfaceGetGeneration != NULL &&
-		pProxy->surfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK;
+		xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK;
 }
 
 static int __xuiQrCodeRawDataModules(int iVersion)
@@ -930,7 +930,7 @@ static int __xuiQrCodeSurfaceSource(xui_widget pWidget, xui_surface pSurface, xu
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));
-	if ( pProxy->surfaceGetDesc(pProxy, pSurface, &tDesc) != XUI_OK ) {
+	if ( xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) != XUI_OK ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	*pOut = (xui_rect_t){0.0f, 0.0f, (float)tDesc.iWidth, (float)tDesc.iHeight};

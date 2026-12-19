@@ -170,7 +170,7 @@ static int doc_web_surface_release(xui_doc_web_provider provider,xui_surface* sl
         if(consumed)*slot=NULL;
         return status;
     }
-    provider->proxy->surfaceDestroy(provider->proxy,*slot);*slot=NULL;
+    xuiInternalXgeSurfaceDestroy(provider->proxy,*slot);*slot=NULL;
     return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
 }
 
@@ -244,7 +244,7 @@ static int doc_web_prepare_error_card(xui_doc_web_provider provider,
             memcpy(candidate, entry->error_text + start, next - start);
             candidate[next - start] = 0;
             if(font && provider->proxy->textMeasure){
-                status=provider->proxy->textMeasure(provider->proxy,
+                status=xuiInternalXgeTextMeasure(provider->proxy,
                     &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,.sText=candidate,.iTextSize=-1,.iFlags=XUI_TEXT_SHAPE_DEFAULT},&measured);
                 if(status!=XUI_OK)goto end;
                 if(measured.fX>max_width && fit>start)break;
@@ -549,14 +549,14 @@ static int doc_web_crop_surface(xui_doc_web_provider provider,xui_surface_desc_t
     if(provider->pending_crop)return XUI_ERROR_BUSY;
     xui_surface_desc_t crop={.iKind=XUI_SURFACE_KIND_TEXTURE,.iFormat=XUI_SURFACE_FORMAT_RGBA8,.iWidth=width,.iHeight=height,
         .iFlags=XUI_SURFACE_USAGE_TARGET|XUI_SURFACE_ALPHA_PREMULTIPLIED};
-    int status=provider->proxy->surfaceCreate(provider->proxy,&provider->pending_crop,&crop);
+    int status=xuiInternalXgeSurfaceCreate(provider->proxy,&provider->pending_crop,&crop);
     if(status==XUI_OK && !provider->pending_crop)status=XUI_ERROR_BACKEND_FAILED;
     if(status==XUI_OK && provider->proxy_owned &&
         xuiSurfaceGetProxy(provider->pending_crop)!=provider->proxy)status=XUI_ERROR_INVALID_ARGUMENT;
     if(status==XUI_OK && !doc_web_business_alive(provider))status=XUI_ERROR_INVALID_STATE;
     if(status==XUI_OK){
         xui_rect_t bounds={0,0,(float)width,(float)height};
-        status=provider->proxy->surfaceDrawTo(provider->proxy,provider->pending_crop,provider->pending_surface,bounds,bounds,XUI_COLOR_WHITE,0);
+        status=xuiInternalXgeSurfaceDrawTo(provider->proxy,provider->pending_crop,provider->pending_surface,bounds,bounds,XUI_COLOR_WHITE,0);
     }
     if(status==XUI_OK && !doc_web_business_alive(provider))status=XUI_ERROR_INVALID_STATE;
     if(status!=XUI_OK)return status;
@@ -926,13 +926,13 @@ static int xuiDocumentWebProviderUpdate_impl(xui_doc_web_provider provider)
         }
         result=state==XUI_WEB_REQUEST_COMPLETED ? xuiWebRequestGetResultPng(provider->capture,&png,&bytes):XUI_ERROR_BACKEND_FAILED;
         if(result==XUI_OK && bytes>DOC_WEB_MAX_PNG)result=XUI_ERROR_LIMIT_EXCEEDED;
-        if(result==XUI_OK)result=provider->proxy->surfaceLoadMemory(provider->proxy,&provider->pending_surface,png,(int)bytes,0);
+        if(result==XUI_OK)result=xuiInternalXgeSurfaceLoadMemory(provider->proxy,&provider->pending_surface,png,(int)bytes,0);
         if(result==XUI_OK && provider->proxy_owned && provider->pending_surface &&
             xuiSurfaceGetProxy(provider->pending_surface)!=provider->proxy)result=XUI_ERROR_INVALID_ARGUMENT;
         if(result==XUI_OK && (!doc_web_business_alive(provider) || provider->active!=entry))result=XUI_ERROR_INVALID_STATE;
         if(result==XUI_OK){
             if(!provider->pending_surface || !provider->proxy->surfaceGetDesc)result=XUI_ERROR_BACKEND_FAILED;
-            else result=provider->proxy->surfaceGetDesc(provider->proxy,provider->pending_surface,&surface_desc);
+            else result=xuiInternalXgeSurfaceGetDesc(provider->proxy,provider->pending_surface,&surface_desc);
         }
         if(result==XUI_OK && (surface_desc.iWidth!=(entry->width>512 ? entry->width:512) ||
             surface_desc.iHeight!=(entry->height>350 ? entry->height:350)))result=XUI_ERROR_BACKEND_FAILED;

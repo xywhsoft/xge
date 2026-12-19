@@ -532,7 +532,7 @@ static float __xuiDockMeasureTitle(xui_proxy pProxy, xui_font pFont, uint32_t iD
 	xui_vec2_t tSize;
 	if ( pFont == NULL || pProxy == NULL || pProxy->textMeasure == NULL ) return __xuiDockStringWidthGuess(pWin->sTitle);
 	if ( pWin->pTitleWidthFont == pFont && pWin->iTitleWidthDpiGeneration == iDpiGeneration ) return pWin->fTitleWidth;
-	if ( pProxy->textMeasure(pProxy, &tItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
+	if ( xuiInternalXgeTextMeasure(pProxy, &tItem, &tSize) == XUI_OK && isfinite(tSize.fX) && tSize.fX >= 0.0f ) {
 		pWin->pTitleWidthFont = pFont;
 		pWin->iTitleWidthDpiGeneration = iDpiGeneration;
 		pWin->fTitleWidth = tSize.fX;
@@ -853,7 +853,7 @@ static int __xuiDockReleaseAutoHideLabel(xui_proxy pProxy, xui_dock_window_slot_
     pWin->pAutoHideLabelSurface=NULL;
     if(surface && pProxy){
         if(xuiProxyIsOwned(pProxy))status=xuiSurfaceReleaseOwnerChecked(surface,&consumed);
-        else if(pProxy->surfaceDestroy)pProxy->surfaceDestroy(pProxy,surface);
+        else if(pProxy->surfaceDestroy)xuiInternalXgeSurfaceDestroy(pProxy,surface);
         else{status=XUI_ERROR_UNSUPPORTED;consumed=false;}
     }else if(surface){status=XUI_ERROR_INVALID_STATE;consumed=false;}
     if(!consumed)pWin->pAutoHideLabelSurface=surface;
@@ -902,7 +902,7 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 		tDesc.iHeight = iHeight;
 		tDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
         pWin->bAutoHideLabelUpdating=1;
-		iRet = pProxy->surfaceCreate(pProxy, &pWin->pAutoHideLabelSurface, &tDesc);
+		iRet = xuiInternalXgeSurfaceCreate(pProxy, &pWin->pAutoHideLabelSurface, &tDesc);
         pWin->bAutoHideLabelUpdating=0;
 		if ( iRet != XUI_OK ) {
 			if(pWin->pOwner && pWin->pOwner->pWidget)xuiInternalContextRecordOutcome(pWin->pOwner->pWidget->pContext,iRet,xrtGetError());
@@ -915,10 +915,10 @@ static int __xuiDockPrepareAutoHideLabel(xui_proxy pProxy, xui_font pFont, xui_d
 	}
 	if ( !pWin->bAutoHideLabelDirty && pWin->pAutoHideLabelFont == pFont ) return XUI_OK;
     pWin->bAutoHideLabelUpdating=1;
-	iRet = pProxy->surfaceClear(pProxy, pWin->pAutoHideLabelSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
+	iRet = xuiInternalXgeSurfaceClear(pProxy, pWin->pAutoHideLabelSurface, XUI_COLOR_RGBA(0, 0, 0, 0));
 	if ( iRet == XUI_OK ) {
 		tTextRect = __xuiDockRect(0.0f, 0.0f, (float)iWidth, (float)iHeight);
-		iRet = pProxy->textDraw(pProxy, pWin->pAutoHideLabelSurface, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pWin->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTextRect, XUI_COLOR_WHITE, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = xuiInternalXgeTextDraw(pProxy, pWin->pAutoHideLabelSurface, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pWin->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tTextRect, XUI_COLOR_WHITE, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
     pWin->bAutoHideLabelUpdating=0;
 	if ( iRet != XUI_OK ) {

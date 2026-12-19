@@ -100,9 +100,12 @@ static float __xuiProxyXgeShapeRangeOrigin(const xge_glyph_run_t* run,int first,
         (first==0 && last==run->iGlyphCount))return 0;
     return run->pGlyphs[__xuiProxyXgeShapeGlyphAt(run,(int)run->pGlyphs[last-1].iCluster)].fVisualX;
 }
-static int __xuiProxyXgeTextShapeRangeMeasure(xui_proxy proxy,const xui_text_shape_t* shape,
+int xuiInternalXgeTextShapeRangeMeasure(xui_proxy proxy,const xui_text_shape_t* shape,
     int start,int end,xui_vec2_t* size)
 {
+	if ( proxy && proxy->drawBegin != xuiInternalXgeDrawBegin && proxy->textShapeRangeMeasure != xuiInternalXgeTextShapeRangeMeasure ) {
+		return proxy && proxy->textShapeRangeMeasure ? proxy->textShapeRangeMeasure(proxy, shape, start, end, size) : XUI_ERROR_UNSUPPORTED;
+	}
     const xui_xge_shape_paint* paint;int first,last,i,result;float pen=0,right=0;
     if(!size)return XUI_ERROR_INVALID_ARGUMENT;
     memset(size,0,sizeof(*size));
@@ -183,14 +186,20 @@ static int __xuiProxyXgeDrawTextShapeRangeSpansClip(xui_proxy proxy,xui_draw_con
     if(native!=small)xrtFree(native);
     __xuiProxyXgeDrawMarkDirty(draw);return XUI_OK;
 }
-static int __xuiProxyXgeDrawTextShapeRangeSpans(xui_proxy proxy,xui_draw_context draw,
+int xuiInternalXgeDrawTextShapeRangeSpans(xui_proxy proxy,xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,
     uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count)
 {
+	if ( proxy && proxy->drawBegin != xuiInternalXgeDrawBegin && proxy->drawTextShapeRangeSpans != xuiInternalXgeDrawTextShapeRangeSpans ) {
+		return proxy && proxy->drawTextShapeRangeSpans ? proxy->drawTextShapeRangeSpans(proxy, draw, shape, start, end, rect, color, flags, offset, spans, count) : XUI_ERROR_UNSUPPORTED;
+	}
     return __xuiProxyXgeDrawTextShapeRangeSpansClip(proxy,draw,shape,start,end,rect,color,flags,offset,spans,count,rect);
 }
-static int __xuiProxyXgeDrawTextShapeRange(xui_proxy proxy,xui_draw_context draw,
+int xuiInternalXgeDrawTextShapeRange(xui_proxy proxy,xui_draw_context draw,
     const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags)
 {
-    return __xuiProxyXgeDrawTextShapeRangeSpans(proxy,draw,shape,start,end,rect,color,flags,0,NULL,0);
+	if ( proxy && proxy->drawBegin != xuiInternalXgeDrawBegin && proxy->drawTextShapeRange != xuiInternalXgeDrawTextShapeRange ) {
+		return proxy && proxy->drawTextShapeRange ? proxy->drawTextShapeRange(proxy, draw, shape, start, end, rect, color, flags) : XUI_ERROR_UNSUPPORTED;
+	}
+    return xuiInternalXgeDrawTextShapeRangeSpans(proxy,draw,shape,start,end,rect,color,flags,0,NULL,0);
 }

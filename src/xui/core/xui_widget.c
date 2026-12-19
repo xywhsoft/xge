@@ -1839,7 +1839,7 @@ static int __xuiWidgetReleaseCacheSlot(xui_widget widget,xui_widget_cache_slot_t
         if(!consumed){slot->pSurface=surface;*complete=false;}
     }else{
         xui_proxy proxy=xuiInternalContextGetProxy(widget->pContext);
-        if(proxy && proxy->surfaceDestroy)proxy->surfaceDestroy(proxy,surface);
+        if(proxy && proxy->surfaceDestroy)xuiInternalXgeSurfaceDestroy(proxy,surface);
         else {slot->pSurface=surface;*complete=false;result=XUI_ERROR_NOT_INITIALIZED;}
     }
     if(*complete)memset(slot,0,sizeof(*slot));
@@ -2070,7 +2070,7 @@ static int __xuiWidgetEndActiveUpdate(xui_widget widget)
         xrtSetErrorTake(first);
     }else {
         xui_proxy proxy=xuiInternalContextGetProxy(widget->pContext);
-        if(proxy && proxy->drawEnd){status=proxy->drawEnd(proxy,draw);consumed=status!=XUI_ERROR_BUSY;}
+        if(proxy && proxy->drawEnd){status=xuiInternalXgeDrawEnd(proxy,draw);consumed=status!=XUI_ERROR_BUSY;}
         else status=XUI_ERROR_NOT_INITIALIZED;
     }
     if(consumed){widget->pActiveUpdateDraw=NULL;widget->pActiveUpdateSlot=NULL;widget->iActiveUpdateStateId=0;}
@@ -2476,7 +2476,7 @@ static int __xuiWidgetEnsureCacheSurface(xui_widget pWidget, xui_widget_cache_sl
 	tDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
     ++pWidget->iCacheEpoch;
     pWidget->bCacheMutationActive=1;
-	iRet = pProxy->surfaceCreate(pProxy, &pSlot->pSurface, &tDesc);
+	iRet = xuiInternalXgeSurfaceCreate(pProxy, &pSlot->pSurface, &tDesc);
     pWidget->bCacheMutationActive=0;
     if(iRet==XUI_OK && (!__xuiWidgetValid(pWidget) || pWidget->pContext->bCloseRequested))iRet=XUI_ERROR_INVALID_STATE;
 	if ( iRet != XUI_OK ) {
@@ -7880,7 +7880,7 @@ static int __xuiTooltipMeasure(xui_context pContext, xui_widget pOwner, xui_vec2
 		pProxy = xuiInternalContextGetProxy(pContext);
 		pFont = xuiGetDefaultFont(pContext);
 		if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) && (pDesc->sText != NULL) ) {
-			if ( pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pDesc->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) != XUI_OK ) {
+			if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pDesc->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) != XUI_OK ) {
 				tSize.fX = 0.0f;
 				tSize.fY = 0.0f;
 			}
@@ -9342,7 +9342,7 @@ XUI_API int xuiWidgetUpdateEnd(xui_widget widget,uint32_t state,xui_draw_context
     if(status==XUI_OK && slot && __xuiWidgetValid(widget) && !context->bCloseRequested){
         slot->iFlags&=~XUI_WIDGET_DIRTY_CACHE;
         xui_proxy proxy=xuiInternalContextGetProxy(context);
-        if(proxy && proxy->surfaceGetGeneration && slot->pSurface)(void)proxy->surfaceGetGeneration(proxy,slot->pSurface,&slot->iSurfaceGeneration);
+        if(proxy && proxy->surfaceGetGeneration && slot->pSurface)(void)xuiInternalXgeSurfaceGetGeneration(proxy,slot->pSurface,&slot->iSurfaceGeneration);
         status=xuiWidgetInvalidate(widget,XUI_WIDGET_DIRTY_RENDER);
     }
     xerror* first=status<0 ? xrtTakeError():NULL;
@@ -10368,7 +10368,7 @@ XUI_API int xuiWidgetRenderCache(xui_widget pWidget, xui_surface pTarget)
 	tSrc.fH = (float)pSlot->iHeight;
 	tDst = xuiWidgetGetWorldRect(pWidget);
 	tDst = xuiInternalSnapRect(tDst);
-	iRet = pProxy->surfaceDrawTo(pProxy, pTarget, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	iRet = xuiInternalXgeSurfaceDrawTo(pProxy, pTarget, pSlot->pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
 	if ( iRet == XUI_OK ) {
 		pWidget->pContext->tRenderStats.iDrawnCaches++;
 	}

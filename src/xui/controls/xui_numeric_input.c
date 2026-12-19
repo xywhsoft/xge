@@ -1219,7 +1219,7 @@ static int __xuiNumericInputContentMeasure(xui_widget pWidget, xui_vec2_t tConst
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	pFont = tResolved.pFont != NULL ? tResolved.pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (pFont != NULL) &&
-	     (pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) &&
+	     (xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) &&
 	     (tMetrics.fLineHeight > 0.0f) ) {
 		pSize->fY = tMetrics.fLineHeight + 8.0f;
 	}

@@ -291,9 +291,9 @@ static void __xuiIconDestroySurface(xui_icon pIcon, xui_surface pSurface)
          * Normal slots receiving an external Surface acquire their own AddRef. */
         (void)xuiInternalSurfaceRelease(pIcon->pContext,pSurface);return;
     }
-	pProxy = &pIcon->pContext->tProxy;
+	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
 	if ( pProxy->surfaceDestroy != NULL ) {
-		pProxy->surfaceDestroy(pProxy, pSurface);
+		xuiInternalXgeSurfaceDestroy(pProxy, pSurface);
 	}
 }
 
@@ -645,12 +645,12 @@ static int __xuiIconGetSurfaceDesc(xui_icon pIcon, xui_surface pSurface, xui_sur
 	if ( !__xuiIconValid(pIcon) || pSurface == NULL || pDesc == NULL )
 		return XUI_ERROR_INVALID_ARGUMENT;
 	if ( !pIcon->pContext->bHasProxy ) return XUI_ERROR_NOT_INITIALIZED;
-	pProxy = &pIcon->pContext->tProxy;
+	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
 	if ( pProxy->surfaceGetDesc == NULL ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	memset(pDesc, 0, sizeof(*pDesc));
-	iRet = pProxy->surfaceGetDesc(pProxy, pSurface, pDesc);
+	iRet = xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, pDesc);
 	if ( iRet == XUI_OK && (pDesc->iWidth <= 0 || pDesc->iHeight <= 0) )
 		return XUI_ERROR_BACKEND_FAILED;
 	return iRet;
@@ -668,14 +668,14 @@ static int __xuiIconEnsureRasterSurface(xui_icon pIcon)
 	if ( !pIcon->pContext->bHasProxy ) {
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
-	pProxy = &pIcon->pContext->tProxy;
+	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
 	pSurface = NULL;
 	if ( pIcon->iSourceType == XUI_ICON_SOURCE_RASTER_FILE ) {
 		if ( pProxy->surfaceLoadFile == NULL ) return XUI_ERROR_UNSUPPORTED;
-		iRet = pProxy->surfaceLoadFile(pProxy, &pSurface, pIcon->sPath, 0);
+		iRet = xuiInternalXgeSurfaceLoadFile(pProxy, &pSurface, pIcon->sPath, 0);
 	} else {
 		if ( pProxy->surfaceLoadMemory == NULL ) return XUI_ERROR_UNSUPPORTED;
-		iRet = pProxy->surfaceLoadMemory(pProxy, &pSurface, pIcon->pMemory,
+		iRet = xuiInternalXgeSurfaceLoadMemory(pProxy, &pSurface, pIcon->pMemory,
 			pIcon->iMemorySize, 0);
 	}
 	if ( iRet != XUI_OK || pSurface == NULL ) {
@@ -730,13 +730,10 @@ static int __xuiIconLoadSvgSurface(xui_icon pIcon, int iWidth, int iHeight, xui_
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	*ppSurface = NULL;
-	pProxy = &pIcon->pContext->tProxy;
-#if defined(XGE_STATIC_BUILD)
+	pProxy = xuiInternalContextGetProxy(pIcon->pContext);
     if(pIcon->pContext->bXgeDefault){
         iRet=xuiInternalXgeLoadSvgIcon(pProxy,ppSurface,pIcon->sPath,pIcon->pMemory,pIcon->iMemorySize,iWidth,iHeight);
-    } else
-#endif
-    if((pIcon->pContext->tProxyCaps.iCaps & XUI_PROXY_CAP_SVG_SURFACE)==0){
+    } else if((pIcon->pContext->tProxyCaps.iCaps & XUI_PROXY_CAP_SVG_SURFACE)==0){
         return XUI_ERROR_UNSUPPORTED;
     } else if ( pIcon->iSourceType == XUI_ICON_SOURCE_SVG_FILE ) {
 		if ( pProxy->surfaceLoadSvgFile == NULL ) return XUI_ERROR_UNSUPPORTED;

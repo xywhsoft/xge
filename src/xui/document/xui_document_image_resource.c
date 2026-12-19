@@ -24,7 +24,7 @@ static int doc_image_surface_release(xui_context context,xui_surface surface)
          * other owners; negative semantic cleanup remains a checked result. */
         return xuiSurfaceReleaseOwnerChecked(surface,&consumed);
     }
-    xui_proxy proxy=doc_image_proxy(context);proxy->surfaceDestroy(proxy,surface);
+    xui_proxy proxy=doc_image_proxy(context);xuiInternalXgeSurfaceDestroy(proxy,surface);
     return xrtGetError() ? XUI_ERROR_CALLBACK_FAILED:XUI_OK;
 }
 
@@ -42,7 +42,7 @@ static void doc_image_surface_destroy(xui_context context, void* handle, void* u
 {
     xui_proxy proxy = doc_image_proxy(context);
     (void)user;
-    if (proxy && proxy->surfaceDestroy && handle) proxy->surfaceDestroy(proxy, (xui_surface)handle);
+    if (proxy && proxy->surfaceDestroy && handle) xuiInternalXgeSurfaceDestroy(proxy, (xui_surface)handle);
 }
 
 int doc_image_resource_register_surface(xui_context context, const char* name,
@@ -67,7 +67,7 @@ int doc_image_resource_register_surface(xui_context context, const char* name,
     /* Managed registry retains its own reference. The producer's original
      * owner is consumed on both success and rollback, exactly once. */
     if(managed)xuiInternalContextCleanupOutcome(context,doc_image_surface_release(context,surface),&result,&first);
-    else if(result!=XUI_OK){proxy->surfaceDestroy(proxy,surface);xuiInternalContextCleanupOutcome(context,XUI_OK,&result,&first);}
+    else if(result!=XUI_OK){xuiInternalXgeSurfaceDestroy(proxy,surface);xuiInternalContextCleanupOutcome(context,XUI_OK,&result,&first);}
     xuiInternalCleanupPrefixEnd(&prefix);xrtSetErrorTake(first);return result;
 }
 
@@ -84,14 +84,14 @@ int doc_image_resource_export_png(xui_context context,const char* name,void** ou
     surface=(xui_surface)xuiResourceGetHandle(resource);
     if(!surface){result=XUI_ERROR_NOT_FOUND;goto end;}
     if(context->pOwnedProxy){result=xuiSurfaceAddRef(surface);if(result!=XUI_OK)goto end;held=true;}
-    result=proxy->surfaceGetDesc(proxy,surface,&desc);if(result!=XUI_OK)goto end;
+    result=xuiInternalXgeSurfaceGetDesc(proxy,surface,&desc);if(result!=XUI_OK)goto end;
     if(desc.iWidth<=0 || desc.iHeight<=0){result=XUI_ERROR_NOT_FOUND;goto end;}
     if((uint64_t)desc.iWidth>DOC_IMAGE_DEFAULT_PIXELS/(uint64_t)desc.iHeight || desc.iWidth>(INT_MAX-1)/4){result=XUI_DOC_ERROR_LIMIT;goto end;}
     stride=(size_t)desc.iWidth*4u;
     if(stride>SIZE_MAX/(size_t)desc.iHeight){result=XUI_DOC_ERROR_LIMIT;goto end;}
     pixel_bytes=stride*(size_t)desc.iHeight;pixels=xrtMalloc(pixel_bytes);
     if(!pixels){result=XUI_ERROR_OUT_OF_MEMORY;goto end;}
-    result=proxy->surfaceReadRGBA(proxy,surface,pixels,(int)stride);
+    result=xuiInternalXgeSurfaceReadRGBA(proxy,surface,pixels,(int)stride);
     if(result==XUI_OK)result=xgeImageEncodePNGEx(desc.iWidth,desc.iHeight,pixels,(int)stride,
         desc.iFlags&XUI_SURFACE_ALPHA_PREMULTIPLIED ? XGE_IMAGE_PREMULTIPLIED:XGE_IMAGE_STRAIGHT_ALPHA,out,bytes);
     if(result==XUI_OK && *bytes>DOC_IMAGE_DEFAULT_ENCODED_BYTES)result=XUI_DOC_ERROR_LIMIT;
@@ -121,11 +121,11 @@ static int doc_image_load_memory(xui_context context, const char* resource_name,
     proxy = doc_image_proxy(context);
     if (!proxy || !proxy->surfaceLoadMemory || !proxy->surfaceGetDesc || !proxy->surfaceDestroy)
         return XUI_ERROR_NOT_INITIALIZED;
-    result = proxy->surfaceLoadMemory(proxy, &surface, encoded, (int)encoded_bytes, 0);
+    result = xuiInternalXgeSurfaceLoadMemory(proxy, &surface, encoded, (int)encoded_bytes, 0);
     if (result != XUI_OK) goto failed;
     if(!surface){result=XUI_ERROR_BACKEND_FAILED;goto failed;}
     if(context->pOwnedProxy && xuiSurfaceGetProxy(surface)!=proxy){result=XUI_ERROR_INVALID_ARGUMENT;goto failed;}
-    result=proxy->surfaceGetDesc(proxy,surface,&surface_desc);if(result!=XUI_OK)goto failed;
+    result=xuiInternalXgeSurfaceGetDesc(proxy,surface,&surface_desc);if(result!=XUI_OK)goto failed;
     if(surface_desc.iWidth<=0 || surface_desc.iHeight<=0){result=XUI_ERROR_BACKEND_FAILED;goto failed;}
     if ((uint64_t)surface_desc.iWidth > max_pixels / (uint64_t)surface_desc.iHeight) {
         result = XUI_DOC_ERROR_LIMIT; goto failed;
@@ -137,7 +137,7 @@ failed:
         xui_cleanup_prefix_t prefix={0};xuiInternalCleanupPrefixBegin(context,&prefix,result,first);
         if(surface){
             if(context->pOwnedProxy)xuiInternalContextCleanupOutcome(context,doc_image_surface_release(context,surface),&result,&first);
-            else {proxy->surfaceDestroy(proxy,surface);xuiInternalContextCleanupOutcome(context,XUI_OK,&result,&first);}
+            else {xuiInternalXgeSurfaceDestroy(proxy,surface);xuiInternalContextCleanupOutcome(context,XUI_OK,&result,&first);}
         }
         xuiInternalCleanupPrefixEnd(&prefix);xrtSetErrorTake(first);return result;
     }

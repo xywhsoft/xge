@@ -302,7 +302,7 @@ int doc_layout_text_font(xui_document_renderer r,const xui_doc_attributes_t* a,u
     else if((marks & (XUI_DOC_BOLD|XUI_DOC_ITALIC))==(XUI_DOC_BOLD|XUI_DOC_ITALIC) && r->desc.tFonts.boldItalic)source=r->desc.tFonts.boldItalic;
     else if(marks & XUI_DOC_BOLD && r->desc.tFonts.bold)source=r->desc.tFonts.bold;
     else if(marks & XUI_DOC_ITALIC && r->desc.tFonts.italic)source=r->desc.tFonts.italic;
-    if(r->proxy->fontGetMetrics){status=r->proxy->fontGetMetrics(r->proxy,source,&metrics);if(status!=XUI_OK)return status;}
+    if(r->proxy->fontGetMetrics){status=xuiInternalXgeFontGetMetrics(r->proxy,source,&metrics);if(status!=XUI_OK)return status;}
     if(size<=0)size=metrics.fSize>0 ? metrics.fSize:16;
     if(heading && a->fFontSize<=0)size*=heading==1 ? 1.8f:heading==2 ? 1.5f:heading==3 ? 1.3f:1.1f;
     if(marks & (XUI_DOC_SUBSCRIPT|XUI_DOC_SUPERSCRIPT))size*=.75f;
@@ -315,7 +315,7 @@ int doc_layout_text_font(xui_document_renderer r,const xui_doc_attributes_t* a,u
     for(size_t i=0;i<root->font_count;++i)
         if(root->fonts[i].source==source && fabsf(root->fonts[i].size-size)<.01f){*output=root->fonts[i].font;return XUI_OK;}
     if(!r->proxy->fontCreateSized){*output=source;return XUI_OK;}
-    status=r->proxy->fontCreateSized(r->proxy,&font,source,size);
+    status=xuiInternalXgeFontCreateSized(r->proxy,&font,source,size);
     if(status==XUI_ERROR_UNSUPPORTED){*output=source;return XUI_OK;}
     if(status!=XUI_OK)return status;
     if(!font)return XUI_ERROR_INVALID_STATE;
@@ -324,7 +324,7 @@ int doc_layout_text_font(xui_document_renderer r,const xui_doc_attributes_t* a,u
         xerror* first=xrtTakeError();
         int cleanup=XUI_OK;
         if(root->owned_proxy)cleanup=xuiFontReleaseChecked(font);
-        else if(r->proxy->fontDestroy)r->proxy->fontDestroy(r->proxy,font);
+        else if(r->proxy->fontDestroy)xuiInternalXgeFontDestroy(r->proxy,font);
         xuiInternalContextCleanupOutcome(r->context,cleanup,&status,&first);xrtSetErrorTake(first);return status;
     }
     root->fonts[root->font_count++]=(doc_sized_font){source,font,size};*output=font;return XUI_OK;
@@ -467,7 +467,7 @@ static int doc_layout_run(xui_document_renderer r, doc_render_block* b, doc_node
             if (!run->hyphen_measured) {
                 xui_vec2_t hyphen={0};
                 if(!r->proxy->textMeasure)return XUI_ERROR_UNSUPPORTED;
-                result=r->proxy->textMeasure(r->proxy,&(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=run->font,.sText="-",.iTextSize=1,.sLanguage=run->attrs.sLanguage},&hyphen);
+                result=xuiInternalXgeTextMeasure(r->proxy,&(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=run->font,.sText="-",.iTextSize=1,.sLanguage=run->attrs.sLanguage},&hyphen);
                 if(result==XUI_OK){run->hyphen_width=hyphen.fX;
                     if(!isfinite(run->hyphen_width) || run->hyphen_width<0)result=XUI_ERROR_INVALID_ARGUMENT;
                     if(result==XUI_OK)run->hyphen_measured=1;
@@ -1295,7 +1295,7 @@ static int doc_layout_shared_measure(xui_document_renderer r,const doc_render_bl
     const doc_render_paint_seed* seed=&block->paint_seeds[index-1];
     doc_render_paint_group group={0};xui_text_item_t item;doc_hyphen_lease lease;xui_text_shape_t* selected=NULL;int result;
     if(r->proxy->textShapeRangeMeasure){
-        result=r->proxy->textShapeRangeMeasure(r->proxy,doc_render_seed_shape(block,seed),(int)start,(int)stop,measured);
+        result=xuiInternalXgeTextShapeRangeMeasure(r->proxy,doc_render_seed_shape(block,seed),(int)start,(int)stop,measured);
         if(result!=XUI_ERROR_UNSUPPORTED)return result;
     }
     result=doc_layout_paint_input(r,block,first,end,&group,SIZE_MAX,NULL);
@@ -2744,7 +2744,7 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width)
         result=doc_layout_text_font(r,&attrs,0,&b->admonition_font);
         if(result!=XUI_OK)return result;
         if (r->proxy->fontGetMetrics)
-            r->proxy->fontGetMetrics(r->proxy, b->admonition_font, &metrics);
+            xuiInternalXgeFontGetMetrics(r->proxy, b->admonition_font, &metrics);
         b->height = fmax(20 * r->desc.fZoom, metrics.fLineHeight) + 4 * r->desc.fZoom;
         b->width = width;
         f.node = quote->id; f.kind = XUI_DOC_QUOTE; f.run = UINT32_MAX;

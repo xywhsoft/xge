@@ -337,10 +337,10 @@ static inline int xuiVisualBidiDrawSpans(xui_proxy proxy, xui_draw_context draw,
 				b - run->first, spans[j].iColor};
 		}
 		if ( run->shape.pPaint && localCount && proxy->drawTextShapeRangeSpans )
-			result = proxy->drawTextShapeRangeSpans(proxy, draw, &run->shape, 0, run->last - run->first,
+			result = xuiInternalXgeDrawTextShapeRangeSpans(proxy, draw, &run->shape, 0, run->last - run->first,
 				rect, color, flags, 0.0f, local, localCount);
 		else if ( run->shape.pPaint && !localCount && proxy->drawTextShapeRange )
-			result = proxy->drawTextShapeRange(proxy, draw, &run->shape, 0, run->last - run->first,
+			result = xuiInternalXgeDrawTextShapeRange(proxy, draw, &run->shape, 0, run->last - run->first,
 				rect, color, flags);
 		if ( result == XUI_ERROR_UNSUPPORTED ) {
 			xui_text_item_t item = {.iSize=sizeof(item), .pFont=font, .sText=text + run->first,

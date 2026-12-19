@@ -467,7 +467,7 @@ static xui_vec2_t __xuiMenuMeasureText(xui_widget pWidget, xui_font pFont, const
 	fWideW = 14.0f;
 	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (pFont != NULL) ) {
 		xui_font_metrics_t tMetrics;
-		if ( (pProxy->fontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) && (tMetrics.fSize > 0.0f) ) {
+		if ( (xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics) == XUI_OK) && (tMetrics.fSize > 0.0f) ) {
 			fAsciiW = tMetrics.fSize * 0.5f;
 			fWideW = tMetrics.fSize;
 			tSize.fY = (tMetrics.fLineHeight > 0.0f) ? tMetrics.fLineHeight : tMetrics.fSize;
@@ -496,7 +496,7 @@ static xui_vec2_t __xuiMenuMeasureText(xui_widget pWidget, xui_font pFont, const
 		}
 	}
 	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) &&
-	     (pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
+	     (xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
 	     isfinite(tSize.fX) && isfinite(tSize.fY) &&
 	     (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) ) {
 		return tSize;

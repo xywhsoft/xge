@@ -566,7 +566,7 @@ static xui_vec2_t __xuiButtonMeasureText(xui_widget pWidget, xui_button_data_t* 
 	}
 	pProxy = xuiInternalContextGetProxy(pContext);
 	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) &&
-	     (pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=iShapeFlags}, &tSize) == XUI_OK) &&
+	     (xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=iShapeFlags}, &tSize) == XUI_OK) &&
 	     isfinite(tSize.fX) && isfinite(tSize.fY) &&
 	     (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) ) {
 		goto measured;
@@ -648,7 +648,7 @@ static xui_rect_t __xuiButtonSurfaceSrc(xui_proxy pProxy, xui_surface pSurface, 
 	memset(&tDesc, 0, sizeof(tDesc));
 	if ( (pProxy != NULL) &&
 	     (pProxy->surfaceGetDesc != NULL) &&
-	     (pProxy->surfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) ) {
+	     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) ) {
 		tSrc.fX = 0.0f;
 		tSrc.fY = 0.0f;
 		tSrc.fW = tDesc.iWidth;

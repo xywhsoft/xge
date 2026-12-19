@@ -184,7 +184,7 @@ static int __xuiCanvasReadSurfaceGeneration(xui_widget pWidget,
 	if ( pData->pSurface == NULL ) return 0;
 	xui_proxy pProxy = __xuiCanvasProxy(pWidget);
 	return pProxy != NULL && pProxy->surfaceGetGeneration != NULL &&
-		pProxy->surfaceGetGeneration(pProxy, pData->pSurface, pGeneration) == XUI_OK;
+		xuiInternalXgeSurfaceGetGeneration(pProxy, pData->pSurface, pGeneration) == XUI_OK;
 }
 
 static void __xuiCanvasRememberSurfaceGeneration(xui_widget pWidget,
@@ -296,7 +296,7 @@ static int __xuiCanvasReleaseSurface(xui_widget widget,xui_surface* slot)
 	xui_proxy proxy=__xuiCanvasProxy(widget);
 	bool consumed=false;int status;
 	if (proxy && xuiProxyIsOwned(proxy)) status=xuiSurfaceReleaseOwnerChecked(*slot,&consumed);
-	else if (proxy && proxy->surfaceDestroy) {proxy->surfaceDestroy(proxy,*slot);consumed=true;status=XUI_OK;}
+	else if (proxy && proxy->surfaceDestroy) {xuiInternalXgeSurfaceDestroy(proxy,*slot);consumed=true;status=XUI_OK;}
 	else status=XUI_ERROR_NOT_INITIALIZED;
 	if (consumed) *slot=NULL;
 	return !consumed && status==XUI_OK ? XUI_ERROR_BUSY : status;
@@ -315,7 +315,7 @@ static int __xuiCanvasEndDraw(xui_widget widget,xui_canvas_data_t* data)
 		if (status==XUI_OK || xuiDrawEnded(data->pPendingDraw))
 			xuiInternalContextCleanupOutcome(widget->pContext,xuiDrawReleaseOwnerChecked(data->pPendingDraw,&consumed),&status,&first);
 	} else if (proxy && proxy->drawEnd) {
-		status=proxy->drawEnd(proxy,data->pPendingDraw);first=xrtTakeError();
+		status=xuiInternalXgeDrawEnd(proxy,data->pPendingDraw);first=xrtTakeError();
 		consumed=status!=XUI_ERROR_BUSY;
 	} else status=XUI_ERROR_NOT_INITIALIZED;
 	if (consumed) data->pPendingDraw=NULL;
@@ -373,7 +373,7 @@ static int __xuiCanvasClearSurface(xui_widget widget,xui_canvas_data_t* data,xui
 
 	if ( (pProxy == NULL) || (pSurface == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pProxy->surfaceClear != NULL ) {
-		iRet = pProxy->surfaceClear(pProxy, pSurface, iColor);
+		iRet = xuiInternalXgeSurfaceClear(pProxy, pSurface, iColor);
 		if ( iRet != XUI_ERROR_UNSUPPORTED ) return iRet==XUI_OK ? __xuiCanvasHealth(widget):iRet;
 		iRet=__xuiCanvasHealth(widget);if(iRet!=XUI_OK)return iRet;
 	}
@@ -381,7 +381,7 @@ static int __xuiCanvasClearSurface(xui_widget widget,xui_canvas_data_t* data,xui
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	if (data->pPendingDraw) return XUI_ERROR_BUSY;
-	iRet = pProxy->drawBegin(pProxy, &data->pPendingDraw, pSurface);
+	iRet = xuiInternalXgeDrawBegin(pProxy, &data->pPendingDraw, pSurface);
 	if (iRet==XUI_OK) iRet=__xuiCanvasHealth(widget);
 	if (iRet==XUI_OK && !data->pPendingDraw) iRet=XUI_ERROR_NOT_INITIALIZED;
 	if(iRet==XUI_OK && xuiProxyIsOwned(pProxy) &&
@@ -416,7 +416,7 @@ static int __xuiCanvasCreateSurface(xui_widget pWidget,xui_canvas_data_t* data,f
 	tDesc.iWidth = __xuiCanvasToIntSize(fWidth);
 	tDesc.iHeight = __xuiCanvasToIntSize(fHeight);
 	tDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pProxy->surfaceCreate(pProxy, &data->pPendingSurface, &tDesc);
+	iRet = xuiInternalXgeSurfaceCreate(pProxy, &data->pPendingSurface, &tDesc);
 	if(iRet==XUI_OK)iRet=__xuiCanvasHealth(pWidget);
 	if(iRet==XUI_OK && !data->pPendingSurface)iRet=XUI_ERROR_NOT_INITIALIZED;
 	if(iRet==XUI_OK && xuiProxyIsOwned(pProxy) && xuiSurfaceGetProxy(data->pPendingSurface)!=xuiInternalProxyCanonical(pProxy))iRet=XUI_ERROR_INVALID_ARGUMENT;
@@ -451,7 +451,7 @@ static int __xuiCanvasWithDraw(xui_widget pWidget, int (*onDraw)(xui_proxy, xui_
 	xui_call_scope_t scope={0};iRet=__xuiCanvasOperationBegin(pWidget,pData,&scope);
 	if(iRet!=XUI_OK)return scope.pSelf ? __xuiCanvasOperationEnd(pWidget,pData,&scope,iRet):iRet;
 	iRet = __xuiCanvasEnsureSurface(pWidget, pData, 1);
-	if (iRet==XUI_OK)iRet=pProxy->drawBegin(pProxy,&pData->pPendingDraw,pData->pSurface);
+	if (iRet==XUI_OK)iRet=xuiInternalXgeDrawBegin(pProxy,&pData->pPendingDraw,pData->pSurface);
 	if (iRet==XUI_OK)iRet=__xuiCanvasHealth(pWidget);
 	if (iRet==XUI_OK && !pData->pPendingDraw)iRet=XUI_ERROR_NOT_INITIALIZED;
 	if(iRet==XUI_OK && xuiProxyIsOwned(pProxy) &&

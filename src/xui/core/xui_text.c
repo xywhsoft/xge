@@ -1043,12 +1043,12 @@ static int __xuiInternalTextChunkCacheDraw(xui_proxy pProxy,
 				pLocal[iLocalCount].iEnd = iEnd - pChunk->iStart;
 				iLocalCount++;
 			}
-			iRet = pProxy->drawTextShapeRangeSpans(pProxy, pDraw,
+			iRet = xuiInternalXgeDrawTextShapeRangeSpans(pProxy, pDraw,
 				&pChunk->tShape, 0, pChunk->iEnd - pChunk->iStart,
 				tRect, iColor, iFlags & ~XUI_TEXT_CLIP, 0.0f,
 				pLocal, iLocalCount);
 		} else {
-			iRet = pProxy->drawTextShapeRange(pProxy, pDraw, &pChunk->tShape,
+			iRet = xuiInternalXgeDrawTextShapeRange(pProxy, pDraw, &pChunk->tShape,
 				0, pChunk->iEnd - pChunk->iStart, tRect, iColor,
 				iFlags & ~XUI_TEXT_CLIP);
 		}
@@ -1774,14 +1774,14 @@ static int __xuiTextShapeWithProxy(xui_proxy pProxy,const xui_proxy_caps_t* caps
 	     ((iFlags & XUI_TEXT_SHAPE_RTL) && !(caps->iCaps & XUI_PROXY_CAP_TEXT_RTL)) ||
 	     ((iFlags & XUI_TEXT_SHAPE_RANGE) && !(caps->iCaps & XUI_PROXY_CAP_TEXT_RANGE)) )
 		return XUI_ERROR_UNSUPPORTED;
-	if ( pProxy->textShape != NULL ) return pProxy->textShape(pProxy, &normalized, pShape);
+	if ( pProxy->textShape != NULL ) return xuiInternalXgeTextShape(pProxy, &normalized, pShape);
 	/* Isolated measurements cannot supply contextual shaping. */
 	if ( (iFlags & (XUI_TEXT_SHAPE_RTL|XUI_TEXT_SHAPE_RANGE)) || pTextItem->sContext || pTextItem->iScript || pTextItem->sLanguage )
 		return XUI_ERROR_UNSUPPORTED;
 
     if(!pProxy->fontGetMetrics || !pProxy->textMeasure)return XUI_ERROR_UNSUPPORTED;
 	memset(&tMetrics, 0, sizeof(tMetrics));
-	iRet = pProxy->fontGetMetrics(pProxy, pFont, &tMetrics);
+	iRet = xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics);
 	if ( iRet != XUI_OK ) return iRet;
 	iCount = 0;
 	for ( iAt = 0; iAt < iTextSize; iAt = xuiInternalTextGraphemeNext(sText, iTextSize, iAt) ) iCount++;
@@ -1810,7 +1810,7 @@ static int __xuiTextShapeWithProxy(xui_proxy pProxy,const xui_proxy_caps_t* caps
 		}
 		memcpy(sMeasure, sText + iAt, (size_t)iBytes);
 		sMeasure[iBytes] = 0;
-		iRet = pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sMeasure, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
+		iRet = xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sMeasure, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
 		if ( sMeasure != sLocal ) xrtFree(sMeasure);
 		if ( iRet != XUI_OK ) { xuiTextShapeFree(pShape); return iRet; }
 		pShape->pClusters[i].fAdvance = tSize.fX;
@@ -2097,7 +2097,7 @@ static int __xuiTextLayoutCompute(xui_text_layout pLayout, xui_proxy pProxy)
     uint32_t iDpiGeneration=context->iDpiGeneration;
 	int iRet, i;
 
-	iRet = pProxy->fontGetMetrics(pProxy, pLayout->tDesc.pFont, &pLayout->tMetrics);
+	iRet = xuiInternalXgeFontGetMetrics(pProxy, pLayout->tDesc.pFont, &pLayout->tMetrics);
 	if ( iRet != XUI_OK ) return iRet;
     if(context->bCloseRequested || context->bDestroyPending || context->bDestroying)return XUI_ERROR_INVALID_STATE;
 	if ( pLayout->tMetrics.fLineHeight <= 0.0f ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -2118,7 +2118,7 @@ static int __xuiTextLayoutCompute(xui_text_layout pLayout, xui_proxy pProxy)
                 xui_vec2_t hyphenSize={0};
                 if(!pProxy->textMeasure)return XUI_ERROR_UNSUPPORTED;
                 xui_text_item_t hyphen={.iSize=sizeof(hyphen),.pFont=pLayout->tDesc.pFont,.sText="-",.iTextSize=1};
-                iRet=pProxy->textMeasure(pProxy,&hyphen,&hyphenSize);
+                iRet=xuiInternalXgeTextMeasure(pProxy,&hyphen,&hyphenSize);
                 if(iRet==XUI_OK){pLayout->fHyphenWidth=hyphenSize.fX;
                     if(!__xuiTextFloatValid(pLayout->fHyphenWidth))iRet=XUI_ERROR_INVALID_ARGUMENT;}
 				if ( iRet != XUI_OK ) return iRet;
@@ -2524,7 +2524,7 @@ static int __xuiTextLayoutDrawBody(xui_text_layout pLayout, xui_surface pTarget,
 			iRet = xuiInternalDrawText(pProxy, pDraw, &tItem, tLineRect,
 				iColor, iLineFlags);
 		} else {
-			iRet = pProxy->textDraw(pProxy, pTarget, &tItem, tLineRect,
+			iRet = xuiInternalXgeTextDraw(pProxy, pTarget, &tItem, tLineRect,
 				iColor, iLineFlags);
 		}
 		if ( iRet != XUI_OK ) return iRet;

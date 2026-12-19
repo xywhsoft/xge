@@ -6487,16 +6487,16 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( pData->fCellWidth <= 0.0f && pProxy != NULL && pProxy->textMeasure != NULL ) {
-		if ( pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText="M", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > 0.0f ) {
+		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText="M", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > 0.0f ) {
 			pData->fCellWidth = tSize.fX;
 		}
-		if ( pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText="W", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > pData->fCellWidth ) {
+		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText="W", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > pData->fCellWidth ) {
 			pData->fCellWidth = tSize.fX;
 		}
 	}
 	if ( pData->fCellHeight <= 0.0f && pProxy != NULL && pProxy->fontGetMetrics != NULL ) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( pProxy->fontGetMetrics(pProxy, pData->pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
+		if ( xuiInternalXgeFontGetMetrics(pProxy, pData->pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
 			pData->fCellHeight = tMetrics.fLineHeight;
 		}
 	}
@@ -6511,7 +6511,7 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	pData->fCursorHeight = pData->fCellHeight;
 	if ( pProxy != NULL && pProxy->fontGetMetrics != NULL && pData->pFont != NULL ) {
 		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( pProxy->fontGetMetrics(pProxy, pData->pFont, &tMetrics) == XUI_OK ) {
+		if ( xuiInternalXgeFontGetMetrics(pProxy, pData->pFont, &tMetrics) == XUI_OK ) {
 			float fGlyphHeight = tMetrics.fAscent + ((tMetrics.fDescent < 0.0f) ? -tMetrics.fDescent : tMetrics.fDescent);
 			if ( fGlyphHeight > 0.0f && fGlyphHeight < pData->fCursorHeight ) pData->fCursorHeight = fGlyphHeight;
 		}

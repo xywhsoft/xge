@@ -938,7 +938,7 @@ static xui_vec2_t __xuiInputMeasureText(xui_widget pWidget, xui_font pFont, cons
 	}
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) &&
-	     (pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
+	     (xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK) &&
 	     (tSize.fX >= 0.0f) && (tSize.fY >= 0.0f) ) {
 		return tSize;
 	}
@@ -2210,7 +2210,7 @@ static xui_rect_t __xuiInputDecorationSurfaceSrc(xui_proxy pProxy, xui_surface p
 	memset(&tDesc, 0, sizeof(tDesc));
 	if ( (pProxy != NULL) && (pProxy->surfaceGetDesc != NULL) &&
 	     (pSurface != NULL) &&
-	     (pProxy->surfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) ) {
+	     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) ) {
 		return (xui_rect_t){0.0f, 0.0f, (float)tDesc.iWidth, (float)tDesc.iHeight};
 	}
 	return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
@@ -2410,7 +2410,7 @@ static int __xuiInputImplContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 	pSize->fY = 20.0f;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	if ( (pProxy != NULL) && (pProxy->fontGetMetrics != NULL) && (tResolved.pFont != NULL) &&
-	     (pProxy->fontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
+	     (xuiInternalXgeFontGetMetrics(pProxy, tResolved.pFont, &tMetrics) == XUI_OK) &&
 	     (tMetrics.fLineHeight > 0.0f) ) {
 		pSize->fY = tMetrics.fLineHeight + 4.0f;
 	}
@@ -2634,7 +2634,7 @@ static int __xuiInputImplCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 				     pProxy->drawTextShapeRange != NULL &&
 				     __xuiInputTextShapeEnsure(pWidget, pData, tResolved.pFont) == XUI_OK &&
 				     pData->tTextShape.pPaint != NULL ) {
-					iRet = pProxy->drawTextShapeRange(pProxy, pDraw, &pData->tTextShape,
+					iRet = xuiInternalXgeDrawTextShapeRange(pProxy, pDraw, &pData->tTextShape,
 						iDrawStart, pData->iTextLength, tText, iText,
 						XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				}

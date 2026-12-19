@@ -15,7 +15,7 @@ int xuiSurfaceCreate(xui_context pContext, xui_surface* ppSurface, const xui_sur
 	*ppSurface = NULL;
 	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceCreate(pOwner, ppSurface, pDesc);
+	return xuiInternalXgeSurfaceCreate(pOwner, ppSurface, pDesc);
 }
 
 int xuiSurfaceLoadFile(xui_context pContext, xui_surface* ppSurface, const char* sPath, uint32_t iFlags)
@@ -24,7 +24,7 @@ int xuiSurfaceLoadFile(xui_context pContext, xui_surface* ppSurface, const char*
 	*ppSurface = NULL;
 	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceLoadFile(pOwner, ppSurface, sPath, iFlags);
+	return xuiInternalXgeSurfaceLoadFile(pOwner, ppSurface, sPath, iFlags);
 }
 
 int xuiSurfaceLoadMemory(xui_context pContext, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags)
@@ -33,7 +33,7 @@ int xuiSurfaceLoadMemory(xui_context pContext, xui_surface* ppSurface, const voi
 	*ppSurface = NULL;
 	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceLoadMemory(pOwner, ppSurface, pData, iSize, iFlags);
+	return xuiInternalXgeSurfaceLoadMemory(pOwner, ppSurface, pData, iSize, iFlags);
 }
 
 int xuiSurfaceLoadSvgFile(xui_context pContext, xui_surface* ppSurface, const char* sPath, int iWidth, int iHeight, uint32_t iFlags)
@@ -79,7 +79,7 @@ int xuiFontLoadSystem(xui_context pContext, xui_font* ppFont, const xui_system_f
 	*ppFont = NULL;
 	xui_proxy pOwner = __xuiContextXgeProxy(pContext);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeFontLoadSystem(pOwner, ppFont, pDesc);
+	return xuiInternalXgeFontLoadSystem(pOwner, ppFont, pDesc);
 }
 
 static xui_proxy __xuiSurfaceOwner(xui_surface pSurface)
@@ -100,14 +100,14 @@ int xuiSurfaceGetDesc(xui_surface pSurface, xui_surface_desc_t* pDesc)
 {
 	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceGetDesc(pOwner, pSurface, pDesc);
+	return xuiInternalXgeSurfaceGetDesc(pOwner, pSurface, pDesc);
 }
 
 int xuiSurfaceGetGeneration(xui_surface pSurface, uint32_t* pGeneration)
 {
 	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceGetGeneration(pOwner, pSurface, pGeneration);
+	return xuiInternalXgeSurfaceGetGeneration(pOwner, pSurface, pGeneration);
 }
 
 int xuiSurfaceGetSampler(xui_surface pSurface, xui_surface_sampler_t* pSampler)
@@ -128,7 +128,7 @@ int xuiSurfaceReadRGBA(xui_surface pSurface, void* pPixels, int iStride)
 {
 	xui_proxy pOwner = __xuiSurfaceOwner(pSurface);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceReadRGBA(pOwner, pSurface, pPixels, iStride);
+	return xuiInternalXgeSurfaceReadRGBA(pOwner, pSurface, pPixels, iStride);
 }
 
 int xuiSurfaceUpdateRGBA(xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride)
@@ -142,7 +142,7 @@ int xuiSurfaceClear(xui_surface pTarget, uint32_t iColor)
 {
 	xui_proxy pOwner = __xuiSurfaceOwner(pTarget);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeSurfaceClear(pOwner, pTarget, iColor);
+	return xuiInternalXgeSurfaceClear(pOwner, pTarget, iColor);
 }
 
 int xuiSurfaceClearRect(xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
@@ -168,14 +168,14 @@ int xuiFontCreateSized(xui_font pSource, xui_font* ppFont, float fSize)
 	if ( !isfinite(fSize) || fSize <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	xui_proxy pOwner = __xuiFontOwner(pSource);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeFontCreateSized(pOwner, ppFont, pSource, fSize);
+	return xuiInternalXgeFontCreateSized(pOwner, ppFont, pSource, fSize);
 }
 
 int xuiFontGetMetrics(xui_font pFont, xui_font_metrics_t* pMetrics)
 {
 	xui_proxy pOwner = __xuiFontOwner(pFont);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeFontGetMetrics(pOwner, pFont, pMetrics);
+	return xuiInternalXgeFontGetMetrics(pOwner, pFont, pMetrics);
 }
 
 int xuiTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
@@ -183,7 +183,7 @@ int xuiTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 	if ( !pTextItem || pTextItem->iSize < sizeof(*pTextItem) ) return XUI_ERROR_INVALID_ARGUMENT;
 	xui_proxy pOwner = __xuiFontOwner(pTextItem->pFont);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeTextMeasure(pOwner, pTextItem, pSize);
+	return xuiInternalXgeTextMeasure(pOwner, pTextItem, pSize);
 }
 
 int xuiDrawBegin(xui_surface pTarget, xui_draw_context* ppDraw)
@@ -192,7 +192,7 @@ int xuiDrawBegin(xui_surface pTarget, xui_draw_context* ppDraw)
 	*ppDraw = NULL;
 	xui_proxy pOwner = __xuiSurfaceOwner(pTarget);
 	if ( !pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiProxyXgeManualDrawBegin(pOwner, ppDraw, pTarget);
+	return xuiInternalXgeDrawBegin(pOwner, ppDraw, pTarget);
 }
 
 /* Pin before accessing the native pass. The last owner can be released by

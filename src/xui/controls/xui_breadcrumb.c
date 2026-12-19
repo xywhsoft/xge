@@ -341,7 +341,7 @@ static int __xuiBreadcrumbReadSurfaceGeneration(xui_widget pWidget, xui_surface 
 	if ( (pWidget == NULL) || (pSurface == NULL) || (pGeneration == NULL) ) return 0;
 	pProxy = xuiInternalContextGetProxy(xuiWidgetGetContext(pWidget));
 	return (pProxy != NULL) && (pProxy->surfaceGetGeneration != NULL) &&
-		(pProxy->surfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
+		(xuiInternalXgeSurfaceGetGeneration(pProxy, pSurface, pGeneration) == XUI_OK);
 }
 
 static int __xuiBreadcrumbCancelPress(xui_widget pWidget, xui_breadcrumb_data_t* pData)
@@ -465,7 +465,7 @@ static xui_vec2_t __xuiBreadcrumbMeasureText(xui_proxy pProxy, xui_font pFont, c
 
 	tSize = (xui_vec2_t){0.0f, 16.0f};
 	if ( (pProxy != NULL) && (pProxy->textMeasure != NULL) && (pFont != NULL) && (sText != NULL) ) {
-		if ( pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK &&
+		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK &&
 		     isfinite(tSize.fX) && isfinite(tSize.fY) ) {
 			if ( tSize.fX < 0.0f ) tSize.fX = 0.0f;
 			if ( tSize.fX > XUI_LAYOUT_UNBOUNDED ) tSize.fX = XUI_LAYOUT_UNBOUNDED;
@@ -704,7 +704,7 @@ static xui_rect_t __xuiBreadcrumbSurfaceSource(xui_proxy pProxy,
 	if ( (tSrc.fW > 0) && (tSrc.fH > 0) ) return tSrc;
 	memset(&tDesc, 0, sizeof(tDesc));
 	if ( (pProxy != NULL) && (pSurface != NULL) && (pProxy->surfaceGetDesc != NULL) &&
-	     (pProxy->surfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) &&
+	     (xuiInternalXgeSurfaceGetDesc(pProxy, pSurface, &tDesc) == XUI_OK) &&
 	     (tDesc.iWidth > 0) && (tDesc.iHeight > 0) ) {
 		return (xui_rect_t){0, 0, tDesc.iWidth, tDesc.iHeight};
 	}

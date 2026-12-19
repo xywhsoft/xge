@@ -2,9 +2,7 @@
 #if XGE_ENABLE_XUI
 #include "xui_internal.h"
 #include "xui_builtin_atlas.h"
-#if defined(XGE_STATIC_BUILD)
 #include "xui_xge_features.h"
-#endif
 
 #include <string.h>
 
@@ -43,7 +41,7 @@ static void __xuiBuiltinAssetAtlasDestroy(xui_context pContext, void* pHandle, v
 	}
 	pProxy = xuiInternalContextGetProxy(pContext);
 	if ( (pProxy != NULL) && (pProxy->surfaceDestroy != NULL) ) {
-		pProxy->surfaceDestroy(pProxy, (xui_surface)pHandle);
+		xuiInternalXgeSurfaceDestroy(pProxy, (xui_surface)pHandle);
 	}
 }
 
@@ -126,27 +124,20 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
 	}
 	pProxy = xuiInternalContextGetProxy(pContext);
     if(!pProxy || !pProxy->surfaceCreateRGBA)return XUI_ERROR_UNSUPPORTED;
-    xui_zstd_decompress_proc decompress=pProxy->zstdDecompress;
-#if defined(XGE_STATIC_BUILD)
-    if(pContext->bXgeDefault)decompress=xuiInternalXgeZstdDecompress;
-#endif
-    if(!decompress){
-		return XUI_ERROR_UNSUPPORTED;
-	}
 	iPixelSize = g_iXuiBuiltinAtlasRgbaSize;
 	pPixels = (unsigned char*)xrtMalloc((size_t)iPixelSize);
 	if ( pPixels == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
 	iDecodedSize = 0;
-    iRet=decompress(pProxy,pPixels,iPixelSize,
+    iRet=xuiInternalXgeZstdDecompress(pProxy,pPixels,iPixelSize,
         g_arrXuiBuiltinAtlasRgbaZstd,g_iXuiBuiltinAtlasRgbaZstdSize,&iDecodedSize);
 	if ( (iRet != XUI_OK) || (iDecodedSize != iPixelSize) ) {
 		xrtFree(pPixels);
 		return (iRet != XUI_OK) ? iRet : XUI_ERROR_RESOURCE_FAILED;
 	}
 	pSurface = NULL;
-	iRet = pProxy->surfaceCreateRGBA(pProxy, &pSurface,
+	iRet = xuiInternalXgeSurfaceCreateRGBA(pProxy, &pSurface,
 		g_iXuiBuiltinAtlasWidth, g_iXuiBuiltinAtlasHeight, pPixels,
 		g_iXuiBuiltinAtlasStride, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	xrtFree(pPixels);
@@ -155,7 +146,7 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
         xerror* first=xrtTakeError();
         if(pSurface){
             if(pContext->pOwnedProxy)xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
-            else if(pProxy->surfaceDestroy)pProxy->surfaceDestroy(pProxy,pSurface);
+            else if(pProxy->surfaceDestroy)xuiInternalXgeSurfaceDestroy(pProxy,pSurface);
         }
         xrtSetErrorTake(first);return iRet;
     }
@@ -171,7 +162,7 @@ static int __xuiBuiltinAssetGetAtlasOperation(xui_context pContext, xui_surface*
         /* The registry retained its own real Surface reference. Consume this
          * synchronous, creator-affine producer owner on success or failure. */
         xuiInternalContextCleanupOutcome(pContext,xuiSurfaceReleaseChecked(pSurface),&iRet,&first);
-    }else if(iRet!=XUI_OK && pSurface)pProxy->surfaceDestroy(pProxy,pSurface);
+    }else if(iRet!=XUI_OK && pSurface)xuiInternalXgeSurfaceDestroy(pProxy,pSurface);
     if(iRet==XUI_OK)*ppSurface=pSurface;
     xrtSetErrorTake(first);return iRet;
 }

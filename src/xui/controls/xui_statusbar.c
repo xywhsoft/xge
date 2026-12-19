@@ -343,7 +343,7 @@ static float __xuiStatusBarMeasureTextWidth(xui_widget pWidget, xui_statusbar_da
 		int iRet;
 		/* Reentrant setters may replace this item while its text is borrowed. */
 		pData->sMeasuredText = sText;
-		iRet = pProxy->textMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
+		iRet = xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),
 			.pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
 		bMeasured = iRet == XUI_OK && __xuiStatusBarNonNegativeFloatValid(tSize.fX) &&
 			__xuiStatusBarNonNegativeFloatValid(tSize.fY);
