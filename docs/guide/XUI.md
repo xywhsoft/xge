@@ -5,14 +5,50 @@ XUI 是 XGE 附带的保留式 UI 库。它提供 context、控件树、布局�
 ## 工作方式
 
 1. 以 `xgeInit` 创建窗口和图形运行时。
-2. 创建 XUI context，并为它提供 XGE proxy/host。
+2. 调用 `xuiCreateXge(&ui)` 创建 XUI 上下文。需要指定系统字体策略时，先用 `xuiContextDescDefault` 初始化描述，再调用 `xuiCreateXgeEx(&desc, &ui)`。
 3. 创建根控件与标准控件，按照父子关系组成控件树。
-4. 每帧把 XGE 输入送入 XUI，执行 update/layout/paint，并在状态变化后请求刷新。
-5. 销毁 context 前，先停止向它派发事件和绘制请求。
+4. 每帧调用一次 `xuiPumpInput(ui)`，随后调用 `xuiUpdate` 和 `xuiRender`。只占用窗口一部分时改用 `xuiPumpInputRect(ui, rect)`。
+5. 停止事件和绘制请求，释放应用持有的 Surface、上下文和字体，最后退出 XGE。具体顺序见 [Button 示例](../../examples/xui/xui_button/main.c)。
 
-XUI 的精确初始化顺序、结构体字段和回调签名以 `xui.h` 与 `examples/xui/xui_proxy_*` 为准；这些范例同时演示 proxy、字体、纹理与输入桥接。
+使用 `xuiContextXgeCreateSurfaceRGBA` 创建绘制目标，使用 `xuiContextXgeReadSurfaceRGBA` 回读像素。行跨度以字节为单位。应用持有的 Surface 使用 `xuiSurfaceReleaseChecked` 释放。旧的 proxy 接口暂时保留，以上流程无需应用创建或访问函数表。
 
-默认字体采用按需加载的 `AUTO` 策略；游戏或自带字体的应用可在 `xuiCreateEx()` 中关闭系统字体，详见 [系统字体与字体加载策略](FONTS.md)。
+默认字体采用按需加载的 `AUTO` 策略。自带字体的应用可设置 `desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED`，详见 [系统字体与字体加载策略](FONTS.md)。
+
+## 控件外形与精简构建
+
+默认皮肤使用基础 shape 和像素图元。常规底板和轨道默认直角，Toggle 默认胶囊轨道和圆形滑块。自定义九宫格和指示器贴图保留原有外观。表格、属性表等单元格保持直角。
+
+```c
+xuiButtonSetRadius(save, 6.0f);
+xuiButtonSetRadius(filter, XUI_RADIUS_CAPSULE);
+xuiButtonSetRadius(reset, 0.0f);
+xuiToggleSetTrackRadius(compactSwitch, 0.0f);
+```
+
+半径以控件像素为单位。传入 `0` 使用整数像素矩形，正半径在绘制时限制到短边的一半。`XUI_RADIUS_CAPSULE` 取短边的一半，可用于奇数尺寸。其他负数、NaN 和无穷值无效。
+
+| 控件 | 设置接口 | 非继承的 Float 样式属性 |
+| --- | --- | --- |
+| Button | `xuiButtonSetRadius` | `button.radius` |
+| CheckBox | `xuiCheckBoxSetRadius` | `checkbox.radius` |
+| Input | `xuiInputSetRadius` | `input.radius` |
+| NumericInput | `xuiNumericInputSetRadius` | `numeric_input.radius` |
+| ComboBox | `xuiComboBoxSetRadius` | `combobox.radius` |
+| Toggle | `xuiToggleSetTrackRadius` | `toggle.track.radius` |
+| Progress | `xuiProgressSetTrackRadius` | `progress.track.radius` |
+| Slider | `xuiSliderSetMetrics` 的最后一个参数 | `slider.track.radius` |
+| RangeSlider | `xuiRangeSliderSetTrackRadius` | `rangeslider.track.radius` |
+
+Getter 返回实例设置的半径。样式覆盖绘制值，移除样式后恢复实例值。只改半径会刷新绘制缓存，布局、矩形命中区和子控件裁剪保持不变。重复设置同一值会直接返回。进度和滑轨填充沿外轮廓裁切，内部进度端保持平直。托管自绘回调可以使用 `xuiDrawBox(draw, rect, radius, fill, borderWidth, borderColor)`。
+
+`ui-min` 默认关闭 ShapeEx、SVG 和 Emoji。默认完整构建仍保留这些模块。基础控件及七个内置矢量图标在两种配置下共用同一实现。关闭 ShapeEx 时，通用路径绘制和 SVG 路径绘制返回 `XUI_ERROR_UNSUPPORTED`。需要这些路径的图表效果应保留 ShapeEx。
+
+在 Windows 下可从仓库根目录构建带 Toggle 的精简版并运行离屏回归。运行 `tests\xui\build_radius_test.bat` 不带参数时会构建并测试默认版。
+
+```bat
+python tools\build\build.py ui-min build\ui-shapes --define XUI_ENABLE_TOGGLE=1
+tests\xui\build_radius_test.bat build\ui-shapes
+```
 
 ## 控件选择
 
@@ -50,8 +86,8 @@ CodeEdit 的光标和选择更新刷新绘制及 IME 锚点；文本编辑和实
 
 ## 建议的入门顺序
 
-1. `examples/xui/xui_proxy_surface`：最小 XGE/XUI 图形桥接。
-2. `examples/xui/xui_button`、`examples/xui/xui_layout`：基础控件和布局。
+1. `examples/xui/xui_button` 演示上下文、字体、绘制目标和按钮。
+2. `examples/xui/xui_toggle` 和 `examples/xui/xui_layout` 演示开关和布局。
 3. `examples/xui/xui_label`、`examples/xui/xui_input`：系统字体 `AUTO` 与应用字体 `DISABLED` 两种初始化方式。
 4. `examples/xui/xui_textedit`：输入、剪贴板和 IME。
 5. `examples/xui/xui_window`、`examples/xui/xui_dockpanel`：浮层和桌面式布局。

@@ -12,7 +12,6 @@
 #define TOGGLE_COUNT	7
 
 typedef struct xui_toggle_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_surface pAtlas;
@@ -102,7 +101,7 @@ static int __xuiToggleRootRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	pDemo = (xui_toggle_demo_t*)pUser;
 	if ( pDemo == NULL ) return XUI_OK;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(246, 249, 253, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(246, 249, 253, 255), 0, 0);
 }
 
 static int __xuiToggleSetFillLayout(xui_widget pWidget)
@@ -253,7 +252,7 @@ static int __xuiToggleBuildAtlas(xui_toggle_demo_t* pDemo)
 	__xuiToggleFillCircle(pPixels, iStride, 13, 12, 7, XUI_COLOR_WHITE);
 	__xuiToggleFillPill(pPixels, iStride, 51, 1, 44, 22, XUI_COLOR_RGBA(47, 128, 237, 255));
 	__xuiToggleFillCircle(pPixels, iStride, 82, 12, 7, XUI_COLOR_WHITE);
-	iRet = pDemo->tProxy.surfaceCreateRGBA(&pDemo->tProxy, &pDemo->pAtlas, 96, 24, pPixels, iStride, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	iRet = xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->pAtlas, 96, 24, pPixels, iStride, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	free(pPixels);
 	return iRet;
 }
@@ -279,13 +278,14 @@ static int __xuiToggleCreateUi(xui_toggle_demo_t* pDemo)
 	     __xuiToggleAddToggle(pDemo, 2, "Disabled unchecked", "OFF", "ON", 0, 0) != XUI_OK ||
 	     __xuiToggleAddToggle(pDemo, 3, "Disabled checked", "OFF", "ON", 1, 0) != XUI_OK ||
 	     __xuiToggleAddLabel(pDemo, "Custom style") != XUI_OK ||
-	     __xuiToggleAddToggle(pDemo, 4, "Green accent, compact thumb", "NO", "YES", 1, 1) != XUI_OK ||
+	     __xuiToggleAddToggle(pDemo, 4, "Green accent, 6 px corners", "NO", "YES", 1, 1) != XUI_OK ||
 	     __xuiToggleAddLabel(pDemo, "Atlas surface") != XUI_OK ||
 	     __xuiToggleAddToggle(pDemo, 5, "Atlas unchecked", NULL, NULL, 0, 1) != XUI_OK ||
 	     __xuiToggleAddToggle(pDemo, 6, "Atlas checked", NULL, NULL, 1, 1) != XUI_OK ) {
 		return XUI_ERROR;
 	}
 	(void)xuiToggleSetTrackSize(pDemo->pToggle[4], 36.0f, 20.0f);
+	(void)xuiToggleSetTrackRadius(pDemo->pToggle[4], 6.0f);
 	(void)xuiToggleSetThumbSize(pDemo->pToggle[4], 12.0f);
 	(void)xuiToggleSetColors(pDemo->pToggle[4],
 		XUI_COLOR_RGBA(24, 166, 113, 255),
@@ -345,30 +345,21 @@ static void __xuiToggleRunChecks(xui_toggle_demo_t* pDemo, int bExerciseInput)
 
 static int __xuiToggleCreateAssets(xui_toggle_demo_t* pDemo)
 {
-	xui_surface_desc_t tSurfaceDesc;
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
-	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
-	tSurfaceDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
-	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
-	tSurfaceDesc.iWidth = DEMO_TARGET_W;
-	tSurfaceDesc.iHeight = DEMO_TARGET_H;
-	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->pTarget,
+		DEMO_TARGET_W, DEMO_TARGET_H, NULL, 0, XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiToggleBuildAtlas(pDemo);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiToggleFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 15.0f, 0);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 15.0f, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiToggleCreateUi(pDemo);
@@ -377,19 +368,19 @@ static int __xuiToggleCreateAssets(xui_toggle_demo_t* pDemo)
 static void __xuiToggleDestroyAssets(xui_toggle_demo_t* pDemo)
 {
 	if ( pDemo->pContext != NULL ) {
-		xuiDestroy(pDemo->pContext);
+		(void)xuiDestroyChecked(pDemo->pContext);
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 	if ( pDemo->pAtlas != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pAtlas);
+		(void)xuiSurfaceReleaseChecked(pDemo->pAtlas);
 		pDemo->pAtlas = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -410,7 +401,7 @@ static int __xuiToggleFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -420,7 +411,7 @@ static int __xuiToggleFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiToggleRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiContextXgeClearSurface(pDemo->pContext, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -428,7 +419,7 @@ static int __xuiToggleFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;

@@ -12,7 +12,6 @@
 #define CHECK_COUNT	7
 
 typedef struct xui_checkbox_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_font pFont;
@@ -101,7 +100,7 @@ static int __xuiCheckBoxRootRender(xui_widget pWidget, xui_draw_context pDraw, u
 	pDemo = (xui_checkbox_demo_t*)pUser;
 	tRect = xuiWidgetGetContentRect(pWidget);
 	if ( pDemo == NULL ) return XUI_OK;
-	return pDemo->tProxy.drawRectFill(&pDemo->tProxy, pDraw, tRect, XUI_COLOR_RGBA(246, 249, 253, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(246, 249, 253, 255), 0, 0);
 }
 
 static int __xuiCheckBoxSetFillLayout(xui_widget pWidget)
@@ -172,6 +171,7 @@ static int __xuiCheckBoxAddCheck(xui_checkbox_demo_t* pDemo, int iIndex, const c
 	tDesc.bUseBuiltinAtlas = bAtlas;
 	iRet = xuiCheckBoxCreate(pDemo->pContext, &pCheck, &tDesc);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( iIndex == 1 ) (void)xuiCheckBoxSetRadius(pCheck, 4.0f);
 	(void)__xuiCheckBoxSetFixedHeight(pCheck, 28.0f);
 	if ( !bEnabled ) {
 		(void)xuiWidgetSetEnabled(pCheck, 0);
@@ -264,28 +264,19 @@ static void __xuiCheckBoxRunChecks(xui_checkbox_demo_t* pDemo, int bExerciseInpu
 
 static int __xuiCheckBoxCreateAssets(xui_checkbox_demo_t* pDemo)
 {
-	xui_surface_desc_t tSurfaceDesc;
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
-	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
-	tSurfaceDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
-	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
-	tSurfaceDesc.iWidth = DEMO_TARGET_W;
-	tSurfaceDesc.iHeight = DEMO_TARGET_H;
-	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->pTarget,
+		DEMO_TARGET_W, DEMO_TARGET_H, NULL, 0, XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiCheckBoxFindTtf();
 	if ( sFontPath == NULL ) return XUI_ERROR_FILE_NOT_FOUND;
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 15.0f, 0);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 15.0f, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	return __xuiCheckBoxCreateUi(pDemo);
@@ -294,15 +285,15 @@ static int __xuiCheckBoxCreateAssets(xui_checkbox_demo_t* pDemo)
 static void __xuiCheckBoxDestroyAssets(xui_checkbox_demo_t* pDemo)
 {
 	if ( pDemo->pContext != NULL ) {
-		xuiDestroy(pDemo->pContext);
+		(void)xuiDestroyChecked(pDemo->pContext);
 		pDemo->pContext = NULL;
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 		pDemo->pFont = NULL;
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 		pDemo->pTarget = NULL;
 	}
 }
@@ -323,7 +314,7 @@ static int __xuiCheckBoxFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -333,7 +324,7 @@ static int __xuiCheckBoxFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiCheckBoxRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiContextXgeClearSurface(pDemo->pContext, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -341,7 +332,7 @@ static int __xuiCheckBoxFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return iRet;

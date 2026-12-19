@@ -14,7 +14,6 @@
 #define SURFACE_COUNT	4
 
 typedef struct xui_button_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTargetSurface;
 	xui_surface pSurface[SURFACE_COUNT];
@@ -163,7 +162,7 @@ static int __xuiButtonCreateIconSurface(xui_button_demo_t* pDemo, xui_surface* p
 			__xuiButtonWritePixel(arrPixels, 32, x, y, iColor);
 		}
 	}
-	return pDemo->tProxy.surfaceCreateRGBA(&pDemo->tProxy, ppSurface, 32, 32, arrPixels, 32 * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	return xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, ppSurface, 32, 32, arrPixels, 32 * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 }
 
 static int __xuiButtonCreateButtonSurface(xui_button_demo_t* pDemo, xui_surface* ppSurface, int iWidth, int iHeight, uint32_t iTop, uint32_t iBottom, uint32_t iBorder, int bRounded, int bPattern)
@@ -217,7 +216,7 @@ static int __xuiButtonCreateButtonSurface(xui_button_demo_t* pDemo, xui_surface*
 			__xuiButtonWritePixel(arrPixels, iWidth, x, y, iColor);
 		}
 	}
-	return pDemo->tProxy.surfaceCreateRGBA(&pDemo->tProxy, ppSurface, iWidth, iHeight, arrPixels, iWidth * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	return xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, ppSurface, iWidth, iHeight, arrPixels, iWidth * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 }
 
 static int __xuiButtonCreateSurfaces(xui_button_demo_t* pDemo)
@@ -427,15 +426,18 @@ static int __xuiButtonCreateUi(xui_button_demo_t* pDemo)
 		pButton = __xuiButtonAddButton(pDemo, pRow, (i == 0) ? "Left" : (i == 1) ? "Right" : (i == 2) ? "Top" : "Bottom", XUI_COLOR_RGBA(56, 116, 190, 255), XUI_COLOR_RGBA(72, 140, 216, 255), XUI_COLOR_RGBA(36, 92, 164, 255));
 		if ( pButton == NULL ) return XUI_ERROR;
 		(void)xuiButtonSetIcon(pButton, pDemo->pSurface[0], (xui_rect_t){0.0f, 0.0f, 32.0f, 32.0f});
+		(void)xuiButtonSetRadius(pButton, 6.0f);
 		(void)xuiButtonSetIconLayout(pButton, i, 18.0f, 5.0f);
 	}
 	pButton = __xuiButtonAddButton(pDemo, pRow, "Select", XUI_COLOR_RGBA(58, 130, 88, 255), XUI_COLOR_RGBA(70, 154, 104, 255), XUI_COLOR_RGBA(36, 104, 68, 255));
 	if ( pButton == NULL ) return XUI_ERROR;
+	(void)xuiButtonSetRadius(pButton, XUI_RADIUS_CAPSULE);
 	(void)xuiButtonSetSelectable(pButton, 1);
 	__xuiButtonConfigureSelectedVisual(pButton, XUI_COLOR_RGBA(18, 96, 62, 255), XUI_COLOR_RGBA(255, 210, 54, 255));
 	(void)xuiButtonSetSelected(pButton, 1);
 	pButton = __xuiButtonAddButton(pDemo, pRow, "Toggle", XUI_COLOR_RGBA(96, 112, 132, 255), XUI_COLOR_RGBA(116, 134, 158, 255), XUI_COLOR_RGBA(72, 88, 110, 255));
 	if ( pButton == NULL ) return XUI_ERROR;
+	(void)xuiButtonSetRadius(pButton, XUI_RADIUS_CAPSULE);
 	(void)xuiButtonSetSelectable(pButton, 1);
 	__xuiButtonConfigureSelectedVisual(pButton, XUI_COLOR_RGBA(32, 92, 176, 255), XUI_COLOR_RGBA(255, 210, 54, 255));
 	pButton = __xuiButtonAddButton(pDemo, pRow, "Disabled", XUI_COLOR_RGBA(96, 112, 132, 255), XUI_COLOR_RGBA(116, 134, 158, 255), XUI_COLOR_RGBA(72, 88, 110, 255));
@@ -534,37 +536,25 @@ static void __xuiButtonRunChecks(xui_button_demo_t* pDemo, int bExerciseInput)
 
 static int __xuiButtonCreateAssets(xui_button_demo_t* pDemo)
 {
-	xui_surface_desc_t tSurfaceDesc;
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) {
-		printf("xui_button: xuiCreate failed: %d\n", iRet);
-		return iRet;
-	}
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) {
-		printf("xui_button: xuiSetProxy failed: %d\n", iRet);
+		printf("xui_button: xuiCreateXge failed: %d\n", iRet);
 		return iRet;
 	}
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
-	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
-	tSurfaceDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
-	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
-	tSurfaceDesc.iWidth = DEMO_TARGET_W;
-	tSurfaceDesc.iHeight = DEMO_TARGET_H;
-	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTargetSurface, &tSurfaceDesc);
+	iRet = xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->pTargetSurface,
+		DEMO_TARGET_W, DEMO_TARGET_H, NULL, 0, XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiButtonFindTtf();
 	if ( sFontPath == NULL ) {
 		printf("xui_button: no usable system TTF font found\n");
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	iRet = __xuiButtonCreateSurfaces(pDemo);
@@ -577,18 +567,18 @@ static void __xuiButtonDestroyAssets(xui_button_demo_t* pDemo)
 	int i;
 
 	if ( pDemo->pContext != NULL ) {
-		xuiDestroy(pDemo->pContext);
+		(void)xuiDestroyChecked(pDemo->pContext);
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 	}
 	for ( i = 0; i < SURFACE_COUNT; i++ ) {
 		if ( pDemo->pSurface[i] != NULL ) {
-			pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pSurface[i]);
+			(void)xuiSurfaceReleaseChecked(pDemo->pSurface[i]);
 		}
 	}
 	if ( pDemo->pTargetSurface != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTargetSurface);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTargetSurface);
 	}
 }
 
@@ -606,7 +596,7 @@ static int __xuiButtonFrame(void* pUser)
 	bAutoRun = (pDemo->iMaxFrames > 0) || (pDemo->fMaxSeconds > 0.0);
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( xgeKeyPressed(XGE_KEY_ESCAPE) ) xgeQuit();
 	if ( iRet != XUI_OK ) return iRet;
@@ -616,7 +606,7 @@ static int __xuiButtonFrame(void* pUser)
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiButtonRunChecks(pDemo, bAutoRun);
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiContextXgeClearSurface(pDemo->pContext, pDemo->pTargetSurface, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTargetSurface, &tFullRect, 1);
@@ -624,7 +614,7 @@ static int __xuiButtonFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTargetSurface, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTargetSurface, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XGE_OK ) {
 		iRet = xgeEnd();
 	}

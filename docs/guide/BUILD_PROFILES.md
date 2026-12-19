@@ -14,7 +14,7 @@ python tools/build/build.py ui-min --define XUI_ENABLE_IMAGE=0
 | core | 窗口、输入、资源和 GPU 底座 | build/core/ |
 | 2d | 基础二维，关闭文本和高级绘图 | build/2d/ |
 | 3d | 三维及底座，关闭二维、文本、音频和 XUI | build/3d/ |
-| ui-min | 二维、文本、XUI 核心与 Panel、Label、Button、Image | build/ui-min/ |
+| ui-min | 二维、文本、XUI 核心与 Panel、Label、Button、Image，默认关闭 ShapeEx、SVG 和 Emoji，支持[控件圆角](XUI.md#控件外形与精简构建) | build/ui-min/ |
 | full-dev | 所有已实现功能，包含三维 | build/full-dev/ |
 | ide | 保留原有 IDE 的 xrt 扩展配置 | build/ide/ |
 

@@ -14,12 +14,10 @@
 #define SURFACE_COUNT 6
 
 typedef struct xui_progress_box_t {
-	xui_proxy pProxy;
 	uint32_t iFill;
 } xui_progress_box_t;
 
 typedef struct xui_progress_demo_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	xui_surface pSurface[SURFACE_COUNT];
@@ -189,7 +187,7 @@ static int __xuiProgressCreateSurface(xui_progress_demo_t* pDemo, int iIndex, in
 	}
 	memset(arrPixels, 0, sizeof(arrPixels));
 	__xuiProgressMakeBarPixels(arrPixels, iWidth, iHeight, iTop, iBottom, iBorder, bRounded, bPattern);
-	return pDemo->tProxy.surfaceCreateRGBA(&pDemo->tProxy, &pDemo->pSurface[iIndex], iWidth, iHeight, arrPixels, iWidth * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	return xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->pSurface[iIndex], iWidth, iHeight, arrPixels, iWidth * 4, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 }
 
 static int __xuiProgressCreateSurfaces(xui_progress_demo_t* pDemo)
@@ -220,13 +218,13 @@ static int __xuiProgressBoxRender(xui_widget pWidget, xui_draw_context pDraw, ui
 
 	(void)iStateId;
 	pBox = (xui_progress_box_t*)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) || (pBox->pProxy == NULL) ) {
+	if ( (pWidget == NULL) || (pDraw == NULL) || (pBox == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
-	return pBox->pProxy->drawRectFill(pBox->pProxy, pDraw, tRect, pBox->iFill);
+	return xuiDrawBox(pDraw, tRect, 0, pBox->iFill, 0, 0);
 }
 
 static int __xuiProgressSetFillLayout(xui_widget pWidget)
@@ -386,7 +384,6 @@ static int __xuiProgressCreateUi(xui_progress_demo_t* pDemo)
 	if ( xuiWidgetCreate(pDemo->pContext, &pDemo->pRoot) != XUI_OK ) {
 		return XUI_ERROR;
 	}
-	pDemo->tRootBox.pProxy = &pDemo->tProxy;
 	pDemo->tRootBox.iFill = XUI_COLOR_RGBA(229, 235, 244, 255);
 	__xuiProgressThickness(28.0f, 18.0f, 28.0f, 18.0f, &tPadding);
 	(void)xuiWidgetSetLayoutType(pDemo->pRoot, XUI_LAYOUT_COLUMN);
@@ -421,6 +418,7 @@ static int __xuiProgressCreateUi(xui_progress_demo_t* pDemo)
 	     (__xuiProgressAddProgress(pDemo, NULL, iTrack, iFill) == NULL) ) {
 		return XUI_ERROR;
 	}
+	(void)xuiProgressSetTrackRadius(pDemo->pProgress[1], XUI_RADIUS_CAPSULE);
 	if ( xuiProgressSetIndeterminate(pDemo->pProgress[10], 1) != XUI_OK ) {
 		return XUI_ERROR;
 	}
@@ -468,37 +466,25 @@ static void __xuiProgressRunChecks(xui_progress_demo_t* pDemo)
 
 static int __xuiProgressCreateAssets(xui_progress_demo_t* pDemo)
 {
-	xui_surface_desc_t tSurfaceDesc;
 	const char* sFontPath;
 	int iRet;
 
-	pDemo->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pDemo->pContext);
+	iRet = xuiCreateXge(&pDemo->pContext);
 	if ( iRet != XUI_OK ) {
-		printf("xui_progress: xuiCreate failed: %d\n", iRet);
-		return iRet;
-	}
-	iRet = xuiSetProxy(pDemo->pContext, &pDemo->tProxy);
-	if ( iRet != XUI_OK ) {
-		printf("xui_progress: xuiSetProxy failed: %d\n", iRet);
+		printf("xui_progress: xuiCreateXge failed: %d\n", iRet);
 		return iRet;
 	}
 	iRet = xuiInputViewport(pDemo->pContext, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H);
 	if ( iRet != XUI_OK ) return iRet;
-	memset(&tSurfaceDesc, 0, sizeof(tSurfaceDesc));
-	tSurfaceDesc.iKind = XUI_SURFACE_KIND_TEXTURE;
-	tSurfaceDesc.iFormat = XUI_SURFACE_FORMAT_RGBA8;
-	tSurfaceDesc.iWidth = DEMO_TARGET_W;
-	tSurfaceDesc.iHeight = DEMO_TARGET_H;
-	tSurfaceDesc.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
-	iRet = pDemo->tProxy.surfaceCreate(&pDemo->tProxy, &pDemo->pTarget, &tSurfaceDesc);
+	iRet = xuiContextXgeCreateSurfaceRGBA(pDemo->pContext, &pDemo->pTarget,
+		DEMO_TARGET_W, DEMO_TARGET_H, NULL, 0, XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET);
 	if ( iRet != XUI_OK ) return iRet;
 	sFontPath = __xuiProgressFindTtf();
 	if ( sFontPath == NULL ) {
 		printf("xui_progress: no usable system TTF font found\n");
 		return XUI_ERROR_FILE_NOT_FOUND;
 	}
-	iRet = pDemo->tProxy.fontLoadFile(&pDemo->tProxy, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = xuiContextXgeLoadFont(pDemo->pContext, &pDemo->pFont, sFontPath, 16.0f, XUI_FONT_FORMAT_TTF);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)xuiSetDefaultFont(pDemo->pContext, pDemo->pFont);
 	iRet = __xuiProgressCreateSurfaces(pDemo);
@@ -511,18 +497,18 @@ static void __xuiProgressDestroyAssets(xui_progress_demo_t* pDemo)
 	int i;
 
 	if ( pDemo->pContext != NULL ) {
-		xuiDestroy(pDemo->pContext);
+		(void)xuiDestroyChecked(pDemo->pContext);
 	}
 	if ( pDemo->pFont != NULL ) {
-		pDemo->tProxy.fontDestroy(&pDemo->tProxy, pDemo->pFont);
+		(void)xuiFontReleaseChecked(pDemo->pFont);
 	}
 	for ( i = 0; i < SURFACE_COUNT; i++ ) {
 		if ( pDemo->pSurface[i] != NULL ) {
-			pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pSurface[i]);
+			(void)xuiSurfaceReleaseChecked(pDemo->pSurface[i]);
 		}
 	}
 	if ( pDemo->pTarget != NULL ) {
-		pDemo->tProxy.surfaceDestroy(&pDemo->tProxy, pDemo->pTarget);
+		(void)xuiSurfaceReleaseChecked(pDemo->pTarget);
 	}
 }
 
@@ -542,14 +528,14 @@ static int __xuiProgressFrame(void* pUser)
 	}
 	iRet = xgeBegin();
 	if ( iRet != XGE_OK ) return iRet;
-	iRet = xuiProxyXgePumpInputRect(pDemo->pContext,
+	iRet = xuiPumpInputRect(pDemo->pContext,
 		(xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H});
 	if ( iRet != XUI_OK ) return iRet;
 	__xuiProgressUpdateValue(pDemo, xgeGetDelta());
 	__xuiProgressLayout(pDemo);
 	iRet = xuiUpdate(pDemo->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pDemo->tProxy.surfaceClear(&pDemo->tProxy, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
+	iRet = xuiContextXgeClearSurface(pDemo->pContext, pDemo->pTarget, XUI_COLOR_RGBA(229, 235, 244, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	tFullRect = (xui_rect_i_t){0, 0, DEMO_TARGET_W, DEMO_TARGET_H};
 	iRet = xuiRender(pDemo->pContext, pDemo->pTarget, &tFullRect, 1);
@@ -558,7 +544,7 @@ static int __xuiProgressFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 26, 32, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
 	tDst = (xui_rect_t){DEMO_OFFSET_X, DEMO_OFFSET_Y, (float)DEMO_TARGET_W, (float)DEMO_TARGET_H};
-	iRet = pDemo->tProxy.surfaceDraw(&pDemo->tProxy, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pDemo->pContext, pDemo->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) {
 		iRet = xgeEnd();
 	}
