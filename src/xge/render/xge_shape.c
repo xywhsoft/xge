@@ -1362,14 +1362,26 @@ void xgeShapeRectFillPx(xge_rect_t tRect, uint32_t iColor)
 
 void xgeShapeRectFillPixels(xge_rect_i_t tRect, uint32_t iColor)
 {
-	xge_rect_t tFloatRect;
+	static const uint32_t arrIndices[6] = {0, 1, 2, 2, 1, 3};
+	xge_shape_vertex_t arrVertices[4];
+	float fLeft, fRight, fTop, fBottom;
 
-	if ( (tRect.iW <= 0) || (tRect.iH <= 0) ) {
+	if ( !g_xge.bGraphicsRunning || (tRect.iW <= 0) || (tRect.iH <= 0) || (XGE_COLOR_GET_A(iColor) == 0) ) {
 		return;
 	}
-	tFloatRect = (xge_rect_t){(float)tRect.iX, (float)tRect.iY,
-		(float)tRect.iW, (float)tRect.iH};
-	__xgeShapeRectFill(tFloatRect, iColor, 1);
+	/* Use the same diagonal and half-open bounds as the immediate strip.
+	 * Consecutive grid lines and the four border strips share a batch. */
+	fLeft = (float)tRect.iX;
+	fTop = (float)tRect.iY;
+	fRight = fLeft + (float)tRect.iW;
+	fBottom = fTop + (float)tRect.iH;
+	arrVertices[0] = (xge_shape_vertex_t){fLeft, fTop, iColor};
+	arrVertices[1] = (xge_shape_vertex_t){fRight, fTop, iColor};
+	arrVertices[2] = (xge_shape_vertex_t){fLeft, fBottom, iColor};
+	arrVertices[3] = (xge_shape_vertex_t){fRight, fBottom, iColor};
+	if ( __xgeShapeMeshFill(arrVertices, 4, arrIndices, 6, 1) != XGE_OK ) {
+		__xgeShapeRectFill((xge_rect_t){fLeft, fTop, (float)tRect.iW, (float)tRect.iH}, iColor, 1);
+	}
 }
 
 void xgeShapeRectBorderPixels(xge_rect_i_t tRect, xge_edges_i_t tBorder, uint32_t iColor)

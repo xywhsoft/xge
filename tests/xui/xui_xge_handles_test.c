@@ -12,6 +12,12 @@ static int drawSample(xui_draw_context draw, void* user)
 	CHECK(xuiDrawGetTarget(draw) == user);
 	xgeClipSetPixels((xge_rect_i_t){4, 4, 8, 8});
 	xgeShapeRectFillPixels((xge_rect_i_t){0, 0, 32, 32}, 0x2060ffff);
+	/* The opaque background and four translucent strips are one batch.
+	 * A clipped border corner must be covered exactly once. */
+	xge_frame_stats_t before = xgeFrameStatsGet();
+	xgeShapeRectBorderPixels((xge_rect_i_t){4, 4, 8, 8}, (xge_edges_i_t){1, 1, 1, 1}, 0xff000080);
+	OK(xgeFlush());
+	CHECK(xgeFrameStatsGet().iDrawCallCount == before.iDrawCallCount + 1);
 	xge_camera_t camera = xgeCameraDefault(32, 32);
 	camera.fRotation = 0.5f;
 	xgeCameraSet(&camera);
@@ -113,6 +119,13 @@ int main(int argc, char** argv)
 	unsigned char pixels[32][32][4];
 	OK(xuiSurfaceReadRGBA(target, pixels, 32 * 4));
 	CHECK(pixels[0][0][1] == 255 && pixels[0][2][1] == 255 && !pixels[3][3][3] && pixels[6][6][2] == 255 && pixels[22][22][0] == 255);
+	for (int y = 4; y < 12; ++y) for (int x = 4; x < 12; ++x) {
+		if (x > 4 && x < 11 && y > 4 && y < 11) continue;
+		CHECK(abs((int)pixels[y][x][0] - 144) <= 1);
+		CHECK(abs((int)pixels[y][x][1] - 48) <= 1);
+		CHECK(abs((int)pixels[y][x][2] - 127) <= 1);
+		CHECK(pixels[y][x][3] == 255);
+	}
 	OK(xuiSurfaceReleaseChecked(foreign));
 	OK(xuiSurfaceReleaseChecked(source));
 	OK(xuiSurfaceReleaseChecked(target));
