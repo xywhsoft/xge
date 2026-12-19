@@ -1,27 +1,15 @@
 """Offline XUI context/widget ownership and existing drag/drop reentry gates."""
 from pathlib import Path
+from xui_test_link import recorder_flags
+import sys
 import argparse, hashlib, json, os, shutil, subprocess, time
 
-SOURCES = ['tests/xui/xui_test_xrt_impl.c', 'modules/xlayout/xlayout.c',
-    'src/xui/core/xui_core.c', 'src/xui/accessibility/xui_native_accessibility.c',
-    'src/xui/core/xui_widget.c', 'src/xui/core/xui_callback_owned.c',
-    'src/xui/core/xui_owned_manager.c', 'src/xui/core/xui_owned_resource_slots.c',
-    'src/xui/core/xui_proxy_resource.c', 'src/xui/core/xui_icon.c',
-    'src/xui/core/xui_layout.c', 'src/xui/core/xui_input.c',
-    'src/xui/core/xui_edit.c', 'src/xui/core/xui_drag_drop.c', 'src/xui/accessibility/xui_accessibility.c',
-    'src/xui/core/xui_text.c', 'src/xui/core/xui_assets.c', 'src/xui/core/xui_builtin_atlas.c',
-    'src/xui/core/xui_unicode.c', 'src/xui/workflow/xui_flow_graph.c', 'src/xui/workflow/xui_workflow.c',
-    'src/xui/controls/xui_button.c',
-    'src/xui/controls/xui_checkbox.c',
-    'src/xui/controls/xui_check_card.c',
-    'src/xui/controls/xui_radio.c',
-    'src/xui/controls/xui_toggle.c',
-    'src/xui/controls/xui_slider.c',
-    'src/xui/controls/xui_range_slider.c',
-    'src/xui/controls/xui_scrollbar.c',
-    'src/xui/controls/xui_hyperlink.c', 'src/xui/controls/xui_page.c',
-    'src/xui/controls/xui_carousel.c', 'src/xui/controls/xui_breadcrumb.c',
-    'tests/xui/xui_test_proxy.c']
+# Query the real profile. Hand-maintained subsets omit the XGE render and
+# ownership code that a context now needs even for CPU-only checks.
+def suite_sources(root, profile):
+    command = [sys.executable, "tools/build/build.py", profile, "--sources-only"]
+    return ["single/xge.c", *subprocess.check_output(command, cwd=root, text=True).split(),
+            "tests/xui/xui_test_recorder.c", "tests/xui/xui_test_draw.c"]
 
 
 def main():
@@ -60,6 +48,11 @@ def main():
     common = ['-std=c11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
         '-Wno-unused-function', '-Wno-cast-function-type', '-DXGE_DEBUGMODE=0',
         '-DXRT_MODULE_MEMORY_DEBUG', '@config/includes.rsp']
+    profile = "ui-min" if args.tests == ["owned_widget"] else "default"
+    sources = suite_sources(root, profile)
+    wrap = [arg for arg in recorder_flags(root) if arg.startswith("-Wl,")]
+    if os.name == "nt":
+        common.append("-Wa,-mbig-obj")
     if args.tests == ['owned_widget']:
         # Base publishers need no optional controls. Match the linked source
         # set to that profile instead of enabling unlinked native providers.
@@ -67,11 +60,15 @@ def main():
         report['buildProfile'] = 'ui-min'
     if args.sanitize: common += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-fno-pie']
     libraries = ['-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32', '-lopengl32',
-                 '-lole32', '-loleaut32', '-lwinmm', '-lavrt'] if os.name == 'nt' else ['-lm', '-ldl', '-lpthread']
+                 '-lole32', '-loleaut32', '-lwinmm', '-lavrt', '-limm32', '-luuid', '-ldwrite', '-lcomctl32'] if os.name == 'nt' else ['-lm', '-ldl', '-lpthread', '-lX11', '-lXi', '-lXcursor', '-lGL']
     snapshots = []
     for opt in ('O0', 'O2'):
         flags = [*common, '-'+opt]
         def compile_source(source):
+            # The aggregate contains optional emoji locals even in ui-min.
+            flags = [*common, '-'+opt]
+            if source == 'single/xge.c':
+                flags += ['-Wno-error=unused-variable', '-Wno-error=unused-but-set-variable']
             pre = run(Path(source).stem+'-'+opt+'-pre', [cc, *flags, '-E', source]).stdout
             pre_hash = hashlib.sha256(pre).hexdigest()
             key = hashlib.sha256(json.dumps([compiler_hash, str(root), flags, source, pre_hash]).encode()).hexdigest()
@@ -88,12 +85,12 @@ def main():
             snapshots.append((source, flags, pre_hash)); save()
             print(opt, source, 'reuse' if reused else 'compile', flush=True)
             return obj
-        objects = [compile_source(source) for source in SOURCES]
+        objects = [compile_source(source) for source in sources]
         for test in (args.tests or ('lifetime', 'lifetime_observer', 'drag_drop_reentry', 'owned_callback', 'owned_payload', 'owned_layout', 'owned_widget', 'owned_choice', 'owned_navigation')):
             obj = compile_source('tests/xui/xui_'+test+'_test.c')
             executable = out/(test+'-'+opt+('.exe' if os.name == 'nt' else '.out'))
             run(test+'-'+opt+'-link', [cc, *flags, *(['-no-pie'] if args.sanitize else []),
-                obj, *objects, *libraries, '-o', executable])
+                obj, *objects, *wrap, *libraries, '-o', executable])
             if test=='owned_choice':
                 for kind in range(8):run(test+'-'+opt+'-'+str(kind)+'-run',[executable,str(kind)],required=False)
             else:run(test+'-'+opt+'-run', [executable], required=False)
