@@ -150,6 +150,64 @@ static void overlappingDamage(void)
 	}
 }
 
+/* Split the frame through both curved edges. Device pixels, including the
+ * translucent coverage over the backing color, must match full composition. */
+static void checkScaledDamage(xui_widget button)
+{
+	static unsigned char full[2 * H][2 * W][4], split[2 * H][2 * W][4];
+	const float scales[] = {1, 1.25f, 1.5f, 2};
+	const uint32_t backgrounds[] = {0, 0xf4f6faff, 0x171926ff};
+	xui_rect_i_t damage[] = {
+		{0, 0, 13, H}, {13, 0, 128, 15}, {13, 15, 128, H - 15}, {141, 0, W - 141, H}
+	};
+	xui_rect_i_t screen = {0, 0, W, H};
+	xui_theme_t saved = {.iSize = sizeof(saved)};
+	OK(xuiGetTheme(ui, &saved));
+	for (int n = 0; n < 4; ++n) {
+		float scale = scales[n];
+		OK(xuiSetRenderScale(ui, scale));
+		for (int b = 0; b < 3; ++b) {
+			xui_theme_t theme = saved;
+			theme.iBackgroundColor = backgrounds[b];
+			theme.iStateNormalColor = b == 2 ? 0x444963ff : 0xe7ebf5ff;
+			theme.iBorderColor = b == 2 ? 0x8b93aaff : 0x3e5071ff;
+			OK(xuiSetTheme(ui, &theme));
+			for (int rounded = 0; rounded < 2; ++rounded) {
+				xui_surface_read_extent_t size;
+				OK(xuiButtonSetRadius(button, rounded ? 8 : 0));
+				OK(xuiUpdate(ui, 1.0f / 60));
+				OK(xuiSurfaceClear(target, backgrounds[b]));
+				OK(xuiRender(ui, target, &screen, 1));
+				OK(xuiSurfaceReadPixels(target, full, W * 8, &size));
+				REQUIRE(size.iWidth == W * scale && size.iHeight == H * scale);
+				OK(xuiSurfaceClear(target, backgrounds[b]));
+				OK(xuiRender(ui, target, damage, 1));
+				if (!b) {
+					OK(xuiSurfaceReadPixels(target, split, W * 8, &size));
+					REQUIRE(!split[(int)(20 * scale)][(int)(30 * scale)][3]);
+				}
+				for (int part = 1; part < 4; ++part)
+					OK(xuiRender(ui, target, &damage[part], 1));
+				OK(xuiSurfaceReadPixels(target, split, W * 8, &size));
+				for (int row = 0; row < size.iHeight; ++row) {
+					if (memcmp(full[row], split[row], size.iWidth * 4u)) {
+						fprintf(stderr, "scale=%.2f bg=%d rounded=%d row=%d\n", scale, b, rounded, row);
+						REQUIRE(0);
+					}
+				}
+				if (!b) {
+					int corner = (int)(8 * scale);
+					REQUIRE(full[corner][corner][3] == (rounded ? 0 : 255));
+					REQUIRE(full[corner + 12][corner + 30][3] == 255);
+				}
+			}
+		}
+	}
+	OK(xuiSetRenderScale(ui, 1));
+	OK(xuiButtonSetRadius(button, 0));
+	OK(xuiSetTheme(ui, &saved));
+}
+
 static int inputDependentPaint(xui_widget w, xui_draw_context draw, uint32_t id, void* user)
 {
 	(void)id;
@@ -381,6 +439,7 @@ int main(void)
 	REQUIRE(initial.iSurfaceCount == final.iSurfaceCount && initial.iUsedBytes == final.iUsedBytes);
 	compose(button);
 	overlappingDamage();
+	checkScaledDamage(button);
 	checkStateCache(button);
 #if XUI_ENABLE_CHART
 	checkChart();

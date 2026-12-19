@@ -1271,7 +1271,27 @@ int xuiInternalComposeSurface(xui_composition_t* pComposition, xui_surface pSour
 		int iRet = __xuiXgeTargetBegin(pGroup, pTarget, &pComposition->tPass);
 		if ( iRet != XGE_OK ) return iRet;
 	}
-	return __xuiXgeSurfaceDraw(pSource, tSrc, __xuiScaleRect(tDst, pTarget->fScale), XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	float scale = pTarget->fScale;
+	xui_rect_t pixels = __xuiScaleRect(tDst, scale);
+	if ( scale != (int)scale &&
+	     (tSrc.fW != pSource->iLogicalWidth || tSrc.fH != pSource->iLogicalHeight) ) {
+		/* Each cache texel grid starts at local zero. At fractional density
+		 * its rounded width can differ from the snapped world width by one
+		 * pixel. Slicing source and destination separately then changes the
+		 * sampling ratio. Keep the full quad and scissor just this damage. */
+		if ( !pixels.fW || !pixels.fH ) return XUI_OK;
+		xui_rect_t world = {tDst.fX - tSrc.fX, tDst.fY - tSrc.fY,
+			pSource->iLogicalWidth, pSource->iLogicalHeight};
+		int result = xgeFlush();
+		if ( result != XGE_OK ) return result;
+		xgeClipSetPixels(__xuiXgePixelRect(pixels));
+		result = __xuiXgeSurfaceDraw(pSource, (xui_rect_t){0}, __xuiScaleRect(world, scale),
+			XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+		int flushed = xgeFlush();
+		xgeClipClear();
+		return result == XGE_OK ? flushed : result;
+	}
+	return __xuiXgeSurfaceDraw(pSource, tSrc, pixels, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 }
 
 int xuiInternalComposeEnd(xui_composition_t* pComposition)
