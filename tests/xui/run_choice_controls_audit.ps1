@@ -21,7 +21,7 @@ try {
         'check_card', 'indicator_pixel', 'style_basic_choices')
     foreach ($test in $tests) {
         $exe = Join-Path $out "xui_${test}_test.exe"
-        & gcc @flags "tests/xui/xui_${test}_test.c" tests/xui/xui_test_proxy.c @libs -o $exe
+        & python tests/xui/run_internal.py --sdk $library --link gcc @flags -UXGE_DLL -UXUI_DLL "tests/xui/xui_${test}_test.c" -o $exe
         if ($LASTEXITCODE) { throw "Compile failed: $test ($LASTEXITCODE)" }
         & $exe
         if ($LASTEXITCODE) { throw "Test failed: $test ($LASTEXITCODE)" }

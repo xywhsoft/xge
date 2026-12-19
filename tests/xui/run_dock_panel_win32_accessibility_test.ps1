@@ -23,9 +23,9 @@ $exe = Join-Path $out 'xui_dock_panel_win32_accessibility_test.exe'
 
 Push-Location -LiteralPath $source
 try {
-    & gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 `
+    & python tests/xui/run_internal.py --sdk $sdk --link gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DEBUGMODE=0 `
         '@config/includes.rsp' "$PSScriptRoot/xui_dock_panel_win32_accessibility_test.c" `
-        "$PSScriptRoot/xui_test_proxy.c" $lib -o $exe -lm -luser32 -lole32 -loleaut32 -luuid -limm32
+        -o $exe -lm -luser32 -lole32 -loleaut32 -luuid -limm32
     if ($LASTEXITCODE -ne 0) { throw "DockPanel UIA probe build failed: $LASTEXITCODE" }
 } finally {
     Pop-Location

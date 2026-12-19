@@ -23,9 +23,8 @@ try {
         'hyperlink_acceptance', 'text_dpi', 'accessibility', 'style_basic_buttons')
     if ($NativeSmoke) { $tests += 'hyperlink_win32' }
     foreach ($test in $tests) {
-        $proxy = @(if ($test -notin 'button', 'hyperlink_win32') { 'tests/xui/xui_test_proxy.c' })
         $exe = Join-Path $out "xui_${test}_test.exe"
-        & gcc @flags "tests/xui/xui_${test}_test.c" @proxy @libs -o $exe
+        & python tests/xui/run_internal.py --sdk $library --link gcc @flags -UXGE_DLL -UXUI_DLL "tests/xui/xui_${test}_test.c" -o $exe
         if ($LASTEXITCODE -ne 0) { throw "Compile failed: $test" }
     }
     $failed = @()

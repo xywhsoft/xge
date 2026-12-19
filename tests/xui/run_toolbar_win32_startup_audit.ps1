@@ -51,10 +51,9 @@ $oldTmp, $oldTemp = $env:TMP, $env:TEMP
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
     $env:TMP = $env:TEMP = "$out/tmp"
-    & gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type `
-        -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 '@config/includes.rsp' -o $exe `
-        tests/xui/xui_toolbar_win32_accessibility_test.c tests/xui/xui_test_proxy.c `
-        $sdkFiles[1] -lm -luser32 -lole32 -loleaut32 *> "$out/build.log"
+    & python tests/xui/run_internal.py --sdk $sdk --link gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type `
+        -DXGE_DEBUGMODE=0 '@config/includes.rsp' -o $exe `
+        tests/xui/xui_toolbar_win32_accessibility_test.c -lm -luser32 -lole32 -loleaut32 *> "$out/build.log"
     if ($LASTEXITCODE -ne 0) { throw "Test build failed; see $out/build.log" }
 
     $live = @(for ($i = 1; $i -le $LiveRuns; ++$i) {

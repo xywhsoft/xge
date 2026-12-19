@@ -103,7 +103,11 @@ def main():
     parser.add_argument("--sdk", help="shared SDK build directory including link.rsp and its objects")
     parser.add_argument("--memory", action="store_true", help="build an allocation-fault SDK")
     parser.add_argument("--link", nargs=argparse.REMAINDER, help="link a white-box suite using the given compiler and flags")
+    parser.add_argument("--wrap-flags", action="store_true", help="print ld switches for separately compiled test recorder sources")
     args = parser.parse_args()
+    if args.wrap_flags:
+        print(*[f for f in recorder_flags() if f.startswith("-Wl,")], sep="\n")
+        return
     sdk = ROOT / (args.sdk or ("build/xui-mem" if args.memory else "build"))
     if not args.sdk:
         command = [sys.executable, "tools/build/build.py", "default"]

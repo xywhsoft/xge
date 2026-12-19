@@ -14,8 +14,8 @@ $exe = Join-Path $run 'xui_file_dialog_session_test.exe'
 $repo = Join-Path $PSScriptRoot '../..'
 Push-Location -LiteralPath $repo
 try {
-    & gcc '-O2' '-Wall' '-Wextra' '-DXGE_DLL' '-DXUI_DLL' '@config/includes.rsp' `
-        'tests/xui/xui_file_dialog_session_test.c' 'tests/xui/xui_test_proxy.c' $lib '-lm' '-o' $exe
+    & python tests/xui/run_internal.py --sdk $build --link gcc '-O2' '-Wall' '-Wextra' '@config/includes.rsp' `
+        'tests/xui/xui_file_dialog_session_test.c' '-lm' '-o' $exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location

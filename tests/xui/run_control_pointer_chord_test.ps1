@@ -23,7 +23,7 @@ try {
         '-Wno-cast-function-type', '-DXGE_DLL', '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
     $libs = @($library, '-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32',
         '-lopengl32', '-lole32', '-lwinmm', '-lavrt')
-    & gcc @flags -o $exe tests/xui/xui_control_pointer_chord_test.c tests/xui/xui_test_proxy.c @libs
+    & python tests/xui/run_internal.py --sdk (Split-Path -Parent $library) --link gcc @flags -UXGE_DLL -UXUI_DLL -o $exe tests/xui/xui_control_pointer_chord_test.c
     if ($LASTEXITCODE -ne 0) { throw "Compile failed ($LASTEXITCODE)" }
     if ($Win32) { & $exe --win32 } else { & $exe }
     $status = $LASTEXITCODE

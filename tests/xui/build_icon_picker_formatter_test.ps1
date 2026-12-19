@@ -1,6 +1,5 @@
-# Direct CPU suite. Use -MemoryDiagnostics with a DLL built with
-# tools/build/build.py default <sdk-dir> --define XRT_MODULE_MEMORY_DEBUG=1.
-# -CompareSdkDir runs the exact same clients against a second DLL.
+# Link each SDK's own objects so --wrap observes the production paint calls.
+# Use -MemoryDiagnostics with an XRT_MODULE_MEMORY_DEBUG=1 build.
 param(
     [Parameter(Mandatory)][string]$SdkDir,
     [Parameter(Mandatory)][string]$OutDir,
@@ -22,22 +21,17 @@ if ($compare) {
     $secondary = New-Item -ItemType Directory -Path "$out/compare"
     $images += @{ Sdk=$compare; Run=$secondary.FullName }
 }
-foreach ($image in $images) {
-    Copy-Item -LiteralPath "$($image.Sdk)/xge.dll" -Destination $image.Run
-}
-
 $flags = @("-$Optimization", '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unused-function',
-           '-Wno-cast-function-type', '-DXGE_DLL', '-DXUI_DLL', '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
+           '-Wno-cast-function-type', '-DXGE_DEBUGMODE=0', '@config/includes.rsp')
 if (-not $MemoryDiagnostics) { $flags += '-DXRT_EXCLUDE_MEMORY_DEBUG' }
 $failed = $false
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
     foreach ($name in 'xui_icon_picker_format_lifetime_test', 'xui_icon_picker_owned_formatter_test') {
-        $exe = Join-Path $primary.FullName "$name.exe"
-        & gcc @flags "tests/xui/$name.c" tests/xui/xui_test_proxy.c "$sdk/xge.lib" -o $exe 2>&1 | Tee-Object "$out/$name-build.log"
-        if ($LASTEXITCODE -ne 0) { throw "Test build failed: $name" }
         foreach ($image in $images) {
-            if ($image.Run -ne $primary.FullName) { Copy-Item -LiteralPath $exe -Destination $image.Run }
+            $exe = Join-Path $image.Run "$name.exe"
+            & python tests/xui/run_internal.py --sdk $image.Sdk --link gcc @flags "tests/xui/$name.c" -o $exe 2>&1 | Tee-Object "$($image.Run)/$name-build.log"
+            if ($LASTEXITCODE -ne 0) { throw "Test build failed: $name" }
             & "$($image.Run)/$name.exe" 2>&1 | Tee-Object "$($image.Run)/$name.log"
             $code = $LASTEXITCODE
             Write-Host "$($image.Run)/$name exit=$code"

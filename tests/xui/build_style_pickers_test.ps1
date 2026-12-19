@@ -10,15 +10,16 @@ try {
     $out = 'build/style_pickers'
     $objectDir = Join-Path $out 'objects'
     New-Item -ItemType Directory -Force $objectDir | Out-Null
-    # These suites use the fake proxy and do not need the engine's document image backend.
+    # The tests include private controls and may build an overlaid Popup or Menu.
     $disabled = @('XUI_ENABLE_DOCUMENT', 'XUI_ENABLE_DOCUMENT_VIEW', 'XUI_ENABLE_DOCUMENT_EDITOR',
         'XUI_ENABLE_MESSAGE_LIST', 'XUI_ENABLE_WEBVIEW')
     $manifestFlags = @(foreach ($name in $disabled) { '--define'; "$name=0" })
     $sourceOutput = & python tools/build/build.py --sources-only @manifestFlags
     if ($LASTEXITCODE -ne 0 -or -not $sourceOutput) { throw 'Source manifest generation failed' }
-    $engineProxy = 'src/xui/core/xui_proxy_xge.c'
-    $sources = @('tests/xui/xui_test_proxy.c', 'tests/xui/xui_test_xrt_impl.c') +
-        @(($sourceOutput -join ' ') -split '\s+' | Where-Object { $_ -and $_ -ne $engineProxy })
+    $sources = @('single/xge.c', 'tests/xui/xui_test_recorder.c', 'tests/xui/xui_test_draw.c') +
+        @(($sourceOutput -join ' ') -split '\s+' | Where-Object { $_ })
+    $wrap = @(& python tests/xui/run_internal.py --wrap-flags)
+    if ($LASTEXITCODE -ne 0 -or !$wrap) { throw 'Missing recorder link flags' }
     $pickerSources = @{
         combobox = 'src/xui/controls/xui_combobox.c'
         cascader = 'src/xui/controls/xui_cascader.c'
@@ -26,16 +27,16 @@ try {
         date_picker = 'src/xui/controls/xui_date_picker.c'
         icon_picker = 'src/xui/core/xui_icon_picker.c'
     }
-    $flags = @('-O2', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter',
+    $flags = @('-O2', '-Wa,-mbig-obj', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter',
         '-Wno-unused-function', '-Wno-cast-function-type', '-DXGE_DEBUGMODE=0',
         '-ffunction-sections', '-fdata-sections', '@config/includes.rsp')
     $flags += @($disabled | ForEach-Object { "-D$_=0" })
     $libs = @('-lm', '-lws2_32', '-liphlpapi', '-lgdi32', '-luser32', '-lshell32',
-        '-lole32', '-loleaut32', '-luuid', '-limm32', '-lwinmm', '-lavrt')
+        '-lole32', '-loleaut32', '-luuid', '-limm32', '-lwinmm', '-lavrt', '-ldwrite', '-lopengl32', '-lcomctl32')
     $objects = [ordered]@{}
     $headers = Get-ChildItem -Path 'include', 'src/xui', 'extlibs/xrt', 'modules/xlayout' -Recurse -File |
         Where-Object { $_.Extension -in '.h', '.inc', '.inl' }
-    $headers += Get-Item $PSCommandPath, 'config/includes.rsp', 'config/modules.json', 'tests/xui/xui_test_proxy.h'
+    $headers += Get-Item $PSCommandPath, 'config/includes.rsp', 'config/modules.json', 'tests/xui/xui_test_recorder.h'
     $latestHeader = ($headers | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum
     foreach ($source in $sources) {
         $object = Join-Path $objectDir ($source.Replace('/', '_') + '.o')
@@ -71,7 +72,7 @@ try {
                 ForEach-Object { $objects[$_] })
         }
         $exe = "$out/${name}${suffix}.exe"
-        & gcc @flags '-Wl,--gc-sections' -o $exe $test @linkObjects @libs
+        & gcc @flags '-Wl,--gc-sections' -o $exe $test @linkObjects @wrap @libs
         if ($LASTEXITCODE -ne 0) { throw "Build failed: $name" }
         & ".\$exe"
         if ($LASTEXITCODE -ne 0) { throw "Tests failed: $name" }

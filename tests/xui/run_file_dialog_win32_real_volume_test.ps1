@@ -25,9 +25,9 @@ $probe = 'xui_file_dialog_win32_real_volume_test'
 $exe = Join-Path $out "$probe.exe"
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '../..')
 try {
-    & gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type `
-        -DXGE_DLL -DXUI_DLL -DXGE_DEBUGMODE=0 "-I$sdk/source/include" '@config/includes.rsp' `
-        "tests/xui/$probe.c" tests/xui/xui_test_proxy.c $lib -o $exe '-Wl,--no-insert-timestamp' `
+    & python tests/xui/run_internal.py --sdk $sdk --link gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type `
+        -DXGE_DEBUGMODE=0 "-I$sdk/source/include" '@config/includes.rsp' `
+        "tests/xui/$probe.c" -o $exe '-Wl,--no-insert-timestamp' `
         -lm -lws2_32 -liphlpapi -lgdi32 -luser32 -lshell32 -lopengl32 -lole32 -loleaut32 -lwinmm -lavrt
     if ($LASTEXITCODE) { throw 'FileDialog real-volume probe build failed.' }
 } finally { Pop-Location }
