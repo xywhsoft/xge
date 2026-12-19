@@ -1360,6 +1360,7 @@ XUI_API xui_widget_type xuiToggleGetType(xui_context pContext)
 	}
 	__xuiToggleRegisterStyleProperties(pContext, pType);
 	pType->onPreparePaint = __xuiTogglePreparePaint;
+	pType->bCachedInputStates = true;
 	pType->pAccessibleAdapter = &g_xuiToggleAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_toggle_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);

@@ -1216,6 +1216,7 @@ XUI_API xui_widget_type xuiRadioGetType(xui_context pContext)
 	}
 	__xuiRadioRegisterStyleProperties(pContext, pType);
 	pType->onPreparePaint = __xuiRadioPreparePaint;
+	pType->bCachedInputStates = true;
 	pType->pAccessibleAdapter = &g_xuiRadioAccessible;
 #if XUI_ENABLE_RADIO_GROUP
 	pType->onParentChanged = xuiInternalRadioGroupOptionParentChanged;

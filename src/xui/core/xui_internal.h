@@ -777,6 +777,9 @@ struct xui_widget_type_t {
 	xui_layout_t tLayout;
 	xui_cache_policy_t tCachePolicy;
 	int iWidgetCount;
+	/* The builtin renderer paints every input state from its cache slot ID.
+	 * Custom renderers and types that read live input during paint opt out. */
+	bool bCachedInputStates;
 	int bBuiltin;
 	/* Builtin descriptors can retry a partially failed property initialization. */
 	int bStylePropertiesReady;

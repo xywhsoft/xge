@@ -126,6 +126,46 @@ static void compose(void)
 	xgeRenderTargetFree(&host);
 }
 
+static int inputDependentPaint(xui_widget w, xui_draw_context draw, uint32_t id, void* user)
+{
+	(void)id;
+	(void)user;
+	uint32_t color = (xuiWidgetGetInputState(w) & XUI_WIDGET_STATE_HOVER) ? 0x00ff00ff : 0xff0000ff;
+	return xuiDrawBox(draw, (xui_rect_t){0, 0, 101, 35}, 0, color, 0, 0);
+}
+
+static int movePointer(int x, int y)
+{
+	OK(xuiInputPointerMove(ui, x, y, 0));
+	OK(xuiDispatchPendingEvents(ui));
+	return render();
+}
+
+static void checkStateCache(xui_widget button)
+{
+	OK(xuiButtonSetColors(button, 0x2465ebff, 0xff2020ff, 0x2465ebff, 0x2465ebff, 0x2465ebff));
+	REQUIRE(render() > 0);
+	REQUIRE(movePointer(20, 20) == 0);
+	REQUIRE(xuiGetHoverWidget(ui) == button && pixels[20][20][0] > 240);
+	REQUIRE(movePointer(W - 1, H - 1) == 0 && pixels[20][20][2] > 220);
+	xui_style_property_t prop = {.iSize = sizeof(prop), .sName = "button.radius",
+		.iDirtyFlags = XUI_STYLE_DIRTY_DEFAULT,
+		.tValue = {.iSize = sizeof(prop.tValue), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 9}};
+	xui_state_style_desc_t state = {.iSize = sizeof(state), .sClass = "round-on-hover",
+		.iStateMask = XUI_WIDGET_STATE_HOVER, .pProperties = &prop, .iPropertyCount = 1};
+	OK(xuiStyleSetStateClass(ui, &state));
+	OK(xuiWidgetAddStyleClass(button, state.sClass));
+	render();
+	REQUIRE(movePointer(20, 20) > 0 && !pixels[8][8][3]);
+	REQUIRE(movePointer(W - 1, H - 1) > 0 && pixels[8][8][3] == 255);
+	OK(xuiWidgetRemoveStyleClass(button, state.sClass));
+	OK(xuiStyleRemoveStateClass(ui, state.sClass, state.iStateMask));
+	OK(xuiWidgetSetCacheRenderCallback(button, inputDependentPaint, NULL));
+	REQUIRE(render() > 0 && pixels[20][20][0] == 255);
+	REQUIRE(movePointer(20, 20) > 0 && pixels[20][20][1] == 255);
+	REQUIRE(movePointer(W - 1, H - 1) > 0 && pixels[20][20][0] == 255);
+}
+
 #if XUI_ENABLE_CHART
 static void checkChart(void)
 {
@@ -312,6 +352,7 @@ int main(void)
 	OK(xuiGetCacheStats(ui, &final));
 	REQUIRE(initial.iSurfaceCount == final.iSurfaceCount && initial.iUsedBytes == final.iUsedBytes);
 	compose();
+	checkStateCache(button);
 #if XUI_ENABLE_CHART
 	checkChart();
 #endif

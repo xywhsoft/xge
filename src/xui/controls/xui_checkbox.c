@@ -1102,6 +1102,7 @@ XUI_API xui_widget_type xuiCheckBoxGetType(xui_context pContext)
 	}
 	__xuiCheckBoxRegisterStyleProperties(pContext, pType);
 	pType->onPreparePaint = __xuiCheckBoxPreparePaint;
+	pType->bCachedInputStates = true;
 	pType->pAccessibleAdapter = &g_xuiCheckBoxAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_checkbox_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);

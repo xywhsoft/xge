@@ -1521,6 +1521,7 @@ XUI_API xui_widget_type xuiButtonGetType(xui_context pContext)
 	}
 	__xuiButtonRegisterStyleProperties(pContext, pType);
 	pType->onPreparePaint = __xuiButtonPreparePaint;
+	pType->bCachedInputStates = true;
 	pType->pAccessibleAdapter = &g_xuiButtonAccessible;
 	    static const size_t fontOffsets[]={offsetof(xui_button_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);

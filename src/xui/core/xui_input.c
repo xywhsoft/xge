@@ -536,9 +536,17 @@ static int __xuiInputSetWidgetFlag(xui_widget pWidget, uint32_t iFlag, int bEnab
 	if ( pWidget->iInputState == iOldState ) {
 		return XUI_OK;
 	}
+	uint32_t iStyleVersion = pWidget->iStyleVersion;
 	iRet = xuiWidgetResolveStyle(pWidget);
 	if ( iRet != XUI_OK ) {
 		return iRet;
+	}
+	/* A state change can select an existing surface. Rebuild only when the
+	 * resolved style changed or painting depends on the current live state. */
+	if ( pWidget->pType && pWidget->pType->bCachedInputStates &&
+	     pWidget->onCacheRender == pWidget->pType->onCacheRender &&
+	     pWidget->iStyleVersion == iStyleVersion ) {
+		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_RENDER);
 	}
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
