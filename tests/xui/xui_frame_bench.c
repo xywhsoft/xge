@@ -26,6 +26,16 @@ static xui_flow_graph graph;
 static int frames = 80, button_count = MAX_BUTTONS, rounded;
 static unsigned char pixels[H][W][4];
 
+#ifdef XUI_FRAME_PROBE
+void xuiFrameProbeStart(void);
+void xuiFrameProbeStop(void);
+void xuiFrameProbeCollect(int drawn);
+void xuiFrameProbeReport(int samples);
+#define PROBE_COLUMNS ",composition_passes,passes,flushes,targets,paths,xrt_allocs"
+#else
+#define PROBE_COLUMNS ""
+#endif
+
 static double now_ms(void)
 {
 #ifdef _WIN32
@@ -184,6 +194,9 @@ static void measure(enum scenario mode)
 		if (mode == DRAG) dirty = (xui_rect_i_t){12, 852, 320, 32};
 		/* Manual offscreen runs accumulate draw and batch counts. */
 		xge_frame_stats_t previous = xgeFrameStatsGet();
+#ifdef XUI_FRAME_PROBE
+		if (i >= warmup) xuiFrameProbeStart();
+#endif
 		double start = now_ms();
 		OK(xgeBegin());
 		input(mode, i);
@@ -194,9 +207,15 @@ static void measure(enum scenario mode)
 		}
 		OK(xgeEnd());
 		double elapsed = now_ms() - start;
+#ifdef XUI_FRAME_PROBE
+		if (i >= warmup) xuiFrameProbeStop();
+#endif
 		xge_frame_stats_t frame = xgeFrameStatsGet();
 		xui_render_stats_t render = {.iSize = sizeof(render)};
 		if (mode != SKIP) OK(xuiGetRenderStats(ui, &render));
+#ifdef XUI_FRAME_PROBE
+		if (i >= warmup) xuiFrameProbeCollect(render.iDrawnCaches);
+#endif
 		CHECK(render.iRecoveredErrors == 0);
 		if (mode == HOVER) CHECK(xuiGetHoverWidget(ui) == buttons[i & 1]);
 		if (mode == FULL) CHECK(!render.iUpdatedCaches && render.iDrawnCaches >= button_count);
@@ -228,10 +247,14 @@ static void measure(enum scenario mode)
 	uint32_t digest = 2166136261u;
 	for (size_t i = 0; i < sizeof(pixels); ++i) digest = (digest ^ ((unsigned char*)pixels)[i]) * 16777619u;
 	qsort(times, samples, sizeof(times[0]), compare_ms);
-	printf("%s,%d,%d,%d,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,%d,%d,%zu,%08x\n", names[mode],
+	printf("%s,%d,%d,%d,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,%d,%d,%zu,%08x", names[mode],
 		button_count, rounded, samples, (times[(samples-1)/2]+times[samples/2])/2, times[(95*samples-1)/100],
 		(double)draws/samples, (double)batches/samples, (double)rebuilt/samples, (double)composed/samples,
 		layouts, cache.iSurfaceCount, cache.iUsedBytes, digest);
+#ifdef XUI_FRAME_PROBE
+	xuiFrameProbeReport(samples);
+#endif
+	putchar('\n');
 	fflush(stdout);
 }
 
@@ -266,7 +289,7 @@ int main(int argc, char** argv)
 	OK(xuiWidgetSetLayoutType(root, XUI_LAYOUT_MANUAL));
 	OK(xuiWidgetSetRect(root, (xui_rect_t){0, 0, W, H}));
 	make_grid();
-	puts("scenario,buttons,rounded,samples,median_ms,p95_ms,draws,batches,updated,composed,layouts,surfaces,bytes,digest");
+	puts("scenario,buttons,rounded,samples,median_ms,p95_ms,draws,batches,updated,composed,layouts,surfaces,bytes,digest" PROBE_COLUMNS);
 	measure(COLD);
 	measure(SKIP);
 	measure(FULL);
