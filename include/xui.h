@@ -13477,6 +13477,81 @@ XUI_API int xuiTableViewGetColumnResizeCount(xui_widget pWidget);
 XUI_API int xuiTableViewGetChangeCount(xui_widget pWidget);
 #endif
 
+/* 树形表格。节点 ID 非负且唯一，根的 iParent 为 -1，可按任意顺序导入。
+ * 列标题、列标识及单元格文本均复制。缺少的尾部单元格按空字符串处理。 */
+#if XUI_ENABLE_TREE_GRID
+typedef struct xui_tree_grid_node_t {
+	int iId, iParent;
+	const char* const* arrCells;
+	int iCellCount;
+	int bExpanded, bDisabled, bReadOnly;
+} xui_tree_grid_node_t;
+
+typedef struct xui_tree_grid_desc_t {
+	uint32_t iSize;
+	const xui_table_view_column_t* arrColumns;
+	int iColumnCount;
+	const xui_tree_grid_node_t* arrNodes;
+	int iNodeCount;
+	int iTreeColumn; /* Visible text column, defaults to 0. */
+	float fIndent, fRowHeight, fHeaderHeight;
+	xui_font pFont;
+	int bCellSelection; /* Default is row selection. */
+	int iScrollbarMode;
+	xui_table_view_colors_t tColors;
+	/* Optional TableGrid host. A display-only tree needs just TableView. */
+	int bEditable, iEditMode;
+} xui_tree_grid_desc_t;
+
+#define XUI_TREE_GRID_EVENT_SELECT 1
+#define XUI_TREE_GRID_EVENT_EXPAND 2
+#define XUI_TREE_GRID_EVENT_SORT   3
+#define XUI_TREE_GRID_EVENT_EDIT   4
+#define XUI_TREE_GRID_EVENT_ACTIVATE 5
+
+/* Notifications for user actions. Row selection uses column -1, sort uses
+ * node -1. bValue is expanded for EXPAND and descending for SORT. */
+typedef void (*xui_tree_grid_event_proc)(xui_widget pWidget, int iEvent, int iNodeId,
+	int iColumn, int bValue, void* pUser);
+
+XUI_API xui_widget_type xuiTreeGridGetType(xui_context pContext);
+XUI_API int xuiTreeGridCreate(xui_context pContext, xui_widget* ppWidget, const xui_tree_grid_desc_t* pDesc);
+/* Borrowed parts. The tree owns their data adapter, rows, sort and selection hooks. */
+XUI_API xui_widget xuiTreeGridGetTableView(xui_widget pWidget);
+XUI_API xui_widget xuiTreeGridGetTableGrid(xui_widget pWidget);
+XUI_API int xuiTreeGridSetColumns(xui_widget pWidget, const xui_table_view_column_t* arrColumns, int iCount, int iTreeColumn);
+XUI_API int xuiTreeGridSetNodes(xui_widget pWidget, const xui_tree_grid_node_t* arrNodes, int iCount);
+XUI_API int xuiTreeGridAddNode(xui_widget pWidget, const xui_tree_grid_node_t* pNode);
+/* Removes the entire subtree. Pass NULL, 0 to SetNodes to clear all nodes. */
+XUI_API int xuiTreeGridRemoveNode(xui_widget pWidget, int iNodeId);
+XUI_API int xuiTreeGridGetNodeCount(xui_widget pWidget);
+XUI_API int xuiTreeGridGetNodeState(xui_widget pWidget, int iNodeId, xui_tree_node_state_t* pState);
+XUI_API int xuiTreeGridGetVisibleCount(xui_widget pWidget);
+/* Index and ID queries return -1 for missing or hidden rows. */
+XUI_API int xuiTreeGridGetVisibleNode(xui_widget pWidget, int iRow);
+XUI_API int xuiTreeGridGetVisibleIndex(xui_widget pWidget, int iNodeId);
+XUI_API int xuiTreeGridSetExpanded(xui_widget pWidget, int iNodeId, int bExpanded);
+XUI_API int xuiTreeGridSetAllExpanded(xui_widget pWidget, int bExpanded);
+XUI_API int xuiTreeGridEnsureVisible(xui_widget pWidget, int iNodeId);
+/* -1 clears the selection. Selecting a hidden node also opens its ancestors. */
+XUI_API int xuiTreeGridSetSelected(xui_widget pWidget, int iNodeId, int iColumn);
+XUI_API int xuiTreeGridGetSelected(xui_widget pWidget, int* pColumn);
+/* Borrowed until the cell changes or its node is replaced/removed. */
+XUI_API const char* xuiTreeGridGetCellText(xui_widget pWidget, int iNodeId, int iColumn);
+XUI_API int xuiTreeGridSetCellText(xui_widget pWidget, int iNodeId, int iColumn, const char* sText);
+/* Stable sibling sort. Column -1 restores insertion order. */
+XUI_API int xuiTreeGridSetSort(xui_widget pWidget, int iColumn, int bDescending);
+XUI_API int xuiTreeGridSetIndent(xui_widget pWidget, float fIndent);
+/* Coordinates are local to TreeGrid. Misses return -1, -1, 0. */
+XUI_API int xuiTreeGridHitTest(xui_widget pWidget, float fX, float fY, int* pNodeId, int* pColumn, int* pExpander);
+XUI_API int xuiTreeGridGetCellRect(xui_widget pWidget, int iNodeId, int iColumn, xui_rect_t* pRect);
+XUI_API int xuiTreeGridSetOnEvent(xui_widget pWidget, xui_tree_grid_event_proc onEvent, void* pUser);
+XUI_API int xuiTreeGridSetOnEventOwned(xui_widget pWidget, xui_tree_grid_event_proc onEvent, void* pUser, const xui_callback_owner_t* pOwner);
+/* Like TableGrid, edit commands return 1 for accepted and 0 for refused. */
+XUI_API int xuiTreeGridBeginEdit(xui_widget pWidget, int iNodeId, int iColumn);
+XUI_API int xuiTreeGridEndEdit(xui_widget pWidget, int bCommit);
+#endif
+
 /* 取数据网格控件类型。 */
 #if XUI_ENABLE_TABLE_GRID
 XUI_API xui_widget_type xuiTableGridGetType(xui_context pContext);
