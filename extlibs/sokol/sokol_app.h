@@ -10446,7 +10446,7 @@ _SOKOL_PRIVATE bool _sapp_android_init_egl(void) {
     }
     EGLint alpha_size = _sapp.desc.alpha ? 8 : 0;
     const EGLint cfg_attributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
@@ -10602,11 +10602,19 @@ _SOKOL_PRIVATE void _sapp_android_update_dimensions(ANativeWindow* window, bool 
 }
 
 _SOKOL_PRIVATE void _sapp_android_cleanup(void) {
-    if (_sapp.android.surface != EGL_NO_SURFACE) {
-        /* egl context is bound, cleanup gracefully */
-        if (_sapp.init_called && !_sapp.cleanup_called) {
-            _sapp_call_cleanup();
+    if (_sapp.init_called && !_sapp.cleanup_called) {
+        /* The final window may have been released before Activity.onDestroy.
+           Rebind the existing context for application and renderer teardown. */
+        if (_sapp.android.surface == EGL_NO_SURFACE && _sapp.android.context != EGL_NO_CONTEXT) {
+            const EGLint attrs[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+            _sapp.android.surface = eglCreatePbufferSurface(_sapp.android.display, _sapp.android.config, attrs);
+            if (_sapp.android.surface != EGL_NO_SURFACE &&
+                !eglMakeCurrent(_sapp.android.display, _sapp.android.surface, _sapp.android.surface, _sapp.android.context)) {
+                eglDestroySurface(_sapp.android.display, _sapp.android.surface);
+                _sapp.android.surface = EGL_NO_SURFACE;
+            }
         }
+        if (_sapp.android.surface != EGL_NO_SURFACE) _sapp_call_cleanup();
     }
     /* always try to cleanup by destroying egl context */
     _sapp_android_cleanup_egl();
@@ -10627,6 +10635,11 @@ _SOKOL_PRIVATE void _sapp_android_frame(void) {
     _sapp_android_update_dimensions(_sapp.android.current.window, false);
     _sapp_frame();
     eglSwapBuffers(_sapp.android.display, _sapp.android.surface);
+    if (_sapp.quit_requested && !_sapp.quit_ordered) {
+        _sapp_android_app_event(SAPP_EVENTTYPE_QUIT_REQUESTED);
+        if (_sapp.quit_requested) _sapp.quit_ordered = true;
+    }
+    if (_sapp.quit_ordered) _sapp_android_shutdown();
 }
 
 _SOKOL_PRIVATE bool _sapp_android_touch_event(const AInputEvent* e) {
@@ -10688,11 +10701,18 @@ _SOKOL_PRIVATE bool _sapp_android_key_event(const AInputEvent* e) {
         return false;
     }
     if (AKeyEvent_getKeyCode(e) == AKEYCODE_BACK) {
-        /* FIXME: this should be hooked into a "really quit?" mechanism
-           so the app can ask the user for confirmation, this is currently
-           generally missing in sokol_app.h
-        */
+#if defined(XGE_STATIC_BUILD)
+        if (!_sapp_events_enabled()) return false;
+        const int action = AKeyEvent_getAction(e);
+        if (action == AKEY_EVENT_ACTION_DOWN || action == AKEY_EVENT_ACTION_UP) {
+            _sapp_init_event(action == AKEY_EVENT_ACTION_DOWN ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP);
+            _sapp.event.key_code = SAPP_KEYCODE_ESCAPE;
+            _sapp.event.key_repeat = AKeyEvent_getRepeatCount(e) > 0;
+            _sapp_call_event(&_sapp.event);
+        }
+#else
         _sapp_android_shutdown();
+#endif
         return true;
     }
     return false;
@@ -10769,7 +10789,7 @@ _SOKOL_PRIVATE int _sapp_android_main_cb(int fd, int events, void* data) {
                 if (_sapp.android.current.window != NULL) {
                     _sapp_android_cleanup_egl_surface();
                 }
-                if (_sapp.android.pending.window != NULL) {
+                if (_sapp.android.pending.window != NULL && _sapp.android.display != EGL_NO_DISPLAY) {
                     if (_sapp_android_init_egl_surface(_sapp.android.pending.window)) {
                         _sapp_android_update_dimensions(_sapp.android.pending.window, true);
                     } else {

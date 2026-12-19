@@ -8,6 +8,8 @@
 
 extern sapp_desc __xgeMakeSokolDesc(void);
 extern int xgeAndroidStartV1(ANativeActivity*) __attribute__((weak));
+extern void xgeAndroidSuspendV1(void) __attribute__((weak));
+extern void xgeAndroidResumeV1(void) __attribute__((weak));
 extern void xgeAndroidStopV1(void) __attribute__((weak));
 extern void xgeAndroidFinalizeV1(void) __attribute__((weak));
 
@@ -34,7 +36,16 @@ static void frame(void)
 
 static void event(const sapp_event* e)
 {
-	if (ready) engine.event_cb(e);
+	if (!ready) return;
+	if (e->type == SAPP_EVENTTYPE_SUSPENDED || e->type == SAPP_EVENTTYPE_RESUMED) {
+		const int paused = e->type == SAPP_EVENTTYPE_SUSPENDED;
+		sapp_event focus = *e;
+		focus.type = paused ? SAPP_EVENTTYPE_UNFOCUSED : SAPP_EVENTTYPE_FOCUSED;
+		engine.event_cb(&focus);
+		if (paused && xgeAndroidSuspendV1) xgeAndroidSuspendV1();
+		if (!paused && xgeAndroidResumeV1) xgeAndroidResumeV1();
+	}
+	engine.event_cb(e);
 }
 
 static void stop(void)
