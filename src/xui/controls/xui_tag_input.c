@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TAG_INPUT
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 
 #include <limits.h>
@@ -75,6 +76,8 @@ typedef struct xui_tag_input_data_t {
 	float fTagGap;
 	float fRowGap;
 	xui_rect_t tInputRect;
+	float fRadius;
+	float fTagRadius;
 } xui_tag_input_data_t;
 
 /* Typed native snapshot, retained through the callback's physical return.
@@ -957,14 +960,19 @@ static int __xuiTagInputCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		iBackground = tResolved.iHoverBackgroundColor;
 		iBorder = tResolved.iHoverBorderColor;
 	}
-	iRet = __xuiTagInputDrawFill(pDraw, tRect, iBackground);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTagInputDrawStroke(pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	float fRadius = xuiInternalStyleRadius(pWidget, "taginput.radius", pData->fRadius);
+	float fTagRadius = xuiInternalStyleRadius(pWidget, "taginput.tag.radius", pData->fTagRadius);
+	if ( fRadius == 0 ) {
+		iRet = __xuiTagInputDrawFill(pDraw, tRect, iBackground);
+		if ( iRet == XUI_OK ) iRet = __xuiTagInputDrawStroke(pDraw, tRect, tResolved.fBorderWidth, iBorder);
+	} else {
+		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBackground, tResolved.fBorderWidth, iBorder);
+	}
 	if ( iRet != XUI_OK ) return iRet;
 	for ( i = 0; tResolved.bRectsValid && i < tResolved.iTagCount; i++ ) {
 		tTag = xuiInternalSnapRect(tResolved.arrTagRect[i]);
 		iTagBackground = (i == pData->iHoverClose || i == pData->iActiveClose) ? tResolved.iTagHoverBackgroundColor : tResolved.iTagBackgroundColor;
-		iRet = __xuiTagInputDrawFill(pDraw, tTag, iTagBackground);
+		iRet = xuiInternalDrawBox(pDraw, tTag, fTagRadius, iTagBackground, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
 		tText = tTag;
 		tText.fX += tResolved.fTagPaddingX;
@@ -1733,6 +1741,8 @@ static void __xuiTagInputRegisterStyleProperty(xui_context pContext, xui_widget_
 
 static void __xuiTagInputRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "taginput.radius");
+	xuiInternalRegisterRadius(pContext, pType, "taginput.tag.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -1833,6 +1843,30 @@ XUI_API int xuiTagInputCreate(xui_context pContext, xui_widget* ppWidget, const 
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiTagInputSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_tag_input_data_t* pData = __xuiTagInputGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiTagInputGetRadius(xui_widget pWidget)
+{
+	xui_tag_input_data_t* pData = __xuiTagInputGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
+}
+
+XUI_API int xuiTagInputSetTagRadius(xui_widget pWidget, float fRadius)
+{
+	xui_tag_input_data_t* pData = __xuiTagInputGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fTagRadius : NULL, fRadius);
+}
+
+XUI_API float xuiTagInputGetTagRadius(xui_widget pWidget)
+{
+	xui_tag_input_data_t* pData = __xuiTagInputGetData(pWidget);
+	return pData ? pData->fTagRadius : 0.0f;
 }
 
 XUI_API int xuiTagInputSetChangeOwned(xui_widget pWidget, xui_tag_input_change_proc onChange, void* pUser, const xui_callback_owner_t* pOwner)

@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_PANEL
 #include "xui_internal.h"
+#include "xui_box.h"
 
 #include <string.h>
 
@@ -26,6 +27,7 @@ typedef struct xui_panel_data_t {
 	float fIconSize;
 	float fBorderWidth;
 	int bClipClient;
+	float fRadius;
 } xui_panel_data_t;
 
 typedef struct xui_panel_resolved_t {
@@ -382,24 +384,6 @@ static int __xuiPanelPreparePaint(xui_widget pWidget)
 	return __xuiPanelSyncChildrenMask(pWidget, pData, &tResolved, iMask, NULL);
 }
 
-static int __xuiPanelDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( tRect.fW <= 0 || tRect.fH <= 0 || (iColor & 0xffu) == 0u ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
-	return XUI_ERROR_NOT_INITIALIZED;
-}
-
-static int __xuiPanelDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || ((iColor & 0xffu) == 0u) ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
-	return XUI_ERROR_NOT_INITIALIZED;
-}
-
 static int __xuiPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_panel_data_t* pData;
@@ -423,15 +407,16 @@ static int __xuiPanelCacheRender(xui_widget pWidget, xui_draw_context pDraw, uin
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = __xuiPanelDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
+	float fRadius = xuiInternalStyleRadius(pWidget, "panel.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, tResolved.iBackgroundColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	tHeader = __xuiPanelPartPaintRect(pData->pHeader);
-	iRet = __xuiPanelDrawRectFill(pDraw, tHeader, tResolved.iHeaderColor);
+	iRet = xuiInternalFillBoxPart(pDraw, tRect, tHeader, fRadius, tResolved.iHeaderColor);
 	if ( iRet != XUI_OK ) return iRet;
 	tClient = __xuiPanelPartPaintRect(pData->pClient);
-	iRet = __xuiPanelDrawRectFill(pDraw, tClient, tResolved.iClientColor);
+	iRet = xuiInternalFillBoxPart(pDraw, tRect, tClient, fRadius, tResolved.iClientColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiPanelDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
+	return xuiInternalDrawBox(pDraw, tRect, fRadius, 0, tResolved.fBorderWidth, tResolved.iBorderColor);
 }
 
 static int __xuiPanelPrepareLayout(xui_widget pWidget, void* pUser)
@@ -684,6 +669,7 @@ static void __xuiPanelRegisterStyleProperty(xui_context pContext, xui_widget_typ
 
 static void __xuiPanelRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "panel.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -782,6 +768,18 @@ XUI_API int xuiPanelCreate(xui_context pContext, xui_widget* ppWidget, const xui
 		return XUI_ERROR_NOT_INITIALIZED;
 	}
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiPanelSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_panel_data_t* pData = __xuiPanelGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiPanelGetRadius(xui_widget pWidget)
+{
+	xui_panel_data_t* pData = __xuiPanelGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 XUI_API xui_widget xuiPanelGetHeaderWidget(xui_widget pWidget)

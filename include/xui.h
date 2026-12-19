@@ -7742,6 +7742,9 @@ XUI_API int xuiQrCodeGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiPanelGetType(xui_context pContext);
 /* 创建面板（图标/标题/头部 + 内容容器）；失败时 *ppWidget 保证为 NULL。 */
 XUI_API int xuiPanelCreate(xui_context pContext, xui_widget* ppWidget, const xui_panel_desc_t* pDesc);
+/* 外框圆角（panel.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiPanelSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiPanelGetRadius(xui_widget pWidget);
 /* 取头部容器控件（借用句柄，由 Panel 所有，不得销毁）。 */
 XUI_API xui_widget xuiPanelGetHeaderWidget(xui_widget pWidget);
 /* 取图标子控件（借用句柄，由 Panel 所有，不得销毁）。 */
@@ -9699,6 +9702,12 @@ XUI_API int xuiInputGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiTagInputGetType(xui_context pContext);
 /* 创建标签输入（标签块 + 内嵌输入框）；描述中的字符串均会复制，字体为借用。 */
 XUI_API int xuiTagInputCreate(xui_context pContext, xui_widget* ppWidget, const xui_tag_input_desc_t* pDesc);
+/* 外框圆角（taginput.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiTagInputSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiTagInputGetRadius(xui_widget pWidget);
+/* 标签圆角（taginput.tag.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiTagInputSetTagRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiTagInputGetTagRadius(xui_widget pWidget);
 /* 注册标签集变更回调；同步调用，回调可销毁控件或上下文。 */
 XUI_API int xuiTagInputSetChange(xui_widget pWidget, xui_tag_input_change_proc onChange, void* pUser);
 /* Retains the owner of the synchronous tag-set change callback until
@@ -10196,6 +10205,9 @@ XUI_API uint32_t xuiCheckBoxGetState(xui_widget pWidget);
 XUI_API xui_widget_type xuiCheckCardGetType(xui_context pContext);
 /* 创建勾选卡片（可选中卡片容器）。 */
 XUI_API int xuiCheckCardCreate(xui_context pContext, xui_widget* ppWidget, const xui_check_card_desc_t* pDesc);
+/* 外框圆角（checkcard.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiCheckCardSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiCheckCardGetRadius(xui_widget pWidget);
 /* 注册选中变更回调。 */
 XUI_API int xuiCheckCardSetChange(xui_widget pWidget, xui_check_card_change_proc onChange, void* pUser);
 /* 注册带所有者的卡片选中变更回调；传入本卡片的 bChecked，单选组切换时也可收到取消选中的通知。 */
@@ -10421,6 +10433,12 @@ XUI_API uint32_t xuiToggleGetState(xui_widget pWidget);
 XUI_API xui_widget_type xuiScrollBarGetType(xui_context pContext);
 /* 创建独立滚动条（含按钮长按重复）。 */
 XUI_API int xuiScrollBarCreate(xui_context pContext, xui_widget* ppWidget, const xui_scrollbar_desc_t* pDesc);
+/* 轨道圆角（scrollbar.track.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiScrollBarSetTrackRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiScrollBarGetTrackRadius(xui_widget pWidget);
+/* 滑块圆角（scrollbar.thumb.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiScrollBarSetThumbRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiScrollBarGetThumbRadius(xui_widget pWidget);
 /* 注册值变更回调；回调可销毁控件或上下文，返回后不得继续使用原控件。 */
 XUI_API int xuiScrollBarSetChange(xui_widget pWidget, xui_scrollbar_change_proc onChange, void* pUser);
 /* 注册带所有者的滚动条变更回调，传入钳制后的新值；xuiScrollBarSetValue 静默设置，不触发回调。 */
@@ -10676,6 +10694,9 @@ XUI_API int xuiPageGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiCarouselGetType(xui_context pContext);
 /* 创建轮播（分页滑动容器）。 */
 XUI_API int xuiCarouselCreate(xui_context pContext, xui_widget* ppWidget, const xui_carousel_desc_t* pDesc);
+/* 外框圆角（carousel.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiCarouselSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiCarouselGetRadius(xui_widget pWidget);
 /* 注册翻页回调。 */
 XUI_API int xuiCarouselSetChange(xui_widget pWidget, xui_carousel_change_proc onChange, void* pUser);
 /* 注册带所有者的轮播切换回调；页面同步后传入原索引和新索引，均从 0 起算。 */

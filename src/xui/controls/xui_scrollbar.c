@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_SCROLLBAR
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_slider_common.h"
 
 #include <float.h>
@@ -67,6 +68,8 @@ typedef struct xui_scrollbar_data_t {
 	xui_rect_t tThumbRect;
 	xui_rect_t tDecreaseRect;
 	xui_rect_t tIncreaseRect;
+	float fTrackRadius;
+	float fThumbRadius;
 } xui_scrollbar_data_t;
 
 /* The enclosing native input/accessibility operation protects all control
@@ -1352,7 +1355,9 @@ static int __xuiScrollBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		iRet = __xuiScrollBarDrawRectFill(pDraw, tButtonVisual, iButtonColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	iRet = __xuiScrollBarDrawRectFill(pDraw, tTrackVisual, iTrackColor);
+	float fTrackRadius = xuiInternalStyleRadius(pWidget, "scrollbar.track.radius", pData->fTrackRadius);
+	float fThumbRadius = xuiInternalStyleRadius(pWidget, "scrollbar.thumb.radius", pData->fThumbRadius);
+	iRet = xuiInternalDrawBox(pDraw, tTrackVisual, fTrackRadius, iTrackColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( tResolved.iMode == XUI_SCROLLBAR_MODE_FULL && __xuiScrollBarColorAlpha(tResolved.iButtonIconColor) != 0 ) {
 		iRet = __xuiScrollBarDrawArrow(pDraw, &tResolved, __xuiScrollBarButtonVisualRect(pData->tDecreaseRect), 0, ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiScrollBarColorWithAlpha(tResolved.iButtonIconColor, 100) : tResolved.iButtonIconColor);
@@ -1360,11 +1365,13 @@ static int __xuiScrollBarCacheRender(xui_widget pWidget, xui_draw_context pDraw,
 		iRet = __xuiScrollBarDrawArrow(pDraw, &tResolved, __xuiScrollBarButtonVisualRect(pData->tIncreaseRect), 1, ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiScrollBarColorWithAlpha(tResolved.iButtonIconColor, 100) : tResolved.iButtonIconColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	iRet = __xuiScrollBarDrawRectFill(pDraw, pData->tThumbRect, iThumbColor);
+	iRet = xuiInternalDrawBox(pDraw, pData->tThumbRect, fThumbRadius, iThumbColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) {
 		tFocus = xuiInternalInsetRect(tTrackVisual, -1.0f);
-		iRet = __xuiScrollBarDrawRectStroke(pDraw, tFocus, 1.0f, __xuiScrollBarColorWithAlpha(tResolved.iFocusColor, 130));
+		uint32_t iFocus = __xuiScrollBarColorWithAlpha(tResolved.iFocusColor, 130);
+		iRet = fTrackRadius == 0 ? __xuiScrollBarDrawRectStroke(pDraw, tFocus, 1.0f, iFocus) :
+			xuiInternalDrawBox(pDraw, tFocus, xuiInternalBoxRadius(tTrackVisual, fTrackRadius) + 1, 0, 1, iFocus);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -1573,6 +1580,8 @@ static void __xuiScrollBarRegisterStyleProperty(xui_context pContext, xui_widget
 
 static void __xuiScrollBarRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "scrollbar.track.radius");
+	xuiInternalRegisterRadius(pContext, pType, "scrollbar.thumb.radius");
 	uint32_t iPaintDirty;
 	uint32_t iLayoutDirty;
 
@@ -1715,6 +1724,30 @@ int xuiInternalScrollBarCreatePart(xui_widget pOwner,xui_widget* ppWidget,const 
     if(status==XUI_OK)(*ppWidget)->bLayoutParentLocalRect=1;
     xuiInternalOperationLeave(context);
     return status;
+}
+
+XUI_API int xuiScrollBarSetTrackRadius(xui_widget pWidget, float fRadius)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fTrackRadius : NULL, fRadius);
+}
+
+XUI_API float xuiScrollBarGetTrackRadius(xui_widget pWidget)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	return pData ? pData->fTrackRadius : 0.0f;
+}
+
+XUI_API int xuiScrollBarSetThumbRadius(xui_widget pWidget, float fRadius)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fThumbRadius : NULL, fRadius);
+}
+
+XUI_API float xuiScrollBarGetThumbRadius(xui_widget pWidget)
+{
+	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
+	return pData ? pData->fThumbRadius : 0.0f;
 }
 
 
