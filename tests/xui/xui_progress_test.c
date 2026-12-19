@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <float.h>
 #include <math.h>
@@ -58,19 +58,19 @@ static xui_style_property_t __xuiProgressStyleProp(const char* sName, xui_style_
 	return tProp;
 }
 
-static int (*g_onSurfaceGeneration)(xui_proxy, xui_surface, uint32_t*);
+static int (*g_onSurfaceGeneration)(xui_test_hooks, xui_surface, uint32_t*);
 static int g_bFailSurfaceGeneration;
 static xui_widget g_pReenterTrackPatch;
 static int g_iReenterTrackResult;
 
-static int __xuiProgressSurfaceGeneration(xui_proxy pProxy, xui_surface pSurface, uint32_t* pGeneration)
+static int __xuiProgressSurfaceGeneration(xui_test_hooks hooks, xui_surface pSurface, uint32_t* pGeneration)
 {
 	if ( g_pReenterTrackPatch != NULL ) {
 		xui_widget pProgress = g_pReenterTrackPatch;
 		g_pReenterTrackPatch = NULL;
 		g_iReenterTrackResult = xuiProgressClearTrackPatch(pProgress);
 	}
-	if ( !g_bFailSurfaceGeneration ) return g_onSurfaceGeneration(pProxy, pSurface, pGeneration);
+	if ( !g_bFailSurfaceGeneration ) return g_onSurfaceGeneration(hooks, pSurface, pGeneration);
 	*pGeneration = 0u;
 	xrtSetErrorTake(xrtErrorCreate(XERR_STATE, "progress-test", 28, "surface generation callback failed"));
 	return XUI_OK;
@@ -131,143 +131,55 @@ cleanup:
 	return !iFailed;
 }
 
-static int (*g_onMeasureProgressText)(xui_proxy, const xui_text_item_t*, xui_vec2_t*);
-static int (*g_onDrawProgressText)(xui_proxy, xui_draw_context, const xui_text_item_t*, xui_rect_t, uint32_t, uint32_t);
+static int (*g_onDrawProgressText)(xui_test_hooks, xui_draw_context, const xui_text_item_t*, xui_rect_t, uint32_t, uint32_t);
 static xui_widget g_pReenterProgressText;
-static int g_iProgressTextReentry;
 static int g_iProgressTextReentryResult;
 static int g_bProgressCallbackTextStable;
-static int g_bProgressStaleDraw;
 
-static int __xuiProgressMeasureReentry(xui_proxy pProxy, const xui_text_item_t* pItem, xui_vec2_t* pSize)
-{
-	if ( g_pReenterProgressText != NULL && g_iProgressTextReentry != 2 ) {
-		xui_widget pProgress = g_pReenterProgressText;
-		g_pReenterProgressText = NULL;
-		if ( g_iProgressTextReentry == 1 ) {
-			g_iProgressTextReentryResult = xuiProgressSetValue(pProgress, 85);
-			g_bProgressCallbackTextStable = strcmp(pItem->sText, "84%") == 0;
-		} else {
-			xuiWidgetDestroy(pProgress);
-			g_bProgressCallbackTextStable = strcmp(pItem->sText, "New") == 0;
-		}
-	}
-	return g_onMeasureProgressText(pProxy, pItem, pSize);
-}
-
-static int __xuiProgressDrawReentry(xui_proxy pProxy, xui_draw_context pDraw,
+static int __xuiProgressDrawReentry(xui_test_hooks hooks, xui_draw_context pDraw,
 	const xui_text_item_t* pItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-	if ( strcmp(pItem->sText, "84%") == 0 ) g_bProgressStaleDraw = 1;
-	if ( g_pReenterProgressText != NULL && g_iProgressTextReentry == 2 ) {
+	if ( g_pReenterProgressText != NULL ) {
 		xui_widget pProgress = g_pReenterProgressText;
 		g_pReenterProgressText = NULL;
 		g_iProgressTextReentryResult = xuiProgressSetTextTemplate(pProgress, "New");
 		g_bProgressCallbackTextStable = strcmp(pItem->sText, "85%") == 0;
 	}
-	return g_onDrawProgressText(pProxy, pDraw, pItem, tRect, iColor, iFlags);
+	return g_onDrawProgressText(hooks, pDraw, pItem, tRect, iColor, iFlags);
 }
 
-static int __xuiProgressTestNoClipValue(void)
+static int __xuiProgressTestClippedValue(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL;
 	xui_widget pProgress = NULL;
 	xui_font pFont = NULL;
-	xui_font pWideFont = NULL;
-	xui_surface pCache;
 	xui_accessible_node_t tNode = {.iSize=sizeof(tNode)};
 	xui_progress_desc_t tDesc = {.iSize=sizeof(tDesc), .sText="Ready", .fMax=100, .fValue=25};
-	uint32_t iRevision;
-	int iMeasures;
 	int iFailed = 0;
 
-	xuiTestProxyInit(&tState);
-	/* The three hooks form one capability; a partially implemented proxy cannot clip. */
-	tState.tProxy.drawClipClear = NULL;
-	g_onMeasureProgressText = tState.tProxy.textMeasure;
-	g_onDrawProgressText = tState.tProxy.drawText;
-	tState.tProxy.textMeasure = __xuiProgressMeasureReentry;
-	tState.tProxy.drawText = __xuiProgressDrawReentry;
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&tState);
+	g_onDrawProgressText = tState.hooks.drawText;
+	tState.hooks.drawText = __xuiProgressDrawReentry;
+	XUI_TEST_CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 100, 20) == XUI_OK &&
-		tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
-		tState.tProxy.fontLoadMemory(&tState.tProxy, &pWideFont, "wide", 4, 40, XUI_FONT_FORMAT_TTF) == XUI_OK &&
+		tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 16, XUI_FONT_FORMAT_TTF) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK,
-		"no-clip context setup");
+		"clipped context setup");
 	tDesc.pFont = pFont;
 	XUI_TEST_CHECK(xuiProgressCreate(pContext, &pProgress, &tDesc) == XUI_OK &&
 		xuiWidgetSetRect(pProgress, (xui_rect_t){0, 0, 100, 20}) == XUI_OK &&
 		xuiWidgetAddChild(pRoot, pProgress) == XUI_OK && xuiProgressSetTextColor(pProgress, 0) == XUI_OK &&
 		xuiUpdate(pContext, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
-		"no-clip progress setup");
-	pCache = xuiWidgetGetCacheSurface(pProgress, 0);
-	XUI_TEST_CHECK(pCache != NULL && xuiTestSurfaceGetTextDrawCount(pCache) == 0 &&
-		xuiTestProxyGetTextMeasureCount(&tState) == 1,
-		"no-clip partial fill measures but does not draw text that does not fit");
-	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
-		tNode.sValue == NULL && tNode.tRange.fValue == 25,
-		"no-clip narrow fill must not expose the undrawn Value text or suppress the range");
-	iRevision = xuiWidgetGetAccessibilityRevision(pProgress);
-	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 80) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
-		xuiTestSurfaceGetTextDrawCount(pCache) == 1 &&
-		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK &&
-		tNode.sValue != NULL && strcmp(tNode.sValue, "Ready") == 0 && tNode.tRange.fValue == 80,
-		"no-clip wide but still partial fill both draws and exposes text that fits");
-	XUI_TEST_CHECK(xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(pProgress) == ++iRevision &&
-		xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(pProgress) == iRevision &&
-		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
-		xuiTestProxyGetTextMeasureCount(&tState) == 2 && xuiTestSurfaceGetTextDrawCount(pCache) == 1,
-		"no-clip numeric reveal notifies once; stable updates, queries and renders add no text callbacks");
-	XUI_TEST_CHECK(xuiProgressSetTextFlags(pProgress, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_RTL) == XUI_OK &&
-		xuiRenderPrepare(pContext) == XUI_OK, "no-clip RTL repaint");
-	XUI_TEST_CHECK(
-		(tState.iLastTextMeasureFlags & XUI_TEXT_SHAPE_RTL) != 0 &&
-		tState.iLastTextMeasureFlags == tState.iLastTextDrawItemFlags,
-		"no-clip RTL measure and draw share shaping flags");
-	XUI_TEST_CHECK(xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
-		"no-clip RTL repaint does not repeat the Value notification");
-	xuiTestSurfaceReset(pCache);
-	iMeasures = xuiTestProxyGetTextMeasureCount(&tState);
-	XUI_TEST_CHECK(xuiProgressSetFont(pProgress, pWideFont) == XUI_OK &&
-		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue == NULL &&
-		xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(pProgress) == ++iRevision &&
-		xuiTestProxyGetTextMeasureCount(&tState) == iMeasures,
-		"font change hides and notifies without consulting the proxy outside paint");
-	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiTestProxyGetTextMeasureCount(&tState) == ++iMeasures &&
-		xuiTestSurfaceGetTextDrawCount(pCache) == 0 &&
-		xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
-		"unfitting font measures once without drawing or repeating the notification");
-	XUI_TEST_CHECK(xuiProgressSetFont(pProgress, pFont) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
-		xuiTestProxyGetTextMeasureCount(&tState) == ++iMeasures && xuiTestSurfaceGetTextDrawCount(pCache) == 1 &&
-		xuiUpdate(pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(pProgress) == ++iRevision,
-		"first valid measurement after a font change reveals and notifies once");
-	XUI_TEST_CHECK(xuiInputDpi(pContext, 2.0f) == XUI_OK &&
-		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue == NULL &&
-		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue == NULL &&
-		xuiTestProxyGetTextMeasureCount(&tState) == iMeasures && xuiRenderPrepare(pContext) == XUI_OK &&
-		xuiTestProxyGetTextMeasureCount(&tState) == ++iMeasures &&
-		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue != NULL &&
-		strcmp(tNode.sValue, "Ready") == 0 && xuiUpdate(pContext, 0) == XUI_OK &&
-		xuiWidgetGetAccessibilityRevision(pProgress) == iRevision,
-		"DPI invalidates cached metrics until paint without probing the proxy or reannouncing unchanged text");
-
-	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 84) == XUI_OK &&
-		xuiProgressSetTextTemplate(pProgress, "{value}%") == XUI_OK, "no-clip reentry setup");
+		"clipped progress setup");
+	XUI_TEST_CHECK(xuiTestRecorderGetTextMeasureCount(&tState) == 0 &&
+		xuiTestSurfaceGetTextDrawCount(xuiWidgetGetCacheSurface(pProgress, 0)) == 1 &&
+		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue &&
+		strcmp(tNode.sValue, "Ready") == 0, "partial fill clips text without measuring");
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 85) == XUI_OK &&
+		xuiProgressSetTextTemplate(pProgress, "{value}%") == XUI_OK, "reentry setup");
 	g_pReenterProgressText = pProgress;
-	g_iProgressTextReentry = 1;
-	g_bProgressCallbackTextStable = g_bProgressStaleDraw = 0;
-	(void)xuiRenderPrepare(pContext);
-	XUI_TEST_CHECK(g_pReenterProgressText == NULL && g_iProgressTextReentryResult == XUI_OK &&
-		g_bProgressCallbackTextStable && !g_bProgressStaleDraw && xuiRenderPrepare(pContext) == XUI_OK &&
-		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue != NULL &&
-		strcmp(tNode.sValue, "85%") == 0 && strcmp(xuiTestSurfaceGetLastText(xuiWidgetGetCacheSurface(pProgress, 0)), "85%") == 0,
-		"measure reentry preserves the callback's old bytes but does not draw stale dynamic text");
-	XUI_TEST_CHECK(xuiWidgetInvalidate(pProgress, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) == XUI_OK,
-		"invalidate before draw reentry");
-	g_pReenterProgressText = pProgress;
-	g_iProgressTextReentry = 2;
 	g_bProgressCallbackTextStable = 0;
 	(void)xuiRenderPrepare(pContext);
 	XUI_TEST_CHECK(g_pReenterProgressText == NULL && g_iProgressTextReentryResult == XUI_OK &&
@@ -275,26 +187,17 @@ static int __xuiProgressTestNoClipValue(void)
 		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.sValue != NULL &&
 		strcmp(tNode.sValue, "New") == 0 && strcmp(xuiTestSurfaceGetLastText(xuiWidgetGetCacheSurface(pProgress, 0)), "New") == 0,
 		"draw reentry preserves callback bytes and the next paint exposes only the replacement");
-	XUI_TEST_CHECK(xuiWidgetInvalidate(pProgress, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) == XUI_OK,
-		"invalidate before destroy reentry");
-	g_pReenterProgressText = pProgress;
-	g_iProgressTextReentry = 3;
-	g_bProgressCallbackTextStable = 0;
-	(void)xuiRenderPrepare(pContext);
-	XUI_TEST_CHECK(g_pReenterProgressText == NULL && g_bProgressCallbackTextStable &&
-		xuiRenderPrepare(pContext) == XUI_OK, "measure callback can destroy Progress without freeing its callback text early");
 
 cleanup:
 	g_pReenterProgressText = NULL;
 	if ( pContext != NULL ) xuiDestroy(pContext);
-	if ( pFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pFont);
-	if ( pWideFont != NULL ) tState.tProxy.fontDestroy(&tState.tProxy, pWideFont);
+	if ( pFont != NULL ) tState.hooks.fontDestroy(&tState.hooks, pFont);
 	return !iFailed;
 }
 
 static int __xuiProgressTestClippedDefaultFont(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL;
 	xui_widget pProgress = NULL;
@@ -302,8 +205,8 @@ static int __xuiProgressTestClippedDefaultFont(void)
 	const xui_progress_desc_t tDesc = {.iSize=sizeof(tDesc), .sText="Ready", .fMax=100, .fValue=25};
 	int iFailed = 0;
 
-	xuiTestProxyInit(&tState);
-	XUI_TEST_CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tState.tProxy) == XUI_OK &&
+	xuiTestRecorderInit(&tState);
+	XUI_TEST_CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 100, 20) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
 		xuiProgressCreate(pContext, &pProgress, &tDesc) == XUI_OK &&
@@ -316,7 +219,7 @@ static int __xuiProgressTestClippedDefaultFont(void)
 		"clipped Value retains lazy default font resolution before paint");
 	XUI_TEST_CHECK(xuiUpdate(pContext, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
 		xuiTestSurfaceGetTextDrawCount(xuiWidgetGetCacheSurface(pProgress, 0)) == 1 &&
-		xuiTestProxyGetTextMeasureCount(&tState) == 0 && tState.iSystemFontLoadCount == 1,
+		xuiTestRecorderGetTextMeasureCount(&tState) == 0 && tState.iSystemFontLoadCount == 1,
 		"clipped text draws without fallback measurement or another default font load");
 
 cleanup:
@@ -334,7 +237,7 @@ static int __xuiProgressCustomCache(xui_widget pWidget, xui_draw_context pDraw,
 	return XUI_OK;
 }
 
-static int __xuiProgressTestStablePixels(xui_test_proxy_state_t* pProxyState,
+static int __xuiProgressTestStablePixels(xui_test_recorder_t* pProxyState,
 	xui_context pContext, xui_widget pRoot)
 {
 	const xui_progress_desc_t tDesc = {.iSize=sizeof(tDesc), .sText="Working",
@@ -416,7 +319,7 @@ static int __xuiProgressTestStablePixels(xui_test_proxy_state_t* pProxyState,
 
 cleanup:
 	if ( pProgress != NULL ) xuiWidgetDestroy(pProgress);
-	if ( pTexture != NULL ) pProxyState->tProxy.surfaceDestroy(&pProxyState->tProxy, pTexture);
+	if ( pTexture != NULL ) pProxyState->hooks.surfaceDestroy(&pProxyState->hooks, pTexture);
 	return !iFailed;
 }
 
@@ -439,7 +342,7 @@ static int __xuiProgressAncestorCache(xui_widget pWidget, xui_draw_context pDraw
 	return xuiProgressGetRange(pPaint->pProgress, NULL, &pPaint->fMax);
 }
 
-static int __xuiProgressTestAncestorPixels(xui_test_proxy_state_t* pProxyState,
+static int __xuiProgressTestAncestorPixels(xui_test_recorder_t* pProxyState,
 	xui_context pContext, xui_widget pRoot)
 {
 	const xui_progress_desc_t tDesc = {.iSize=sizeof(tDesc), .fMax=1000, .fValue=250};
@@ -480,13 +383,13 @@ static int __xuiProgressTestAncestorPixels(xui_test_proxy_state_t* pProxyState,
 
 cleanup:
 	if ( pParent != NULL ) xuiWidgetDestroy(pParent);
-	if ( pTarget != NULL ) pProxyState->tProxy.surfaceDestroy(&pProxyState->tProxy, pTarget);
+	if ( pTarget != NULL ) pProxyState->hooks.surfaceDestroy(&pProxyState->hooks, pTarget);
 	return !iFailed;
 }
 
 int main(void)
 {
-	xui_test_proxy_state_t tState;
+	xui_test_recorder_t tState;
 	xui_context pContext;
 	xui_widget pRoot;
 	xui_widget pProgress;
@@ -519,18 +422,18 @@ int main(void)
 	pFont = NULL;
 	pBudget = NULL;
 	iFailed = 0;
-	xuiTestProxyInit(&tState);
-	xuiTestProxyEnableFrameClock(&tState, 0.0);
-	g_onSurfaceGeneration = tState.tProxy.surfaceGetGeneration;
-	tState.tProxy.surfaceGetGeneration = __xuiProgressSurfaceGeneration;
+	xuiTestRecorderInit(&tState);
+	xuiTestRecorderEnableFrameClock(&tState, 0.0);
+	g_onSurfaceGeneration = tState.hooks.surfaceGetGeneration;
+	tState.hooks.surfaceGetGeneration = __xuiProgressSurfaceGeneration;
 
 	iRet = xuiCreate(&pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK, "context create");
-	iRet = xuiSetProxy(pContext, &tState.tProxy);
+	iRet = xuiTestRecord(pContext, &tState.hooks);
 	XUI_TEST_CHECK(iRet == XUI_OK, "proxy set");
 	iRet = xuiInputViewport(pContext, 260.0f, 180.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport");
-	iRet = tState.tProxy.fontLoadMemory(&tState.tProxy, &pFont, "body", 4, 16.0f, XUI_FONT_FORMAT_TTF);
+	iRet = tState.hooks.fontLoadMemory(&tState.hooks, &pFont, "body", 4, 16.0f, XUI_FONT_FORMAT_TTF);
 	XUI_TEST_CHECK(iRet == XUI_OK && pFont != NULL, "font create");
 	iRet = xuiSetDefaultFont(pContext, pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "default font");
@@ -543,7 +446,7 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "root rect");
 	XUI_TEST_CHECK(__xuiProgressTestAccessibleTextRefresh(pContext, pRoot, pFont), "accessible text refresh");
 	XUI_TEST_CHECK(__xuiProgressTestClippedDefaultFont(), "clipped default font behavior");
-	XUI_TEST_CHECK(__xuiProgressTestNoClipValue(), "no-clip Value fallback");
+	XUI_TEST_CHECK(__xuiProgressTestClippedValue(), "clipped Value on reentry");
 	XUI_TEST_CHECK(__xuiProgressTestAncestorPixels(&tState, pContext, pRoot), "ancestor painter regression");
 	XUI_TEST_CHECK(__xuiProgressTestStablePixels(&tState, pContext, pRoot), "same-pixel progress regression");
 
@@ -1025,7 +928,7 @@ int main(void)
 	}
 	{
 		int iDrawCount = xuiTestSurfaceGetDrawCount(pCache);
-		iRet = tState.tProxy.surfaceUpdateRGBA(&tState.tProxy, pPatchSurface,
+		iRet = tState.hooks.surfaceUpdateRGBA(&tState.hooks, pPatchSurface,
 			(xui_rect_i_t){0, 0, 1, 1}, NULL, 0);
 		XUI_TEST_CHECK(iRet == XUI_OK, "patch surface update");
 		iRet = xuiUpdate(pContext, 0.016f);
@@ -1140,10 +1043,10 @@ cleanup:
 		xuiDestroy(pContext);
 	}
 	if ( pPatchSurface != NULL ) {
-		tState.tProxy.surfaceDestroy(&tState.tProxy, pPatchSurface);
+		tState.hooks.surfaceDestroy(&tState.hooks, pPatchSurface);
 	}
 	if ( pFont != NULL ) {
-		tState.tProxy.fontDestroy(&tState.tProxy, pFont);
+		tState.hooks.fontDestroy(&tState.hooks, pFont);
 	}
 	if ( iFailed ) {
 		return 1;
