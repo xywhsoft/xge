@@ -1,5 +1,5 @@
 #include "xui_document_ui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include "xui_test_time.h"
 #include "xge.h"
 #include <stdio.h>
@@ -23,7 +23,7 @@ static int paragraph_spans_seen;
 static uint32_t paragraph_expected_color;
 static int paragraph_wrapped_spans_seen;
 static int paragraph_wrapped_mode;
-static int paragraph_kerning_shape(xui_proxy proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
+static int paragraph_kerning_shape(xui_test_hooks proxy, const xui_text_item_t* pTextItem, xui_text_shape_t* shape)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -40,7 +40,7 @@ static int paragraph_kerning_shape(xui_proxy proxy, const xui_text_item_t* pText
     }
     return result;
 }
-static int paragraph_kerning_spans(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
+static int paragraph_kerning_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
@@ -59,7 +59,7 @@ static int paragraph_kerning_spans(xui_proxy proxy, xui_draw_context draw, const
     return paragraph_base_spans(proxy, draw, pTextItem, rect, color, flags, spans, count);
 }
 static void paragraph_paint_boundary_kerning(xui_context context,
-    xui_surface target, xui_test_proxy_state_t* proxy)
+    xui_surface target, xui_test_recorder_t* proxy)
 {
     xui_context kerning_context;
     xui_font font = xuiGetDefaultFont(context);
@@ -67,13 +67,12 @@ static void paragraph_paint_boundary_kerning(xui_context context,
     xui_doc_rect_t end[2], boundary[2];
     uint64_t last[2]; unsigned variant;
     xui_draw_context draw;
-    paragraph_base_shape = proxy->tProxy.textShape;
-    paragraph_base_spans = proxy->tProxy.drawTextSpans;
+    paragraph_base_shape = proxy->hooks.textShape;
+    paragraph_base_spans = proxy->hooks.drawTextSpans;
     paragraph_expected_color = XUI_COLOR_RGBA(180, 20, 40, 255);
-    proxy->tProxy.textShape = paragraph_kerning_shape;
-    proxy->tProxy.drawTextSpans = paragraph_kerning_spans;
-    CHECK(xuiCreate(&kerning_context) == XUI_OK &&
-        xuiSetProxy(kerning_context, &proxy->tProxy) == XUI_OK &&
+    proxy->hooks.textShape = paragraph_kerning_shape;
+    proxy->hooks.drawTextSpans = paragraph_kerning_spans;
+    CHECK(xuiTestCreate(&proxy->hooks,NULL,&kerning_context) == XUI_OK &&
         xuiSetDefaultFont(kerning_context, font) == XUI_OK);
     for (variant = 0; variant < 2; variant++) {
         xui_document_transaction transaction; xui_document_snapshot snapshot;
@@ -112,10 +111,10 @@ static void paragraph_paint_boundary_kerning(xui_context context,
     CHECK(end[0].x < 14 && fabs(end[0].x - end[1].x) < .01 &&
         fabs(boundary[1].x - (end[1].x - 7)) < .01);
     paragraph_spans_seen = 0;
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer[1], draw, 0, 0,
             (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         paragraph_spans_seen == 1);
     {
         xui_document_transaction transaction;
@@ -148,10 +147,10 @@ static void paragraph_paint_boundary_kerning(xui_context context,
             before.iShapedBytes == after.iShapedBytes);
         paragraph_expected_color = style.iTextColor;
         paragraph_spans_seen = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[1], draw, 0, 0,
                 (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
             paragraph_spans_seen == 1);
     }
     {
@@ -206,10 +205,10 @@ static void paragraph_paint_boundary_kerning(xui_context context,
             next[1].y > first[1].y);
         paragraph_wrapped_mode = 1;
         paragraph_wrapped_spans_seen = 0;
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderers[1], draw, 0, 0,
                 (xui_rect_t){0, 0, 100, 100}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
             paragraph_wrapped_spans_seen == 2);
         paragraph_wrapped_mode = 0;
         for (sample = 0; sample < 2; sample++) {
@@ -222,8 +221,8 @@ static void paragraph_paint_boundary_kerning(xui_context context,
         xuiDocumentRelease(document[variant]);
     }
     xuiDestroy(kerning_context);
-    proxy->tProxy.textShape = paragraph_base_shape;
-    proxy->tProxy.drawTextSpans = paragraph_base_spans;
+    proxy->hooks.textShape = paragraph_base_shape;
+    proxy->hooks.drawTextSpans = paragraph_base_spans;
     puts("Paint-only Text boundaries retain whole-line kerning, caret geometry and color spans");
 }
 static uint64_t add(xui_document_transaction t, uint64_t parent, unsigned kind, const char* text)
@@ -261,15 +260,15 @@ static xui_doc_position_t position(xui_document d, uint64_t id, uint64_t at)
 static void native_grapheme_font_pixels(void)
 {
     static const uint32_t marks[] = {0, XUI_DOC_BOLD, XUI_DOC_SUPERSCRIPT, XUI_DOC_SUBSCRIPT};
-    xui_proxy_t proxy = xuiProxyXge(); unsigned sample, style, variant, pass;
+    xui_context context; unsigned sample, style, variant, pass;
     unsigned char* pixels[2];
-    CHECK(proxy.fontLoadFile(&proxy, &unit_fonts[0], "C:\\Windows\\Fonts\\arial.ttf", 18, 0) == XUI_OK &&
-        proxy.fontLoadFile(&proxy, &unit_fonts[1], "C:\\Windows\\Fonts\\arialbd.ttf", 30, 0) == XUI_OK);
+    CHECK(xuiCreate(&context) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &unit_fonts[0], "C:\\Windows\\Fonts\\arial.ttf", 18, 0) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &unit_fonts[1], "C:\\Windows\\Fonts\\arialbd.ttf", 30, 0) == XUI_OK);
     pixels[0] = malloc(360 * 180 * 4); pixels[1] = malloc(360 * 180 * 4); CHECK(pixels[0] && pixels[1]);
     {
-        xui_context context; xui_doc_renderer_desc_t desc = {0};
-        CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
-            xuiSetDefaultFont(context, unit_fonts[0]) == XUI_OK);
+        xui_doc_renderer_desc_t desc = {0};
+        CHECK(xuiSetDefaultFont(context, unit_fonts[0]) == XUI_OK);
         desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){unit_fonts[0], unit_fonts[1], unit_fonts[0], unit_fonts[1], unit_fonts[0]};
         desc.onFont = unit_font; desc.fLineGap = 4; desc.iTextColor = XUI_COLOR_RGBA(20, 40, 180, 255);
         for (sample = 0; sample < 3; sample++) for (style = 0; style < 4; style++) {
@@ -293,7 +292,7 @@ static void native_grapheme_font_pixels(void)
                     xuiDocumentRendererSetSnapshot(renderer[variant], snapshot, NULL) == XUI_OK); xuiDocumentSnapshotRelease(snapshot);
                 surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
                 surface.iWidth = 360; surface.iHeight = 180; surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-                CHECK(proxy.surfaceCreate(&proxy, &surfaces[variant], &surface) == XUI_OK);
+                CHECK(xuiSurfaceCreate(context, &surfaces[variant], &surface) == XUI_OK);
             }
             for (pass = 0; pass < 3; pass++) {
                 xui_doc_rect_t ends[2], after[2]; unsigned colored = 0; size_t pixel;
@@ -310,14 +309,14 @@ static void native_grapheme_font_pixels(void)
                             sample, style, variant, pass, (unsigned long long)at.iNodeId, (unsigned long long)at.iOffset, result);
                         CHECK(result == XUI_OK);
                     }
-                    CHECK(proxy.surfaceClear(&proxy, surfaces[variant], 0) == XUI_OK);
-                    CHECK(proxy.drawBegin(&proxy, &draw, surfaces[variant]) == XUI_OK);
+                    CHECK(xuiSurfaceClear(surfaces[variant], 0) == XUI_OK);
+                    CHECK(xuiDrawBegin(surfaces[variant], &draw) == XUI_OK);
                     {
                         int result = xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 360, 180}, NULL, 0);
                         if (result != XUI_OK) fprintf(stderr, "Native grapheme font sample=%u style=%u variant=%u pass=%u draw=%d\n",
                             sample, style, variant, pass, result);
-                        CHECK(result == XUI_OK && proxy.drawEnd(&proxy, draw) == XUI_OK &&
-                            proxy.surfaceReadRGBA(&proxy, surfaces[variant], pixels[variant], 360 * 4) == XUI_OK);
+                        CHECK(result == XUI_OK && xuiDrawReleaseChecked(draw) == XUI_OK &&
+                            xuiSurfaceReadRGBA(surfaces[variant], pixels[variant], 360 * 4) == XUI_OK);
                     }
                 }
                 unit_rect_equal(ends[0], ends[1]); unit_rect_equal(after[0], after[1]);
@@ -326,15 +325,15 @@ static void native_grapheme_font_pixels(void)
                 CHECK(colored > 10);
             }
             for (variant = 0; variant < 2; variant++) {
-                proxy.surfaceDestroy(&proxy, surfaces[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
+                xuiSurfaceReleaseChecked(surfaces[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
             }
         }
         xuiDestroy(context);
     }
-    free(pixels[0]); free(pixels[1]); proxy.fontDestroy(&proxy, unit_fonts[0]); proxy.fontDestroy(&proxy, unit_fonts[1]);
+    free(pixels[0]); free(pixels[1]); xuiFontReleaseChecked(unit_fonts[0]); xuiFontReleaseChecked(unit_fonts[1]);
     puts("Native XGE Arial cross-font combining/ZWJ/RI and script owners: spans/plain, wide/narrow/reflow, caret and identical nonempty full RGBA pixels passed");
 }
-static void native_object_font_pixels(xui_proxy proxy, xui_context context, xui_font font,
+static void native_object_font_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
     xui_document document[2]; xui_document_renderer renderer[2]; xui_surface surfaces[2];
@@ -369,7 +368,7 @@ static void native_object_font_pixels(xui_proxy proxy, xui_context context, xui_
         surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
         surface.iWidth = 520; surface.iHeight = 160;
         surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-        CHECK(proxy->surfaceCreate(proxy, &surfaces[variant], &surface) == XUI_OK);
+        CHECK(xuiSurfaceCreate(context, &surfaces[variant], &surface) == XUI_OK);
     }
     for (pass = 0; pass < 3; pass++) {
         for (variant = 0; variant < 2; variant++) {
@@ -384,11 +383,11 @@ static void native_object_font_pixels(xui_proxy proxy, xui_context context, xui_
     }
     for (variant = 0; variant < 2; variant++) {
         xui_draw_context draw; probe.draws = 0;
-        CHECK(proxy->surfaceClear(proxy, surfaces[variant], 0) == XUI_OK &&
-            proxy->drawBegin(proxy, &draw, surfaces[variant]) == XUI_OK &&
+        CHECK(xuiSurfaceClear(surfaces[variant], 0) == XUI_OK &&
+            xuiDrawBegin(surfaces[variant], &draw) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK &&
-            proxy->drawEnd(proxy, draw) == XUI_OK && probe.draws == 1 &&
-            proxy->surfaceReadRGBA(proxy, surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
+            xuiDrawReleaseChecked(draw) == XUI_OK && probe.draws == 1 &&
+            xuiSurfaceReadRGBA(surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
     }
     CHECK(!memcmp(first_pixels, second_pixels, 520 * 160 * 4));
     for (at = 0; at < 520 * 160; at++) {
@@ -400,12 +399,12 @@ static void native_object_font_pixels(xui_proxy proxy, xui_context context, xui_
     }
     CHECK(blue > 20 && red > 20 && purple > 400);
     for (variant = 0; variant < 2; variant++) {
-        proxy->surfaceDestroy(proxy, surfaces[variant]);
+        xuiSurfaceReleaseChecked(surfaces[variant]);
         xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
     }
     puts("Native XGE Arial object/script/raw-break split/join RGBA pixels, glyph/object presence, wrapping and object geometry passed");
 }
-static void native_break_font_pixels(xui_proxy proxy, xui_context context, xui_font font,
+static void native_break_font_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
     unsigned sample, variant, pass;
@@ -438,7 +437,7 @@ static void native_break_font_pixels(xui_proxy proxy, xui_context context, xui_f
             surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
             surface.iWidth = 520; surface.iHeight = 160;
             surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-            CHECK(proxy->surfaceCreate(proxy, &surfaces[variant], &surface) == XUI_OK);
+            CHECK(xuiSurfaceCreate(context, &surfaces[variant], &surface) == XUI_OK);
         }
         for (pass = 0; pass < 3; pass++) {
             xui_doc_rect_t caret[2]; size_t i; unsigned glyph_pixels = 0;
@@ -446,11 +445,11 @@ static void native_break_font_pixels(xui_proxy proxy, xui_context context, xui_f
                 xui_draw_context draw; xui_doc_position_t at = decoration_position(document[variant], last[variant], 2);
                 CHECK(xuiDocumentRendererLayout(renderer[variant], pass == 1 ? 18 : 120, 0, 160) == XUI_OK &&
                     xuiDocumentRendererGetCaretRect(renderer[variant], &at, &caret[variant]) == XUI_OK &&
-                    proxy->surfaceClear(proxy, surfaces[variant], 0) == XUI_OK &&
-                    proxy->drawBegin(proxy, &draw, surfaces[variant]) == XUI_OK &&
+                    xuiSurfaceClear(surfaces[variant], 0) == XUI_OK &&
+                    xuiDrawBegin(surfaces[variant], &draw) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK &&
-                    proxy->drawEnd(proxy, draw) == XUI_OK &&
-                    proxy->surfaceReadRGBA(proxy, surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
+                    xuiDrawReleaseChecked(draw) == XUI_OK &&
+                    xuiSurfaceReadRGBA(surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
             }
             if (memcmp(first_pixels, second_pixels, 520 * 160 * 4)) {
                 unsigned differences = 0; size_t first_difference = 520 * 160;
@@ -471,13 +470,13 @@ static void native_break_font_pixels(xui_proxy proxy, xui_context context, xui_f
             CHECK(glyph_pixels > 20);
         }
         for (variant = 0; variant < 2; variant++) {
-            proxy->surfaceDestroy(proxy, surfaces[variant]);
+            xuiSurfaceReleaseChecked(surfaces[variant]);
             xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
         }
     }
     puts("Native XGE Arial explicit soft/hard breaks match literal spaces/newlines in script, decoration, background, wrapped geometry and full RGBA pixels");
 }
-static void native_mandatory_break_pixels(xui_proxy proxy, xui_context context, xui_font font,
+static void native_mandatory_break_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
     unsigned sample, variant, pass, trailing;
@@ -504,7 +503,7 @@ static void native_mandatory_break_pixels(xui_proxy proxy, xui_context context, 
             surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
             surface.iWidth = 520; surface.iHeight = 160;
             surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-            CHECK(proxy->surfaceCreate(proxy, &surfaces[variant], &surface) == XUI_OK);
+            CHECK(xuiSurfaceCreate(context, &surfaces[variant], &surface) == XUI_OK);
         }
         for (pass = 0; pass < 3; pass++) {
             xui_doc_rect_t caret[2]; size_t pixel; unsigned colored = 0;
@@ -513,11 +512,11 @@ static void native_mandatory_break_pixels(xui_proxy proxy, xui_context context, 
                     (trailing ? 2 : 4) + (variant ? strlen(document_mandatory_breaks[sample]) : 1));
                 CHECK(xuiDocumentRendererLayout(renderer[variant], pass == 1 ? 18 : 120, 0, 160) == XUI_OK &&
                     xuiDocumentRendererGetCaretRect(renderer[variant], &at, &caret[variant]) == XUI_OK &&
-                    proxy->surfaceClear(proxy, surfaces[variant], 0) == XUI_OK &&
-                    proxy->drawBegin(proxy, &draw, surfaces[variant]) == XUI_OK &&
+                    xuiSurfaceClear(surfaces[variant], 0) == XUI_OK &&
+                    xuiDrawBegin(surfaces[variant], &draw) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK &&
-                    proxy->drawEnd(proxy, draw) == XUI_OK &&
-                    proxy->surfaceReadRGBA(proxy, surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
+                    xuiDrawReleaseChecked(draw) == XUI_OK &&
+                    xuiSurfaceReadRGBA(surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
                 if (trailing) CHECK(fabs(caret[variant].x) < .01 && caret[variant].y > 0);
             }
             if (fabs(caret[0].x-caret[1].x)>=.01 || fabs(caret[0].y-caret[1].y)>=.01 ||
@@ -539,13 +538,13 @@ static void native_mandatory_break_pixels(xui_proxy proxy, xui_context context, 
             CHECK(colored > 20);
         }
         for (variant = 0; variant < 2; variant++) {
-            proxy->surfaceDestroy(proxy, surfaces[variant]);
+            xuiSurfaceReleaseChecked(surfaces[variant]);
             xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
         }
     }
     puts("Native XGE Arial eight mandatory controls and trailing empty rows match LF in reflow, caret, decorations/background and full RGBA pixels");
 }
-static void native_boundary_affinity_pixels(xui_proxy proxy, xui_context context, xui_font font,
+static void native_boundary_affinity_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
     unsigned sample, styled, variant, pass;
@@ -586,7 +585,7 @@ static void native_boundary_affinity_pixels(xui_proxy proxy, xui_context context
                 xuiDocumentRendererSetSnapshot(renderer[variant], snapshot, NULL) == XUI_OK); xuiDocumentSnapshotRelease(snapshot);
             surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
             surface.iWidth = 520; surface.iHeight = 160; surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-            CHECK(proxy->surfaceCreate(proxy, &surfaces[variant], &surface) == XUI_OK);
+            CHECK(xuiSurfaceCreate(context, &surfaces[variant], &surface) == XUI_OK);
         }
         for (pass = 0; pass < 3; pass++) {
             xui_doc_rect_t before[2], after[2], expected; size_t pixel; unsigned colored = 0;
@@ -600,11 +599,11 @@ static void native_boundary_affinity_pixels(xui_proxy proxy, xui_context context
                     xuiDocumentRendererGetCaretRect(renderer[variant], &next, &expected) == XUI_OK &&
                     fabs(after[variant].x - expected.x) < .01 && fabs(after[variant].y - expected.y) < .01 &&
                     fabs(after[variant].height - expected.height) < .01 && after[variant].y > before[variant].y &&
-                    proxy->surfaceClear(proxy, surfaces[variant], 0) == XUI_OK &&
-                    proxy->drawBegin(proxy, &draw, surfaces[variant]) == XUI_OK &&
+                    xuiSurfaceClear(surfaces[variant], 0) == XUI_OK &&
+                    xuiDrawBegin(surfaces[variant], &draw) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK &&
-                    proxy->drawEnd(proxy, draw) == XUI_OK &&
-                    proxy->surfaceReadRGBA(proxy, surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
+                    xuiDrawReleaseChecked(draw) == XUI_OK &&
+                    xuiSurfaceReadRGBA(surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
             }
             CHECK(fabs(before[0].x - before[1].x) < .01 && fabs(before[0].y - before[1].y) < .01 &&
                 fabs(after[0].x - after[1].x) < .01 && fabs(after[0].y - after[1].y) < .01 &&
@@ -616,12 +615,12 @@ static void native_boundary_affinity_pixels(xui_proxy proxy, xui_context context
             CHECK(colored > 20);
         }
         for (variant = 0; variant < 2; variant++) {
-            proxy->surfaceDestroy(proxy, surfaces[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
+            xuiSurfaceReleaseChecked(surfaces[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
         }
     }
     puts("Native XGE Arial mandatory boundary affinity, split CRLF/empty 40-font carriers, reflow and identical full RGBA pixels passed");
 }
-static void native_soft_wrap_pixels(xui_proxy proxy, xui_context context, xui_font font,
+static void native_soft_wrap_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
     unsigned styled, variant, pass;
@@ -655,7 +654,7 @@ static void native_soft_wrap_pixels(xui_proxy proxy, xui_context context, xui_fo
                 xuiDocumentRendererSetSnapshot(renderer[variant], snapshot, NULL) == XUI_OK); xuiDocumentSnapshotRelease(snapshot);
             surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
             surface.iWidth = 520; surface.iHeight = 160; surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-            CHECK(proxy->surfaceCreate(proxy, &surfaces[variant], &surface) == XUI_OK);
+            CHECK(xuiSurfaceCreate(context, &surfaces[variant], &surface) == XUI_OK);
         }
         for (pass = 0; pass < 4; pass++) {
             xui_doc_rect_t before[2], after[2]; size_t pixel; unsigned blue = 0, red = 0;
@@ -679,10 +678,10 @@ static void native_soft_wrap_pixels(xui_proxy proxy, xui_context context, xui_fo
                         xuiDocumentRendererHitTest(renderer[variant], before[variant].x + 100, before[variant].y + before[variant].height * .5, &hit) == XUI_OK &&
                         xuiDocumentRendererGetCaretRect(renderer[variant], &hit, &clicked) == XUI_OK && fabs(clicked.y - before[variant].y) < .01);
                 } else CHECK(fabs(after[variant].x - before[variant].x) < .01 && fabs(after[variant].y - before[variant].y) < .01);
-                CHECK(proxy->surfaceClear(proxy, surfaces[variant], 0) == XUI_OK && proxy->drawBegin(proxy, &draw, surfaces[variant]) == XUI_OK &&
+                CHECK(xuiSurfaceClear(surfaces[variant], 0) == XUI_OK && xuiDrawBegin(surfaces[variant], &draw) == XUI_OK &&
                     xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK &&
-                    proxy->drawEnd(proxy, draw) == XUI_OK &&
-                    proxy->surfaceReadRGBA(proxy, surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
+                    xuiDrawReleaseChecked(draw) == XUI_OK &&
+                    xuiSurfaceReadRGBA(surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
             }
             CHECK(fabs(before[0].x - before[1].x) < .01 && fabs(before[0].y - before[1].y) < .01 &&
                 fabs(after[0].x - after[1].x) < .01 && fabs(after[0].y - after[1].y) < .01 &&
@@ -695,12 +694,12 @@ static void native_soft_wrap_pixels(xui_proxy proxy, xui_context context, xui_fo
             CHECK(blue > 10 && red > 10);
         }
         for (variant = 0; variant < 2; variant++) {
-            proxy->surfaceDestroy(proxy, surfaces[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
+            xuiSurfaceReleaseChecked(surfaces[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
         }
     }
     puts("Native XGE Arial soft-wrap affinity, split colors, mixed/empty 40-font nodes, row-end hit, reflow and identical full RGBA pixels passed");
 }
-static void native_format_pixels(xui_proxy proxy, xui_context context, xui_font font,
+static void native_format_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
     unsigned sample, variant;
@@ -711,11 +710,11 @@ static void native_format_pixels(xui_proxy proxy, xui_context context, xui_font 
         desc.iSize = sizeof(desc); desc.fLineGap = 4; desc.tFonts = (xui_doc_font_set_t){font, font, font, font, font};
         if (sample >= 4) {
             xui_font sized = font; xui_text_shape_t prefix = {0}, hyphen = {0};
-            if (sample == 5 || sample == 7) CHECK(proxy->fontCreateSized(proxy, &sized, font, 40) == XUI_OK);
+            if (sample == 5 || sample == 7) CHECK(xuiFontCreateSized(font, &sized, 40) == XUI_OK);
             CHECK(xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText="AV", .iTextSize=2, .iFlags=0}, &prefix) == XUI_OK && xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=sized, .sText="-", .iTextSize=1, .iFlags=0}, &hyphen) == XUI_OK);
             width = prefix.fWidth + hyphen.fWidth + .5;
             xuiTextShapeFree(&prefix); xuiTextShapeFree(&hyphen);
-            if (sized != font) proxy->fontDestroy(proxy, sized);
+            if (sized != font) xuiFontReleaseChecked(sized);
         }
         for (variant = 0; variant < 2; variant++) {
             xui_document_transaction transaction; xui_document_snapshot snapshot; xui_surface_desc_t target = {0};
@@ -758,12 +757,12 @@ static void native_format_pixels(xui_proxy proxy, xui_context context, xui_font 
             }
             target.iKind = XUI_SURFACE_KIND_TEXTURE; target.iFormat = XUI_SURFACE_FORMAT_RGBA8; target.iWidth = 520; target.iHeight = 160;
             target.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-            CHECK(proxy->surfaceCreate(proxy, &surface[variant], &target) == XUI_OK && proxy->surfaceClear(proxy, surface[variant], 0) == XUI_OK);
+            CHECK(xuiSurfaceCreate(context, &surface[variant], &target) == XUI_OK && xuiSurfaceClear(surface[variant], 0) == XUI_OK);
             {
                 xui_draw_context draw;
-                CHECK(proxy->drawBegin(proxy, &draw, surface[variant]) == XUI_OK &&
-                    xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK && proxy->drawEnd(proxy, draw) == XUI_OK &&
-                    proxy->surfaceReadRGBA(proxy, surface[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
+                CHECK(xuiDrawBegin(surface[variant], &draw) == XUI_OK &&
+                    xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK && xuiDrawReleaseChecked(draw) == XUI_OK &&
+                    xuiSurfaceReadRGBA(surface[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
             }
         }
         CHECK(fabs(before[0].x - before[1].x) < .01 && fabs(before[0].y - before[1].y) < .01 &&
@@ -784,12 +783,12 @@ static void native_format_pixels(xui_proxy proxy, xui_context context, xui_font 
             CHECK(colored > 20);
         }
         for (variant = 0; variant < 2; variant++) {
-            proxy->surfaceDestroy(proxy, surface[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
+            xuiSurfaceReleaseChecked(surface[variant]); xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
         }
     }
     puts("Native XGE Arial invisible-format deletion and 20/40-font ASCII/Greek-context discretionary hyphens match explicit text/hard rows in caret and full RGBA pixels passed");
 }
-static void native_joint_scale_pixels(xui_proxy proxy, xui_context context, xui_font font,
+static void native_joint_scale_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
     static const size_t lengths[] = {9000, 105, 90000}; unsigned sample, variant, pass;
@@ -824,7 +823,7 @@ static void native_joint_scale_pixels(xui_proxy proxy, xui_context context, xui_
                 xuiDocumentRendererSetSnapshot(renderers[variant], snapshot, NULL) == XUI_OK); xuiDocumentSnapshotRelease(snapshot);
             target.iKind = XUI_SURFACE_KIND_TEXTURE; target.iFormat = XUI_SURFACE_FORMAT_RGBA8; target.iWidth = 520; target.iHeight = 160;
             target.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-            CHECK(proxy->surfaceCreate(proxy, &surfaces[variant], &target) == XUI_OK);
+            CHECK(xuiSurfaceCreate(context, &surfaces[variant], &target) == XUI_OK);
         }
         for (pass = 0; pass < 3; pass++) {
             xui_doc_rect_t caret[2], deep[2]; double width = pass == 1 ? 50 : sample == 1 ? 2000 : 150;
@@ -838,9 +837,9 @@ static void native_joint_scale_pixels(xui_proxy proxy, xui_context context, xui_
                     at = decoration_position(documents[variant], tail[variant], 8192 - variant);
                     CHECK(xuiDocumentRendererGetCaretRect(renderers[variant], &at, &deep[variant]) == XUI_OK);
                 }
-                CHECK(proxy->surfaceClear(proxy, surfaces[variant], 0) == XUI_OK && proxy->drawBegin(proxy, &draw, surfaces[variant]) == XUI_OK &&
+                CHECK(xuiSurfaceClear(surfaces[variant], 0) == XUI_OK && xuiDrawBegin(surfaces[variant], &draw) == XUI_OK &&
                     xuiDocumentRendererDraw(renderers[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK &&
-                    proxy->drawEnd(proxy, draw) == XUI_OK && proxy->surfaceReadRGBA(proxy, surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
+                    xuiDrawReleaseChecked(draw) == XUI_OK && xuiSurfaceReadRGBA(surfaces[variant], variant ? second_pixels : first_pixels, 520 * 4) == XUI_OK);
             }
             CHECK(fabs(caret[0].x - caret[1].x) < .01 && fabs(caret[0].y - caret[1].y) < .01 &&
                 !memcmp(first_pixels, second_pixels, 520 * 160 * 4));
@@ -858,7 +857,7 @@ static void native_joint_scale_pixels(xui_proxy proxy, xui_context context, xui_
             }
         }
         for (variant = 0; variant < 2; variant++) {
-            proxy->surfaceDestroy(proxy, surfaces[variant]); xuiDocumentRendererRelease(renderers[variant]); xuiDocumentRelease(documents[variant]);
+            xuiSurfaceReleaseChecked(surfaces[variant]); xuiDocumentRendererRelease(renderers[variant]); xuiDocumentRelease(documents[variant]);
         }
         free(text);
     }
@@ -866,7 +865,7 @@ static void native_joint_scale_pixels(xui_proxy proxy, xui_context context, xui_
 }
 static int native_vertical_font_frame(void* user)
 {
-    xui_proxy_t proxy = xuiProxyXge(); xui_context context; xui_font font;
+     xui_context context; xui_font font;
     xui_document document[2]; xui_document_renderer renderer[2]; uint64_t nodes[2][8] = {{0}};
     xui_surface surfaces[2]; xui_doc_renderer_desc_t desc = {0};
     unsigned char pixels[2][520 * 160 * 4]; xui_doc_rect_t carets[2][4];
@@ -877,8 +876,8 @@ static int native_vertical_font_frame(void* user)
     const uint32_t colors[] = {XUI_COLOR_RGBA(20, 40, 180, 255), XUI_COLOR_RGBA(180, 20, 40, 255),
         XUI_COLOR_RGBA(20, 180, 40, 255), XUI_COLOR_RGBA(160, 40, 180, 255)};
     (void)user;
-    CHECK(proxy.fontLoadFile(&proxy, &font, "C:\\Windows\\Fonts\\arial.ttf", 20, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+    CHECK(xuiCreate(&context) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &font, "C:\\Windows\\Fonts\\arial.ttf", 20, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK);
     desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){font, font, font, font, font};
     for (variant = 0; variant < 2; variant++) {
@@ -901,7 +900,7 @@ static int native_vertical_font_frame(void* user)
         surface.iKind = XUI_SURFACE_KIND_TEXTURE; surface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
         surface.iWidth = 520; surface.iHeight = 160;
         surface.iFlags = XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED;
-        CHECK(proxy.surfaceCreate(&proxy, &surfaces[variant], &surface) == XUI_OK);
+        CHECK(xuiSurfaceCreate(context, &surfaces[variant], &surface) == XUI_OK);
     }
     for (pass = 0; pass < 3; pass++)
         vertical_compare(document, renderer, nodes, pass == 1 ? 28 : 500, carets);
@@ -909,11 +908,11 @@ static int native_vertical_font_frame(void* user)
         carets[1][1].height < carets[1][0].height);
     for (variant = 0; variant < 2; variant++) {
         xui_draw_context draw;
-        CHECK(proxy.surfaceClear(&proxy, surfaces[variant], 0) == XUI_OK &&
-            proxy.drawBegin(&proxy, &draw, surfaces[variant]) == XUI_OK &&
+        CHECK(xuiSurfaceClear(surfaces[variant], 0) == XUI_OK &&
+            xuiDrawBegin(surfaces[variant], &draw) == XUI_OK &&
             xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 520, 160}, NULL, 0) == XUI_OK &&
-            proxy.drawEnd(&proxy, draw) == XUI_OK &&
-            proxy.surfaceReadRGBA(&proxy, surfaces[variant], pixels[variant], 520 * 4) == XUI_OK);
+            xuiDrawReleaseChecked(draw) == XUI_OK &&
+            xuiSurfaceReadRGBA(surfaces[variant], pixels[variant], 520 * 4) == XUI_OK);
     }
     CHECK(!memcmp(pixels[0], pixels[1], sizeof(pixels[0])));
     for (y = 0; y < 160; y++) for (x = 0; x < 520; x++) {
@@ -929,18 +928,18 @@ static int native_vertical_font_frame(void* user)
     for (part = 0; part < 4; part++) CHECK(counts[part] > 5);
     CHECK(top[1] < top[0] && top[0] < top[2] && bottom[1] < bottom[0] && bottom[0] < bottom[2]);
     for (variant = 0; variant < 2; variant++) {
-        proxy.surfaceDestroy(&proxy, surfaces[variant]);
+        xuiSurfaceReleaseChecked(surfaces[variant]);
         xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
     }
-    native_object_font_pixels(&proxy, context, font, pixels[0], pixels[1]);
-    native_break_font_pixels(&proxy, context, font, pixels[0], pixels[1]);
-    native_mandatory_break_pixels(&proxy, context, font, pixels[0], pixels[1]);
-    native_boundary_affinity_pixels(&proxy, context, font, pixels[0], pixels[1]);
-    native_soft_wrap_pixels(&proxy, context, font, pixels[0], pixels[1]);
-    native_format_pixels(&proxy, context, font, pixels[0], pixels[1]);
-    native_joint_scale_pixels(&proxy, context, font, pixels[0], pixels[1]);
+    native_object_font_pixels(context, font, pixels[0], pixels[1]);
+    native_break_font_pixels(context, font, pixels[0], pixels[1]);
+    native_mandatory_break_pixels(context, font, pixels[0], pixels[1]);
+    native_boundary_affinity_pixels(context, font, pixels[0], pixels[1]);
+    native_soft_wrap_pixels(context, font, pixels[0], pixels[1]);
+    native_format_pixels(context, font, pixels[0], pixels[1]);
+    native_joint_scale_pixels(context, font, pixels[0], pixels[1]);
     native_grapheme_font_pixels();
-    xuiDestroy(context); proxy.fontDestroy(&proxy, font);
+    xuiDestroy(context); xuiFontReleaseChecked(font);
     puts("Native XGE Arial script sizing/kerning/reflow and identical split/join RGBA pixels with raised/lowered colors passed");
     xgeQuit();
     return XGE_OK;
@@ -955,14 +954,14 @@ static void native_vertical_font_geometry(void)
 }
 static void native_mixed_font_geometry(void)
 {
-    xui_proxy_t proxy = xuiProxyXge(); xui_context context; xui_font normal, bold;
+     xui_context context; xui_font normal, bold;
     xui_document document[2]; xui_document_renderer renderer[2]; uint64_t nodes[2][6] = {{0}};
     xui_doc_renderer_desc_t desc = {0}; unsigned variant, pass, part;
     static const char* const joined[] = {"AV ", "AV ", "AV"};
     static const char* const split[] = {"A", "V ", "A", "V ", "A", "V"};
-    CHECK(proxy.fontLoadFile(&proxy, &normal, "C:\\Windows\\Fonts\\arial.ttf", 18, 0) == XUI_OK &&
-        proxy.fontLoadFile(&proxy, &bold, "C:\\Windows\\Fonts\\arialbd.ttf", 30, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+    CHECK(xuiCreate(&context) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &normal, "C:\\Windows\\Fonts\\arial.ttf", 18, 0) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &bold, "C:\\Windows\\Fonts\\arialbd.ttf", 30, 0) == XUI_OK &&
         xuiSetDefaultFont(context, normal) == XUI_OK);
     desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){normal, bold, normal, bold, normal};
     for (variant = 0; variant < 2; variant++) {
@@ -1001,13 +1000,13 @@ static void native_mixed_font_geometry(void)
     for (variant = 0; variant < 2; variant++) {
         xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
     }
-    xuiDestroy(context); proxy.fontDestroy(&proxy, normal); proxy.fontDestroy(&proxy, bold);
+    xuiDestroy(context); xuiFontReleaseChecked(normal); xuiFontReleaseChecked(bold);
     puts("Native XGE Arial regular/bold mixed font kerning, baseline and reflow geometry passed");
 }
 static void native_cross_node_emoji(void)
 {
     static const char svg[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 36 36\"><path fill=\"#7dd3fc\" d=\"M0 0h36v36H0z\"/></svg>";
-    xui_proxy_t proxy = xuiProxyXge();
+
     xui_context context; xui_font font;
     xge_emoji_pack previous = NULL, pack = NULL;
     xge_emoji_metrics_t metrics = {0}; uint32_t emoji_id = 0;
@@ -1022,8 +1021,8 @@ static void native_cross_node_emoji(void)
         xgeEmojiPackAddSvgMemory(pack, grapheme_emoji, svg, sizeof(svg) - 1,
             &metrics, &emoji_id) == XGE_OK && emoji_id &&
         xgeEmojiPackSetDefault(pack) == XGE_OK);
-    CHECK(proxy.fontLoadFile(&proxy, &font, "C:\\Windows\\Fonts\\arial.ttf", 18, 0) == XUI_OK &&
-        xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
+    CHECK(xuiCreate(&context) == XUI_OK &&
+        xuiContextXgeLoadFont(context, &font, "C:\\Windows\\Fonts\\arial.ttf", 18, 0) == XUI_OK &&
         xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiTextShape(context, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=grapheme_emoji, .iTextSize=11, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &shape) == XUI_OK &&
         shape.iClusterCount == 1 && shape.pClusters[0].iTextStart == 0 &&
@@ -1033,7 +1032,7 @@ static void native_cross_node_emoji(void)
         xui_font_metrics_t font_metrics = {0};
         CHECK(xgeFontLoad(&raw_font, "C:\\Windows\\Fonts\\arial.ttf", 18) == XGE_OK &&
             xgeFontGetMetrics(&raw_font, &raw_metrics) == XGE_OK &&
-            proxy.fontGetMetrics(&proxy, font, &font_metrics) == XUI_OK);
+            xuiFontGetMetrics(font, &font_metrics) == XUI_OK);
         CHECK(font_metrics.fUnderlinePosition > 0 && font_metrics.fUnderlineThickness > 0 &&
             font_metrics.fStrikePosition < 0 && font_metrics.fStrikeThickness > 0 &&
             fabsf(font_metrics.fUnderlinePosition - raw_metrics.fUnderlinePosition) < .00001f &&
@@ -1083,7 +1082,7 @@ static void native_cross_node_emoji(void)
     for (variant = 0; variant < 2; variant++) {
         xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
     }
-    xuiDestroy(context); proxy.fontDestroy(&proxy, font);
+    xuiDestroy(context); xuiFontReleaseChecked(font);
     if (previous) CHECK(xgeEmojiPackSetDefault(previous) == XGE_OK);
     else xgeEmojiPackClearDefault();
     xgeEmojiPackFree(previous); xgeEmojiPackFree(pack);
@@ -1125,7 +1124,7 @@ static void block_style_layout(xui_context context)
     xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
     puts("Block style layout: explicit zero spacing removes default gap; center alignment moves caret passed");
 }
-static void extended_inline_layout(xui_context context, xui_surface target, xui_test_proxy_state_t* proxy)
+static void extended_inline_layout(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
     const char* source = "normal ==mark== ~sub~ ^sup^\n";
     const uint32_t highlight = XUI_COLOR_RGBA(123, 231, 45, 255);
@@ -1147,15 +1146,15 @@ static void extended_inline_layout(xui_context context, xui_surface target, xui_
     CHECK(xuiDocumentSnapshotFind(s, XUI_DOC_SEMANTIC, "sup", 3, NULL, &range, 1, &count) == XUI_OK && count == 1);
     CHECK(xuiDocumentRendererGetCaretRect(r, &range.tAnchor, &sup) == XUI_OK);
     CHECK(sub.y > normal.y && sup.y < normal.y);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(r, draw, 0, 0, (xui_rect_t){0, 0, 500, 200}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetRectFillColorCount(target, highlight) > 0);
     xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
     puts("Extended inline rendering: raised/lowered script carets and themed highlight background passed");
 }
 static void admonition_title_layout(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const char* source[] = {"> Alert\n", "> [!NOTE]\n> Alert\n"};
     double plain_height = 0, plain_caret_y = 0;
@@ -1181,10 +1180,10 @@ static void admonition_title_layout(xui_context context, xui_surface target,
             NULL, &range, 1, &count) == XUI_OK && count == 1 &&
             xuiDocumentRendererGetCaretRect(renderer, &range.tAnchor, &caret) == XUI_OK);
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 300, 300}, NULL, 0) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         if (!mode) {
             plain_height = size.height; plain_caret_y = caret.y;
             plain_draws = xuiTestSurfaceGetTextDrawCount(target);
@@ -1238,10 +1237,10 @@ static void admonition_title_layout(xui_context context, xui_surface target,
             hit.iNodeId == quote && hit.iKind == XUI_DOC_POSITION_GAP &&
             hit.iOffset == 0);
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
             xuiDocumentRendererDraw(renderer, draw, 0, 0,
                 (xui_rect_t){0, 0, 300, 300}, NULL, 0) == XUI_OK &&
-            proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
             xuiTestSurfaceGetTextDrawCount(target) == 1);
         xuiDocumentRendererRelease(renderer);
         xuiDocumentSnapshotRelease(snapshot);
@@ -1249,7 +1248,7 @@ static void admonition_title_layout(xui_context context, xui_surface target,
     }
     puts("Admonition title: dedicated visual row, quote hit, body geometry and empty quote caret passed");
 }
-static void link_inline_render(xui_context context, xui_surface target, xui_test_proxy_state_t* proxy)
+static void link_inline_render(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
     const uint32_t link_color = XUI_COLOR_RGBA(89, 34, 201, 255);
     xui_doc_desc_t md = {0}; xui_doc_renderer_desc_t desc = {0};
@@ -1263,48 +1262,43 @@ static void link_inline_render(xui_context context, xui_surface target, xui_test
     CHECK(xuiDocumentRendererCreate(context, &desc, &r) == XUI_OK &&
         xuiDocumentRendererSetSnapshot(r, s, NULL) == XUI_OK);
     CHECK(xuiDocumentRendererLayout(r, 300, 0, 300) == XUI_OK);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(r, draw, 0, 0, (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == link_color);
     xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
     puts("Link rendering: configurable visual text color passed");
 }
-static void image_surface_destroy(xui_context context, void* handle, void* user)
-{
-    xui_test_proxy_state_t* proxy = user; (void)context;
-    proxy->tProxy.surfaceDestroy(&proxy->tProxy, (xui_surface)handle);
-}
-static void image_resource_set(xui_context context, xui_test_proxy_state_t* proxy,
+static void image_resource_set(xui_context context, xui_test_recorder_t* proxy,
     int width, int height, xui_resource* resource)
 {
     xui_resource_desc_t desc = {0}; xui_surface surface;
     CHECK(xuiTestSurfaceCreate(proxy, &surface, width, height, 0) == XUI_OK);
     desc.iSize = sizeof(desc); desc.sName = "doc.image";
     desc.iKind = XUI_RESOURCE_SURFACE; desc.pHandle = surface;
-    desc.pUser = proxy; desc.onDestroy = image_surface_destroy;
     CHECK(xuiResourceSet(context, resource, &desc) == XUI_OK);
+    CHECK(xuiSurfaceReleaseChecked(surface) == XUI_OK);
 }
-static void image_resource_load(xui_context context, xui_test_proxy_state_t* proxy)
+static void image_resource_load(xui_context context, xui_test_recorder_t* proxy)
 {
     const unsigned char encoded[] = {1, 2};
     xui_doc_image_load_limits_t limits = {0}; xui_resource resource = NULL;
     xui_surface old; uint64_t generation; int loads, destroyed;
     limits.iSize = sizeof(limits); limits.iMaxEncodedBytes = 2; limits.iMaxPixels = 64;
-    loads = xuiTestProxyGetSurfaceLoadCount(proxy);
+    loads = xuiTestRecorderGetSurfaceLoadCount(proxy);
     CHECK(xuiDocumentImageResourceLoadMemory(context, "doc.loaded", encoded, 1, &limits, &resource) == XUI_OK);
     CHECK(resource && xuiResourceFind(context, "doc.loaded") == resource &&
-        xuiTestProxyGetSurfaceLoadCount(proxy) == loads + 1);
+        xuiTestRecorderGetSurfaceLoadCount(proxy) == loads + 1);
     old = (xui_surface)xuiResourceGetHandle(resource);
     generation = xuiResourceGetRegistryGeneration(context);
-    destroyed = xuiTestProxyGetSurfaceDestroyCount(proxy);
+    destroyed = xuiTestRecorderGetSurfaceDestroyCount(proxy);
     limits.iMaxEncodedBytes = 1; resource = (xui_resource)1;
     CHECK(xuiDocumentImageResourceLoadMemory(context, "doc.loaded", encoded, 2, &limits, &resource) == XUI_DOC_ERROR_LIMIT && !resource);
     CHECK(xuiResourceGetRegistryGeneration(context) == generation &&
         xuiResourceGetHandle(xuiResourceFind(context, "doc.loaded")) == old);
     limits.iMaxEncodedBytes = 2; limits.iMaxPixels = 63;
     CHECK(xuiDocumentImageResourceLoadMemory(context, "doc.loaded", encoded, 2, &limits, &resource) == XUI_DOC_ERROR_LIMIT && !resource);
-    CHECK(xuiTestProxyGetSurfaceDestroyCount(proxy) == destroyed + 1 &&
+    CHECK(xuiTestRecorderGetSurfaceDestroyCount(proxy) == destroyed + 1 &&
         xuiResourceGetRegistryGeneration(context) == generation &&
         xuiResourceGetHandle(xuiResourceFind(context, "doc.loaded")) == old);
     limits.iMaxPixels = 64;
@@ -1316,10 +1310,10 @@ static void image_resource_load(xui_context context, xui_test_proxy_state_t* pro
     limits.iMaxEncodedBytes = 0;
     CHECK(xuiDocumentImageResourceLoadFile(context, "doc.loaded", "res/xui/assets/msgbox_info.png", &limits, &resource) == XUI_OK && resource);
     CHECK(xuiResourceGetRegistryGeneration(context) > generation &&
-        xuiTestProxyGetSurfaceDestroyCount(proxy) == destroyed + 2 &&
+        xuiTestRecorderGetSurfaceDestroyCount(proxy) == destroyed + 2 &&
         xuiResourceGetHandle(resource) != old);
     CHECK(xuiResourceRemove(resource) == XUI_OK &&
-        xuiTestProxyGetSurfaceDestroyCount(proxy) == destroyed + 3);
+        xuiTestRecorderGetSurfaceDestroyCount(proxy) == destroyed + 3);
     puts("Document image resource loader: explicit file/memory input, limits, atomic replacement and surface ownership passed");
 }
 static int image_resource_await(xui_doc_image_request request, xui_resource* resource)
@@ -1461,7 +1455,7 @@ static void image_resource_async(xui_context context)
     }
     puts("Document async images: file/memory decode, bounded queue, owner publication, limits, cancel, stale result and supersession passed");
 }
-static void image_resource_render(xui_context context, xui_surface target, xui_test_proxy_state_t* proxy)
+static void image_resource_render(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
     unsigned profile;
     for (profile = 0; profile < 2; profile++) {
@@ -1509,14 +1503,14 @@ static void image_resource_render(xui_context context, xui_surface target, xui_t
         CHECK(xuiInputViewport(context, 150, 300) == XUI_OK && xuiUpdate(context, .016f) == XUI_OK);
         xuiWidgetClearDirty(view, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 150, 300}, NULL, 0) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         src = xuiTestSurfaceGetLastSrc(target); dst = xuiTestSurfaceGetLastDst(target);
         CHECK(src.fW == 240 && src.fH == 120 && fabsf(dst.fW - 150.0f) < .01f && fabsf(dst.fH - 75.0f) < .01f);
-        destroyed = xuiTestProxyGetSurfaceDestroyCount(proxy);
+        destroyed = xuiTestRecorderGetSurfaceDestroyCount(proxy);
         image_resource_set(context, proxy, 80, 200, &resource);
-        CHECK(xuiTestProxyGetSurfaceDestroyCount(proxy) == destroyed + 1 &&
+        CHECK(xuiTestRecorderGetSurfaceDestroyCount(proxy) == destroyed + 1 &&
             xuiResourceGetRegistryGeneration(context) > generation &&
             xuiResourceGetDependencyCount(dependent) == 0);
         generation = xuiResourceGetRegistryGeneration(context);
@@ -1528,9 +1522,9 @@ static void image_resource_render(xui_context context, xui_surface target, xui_t
         CHECK(xuiDocumentViewGetContentSize(view, &view_bounds, &exact) == XUI_OK && exact &&
             view_bounds.height > 200 && view_bounds.height < 220);
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 150, 300}, NULL, 0) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         src = xuiTestSurfaceGetLastSrc(target); dst = xuiTestSurfaceGetLastDst(target);
         CHECK(src.fW == 80 && src.fH == 200 && fabsf(dst.fW - 80.0f) < .01f && fabsf(dst.fH - 200.0f) < .01f);
         CHECK(xuiResourceTouch(resource) == XUI_OK && xuiResourceGetRegistryGeneration(context) > generation);
@@ -1540,9 +1534,9 @@ static void image_resource_render(xui_context context, xui_surface target, xui_t
         CHECK(xuiResourceGetRegistryGeneration(context) > generation);
         CHECK(xuiDocumentRendererLayout(renderer, 150, 0, 400) == XUI_OK);
         xuiTestSurfaceReset(target);
-        CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 150, 300}, NULL, 0) == XUI_OK);
-        CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         CHECK(xuiTestSurfaceGetLastSrc(target).fW == 0 && xuiTestSurfaceGetRectFillCount(target) > 0);
         CHECK(xuiDocumentViewGetContentSize(view, &view_bounds, &exact) == XUI_OK && exact &&
             view_bounds.height < 60);
@@ -1552,7 +1546,7 @@ static void image_resource_render(xui_context context, xui_surface target, xui_t
     }
     puts("Named image surfaces: registry auto-invalidation, rich/Markdown layout, draw, replacement, removal and fallback passed");
 }
-static void image_resource_scroll_anchor(xui_context context, xui_test_proxy_state_t* proxy)
+static void image_resource_scroll_anchor(xui_context context, xui_test_recorder_t* proxy)
 {
     unsigned profile;
     for (profile = 0; profile < 2; profile++) {
@@ -1619,7 +1613,7 @@ static void image_resource_scroll_anchor(xui_context context, xui_test_proxy_sta
     }
     puts("Resource resize preserves the visual reading anchor in fixed-height rich and Markdown views");
 }
-static void image_resource_unmeasured_anchor(xui_context context, xui_test_proxy_state_t* proxy)
+static void image_resource_unmeasured_anchor(xui_context context, xui_test_recorder_t* proxy)
 {
     xui_document document; xui_document_transaction txn; xui_widget view;
     xui_doc_view_desc_t view_desc = {0}; xui_doc_node_desc_t image = {0};
@@ -1821,7 +1815,7 @@ static xui_font style_anchor_family_resolve(xui_context context, const char* fam
     probe->used++;
     return probe->font;
 }
-static void view_style_scroll_anchor(xui_context context, xui_test_proxy_state_t* proxy)
+static void view_style_scroll_anchor(xui_context context, xui_test_recorder_t* proxy)
 {
     unsigned mode;
     for (mode = 0; mode < 4; mode++) {
@@ -1847,7 +1841,7 @@ static void view_style_scroll_anchor(xui_context context, xui_test_proxy_state_t
         CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
         view_desc.iSize = sizeof(view_desc); view_desc.pDocument = document;
         if (family_change) {
-            CHECK(proxy->tProxy.fontLoadFile(&proxy->tProxy, &family.font,
+            CHECK(proxy->hooks.fontLoadFile(&proxy->hooks, &family.font,
                 "test.ttf", 48, 0) == XUI_OK);
             view_desc.tRenderer.iSize = sizeof(view_desc.tRenderer);
             view_desc.tRenderer.onFont = style_anchor_family_resolve;
@@ -1904,7 +1898,7 @@ static void view_style_scroll_anchor(xui_context context, xui_test_proxy_state_t
                 after.iNodeId == before.iNodeId);
         }
         xuiWidgetDestroy(view); xuiDocumentRelease(document);
-        if (family.font) proxy->tProxy.fontDestroy(&proxy->tProxy, family.font);
+        if (family.font) proxy->hooks.fontDestroy(&proxy->hooks, family.font);
     }
     puts("Rich View measured/unmeasured font size and resolved font family mutations preserve the reading anchor and Undo position");
 }
@@ -2037,7 +2031,7 @@ static void view_zoom_source_anchor(xui_context context)
     for (variant = 0; variant < 2; variant++) {
         xui_doc_desc_t document_desc = {0}; xui_doc_view_desc_t view_desc = {0};
         xui_document document; xui_widget view; xui_doc_position_t before, after;
-        xui_proxy_t proxy = {0}; xui_font normal = xuiGetDefaultFont(context), larger = NULL;
+        xui_test_hooks proxy = xuiTestContextHooks(context); xui_font normal = xuiGetDefaultFont(context), larger = NULL;
         char markdown[4096]; size_t used = 0; double x, old_y, new_y; unsigned i;
         document_desc.iSize = sizeof(document_desc); document_desc.iProfile = XUI_DOCUMENT_MARKDOWN;
         for (i = 0; i < 40; i++) {
@@ -2075,8 +2069,7 @@ static void view_zoom_source_anchor(xui_context context)
         CHECK(xuiDocumentViewHitTest(view, 45, 20, &after) == XUI_OK &&
             after.iKind == XUI_DOC_POSITION_SOURCE && after.iOffset <= used &&
             source_line_at(markdown, after.iOffset) == source_line_at(markdown, before.iOffset));
-        CHECK(xuiGetProxy(context, &proxy) == XUI_OK &&
-            proxy.fontLoadFile(&proxy, &larger, "test.ttf", 22, 0) == XUI_OK);
+        CHECK(proxy->fontLoadFile(proxy, &larger, "test.ttf", 22, 0) == XUI_OK);
         CHECK(xuiSetDefaultFont(context, larger) == XUI_OK && xuiUpdate(context, .016f) == XUI_OK);
         CHECK(xuiDocumentViewHitTest(view, 45, 20, &after) == XUI_OK &&
             after.iKind == XUI_DOC_POSITION_SOURCE && after.iOffset <= used &&
@@ -2086,7 +2079,7 @@ static void view_zoom_source_anchor(xui_context context)
             after.iKind == XUI_DOC_POSITION_SOURCE && after.iOffset <= used &&
             source_line_at(markdown, after.iOffset) == source_line_at(markdown, before.iOffset));
         xuiWidgetDestroy(view); xuiDocumentRelease(document);
-        proxy.fontDestroy(&proxy, larger);
+        proxy->fontDestroy(proxy, larger);
     }
     puts("SOURCE and LIVE Markdown zoom/DPI/default-font changes preserve the visible source line");
 }
@@ -2189,15 +2182,15 @@ static void dpi_layout_and_view_anchor(xui_context context)
 }
 static void default_font_theme_anchor(xui_context context)
 {
-    xui_proxy_t proxy = {0}; xui_theme_t original = {0}, changed;
+    xui_test_hooks proxy = xuiTestContextHooks(context); xui_theme_t original = {0}, changed;
     xui_font larger = NULL; xui_document document; xui_document_transaction txn;
     xui_document_snapshot snapshot; xui_document_renderer renderer; xui_widget view;
     xui_doc_view_desc_t view_desc = {0}; xui_doc_rect_t old_size, new_size;
     xui_doc_position_t before, after; uint64_t paragraph; double x, old_y, new_y;
     xui_vec2_t measured_before, measured_after;
     unsigned i; int exact;
-    CHECK(xuiGetProxy(context, &proxy) == XUI_OK && xuiGetTheme(context, &original) == XUI_OK);
-    CHECK(proxy.fontLoadFile(&proxy, &larger, "test.ttf", 22, 0) == XUI_OK);
+    CHECK(xuiGetTheme(context, &original) == XUI_OK);
+    CHECK(proxy->fontLoadFile(proxy, &larger, "test.ttf", 22, 0) == XUI_OK);
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     for (i = 0; i < 40; i++) {
@@ -2257,7 +2250,7 @@ static void default_font_theme_anchor(xui_context context)
         fabsf(measured_after.fY - measured_before.fY) < .01f);
     xuiWidgetDestroy(view); xuiDocumentRelease(document);
     CHECK(xuiSetTheme(context, &original) == XUI_OK);
-    proxy.fontDestroy(&proxy, larger);
+    proxy->fontDestroy(proxy, larger);
     puts("Theme default-font change reflows Renderer, fixed/auto View and preserves reading position; explicit font stays fixed");
 }
 static void unrelated_resource_preserves_layout(xui_context context)
@@ -2277,7 +2270,7 @@ static void unrelated_resource_preserves_layout(xui_context context)
     CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 200) == XUI_OK);
     before.iSize = after.iSize = sizeof(before);
     CHECK(xuiDocumentRendererGetStats(renderer, &before) == XUI_OK && before.iLayoutPasses > 0);
-    desc.iSize = sizeof(desc); desc.sName = "doc.unrelated"; desc.iKind = XUI_RESOURCE_SURFACE;
+    desc.iSize = sizeof(desc); desc.sName = "doc.unrelated"; desc.iKind = XUI_RESOURCE_USER;
     CHECK(xuiResourceSet(context, &resource, &desc) == XUI_OK);
     CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 200) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &after) == XUI_OK && after.iLayoutPasses == before.iLayoutPasses);
@@ -2296,7 +2289,7 @@ static xui_font style_font_resolve(xui_context context, const char* family,
     return NULL;
 }
 static void renderer_paint_only_color_refresh(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const uint32_t foreground = XUI_COLOR_RGBA(43, 89, 166, 255);
     const uint32_t background = XUI_COLOR_RGBA(221, 192, 68, 255);
@@ -2345,10 +2338,10 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
         fabs(caret_after.x - caret_before.x) < .01 &&
         fabs(caret_after.y - caret_before.y) < .01);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 200, 100}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == foreground &&
         xuiTestSurfaceGetRectFillColorCount(target, background) > 0);
     paragraph_info.iSize = sizeof(paragraph_info);
@@ -2368,10 +2361,10 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
         after.iShapedBytes == before.iShapedBytes);
     xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 200, 100}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetRectFillColorCount(target, paragraph_background) > 0);
     range.tAnchor = position(document, text_node, 0);
     range.tCaret = position(document, text_node, strlen(body));
@@ -2400,17 +2393,17 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
         after.iShapedBytes == before.iShapedBytes);
     xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 200, 100}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == inherited_foreground &&
         xuiTestSurfaceGetRectFillColorCount(target, paragraph_background) > 0);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Renderer paint-only text, paragraph and inherited colors retain shaping and refresh pixels");
 }
 static void renderer_paint_only_cell_refresh(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const uint32_t background = XUI_COLOR_RGBA(137, 202, 112, 255);
     const uint32_t foreground = XUI_COLOR_RGBA(57, 71, 188, 255);
@@ -2449,16 +2442,16 @@ static void renderer_paint_only_cell_refresh(xui_context context, xui_surface ta
         after.iShapedBytes == before.iShapedBytes);
     xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 240, 120}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetRectFillColorCount(target, background) > 0 &&
         xuiTestSurfaceGetLastTextColor(target) == foreground);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Renderer paint-only cell background and inherited text color retain shaping");
 }
-static void rich_text_style_render(xui_context context, xui_surface target, xui_test_proxy_state_t* proxy)
+static void rich_text_style_render(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
     const uint32_t foreground = XUI_COLOR_RGBA(42, 75, 180, 255);
     const uint32_t background = XUI_COLOR_RGBA(245, 216, 93, 255);
@@ -2497,16 +2490,16 @@ static void rich_text_style_render(xui_context context, xui_surface target, xui_
     CHECK(xuiDocumentRendererHitTest(r, (a0.x + a1.x) / 2, b0.y + 1, &hit) == XUI_OK &&
         hit.iNodeId == body && hit.iOffset <= 1);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(r, draw, 0, 0, (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == foreground &&
         xuiTestSurfaceGetRectFillColorCount(target, background) > 0);
     xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
     puts("Rich text style rendering: font metrics, foreground and background passed");
 }
 static void html_block_style_render(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     static const char html[] =
         "<body style=\"color:#112233;font-size:24px;font-family:'Test family'\">"
@@ -2552,10 +2545,10 @@ static void html_block_style_render(xui_context context, xui_surface target,
     CHECK(xuiDocumentRendererLayout(renderer, 300, 0, 300) == XUI_OK &&
         probe.seen > 0 && fabsf(probe.size - 24) < .01f);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
         (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == foreground &&
         xuiTestSurfaceGetRectFillColorCount(target, background) > 0);
     xuiDocumentRendererRelease(renderer); xuiDocumentSnapshotRelease(snapshot);
@@ -2563,7 +2556,7 @@ static void html_block_style_render(xui_context context, xui_surface target,
     puts("HTML block styles: inherited color, background and font size reach native text rendering");
 }
 static void explicit_zero_color_render(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const uint32_t theme_text = XUI_COLOR_RGBA(34, 67, 101, 255);
     const uint32_t theme_highlight = XUI_COLOR_RGBA(211, 53, 89, 255);
@@ -2590,10 +2583,10 @@ static void explicit_zero_color_render(xui_context context, xui_surface target,
         xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK &&
         xuiDocumentRendererLayout(renderer, 300, 0, 300) == XUI_OK);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
         (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetTextDrawCount(target) > 0 &&
         xuiTestSurfaceGetLastTextColor(target) == 0 &&
         xuiTestSurfaceGetRectFillColorCount(target, theme_highlight) == 0);
@@ -2602,7 +2595,7 @@ static void explicit_zero_color_render(xui_context context, xui_surface target,
     puts("Explicit transparent black foreground and background reach the native renderer");
 }
 static void current_color_render(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const uint32_t theme_a = XUI_COLOR_RGBA(31, 70, 111, 255);
     const uint32_t theme_b = XUI_COLOR_RGBA(147, 60, 29, 255);
@@ -2635,10 +2628,10 @@ static void current_color_render(xui_context context, xui_surface target,
     before.iSize = after.iSize = sizeof(before);
     CHECK(xuiDocumentRendererGetStats(renderer, &before) == XUI_OK);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == theme_a &&
         xuiTestSurfaceGetRectFillColorCount(target, theme_a) > 0 &&
         !xuiTestSurfaceGetRectFillColorCount(target, link_color));
@@ -2656,10 +2649,10 @@ static void current_color_render(xui_context context, xui_surface target,
     xuiDocumentSnapshotRelease(snapshot); snapshot = NULL;
     xuiDocumentChangeSetRelease(changes); changes = NULL;
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == inherited &&
         xuiTestSurfaceGetRectFillColorCount(target, inherited) > 0);
     xuiDocumentRendererRelease(renderer); renderer = NULL;
@@ -2675,10 +2668,10 @@ static void current_color_render(xui_context context, xui_surface target,
         xuiDocumentRendererLayout(renderer, 300, 0, 300) == XUI_OK);
     xuiDocumentSnapshotRelease(snapshot); snapshot = NULL;
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == theme_b &&
         xuiTestSurfaceGetRectFillColorCount(target, theme_b) > 0 &&
         !xuiTestSurfaceGetRectFillColorCount(target, theme_a));
@@ -2686,7 +2679,7 @@ static void current_color_render(xui_context context, xui_surface target,
     puts("currentColor rendering: link override, inherited text and theme repaint passed");
 }
 static void html_table_cell_style_render(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     static const char html[] =
         "<table style=\"color:#224466\"><tr>"
@@ -2719,10 +2712,10 @@ static void html_table_cell_style_render(xui_context context, xui_surface target
         xuiDocumentRendererLayout(renderer, 390, 0, 390) == XUI_OK);
     xuiDocumentSnapshotRelease(snapshot);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK &&
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 390, 140}, NULL, 0) == XUI_OK &&
-        proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetRectFillColorCount(target, first) > 0 &&
         xuiTestSurfaceGetRectFillColorCount(target, third) > 0 &&
         !xuiTestSurfaceGetRectFillColorCount(target, default_cell) &&
@@ -2834,7 +2827,7 @@ static void table_cell_alignment_render(xui_context context)
     puts("Table alignment: cell inheritance, explicit left override, reset and GFM layout passed");
 }
 static void paragraph_background_prefix(xui_context context, xui_surface target,
-    xui_test_proxy_state_t* proxy)
+    xui_test_recorder_t* proxy)
 {
     const uint32_t background = XUI_COLOR_RGBA(121, 52, 203, 255);
     const size_t bytes = 100000; char* content = malloc(bytes + 1);
@@ -2861,16 +2854,16 @@ static void paragraph_background_prefix(xui_context context, xui_surface target,
         xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
         stats.iShapedBytes > 0 && stats.iShapedBytes < bytes / 2);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
         (xui_rect_t){0, 0, 300, 100}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetRectFillColorCount(target, background) > 0);
     xuiTestSurfaceReset(target);
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
         (xui_rect_t){0, 700, 300, 100}, NULL, 0) == XUI_OK);
-    CHECK(proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK &&
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetRectFillColorCount(target, background) > 0 &&
         xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
         stats.iShapedBytes < bytes / 2);
@@ -3633,13 +3626,13 @@ static void paragraph_projection_crlf(xui_context context)
 }
 int main(int argc, char** argv)
 {
-    xui_test_proxy_state_t proxy; xui_context context; xui_font font; xui_surface target; xui_draw_context draw;
+    xui_test_recorder_t proxy; xui_context context; xui_font font; xui_surface target; xui_draw_context draw;
     xui_document document; xui_document_transaction t; xui_document_snapshot s; xui_document_change_set changes;
     xui_document_renderer wide, narrow; xui_doc_rect_t wsize, nsize, caret, second_line; xui_doc_position_t p, hit;
     uint64_t para, body, table, row, cell, text[4], i; int exact;
     xui_doc_renderer_stats_t stats = {0}; xui_doc_renderer_desc_t desc = {0};
-    xuiTestProxyInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK); CHECK(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK);
+    xuiTestRecorderInit(&proxy); CHECK(xuiCreate(&context) == XUI_OK); CHECK(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK); CHECK(xuiTestSurfaceCreate(&proxy, &target, 640, 800, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     paragraph_paint_boundary_kerning(context, target, &proxy);
     document_cross_node_graphemes(context, target, &proxy);
@@ -3665,11 +3658,6 @@ int main(int argc, char** argv)
     document_shared_span_contract(&proxy);
     document_shared_shy_convergence(&proxy);
     document_line_paint_contract(&proxy);
-#ifdef _WIN32
-    native_cross_node_emoji();
-    native_mixed_font_geometry();
-    native_vertical_font_geometry();
-#endif
     range_rect_geometry(context);
     paragraph_projection_run_boundary(context);
     paragraph_projection_crlf(context);
@@ -3745,9 +3733,9 @@ int main(int argc, char** argv)
         p = position(document, text[i], 0); CHECK(xuiDocumentRendererGetCaretRect(narrow, &p, &caret) == XUI_OK);
         CHECK(xuiDocumentRendererHitTest(narrow, caret.x + 1, caret.y + caret.height / 2, &hit) == XUI_OK && hit.iNodeId == text[i]);
     }
-    CHECK(proxy.tProxy.drawBegin(&proxy.tProxy, &draw, target) == XUI_OK);
+    CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(narrow, draw, 0, 0, (xui_rect_t){0, 0, 240, 800}, NULL, 0) == XUI_OK);
-    CHECK(proxy.tProxy.drawEnd(&proxy.tProxy, draw) == XUI_OK && xuiTestSurfaceGetTextDrawCount(target) > 10);
+    CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK && xuiTestSurfaceGetTextDrawCount(target) > 10);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &t) == XUI_OK);
     CHECK(xuiDocumentTxnReplaceText(t, text[0], 0, 1, "Edited cell", 11) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(t, &changes) == XUI_OK); xuiDocumentTxnRelease(t);
@@ -3780,18 +3768,18 @@ int main(int argc, char** argv)
         CHECK(xuiDocumentLoadMarkdown(document, source, strlen(source)) == XUI_OK); CHECK(xuiDocumentAcquireSnapshot(document, &s) == XUI_OK);
         CHECK(xuiDocumentRendererCreate(context, NULL, &wide) == XUI_OK); CHECK(xuiDocumentRendererSetSnapshot(wide, s, NULL) == XUI_OK);
         xuiDocumentSnapshotRelease(s); CHECK(xuiDocumentRendererLayout(wide, 300, 0, 800) == XUI_OK);
-        CHECK(proxy.tProxy.drawBegin(&proxy.tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(wide, draw, 0, 0, (xui_rect_t){0, 0, 300, 800}, NULL, 0) == XUI_OK);
-        CHECK(proxy.tProxy.drawEnd(&proxy.tProxy, draw) == XUI_OK);
+        CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
         stats.iSize = sizeof(stats); CHECK(xuiDocumentRendererGetStats(wide, &stats) == XUI_OK && stats.iMeasuredBlocks == 5);
         CHECK(xuiDocumentRendererSetMode(wide, XUI_DOC_SOURCE_TEXT) == XUI_OK);
         CHECK(xuiDocumentRendererLayout(wide, 300, 0, 800) == XUI_OK);
         p = position(document, 1, 3); p.iKind = XUI_DOC_POSITION_SOURCE;
         CHECK(xuiDocumentRendererGetCaretRect(wide, &p, &caret) == XUI_OK);
         CHECK(xuiDocumentRendererHitTest(wide, caret.x + 1, caret.y + caret.height / 2, &hit) == XUI_OK && hit.iKind == XUI_DOC_POSITION_SOURCE && hit.iOffset == 3);
-        CHECK(proxy.tProxy.drawBegin(&proxy.tProxy, &draw, target) == XUI_OK);
+        CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(wide, draw, 0, 0, (xui_rect_t){0, 0, 300, 800}, NULL, 0) == XUI_OK);
-        CHECK(proxy.tProxy.drawEnd(&proxy.tProxy, draw) == XUI_OK);
+        CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
         CHECK(xuiDocumentRendererSetMode(wide, XUI_DOC_VISUAL) == XUI_OK);
         CHECK(xuiDocumentRendererLayout(wide, 300, 0, 800) == XUI_OK);
         xuiDocumentRendererRelease(wide); xuiDocumentRelease(document);
@@ -3837,11 +3825,17 @@ int main(int argc, char** argv)
     {
         const unsigned char encoded = 1; int destroyed;
         CHECK(xuiDocumentImageResourceLoadMemory(context, "doc.teardown", &encoded, 1, NULL, NULL) == XUI_OK);
-        proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
-        destroyed = xuiTestProxyGetSurfaceDestroyCount(&proxy);
+        proxy.hooks.surfaceDestroy(&proxy.hooks, target);
+        destroyed = xuiTestRecorderGetSurfaceDestroyCount(&proxy);
         xuiDestroy(context);
-        CHECK(xuiTestProxyGetSurfaceDestroyCount(&proxy) == destroyed + 1);
+        CHECK(xuiTestRecorderGetSurfaceDestroyCount(&proxy) == destroyed + 1);
     }
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
+    /* End the native XGE session only after the recorder group has retired. */
+#ifdef _WIN32
+    native_cross_node_emoji();
+    native_mixed_font_geometry();
+    native_vertical_font_geometry();
+#endif
     puts("Unified Document renderer: rich/Markdown, nested cells, shared views, hit testing, drawing and lazy layout passed."); return 0;
 }

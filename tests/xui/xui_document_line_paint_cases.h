@@ -3,14 +3,16 @@ typedef struct line_paint_data {int bytes;char text[32];} line_paint_data;
 static xui_text_shape_proc line_base_shape;
 static xui_draw_text_spans_proc line_base_spans;
 static unsigned line_created,line_freed,line_cached,line_raw,line_shapes;
-static int line_fail_after,line_reject,line_draw_fail;
+static int line_fail_after,line_reject,line_draw_fail,line_narrow;
 static const line_paint_data* line_expected_raw;
 static void line_free(void* p){line_freed++;free(p);}
 XUI_TEST_PAINT_OWNER(line_free);
 static int line_shape(xui_test_hooks p,const xui_text_item_t* item,xui_text_shape_t* out)
 {
     int result;line_shapes++;result=line_base_shape(p,item,out);
-    if(result==XUI_OK && (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT)){
+    /* Leave the complete script span geometry-only so the narrower
+     * final rows each acquire an independent paint owner. */
+    if(result==XUI_OK && (item->iFlags & XUI_TEXT_SHAPE_RETAIN_PAINT) && (!line_narrow || item->iTextSize<8)){
         line_paint_data* data;
         if(line_fail_after && !--line_fail_after){xuiTextShapeFree(out);return XUI_ERROR_OUT_OF_MEMORY;}
         CHECK(item->iTextSize>0 && item->iTextSize<(int)sizeof(data->text));
@@ -53,13 +55,14 @@ static void document_line_paint_contract(xui_test_recorder_t* state)
         xuiDocumentCreate(&profile,&d)==XUI_OK && xuiDocumentLoadMarkdown(d,text,strlen(text))==XUI_OK &&
         xuiDocumentAcquireSnapshot(d,&snapshot)==XUI_OK && xuiDocumentRendererCreate(c,NULL,&r)==XUI_OK &&
         xuiDocumentRendererSetSnapshot(r,snapshot,NULL)==XUI_OK);xuiDocumentSnapshotRelease(snapshot);
-    line_fail_after=2;
+    line_narrow=1;line_fail_after=2;
     CHECK(xuiDocumentRendererLayout(r,15,0,160)==XUI_ERROR_OUT_OF_MEMORY && line_created>0 && line_created==line_freed);
     CHECK(xuiDocumentRendererLayout(r,15,0,160)==XUI_OK && r->blocks[0].paint_group_count>=3);
     for(size_t i=0;i<r->blocks[0].paint_group_count;i++)CHECK(r->blocks[0].paint_groups[i].shape.pPaint);
     CHECK(r->blocks[0].cache_bytes>=3*sizeof(line_paint_data));xuiDocumentRelease(d);
     for(unsigned pass=0;pass<4;pass++){
         xui_draw_context draw;unsigned shaped,raw=line_raw,cached=line_cached;int result;
+        line_narrow=pass!=3;
         line_reject=pass==1;line_draw_fail=pass==2;
         CHECK(xuiDocumentRendererLayout(r,pass==3?100:15,0,160)==XUI_OK);shaped=line_shapes;
         CHECK(p.drawBegin(&p,&draw,surface)==XUI_OK);

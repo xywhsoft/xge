@@ -98,14 +98,12 @@ static void check_call_tail(xui_context context)
 
 int main(void)
 {
-    xui_proxy proxy = NULL;
     xui_context context = NULL;
     xui_document document = NULL;
     xui_document_transaction edit = NULL;
     xui_document_snapshot snapshot = NULL;
     xui_document_renderer renderer = NULL;
-    assert(xuiProxyXgeCreate(&proxy) == XUI_OK);
-    assert(xuiCreateOwned(proxy, &context) == XUI_OK);
+    assert(xuiCreate(&context) == XUI_OK);
     check_call_tail(context);
     assert(xuiDocumentCreateOwned(NULL, &document) == XUI_OK);
     assert(xuiDocumentBeginTransaction(document, NULL, &edit) == XUI_OK);
@@ -156,7 +154,6 @@ int main(void)
     assert(xuiDocumentSnapshotReleaseChecked(snapshot) == XUI_OK);
     assert(xuiDocumentReleaseChecked(document) == XUI_OK);
     assert(xuiDestroyChecked(context) == XUI_OK);
-    assert(xuiProxyReleaseChecked(proxy) == XUI_OK);
     for (size_t i = 0; i < 20; ++i) {
         assert(entries[i].x == expected[i].x && entries[i].y == expected[i].y &&
             entries[i].width == expected[i].width && entries[i].height == expected[i].height);

@@ -1,6 +1,6 @@
 /* Independent whole-insertion and multi-marker propagation oracle. */
 #ifndef TEST_NO_HB
-static void document_multiple_shy(xui_proxy p,xui_context context,xui_font font,float size,xui_surface* targets)
+static void document_multiple_shy(xui_context context,xui_font font,float size,xui_surface* targets)
 {
     const char* source="\xce\xbb\xc2\xad\xce\xbc \xce\xbb\xc2\xad\xce\xbc";
     const unsigned offsets[]={0,2,4,6,7,9,11,13},glyphs[]={0,2,4,6};
@@ -8,7 +8,7 @@ static void document_multiple_shy(xui_proxy p,xui_context context,xui_font font,
     const unsigned selected_masks[]={3,3,0,0},lines[]={4,4,2,1};
     const char* complete="\xce\xbb-\xce\xbc \xce\xbb-\xce\xbc";
     xui_text_shape_t oracle={0};
-    CHECK(original.textShape(p,&(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,
+    CHECK(__real_xuiInternalXgeTextShape(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,
         .sText=complete,.iTextSize=11,.iFlags=XUI_TEXT_SHAPE_DEFAULT},&oracle)==XUI_OK);
     if(oracle.iClusterCount!=7 || fabs(oracle.fWidth-size*3.05)>=.001){
         fprintf(stderr,"SHY whole variant width=%g expected=%g clusters=%d\n",oracle.fWidth,size*3.05,oracle.iClusterCount);
@@ -64,18 +64,18 @@ static void document_multiple_shy(xui_proxy p,xui_context context,xui_font font,
                     fabs(fabs(rects[i][1].x-rects[i][0].x)-size*(selected?(i==0?.5:i==1?.9:i==2?.8:.3):(i%2?.9:.8)))<.001);
             }
             before=shapes;raw=cached=0;
-            CHECK(p->surfaceClear(p,targets[0],0)==XUI_OK && p->drawBegin(p,&draw,targets[0])==XUI_OK &&
-                xuiDocumentRendererDraw(r,draw,.25,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && p->drawEnd(p,draw)==XUI_OK && paint_route() && shapes==before);
-            CHECK(p->surfaceClear(p,targets[1],0)==XUI_OK && p->drawBegin(p,&draw,targets[1])==XUI_OK);
-            for(unsigned i=0;i<4;i++)literal(p,draw,font,0xe703+(selected?(i==0?4:i==1?3:i==2?2:1):(i%2?3:2)),
+            CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
+                xuiDocumentRendererDraw(r,draw,.25,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && xuiDrawReleaseChecked(draw)==XUI_OK && paint_route() && shapes==before);
+            CHECK(xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &draw)==XUI_OK);
+            for(unsigned i=0;i<4;i++)literal(draw,font,0xe703+(selected?(i==0?4:i==1?3:i==2?2:1):(i%2?3:2)),
                 .25+fmin(rects[i][0].x,rects[i][1].x),rects[i][0].y,UINT32_C(0xff2040c8)+(form==1?glyphs[i]:0)*UINT32_C(0x10100),1);
             for(unsigned i=0;i<2;i++)if(selected & (1u<<i)){
                 unsigned part=1+4*i,off=offsets[part],local=form==1?0:off;xui_doc_rect_t rect;
                 xui_doc_position_t at=position(snapshot,form,leaves[form==1?part:0],local,off,XUI_DOC_AFTER);
                 CHECK(xuiDocumentRendererGetCaretRect(r,&at,&rect)==XUI_OK);
-                literal(p,draw,font,0xe702,.25+rect.x,rect.y,UINT32_C(0xff2040c8)+(form==1?part:0)*UINT32_C(0x10100),1);
+                literal(draw,font,0xe702,.25+rect.x,rect.y,UINT32_C(0xff2040c8)+(form==1?part:0)*UINT32_C(0x10100),1);
             }
-            CHECK(p->drawEnd(p,draw)==XUI_OK);equal_pixels(p,targets,0,form,9,pass,size);
+            CHECK(xuiDrawReleaseChecked(draw)==XUI_OK);equal_pixels(targets,0,form,9,pass,size);
         }
         xuiDocumentSnapshotRelease(snapshot);xuiDocumentRendererRelease(r);xuiDocumentRelease(d);
     }

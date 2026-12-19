@@ -7,7 +7,7 @@ static void projection_hash_bytes(const void* data, size_t bytes)
     const unsigned char* p = data;
     while (bytes--) { projection_draw_hash ^= *p++; projection_draw_hash *= UINT64_C(1099511628211); }
 }
-static int projection_capture_text(xui_proxy proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
+static int projection_capture_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
@@ -27,7 +27,7 @@ static int projection_boundary(const char* source, size_t offset)
 /* The oracle is loaded independently and starts with a full source directory.
  * Compare every legal position, both affinities, hit tests and actual text
  * draw calls. No internal renderer structures are inspected by this test. */
-static void projection_compare(xui_context context, xui_test_proxy_state_t* proxy, xui_surface surface,
+static void projection_compare(xui_context context, xui_test_recorder_t* proxy, xui_surface surface,
     xui_document_renderer r, xui_document_prepare input, const char* source, double width)
 {
     xui_doc_desc_t desc = {0}; xui_document d; xui_document_snapshot snapshot;
@@ -52,12 +52,12 @@ static void projection_compare(xui_context context, xui_test_proxy_state_t* prox
         CHECK(xuiDocumentRendererHitTest(full, b.x + .1, b.y + b.height / 2, &bh) == XUI_OK);
         CHECK(ah.iOffset == bh.iOffset && ah.iKind == bh.iKind && ah.iInputGeneration == p.iInputGeneration);
     }
-    CHECK(proxy->tProxy.drawBegin(&proxy->tProxy, &draw, surface) == XUI_OK);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, surface) == XUI_OK);
     projection_draw_hash = UINT64_C(14695981039346656037);
     CHECK(xuiDocumentRendererDraw(r, draw, 0, 0, (xui_rect_t){0, 0, (float)width, 1000000}, NULL, 0) == XUI_OK);
     hash = projection_draw_hash; projection_draw_hash = UINT64_C(14695981039346656037);
     CHECK(xuiDocumentRendererDraw(full, draw, 0, 0, (xui_rect_t){0, 0, (float)width, 1000000}, NULL, 0) == XUI_OK);
-    CHECK(hash == projection_draw_hash && proxy->tProxy.drawEnd(&proxy->tProxy, draw) == XUI_OK);
+    CHECK(hash == projection_draw_hash && proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
     xuiDocumentRendererRelease(full); xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(d);
 }
 static void projection_replace_model(char* source, size_t start, size_t end, const char* insert)
@@ -112,7 +112,7 @@ static void source_projection_scale(xui_context context)
         xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(d); free(source);
     }
 }
-static void source_projection_cases_impl(xui_context context, xui_test_proxy_state_t* proxy, xui_surface surface)
+static void source_projection_cases_impl(xui_context context, xui_test_recorder_t* proxy, xui_surface surface)
 {
     const char* base = "a\r\nb\rc\n\nz\r\n";
     const char* inserts[] = {"", "x", "\r", "\n", "\r\n", "\n\r", "\xe4\xb8\xad", "e\xcc\x81", "xx\n\n"};
@@ -174,11 +174,11 @@ static void source_projection_cases_impl(xui_context context, xui_test_proxy_sta
 }
 static void source_projection_cases(void)
 {
-    xui_context context; xui_test_proxy_state_t proxy; xui_font font; xui_surface surface;
-    xuiTestProxyInit(&proxy); projection_draw_text = proxy.tProxy.drawText; proxy.tProxy.drawText = projection_capture_text;
-    CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
+    xui_context context; xui_test_recorder_t proxy; xui_font font; xui_surface surface;
+    xuiTestRecorderInit(&proxy); projection_draw_text = proxy.hooks.drawText; proxy.hooks.drawText = projection_capture_text;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK && xuiSetDefaultFont(context, font) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &surface, 640, 800, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     source_projection_cases_impl(context, &proxy, surface);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, surface); xuiDestroy(context); proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, surface); xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
 }

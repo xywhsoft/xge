@@ -8,7 +8,7 @@ static xui_doc_position_t mark_stop(xui_document d,unsigned variant,const uint64
     if(variant==1)node=stop==0?0:stop==1?(rtl?2:1):3;
     return pos(d,ids[node],variant?(stop==3?(rtl?2:1):0):offsets[rtl][stop]);
 }
-static void document_ligature_marks(xui_context ctx,xui_proxy proxy,
+static void document_ligature_marks(xui_context ctx,
     const xui_doc_renderer_desc_t* desc,const xui_surface* targets,float size,int rtl)
 {
     const char* full=rtl?"\xd7\x90\xd6\xb0\xd7\x91\xd7\x92":"ff\xcc\x81i";
@@ -66,9 +66,9 @@ static void document_ligature_marks(xui_context ctx,xui_proxy proxy,
             CHECK(xuiDocumentRendererGetRangeRects(renderers[v],&range,rects,4,&count)==XUI_OK && count==1 &&
                 fabs(rects[0].width-size*distances[rtl][1])<.001);
         }
-        CHECK(proxy->surfaceClear(proxy,targets[v],0)==XUI_OK && proxy->drawBegin(proxy,&draw,targets[v])==XUI_OK &&
-            xuiDocumentRendererDraw(renderers[v],draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && proxy->drawEnd(proxy,draw)==XUI_OK &&
-            proxy->surfaceReadRGBA(proxy,targets[v],pixels[v],W*4)==XUI_OK);
+        CHECK(xuiSurfaceClear(targets[v], 0)==XUI_OK && xuiDrawBegin(targets[v], &draw)==XUI_OK &&
+            xuiDocumentRendererDraw(renderers[v],draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK && xuiDrawReleaseChecked(draw)==XUI_OK &&
+            xuiSurfaceReadRGBA(targets[v], pixels[v], W*4)==XUI_OK);
     }
     for(k=0;k<W*H;k++) {
         unsigned char* p=pixels[1]+k*4;unsigned zone;double x=k%W+.5;
@@ -91,9 +91,9 @@ static void document_ligature_marks(xui_context ctx,xui_proxy proxy,
         /* A viewport showing only GPOS ink past the logical end must paint
          * it too, even though the logical text rectangle is offscreen. */
         xui_draw_context draw;unsigned ink=0;float left=(float)ceil(size*.9+1);
-        CHECK(proxy->surfaceClear(proxy,targets[0],0)==XUI_OK && proxy->drawBegin(proxy,&draw,targets[0])==XUI_OK &&
+        CHECK(xuiSurfaceClear(targets[0], 0)==XUI_OK && xuiDrawBegin(targets[0], &draw)==XUI_OK &&
             xuiDocumentRendererDraw(renderers[0],draw,0,0,(xui_rect_t){left,0,W-left,H},NULL,0)==XUI_OK &&
-            proxy->drawEnd(proxy,draw)==XUI_OK && proxy->surfaceReadRGBA(proxy,targets[0],pixels[0],W*4)==XUI_OK);
+            xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReadRGBA(targets[0], pixels[0], W*4)==XUI_OK);
         for(k=0;k<W*H;k++)if(k%W>=(unsigned)left) {
             CHECK(pixels[0][k*4+3]==pixels[1][k*4+3]);ink+=pixels[0][k*4+3]>128;
         }
@@ -113,9 +113,9 @@ static void document_ligature_marks(xui_context ctx,xui_proxy proxy,
             p.iOffset=offsets[rtl][k];CHECK(xuiDocumentRendererGetCaretRect(raw,&p,&caret)==XUI_OK &&
                 fabs(caret.x-origin.x-(rtl?-1:1)*size*distances[rtl][k])<.001);
         }
-        CHECK(proxy->surfaceClear(proxy,targets[2],0)==XUI_OK && proxy->drawBegin(proxy,&draw,targets[2])==XUI_OK &&
+        CHECK(xuiSurfaceClear(targets[2], 0)==XUI_OK && xuiDrawBegin(targets[2], &draw)==XUI_OK &&
             xuiDocumentRendererDraw(raw,draw,0,0,(xui_rect_t){0,0,W,H},NULL,0)==XUI_OK &&
-            proxy->drawEnd(proxy,draw)==XUI_OK && proxy->surfaceReadRGBA(proxy,targets[2],pixels[2],W*4)==XUI_OK);
+            xuiDrawReleaseChecked(draw)==XUI_OK && xuiSurfaceReadRGBA(targets[2], pixels[2], W*4)==XUI_OK);
         for(k=0;k<W*H;k++)CHECK(pixels[2][k*4+3]==pixels[1][k*4+3]);
         xuiDocumentRendererRelease(raw);
     }
