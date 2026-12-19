@@ -2267,7 +2267,12 @@ XUI_API int xuiSetRenderScale(xui_context pContext, float fScale)
 	if ( fScale == group->fRenderScale ) return XUI_OK;
 	if ( !xgePassIsIdle() ) return XUI_ERROR_BUSY;
 	for ( xui_context ui = group->pFirstContext; ui; ui = ui->pNextInGroup ) {
-		if ( ui->iOperationDepth || ui->iWidgetCallbackDepth || ui->bDestroying ) return XUI_ERROR_BUSY;
+		/* The outer language call owns a lifetime scope before it enters
+		 * this function. It is safe only at the top level on this context. */
+		int caller = ui == pContext && ui->pCallScopes && !ui->pCallScopes->pNext &&
+			!ui->pCallScopes->bEnding;
+		if ( ui->iOperationDepth != caller || ui->iWidgetCallbackDepth || ui->bGuardedCallback ||
+		     ui->bDestroying || ui->bDestroyPending || ui->bCloseRequested ) return XUI_ERROR_BUSY;
 	}
 	group->fRenderScale = fScale;
 	int result = XUI_OK;

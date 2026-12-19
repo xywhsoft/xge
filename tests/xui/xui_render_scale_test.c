@@ -119,7 +119,14 @@ int main(int argc, char** argv)
 	OK(xgeBegin());
 	xui_surface dst = target(ui, W, H);
 	CHECK(xuiGetRenderScale(ui) == 1 && xuiSetRenderScale(ui, NAN) == XUI_ERROR_INVALID_ARGUMENT);
+	xui_call_scope_t outer = {0}, nested = {0};
+	OK(xuiCallScopeBeginManaged(shared, &outer));
+	CHECK(xuiSetRenderScale(ui, 1.25f) == XUI_ERROR_BUSY);
+	OK(xuiCallScopeBeginManaged(shared, &nested));
+	CHECK(xuiSetRenderScale(shared, 1.25f) == XUI_ERROR_BUSY);
+	OK(xuiCallScopeEnd(&nested));
 	OK(xuiSetRenderScale(shared, 1.25f));
+	OK(xuiCallScopeEnd(&outer));
 	CHECK(xuiGetRenderScale(ui) == 1.25f && xuiGetRenderScale(native) == 1);
 	xui_surface src = target(shared, 8, 8);
 	OK(xuiSurfaceClear(src, 0x00ff00ff));
