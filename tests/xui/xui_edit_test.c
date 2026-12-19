@@ -3,23 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-static int xuiTestEditWidgetValid(xui_widget pWidget)
-{
-	return pWidget != NULL;
-}
-
-static void xuiTestEditAccessibilityQueue(xui_widget pWidget, int iEventType)
-{
-	(void)pWidget;
-	(void)iEventType;
-}
-
-#define xuiInternalWidgetIsValid xuiTestEditWidgetValid
-#define xuiInternalAccessibilityQueue xuiTestEditAccessibilityQueue
-#include "../../src/xui/core/xui_edit.c"
-#undef xuiInternalAccessibilityQueue
-#undef xuiInternalWidgetIsValid
-
 #define XUI_TEST_CHECK(expr, msg) \
 	do { \
 		if ( !(expr) ) { \
@@ -48,7 +31,6 @@ static int xuiTestEditEvent(xui_widget pWidget,
 static void xuiTestEditTargetInit(xui_widget_t* pWidget,
 	const xui_internal_edit_adapter_t* pAdapter, int iTabBehavior)
 {
-	memset(pWidget, 0, sizeof(*pWidget));
 	pWidget->pEditAdapter = pAdapter;
 	pWidget->tEditBehavior.iSize = sizeof(pWidget->tEditBehavior);
 	pWidget->tEditBehavior.iTabBehavior = iTabBehavior;
@@ -57,65 +39,66 @@ static void xuiTestEditTargetInit(xui_widget_t* pWidget,
 int main(void)
 {
 	xui_internal_edit_adapter_t tAdapter;
-	xui_widget_t tHostA;
-	xui_widget_t tHostB;
-	xui_widget_t tTargetA;
-	xui_widget_t tTargetB;
-	xui_widget_t tTargetC;
+	xui_context context;
+	xui_widget hostA, hostB, targetA, targetB, targetC;
 	xui_edit_test_event_t tEvent;
 	int iRet;
 
 	memset(&tAdapter, 0, sizeof(tAdapter));
 	tAdapter.iCapabilities = XUI_EDIT_CAP_TEXT;
-	memset(&tHostA, 0, sizeof(tHostA));
-	memset(&tHostB, 0, sizeof(tHostB));
-	xuiTestEditTargetInit(&tTargetA, &tAdapter, XUI_EDIT_TAB_INSERT);
-	xuiTestEditTargetInit(&tTargetB, &tAdapter, XUI_EDIT_TAB_FOCUS);
-	xuiTestEditTargetInit(&tTargetC, &tAdapter, XUI_EDIT_TAB_INDENT);
+	XUI_TEST_CHECK(xuiCreateXge(&context) == XUI_OK, "create UI");
+	XUI_TEST_CHECK(xuiWidgetCreate(context, &hostA) == XUI_OK &&
+		xuiWidgetCreate(context, &hostB) == XUI_OK &&
+		xuiWidgetCreate(context, &targetA) == XUI_OK &&
+		xuiWidgetCreate(context, &targetB) == XUI_OK &&
+		xuiWidgetCreate(context, &targetC) == XUI_OK, "create delegates");
+	xuiTestEditTargetInit(targetA, &tAdapter, XUI_EDIT_TAB_INSERT);
+	xuiTestEditTargetInit(targetB, &tAdapter, XUI_EDIT_TAB_FOCUS);
+	xuiTestEditTargetInit(targetC, &tAdapter, XUI_EDIT_TAB_INDENT);
 
-	iRet = xuiInternalEditDelegate(&tHostA, &tTargetA);
-	XUI_TEST_CHECK(iRet == XUI_OK && tHostA.pEditDelegate == &tTargetA &&
-		tTargetA.pEditOwner == &tHostA,
+	iRet = xuiInternalEditDelegate(hostA, targetA);
+	XUI_TEST_CHECK(iRet == XUI_OK && hostA->pEditDelegate == targetA &&
+		targetA->pEditOwner == hostA,
 		"first delegate establishes both links");
-	iRet = xuiInternalEditDelegate(&tHostB, &tTargetB);
-	XUI_TEST_CHECK(iRet == XUI_OK && tHostB.pEditDelegate == &tTargetB &&
-		tTargetB.pEditOwner == &tHostB,
+	iRet = xuiInternalEditDelegate(hostB, targetB);
+	XUI_TEST_CHECK(iRet == XUI_OK && hostB->pEditDelegate == targetB &&
+		targetB->pEditOwner == hostB,
 		"second delegate establishes both links");
 
-	iRet = xuiInternalEditDelegate(&tHostA, &tTargetB);
+	iRet = xuiInternalEditDelegate(hostA, targetB);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_ALREADY_INITIALIZED,
 		"occupied delegate rejected");
-	XUI_TEST_CHECK(tHostA.pEditDelegate == &tTargetA &&
-		tTargetA.pEditOwner == &tHostA &&
-		tHostB.pEditDelegate == &tTargetB && tTargetB.pEditOwner == &tHostB,
+	XUI_TEST_CHECK(hostA->pEditDelegate == targetA &&
+		targetA->pEditOwner == hostA &&
+		hostB->pEditDelegate == targetB && targetB->pEditOwner == hostB,
 		"failed rebind preserves both existing relationships");
-	XUI_TEST_CHECK(xuiEditGetCapabilities(&tHostA) == XUI_EDIT_CAP_TEXT &&
-		xuiInternalEditHost(&tTargetA) == &tHostA,
+	XUI_TEST_CHECK(xuiEditGetCapabilities(hostA) == XUI_EDIT_CAP_TEXT &&
+		xuiInternalEditHost(targetA) == hostA,
 		"preserved delegate remains operational");
 
 	memset(&tEvent, 0, sizeof(tEvent));
-	tHostA.onEditEvent = xuiTestEditEvent;
-	tHostA.pEditEventUser = &tEvent;
-	iRet = xuiInternalEditEmitSized(&tTargetA, XUI_EDIT_EVENT_TEXT_CHANGED,
+	XUI_TEST_CHECK(xuiEditSetEvent(hostA, xuiTestEditEvent, &tEvent) == XUI_OK, "set delegate event");
+	iRet = xuiInternalEditEmitSized(targetA, XUI_EDIT_EVENT_TEXT_CHANGED,
 		NULL, 7, 0, 0, 0, 0, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK && tEvent.iCount == 1 &&
 		tEvent.tEvent.sText == NULL && tEvent.tEvent.iTextSize == 0,
 		"null edit text cannot expose a positive byte count");
-	iRet = xuiInternalEditEmitSized(&tTargetA, XUI_EDIT_EVENT_TEXT_CHANGED,
+	iRet = xuiInternalEditEmitSized(targetA, XUI_EDIT_EVENT_TEXT_CHANGED,
 		"abc", 2, 0, 0, 0, 0, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK && tEvent.iCount == 2 &&
 		tEvent.tEvent.iTextSize == 2,
 		"sized edit text preserves its explicit byte count");
 
-	iRet = xuiInternalEditDelegate(&tHostA, &tTargetC);
-	XUI_TEST_CHECK(iRet == XUI_OK && tTargetA.pEditOwner == NULL &&
-		tHostA.pEditDelegate == &tTargetC && tTargetC.pEditOwner == &tHostA &&
-		tHostA.tEditBehavior.iTabBehavior == XUI_EDIT_TAB_INDENT,
+	iRet = xuiInternalEditDelegate(hostA, targetC);
+	XUI_TEST_CHECK(iRet == XUI_OK && targetA->pEditOwner == NULL &&
+		hostA->pEditDelegate == targetC && targetC->pEditOwner == hostA &&
+		hostA->tEditBehavior.iTabBehavior == XUI_EDIT_TAB_INDENT,
 		"successful rebind updates links and behavior");
-	xuiInternalEditUndelegate(&tHostA);
-	XUI_TEST_CHECK(tHostA.pEditDelegate == NULL && tTargetC.pEditOwner == NULL,
+	xuiInternalEditUndelegate(hostA);
+	XUI_TEST_CHECK(hostA->pEditDelegate == NULL && targetC->pEditOwner == NULL,
 		"undelegate clears both links");
 
+	XUI_TEST_CHECK(xuiDestroyChecked(context) == XUI_OK, "destroy UI");
 	printf("xui_edit_test passed\n");
 	return 0;
 }
