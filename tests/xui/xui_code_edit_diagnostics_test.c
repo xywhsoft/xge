@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -24,11 +24,11 @@ static xge_host_xrt_proc resolve(void* user, const char* name)
 #endif
 
 static xui_widget activeEditor;
-static int (*originalMeasure)(xui_proxy, const xui_text_item_t*, xui_vec2_t*);
+static int (*originalMeasure)(xui_test_hooks, const xui_text_item_t*, xui_vec2_t*);
 static bool destroyOnMeasure;
 static bool destroyed;
 
-static int measure(xui_proxy proxy, const xui_text_item_t* item, xui_vec2_t* size)
+static int measure(xui_test_hooks proxy, const xui_text_item_t* item, xui_vec2_t* size)
 {
     if (destroyOnMeasure) {
         destroyOnMeasure = false;
@@ -197,17 +197,17 @@ int main(void)
 #endif
     xui_context context = NULL;
     xui_font font = NULL;
-    xui_test_proxy_state_t state;
-    xuiTestProxyInit(&state);
-    originalMeasure = state.tProxy.textMeasure;
+    xui_test_recorder_t state;
+    xuiTestRecorderInit(&state);
+    originalMeasure = state.hooks.textMeasure;
     assert(originalMeasure != NULL);
-    state.tProxy.textMeasure = measure;
+    state.hooks.textMeasure = measure;
     xui_context_desc_t configuration;
     xuiContextDescDefault(&configuration);
     configuration.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     assert(xuiCreateEx(&configuration, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &state.tProxy) == XUI_OK);
-    assert(state.tProxy.fontLoadFile(&state.tProxy, &font, "diagnostics.ttf", 14, 0) == XUI_OK);
+    assert(xuiTestRecord(context, &state.hooks) == XUI_OK);
+    assert(state.hooks.fontLoadFile(&state.hooks, &font, "diagnostics.ttf", 14, 0) == XUI_OK);
     assert(xuiSetDefaultFont(context, font) == XUI_OK);
     xui_widget root = NULL;
     assert(xuiWidgetCreate(context, &root) == XUI_OK && xuiSetRootWidget(context, root) == XUI_OK);
@@ -275,7 +275,7 @@ int main(void)
     assert(xuiCodeEditGetOffsetRect(activeEditor, 23, &wrapped) == XUI_OK);
     checkHover(context, version, (int)wrapped.fX + 1, (int)wrapped.fY + 1);
     xuiDestroy(context);
-    state.tProxy.fontDestroy(&state.tProxy, font);
+    state.hooks.fontDestroy(&state.hooks, font);
     puts("code_edit_diagnostics passed");
     return 0;
 }

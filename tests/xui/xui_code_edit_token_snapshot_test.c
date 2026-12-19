@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -137,16 +137,16 @@ static int token_style(xui_code_document document, const xui_code_token_t* token
 
 static void check_editor_cache(void)
 {
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
     xui_font font = NULL;
-    assert(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "tokens.ttf", 14, 0) == XUI_OK);
+    assert(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "tokens.ttf", 14, 0) == XUI_OK);
     assert(xuiSetDefaultFont(context, font) == XUI_OK);
     xui_widget editor = NULL;
     assert(xuiCodeEditCreate(context, &editor, NULL) == XUI_OK);
@@ -198,9 +198,9 @@ static void check_editor_cache(void)
     assert(xuiWidgetDestroyChecked(editor) == XUI_OK && calls == 1);
     assert(xuiCodeTokenBufferClearChecked(buffer) == XUI_ERROR_INVALID_STATE);
     assert(xuiCallScopeEnd(&scope) == XUI_OK);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     const xui_code_token_t* data = NULL;
     size_t count = 0;
     assert(xuiCodeTokenSnapshotGetTokens(snapshot, &data, &count) == XUI_OK && count == 1);

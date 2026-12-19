@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
@@ -8,7 +8,7 @@
 enum { FIRST_ENABLED = 3, LAST_ENABLED = 6, FIRST_VALUE = 40, LAST_VALUE = 70 };
 
 typedef struct test_t {
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext;
 	xui_widget pOwner;
 	xui_widget pPanel;
@@ -40,10 +40,10 @@ static int init(test_t* pTest)
 	xui_widget pRoot;
 	xui_context pContext;
 
-	xuiTestProxyInit(&pTest->tProxy);
+	xuiTestRecorderInit(&pTest->hooks);
 	CHECK(xuiCreate(&pTest->pContext) == XUI_OK);
 	pContext = pTest->pContext;
-	CHECK(xuiSetProxy(pContext, &pTest->tProxy.tProxy) == XUI_OK);
+	CHECK(xuiTestRecord(pContext, &pTest->hooks.hooks) == XUI_OK);
 	CHECK(xuiInputViewport(pContext, 500, 320) == XUI_OK);
 	CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
 	CHECK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 500, 320}) == XUI_OK);

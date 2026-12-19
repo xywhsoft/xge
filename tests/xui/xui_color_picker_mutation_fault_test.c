@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <assert.h>
 #include <math.h>
@@ -25,7 +25,7 @@ typedef struct {
 	xui_widget picker, panel;
 	unsigned owner_value, panel_node, panel_tree, panel_focus, changes;
 	int reenter;
-	xui_test_proxy_state_t proxy;
+	xui_test_recorder_t proxy;
 } fixture_t;
 
 static void accessible_event(xui_context context, xui_widget widget,
@@ -81,8 +81,8 @@ static void setup(fixture_t* f)
 	xui_widget root;
 	xui_color_picker_desc_t desc = {.iSize = sizeof(desc), .iColor = initial[0],
 		.bAlphaEnabled = 1, .arrPalette = initial, .iPaletteCount = 2};
-	xuiTestProxyInit(&f->proxy);
-	assert(xuiCreate(&f->context) == XUI_OK && xuiSetProxy(f->context, &f->proxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&f->proxy);
+	assert(xuiTestCreate(&f->proxy.hooks, NULL, &f->context) == XUI_OK);
 	assert(xuiInputViewport(f->context, 640.0f, 560.0f) == XUI_OK);
 	assert(xuiWidgetCreate(f->context, &root) == XUI_OK);
 	assert(xuiWidgetSetRect(root, (xui_rect_t){0, 0, 640, 560}) == XUI_OK);
@@ -340,12 +340,11 @@ static void palette_press_reentry(void)
 	xuiDestroy(f.context);
 }
 
+unsigned xuiColorPickerTestDamageFault(size_t size, unsigned failures);
+
 int main(void)
 {
-	HMODULE dll = GetModuleHandleA("xge.dll");
-	assert(dll);
-	damage_fault = (fault_proc)GetProcAddress(dll, "xuiColorPickerTestDamageFault");
-	assert(damage_fault);
+	damage_fault = xuiColorPickerTestDamageFault;
 	fault_color(0);
 	fault_color(1);
 	fault_alpha(0);

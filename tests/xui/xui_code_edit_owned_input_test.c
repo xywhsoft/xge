@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -129,15 +129,15 @@ int main(void)
     assert(xgeHostXrtBind(&binding,resolve,NULL,NULL)==XGE_HOST_XRT_OK);
 #endif
     xui_context context=NULL;
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED;
     assert(xuiCreateEx(&desc,&context)==XUI_OK);
-    assert(xuiSetProxy(context,&proxy.tProxy)==XUI_OK);
+    assert(xuiTestRecord(context,&proxy.hooks)==XUI_OK);
     xui_font font=NULL;
-    assert(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"fixture.ttf",14,0)==XUI_OK);
+    assert(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"fixture.ttf",14,0)==XUI_OK);
     assert(xuiSetDefaultFont(context,font)==XUI_OK);
     xui_widget editor=NULL;
     assert(xuiCodeEditCreate(context,&editor,NULL)==XUI_OK);
@@ -184,7 +184,7 @@ int main(void)
     state.source=XUI_CODE_INPUT_SOURCE_PASTE;
     state.text="paste";
     assert(xuiCodeEditSetInputHandlerOwned(editor,respond,&state,&owner)==XUI_OK);
-    assert(xuiTestProxySetClipboardText(&proxy,"paste")==XUI_OK);
+    assert(xuiTestRecorderSetClipboardText(&proxy,"paste")==XUI_OK);
     xui_event_t key={.iSize=sizeof(key),.iType=XUI_EVENT_KEY_DOWN,.pTarget=editor,
         .iKey='V',.iModifiers=XUI_MOD_CTRL};
     assert(xuiDispatchEvent(context,&key)==XUI_OK && !strcmp(xuiCodeEditGetText(editor),"wpaste"));
@@ -203,7 +203,7 @@ int main(void)
     assert(state.previews==5 && state.commits==4);
     xuiDestroy(context);
     assert(state.refs==1);
-    proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    proxy.hooks.fontDestroy(&proxy.hooks,font);
     puts("code_edit_owned_input passed");
     return 0;
 }

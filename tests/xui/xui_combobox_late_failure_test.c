@@ -8,7 +8,7 @@
 enum { FAIL_EDITOR_GROWTH = 1, FAIL_EDITOR_LAYOUT, FAIL_MENU_COPY, FAIL_MENU_LAYOUT,
 	TRACK_PREVIOUS_VALUE, TRACK_REDACTED, TRACK_PLAINTEXT };
 
-#ifdef XUI_COMBOBOX_TEST_INJECT
+/* Inject failures into this test executable only. */
 
 static int g_iFault;
 static int g_bInMenu;
@@ -84,13 +84,10 @@ void __wrap_xuiInternalNativeAccessibilityTrackDualValue(xui_widget pWidget,
 	__real_xuiInternalNativeAccessibilityTrackDualValue(pWidget, sText, bHasRange, fNumber);
 }
 
-#else
-
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #include <stdio.h>
 
-__declspec(dllimport) int xuiComboBoxTestFault(int iFault);
 
 #define CHECK(expr) do { if (!(expr)) { \
 	fprintf(stderr, "%s:%d: %s\n", sCase, __LINE__, #expr); \
@@ -101,9 +98,9 @@ static xui_context g_pContext;
 static xui_widget g_pCombo, g_pRejectFocus;
 static const char* g_sDraft;
 static int g_iModeAtFocus, g_bDraftAtFocus, g_iSelects, g_iTextChanges;
-static int (*g_onImeEnabled)(xui_proxy, int);
+static int (*g_onImeEnabled)(xui_test_hooks, int);
 
-static int fail_focus(xui_proxy pProxy, int bEnabled)
+static int fail_focus(xui_test_hooks hooks, int bEnabled)
 {
 	if ( g_pRejectFocus != NULL && xuiGetFocusWidget(g_pContext) == g_pRejectFocus ) {
 		g_pRejectFocus = NULL;
@@ -111,7 +108,7 @@ static int fail_focus(xui_proxy pProxy, int bEnabled)
 		g_bDraftAtFocus = strcmp(xuiInputGetText(xuiComboBoxGetInputWidget(g_pCombo)), g_sDraft) == 0;
 		return XUI_ERROR_CALLBACK_FAILED;
 	}
-	return g_onImeEnabled(pProxy, bEnabled);
+	return g_onImeEnabled(hooks, bEnabled);
 }
 
 static void on_select(xui_widget pCombo, int iIndex, int iValue, void* pUser)
@@ -137,7 +134,7 @@ static int run_case(const char* sCase)
 	const char* arrItems[] = {"First", "Second", sLong};
 	const char* arrNew[] = {sLong, "New second"};
 	const int arrEnabled[] = {0, 1, 1};
-	xui_test_proxy_state_t tProxy;
+	xui_test_recorder_t hooks;
 	xui_context pContext = NULL;
 	xui_widget pRoot = NULL, pCombo = NULL, pInput, pMenu, pPopup, pOldFocus;
 	xui_rect_t tRow, tWorld, tPopup;
@@ -164,10 +161,10 @@ static int run_case(const char* sCase)
 
 	memset(sLong, 'W', sizeof(sLong) - 1);
 	sLong[sizeof(sLong) - 1] = '\0';
-	xuiTestProxyInit(&tProxy);
-	g_onImeEnabled = tProxy.tProxy.imeSetEnabled;
-	tProxy.tProxy.imeSetEnabled = fail_focus;
-	CHECK(xuiCreate(&pContext) == XUI_OK && xuiSetProxy(pContext, &tProxy.tProxy) == XUI_OK);
+	xuiTestRecorderInit(&hooks);
+	g_onImeEnabled = hooks.hooks.imeSetEnabled;
+	hooks.hooks.imeSetEnabled = fail_focus;
+	CHECK(xuiTestCreate(&hooks.hooks, NULL, &pContext) == XUI_OK);
 	g_pContext = pContext;
 	CHECK(xuiInputViewport(pContext, 420, 320) == XUI_OK && xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
 	CHECK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 420, 320}) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK);
@@ -269,8 +266,13 @@ cleanup:
 
 int main(int argc, char** argv)
 {
+	if ( argc == 1 ) {
+		const char* cases[] = {"focus-editor", "mode-popup", "menu-layout", "protected",
+			"selected", "focus-enter", "focus-leave", "enabled", "editor", "editor-layout", "menu"};
+		for (size_t i = 0; i < sizeof(cases)/sizeof(*cases); ++i)
+			if (run_case(cases[i])) return 1;
+		return 0;
+	}
 	if ( argc != 2 ) return 2;
 	return run_case(argv[1]);
 }
-
-#endif

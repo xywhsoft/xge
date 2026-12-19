@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -42,7 +42,7 @@ typedef struct paint_probe_t {
 static xui_draw_text_spans_proc draw_spans;
 static uint32_t token_color;
 
-static int record_spans(xui_proxy proxy,xui_draw_context draw,const xui_text_item_t* text,
+static int record_spans(xui_test_hooks proxy,xui_draw_context draw,const xui_text_item_t* text,
     xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* spans,int count)
 {
     if (count > 0 && text->iTextSize == 6 && !memcmp(text->sText, "return", 6))
@@ -122,18 +122,18 @@ static void check_copy_and_hot_write(xui_widget editor, xui_code_theme live)
 
 static void check_theme(void)
 {
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
-    draw_spans = proxy.tProxy.drawTextSpans;
-    proxy.tProxy.drawTextSpans = record_spans;
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
+    draw_spans = proxy.hooks.drawTextSpans;
+    proxy.hooks.drawTextSpans = record_spans;
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
     xui_font font = NULL;
-    assert(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "theme.ttf", 14, 0) == XUI_OK);
+    assert(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "theme.ttf", 14, 0) == XUI_OK);
     assert(xuiSetDefaultFont(context, font) == XUI_OK);
     xui_widget editor = NULL;
     assert(xuiCodeEditCreate(context, &editor, NULL) == XUI_OK);
@@ -176,9 +176,9 @@ static void check_theme(void)
     assert(xuiWidgetDestroyChecked(editor) == XUI_OK && count == 1);
     assert(xuiCodeThemeSetDefault(theme) == XUI_ERROR_INVALID_STATE);
     assert(xuiCallScopeEnd(&scope) == XUI_OK);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
 }
 
 int main(void)

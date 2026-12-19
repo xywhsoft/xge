@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -117,14 +117,14 @@ int main(void)
     const xge_host_xrt_contract_t binding = XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&binding, resolve, NULL, NULL) == XGE_HOST_XRT_OK);
 #endif
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     xui_context_desc_t desc;
     xuiContextDescDefault(&desc);
     desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     assert(xuiCreateEx(&desc, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
     xui_widget editor = NULL, other = NULL;
     assert(xuiCodeEditCreate(context, &editor, NULL) == XUI_OK);
     assert(xuiCodeEditCreate(context, &other, NULL) == XUI_OK);
@@ -179,7 +179,7 @@ int main(void)
     assert(xuiCodeDocumentInsert(source.document, 2, "C") == XUI_OK && calls == 1);
 
     xui_font font = NULL;
-    assert(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "fold-view.ttf", 14, 0) == XUI_OK);
+    assert(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "fold-view.ttf", 14, 0) == XUI_OK);
     assert(xuiSetDefaultFont(context, font) == XUI_OK);
     check_editor_folds(editor, source, other_document);
     xui_call_scope_t scope = {0};
@@ -192,7 +192,7 @@ int main(void)
     assert(xuiCallScopeEnd(&scope) == XUI_OK);
     assert(xuiCodeDocumentGetLength(other_document) == 5);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     assert(document_invalidated == 1 && selection_invalidated == 1);
     puts("code_edit_model_views passed");
     puts("code_edit_fold_view: layout, provider guard, OOM rollback and invalidation passed");

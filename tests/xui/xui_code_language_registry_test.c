@@ -5,7 +5,7 @@
 #endif
 #endif
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -300,16 +300,16 @@ int main(void)
     assert(xgeHostXrtBind(&binding, resolve, NULL, NULL) == XGE_HOST_XRT_OK);
 #endif
     check_owned_registry();
-    xui_test_proxy_state_t proxy;
-    xuiTestProxyInit(&proxy);
+    xui_test_recorder_t proxy;
+    xuiTestRecorderInit(&proxy);
     xui_context_desc_t settings;
     xuiContextDescDefault(&settings);
     settings.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED;
     xui_context context = NULL;
     assert(xuiCreateEx(&settings, &context) == XUI_OK);
-    assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+    assert(xuiTestRecord(context, &proxy.hooks) == XUI_OK);
     xui_font font = NULL;
-    assert(proxy.tProxy.fontLoadFile(&proxy.tProxy, &font, "registry.ttf", 14, 0) == XUI_OK);
+    assert(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "registry.ttf", 14, 0) == XUI_OK);
     assert(xuiSetDefaultFont(context, font) == XUI_OK);
     xui_widget editor = NULL;
     assert(xuiCodeEditCreate(context, &editor, NULL) == XUI_OK);
@@ -397,9 +397,9 @@ int main(void)
     assert(xuiCodeLanguageRegistryLex(registry, "close-editor", xuiCodeEditGetDocument(editor),
         0, -1, NULL, 0, &count, NULL, 0) == XUI_OK);
     assert(count == 0 && calls == 2);
-    proxy.tProxy.surfaceDestroy(&proxy.tProxy, target);
+    proxy.hooks.surfaceDestroy(&proxy.hooks, target);
     xuiDestroy(context);
-    proxy.tProxy.fontDestroy(&proxy.tProxy, font);
+    proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("code_edit_language_registry: refreshed rendered tokens, guarded mutation and lifetime passed");
     return 0;
 }

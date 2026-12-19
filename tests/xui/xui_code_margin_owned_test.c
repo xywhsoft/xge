@@ -1,6 +1,6 @@
 /* Real public CodeEdit render/input plus standalone publication faults. */
 #include "xui_code_margin_host.h"
-#include "tests/xui/xui_test_proxy.c"
+#include "tests/xui/xui_test_recorder.h"
 #if defined(XGE_TEST_STATIC)
 #include "src/xui/code/xui_code_margin_internal.h"
 #endif
@@ -136,13 +136,13 @@ static void cold(void)
         (unsigned long long)(slotAfter.LiveBytes-slotBefore.LiveBytes));
     assert(xuiCodeMarginModelDestroyChecked(m)==XUI_OK&&a.refs==1);balanced(&before);
 }
-static xui_test_proxy_state_t backend;
+static xui_test_recorder_t backend;
 typedef struct UI {xui_context context;xui_widget editor;xui_surface target;xui_font font;} UI;
 static UI ui(void)
 {
-    UI u={0};xuiTestProxyInit(&backend);
-    assert(xuiCreate(&u.context)==XUI_OK&&xuiSetProxy(u.context,&backend.tProxy)==XUI_OK);
-    assert(backend.tProxy.fontLoadFile(&backend.tProxy,&u.font,"test.ttf",14,0)==XUI_OK);
+    UI u={0};xuiTestRecorderInit(&backend);
+    assert(xuiTestCreate(&backend.hooks, NULL, &u.context)==XUI_OK);
+    assert(backend.hooks.fontLoadFile(&backend.hooks,&u.font,"test.ttf",14,0)==XUI_OK);
     assert(xuiSetDefaultFont(u.context,u.font)==XUI_OK&&xuiInputViewport(u.context,320,180)==XUI_OK);
     xui_code_edit_desc_t d={0};d.iSize=sizeof(d);d.sText="one\ntwo\nthree\n";d.pFont=u.font;
     assert(xuiCodeEditCreate(u.context,&u.editor,&d)==XUI_OK);
@@ -153,8 +153,8 @@ static UI ui(void)
 static void dispose(UI* u)
 {
     assert(xuiDestroyChecked(u->context)==XUI_OK);u->context=NULL;
-    backend.tProxy.surfaceDestroy(&backend.tProxy,u->target);
-    backend.tProxy.fontDestroy(&backend.tProxy,u->font);
+    backend.hooks.surfaceDestroy(&backend.hooks,u->target);
+    backend.hooks.fontDestroy(&backend.hooks,u->font);
 }
 static void countedInvalidation(void* user)
 {

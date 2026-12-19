@@ -1,10 +1,7 @@
 #define XRT_MODULE_ALL
-#if defined(_WIN32)
-#define XRT_USE_SHARED
-#endif
 #include "xui.h"
 #include "xrt.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #undef NDEBUG
 #include <assert.h>
@@ -12,12 +9,11 @@
 
 int main(void)
 {
-	xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
+	xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
 	xui_context context = NULL;
 	xui_widget editor = NULL;
-	assert(xuiCreate(&context) == XUI_OK);
-	assert(xuiSetProxy(context, &proxy.tProxy) == XUI_OK);
+	assert(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
 	assert(xuiCodeEditCreate(context, &editor, NULL) == XUI_OK);
 	assert(xuiCodeEditSetText(editor, "\xe4\xb8\xad su") == XUI_OK);
 	xui_code_document document = xuiCodeEditGetDocument(editor);

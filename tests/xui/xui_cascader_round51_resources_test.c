@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 
 #define CHECK(expr) do { if ( !(expr) ) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); exit(2); } } while ( 0 )
 #define OK(expr) CHECK((expr) == XUI_OK)
@@ -190,17 +190,16 @@ static void replacement_failures(void)
 	CHECK(live_labels() == 0 && original.refs == 1 && original.holds == original.drops && denied.refs == 1);
 }
 
+unsigned xuiCascaderTestFault(unsigned next, void (*probe)(void));
+unsigned xuiCascaderTestLiveLabels(void);
+
 int main(void)
 {
-	HMODULE module = GetModuleHandleW(L"xge.dll");
-	CHECK(module != NULL);
-	fault = (fault_proc)GetProcAddress(module, "xuiCascaderTestFault");
-	live_labels = (unsigned (*)(void))GetProcAddress(module, "xuiCascaderTestLiveLabels");
-	CHECK(fault != NULL && live_labels != NULL);
-	static xui_test_proxy_state_t proxy;
-	xuiTestProxyInit(&proxy);
-	OK(xuiCreate(&context));
-	OK(xuiSetProxy(context, &proxy.tProxy));
+	fault = xuiCascaderTestFault;
+	live_labels = xuiCascaderTestLiveLabels;
+	static xui_test_recorder_t proxy;
+	xuiTestRecorderInit(&proxy);
+	OK(xuiTestCreate(&proxy.hooks, NULL, &context));
 	OK(xuiInputViewport(context, 500, 320));
 	constructor_failures();
 	replacement_failures();

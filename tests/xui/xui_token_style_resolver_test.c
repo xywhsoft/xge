@@ -1,5 +1,5 @@
 #include "xui.h"
-#include "xui_test_proxy.h"
+#include "xui_test_recorder.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,11 +11,11 @@ static xui_draw_text_proc baseText;
 static xui_draw_text_spans_proc baseSpans;
 static xui_draw_text_shape_range_spans_proc baseShapeSpans;
 static int has(uint32_t color){for(int i=0;i<paintCount;++i)if(paints[i]==color)return 1;return 0;}
-static int draw(xui_proxy p,xui_draw_context d,const xui_text_item_t* text,xui_rect_t rect,uint32_t color,uint32_t flags)
+static int draw(xui_test_hooks p,xui_draw_context d,const xui_text_item_t* text,xui_rect_t rect,uint32_t color,uint32_t flags)
 {if(paintCount<4096)paints[paintCount++]=color;return baseText(p,d,text,rect,color,flags);}
-static int spans(xui_proxy p,xui_draw_context d,const xui_text_item_t* text,xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* rows,int count)
+static int spans(xui_test_hooks p,xui_draw_context d,const xui_text_item_t* text,xui_rect_t rect,uint32_t color,uint32_t flags,const xui_text_paint_span_t* rows,int count)
 {for(int i=0;i<count && paintCount<4096;++i)paints[paintCount++]=rows[i].iColor;return baseSpans(p,d,text,rect,color,flags,rows,count);}
-static int shapeSpans(xui_proxy p,xui_draw_context d,const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags,float x,const xui_text_paint_span_t* rows,int count)
+static int shapeSpans(xui_test_hooks p,xui_draw_context d,const xui_text_shape_t* shape,int start,int end,xui_rect_t rect,uint32_t color,uint32_t flags,float x,const xui_text_paint_span_t* rows,int count)
 {for(int i=0;i<count && paintCount<4096;++i)paints[paintCount++]=rows[i].iColor;return baseShapeSpans(p,d,shape,start,end,rect,color,flags,x,rows,count);}
 typedef struct style_state {
     xui_code_document doc;
@@ -104,13 +104,13 @@ static int resolve(xui_code_document_t* doc,const xui_code_token_t* token,int* s
 }
 int main(void)
 {
-    xui_test_proxy_state_t proxy;xui_context ctx=NULL;xui_surface target=NULL;xui_font font=NULL;xui_widget edit=NULL;
+    xui_test_recorder_t proxy;xui_context ctx=NULL;xui_surface target=NULL;xui_font font=NULL;xui_widget edit=NULL;
     xui_code_edit_desc_t desc={0};xui_rect_i_t damage={0,0,640,160};int failed=0;
     char text[1024]="int alpha = 7; // comment\nconst char* s=\"value\";\n";size_t length=strlen(text);for(int i=0;i<90;++i)text[length++]='\n';int hidden=(int)length;strcpy(text+length,"int hidden=1;\n");
-    xuiTestProxyInit(&proxy);baseText=proxy.tProxy.drawText;proxy.tProxy.drawText=draw;baseSpans=proxy.tProxy.drawTextSpans;proxy.tProxy.drawTextSpans=spans;
-    baseShapeSpans=proxy.tProxy.drawTextShapeRangeSpans;proxy.tProxy.drawTextShapeRangeSpans=shapeSpans;
-    CHECK(xuiCreate(&ctx)==XUI_OK && xuiSetProxy(ctx,&proxy.tProxy)==XUI_OK);
-    CHECK(proxy.tProxy.fontLoadFile(&proxy.tProxy,&font,"test.ttf",14,0)==XUI_OK);
+    xuiTestRecorderInit(&proxy);baseText=proxy.hooks.drawText;proxy.hooks.drawText=draw;baseSpans=proxy.hooks.drawTextSpans;proxy.hooks.drawTextSpans=spans;
+    baseShapeSpans=proxy.hooks.drawTextShapeRangeSpans;proxy.hooks.drawTextShapeRangeSpans=shapeSpans;
+    CHECK(xuiTestCreate(&proxy.hooks, NULL, &ctx)==XUI_OK);
+    CHECK(proxy.hooks.fontLoadFile(&proxy.hooks,&font,"test.ttf",14,0)==XUI_OK);
     CHECK(xuiSetDefaultFont(ctx,font)==XUI_OK && xuiInputViewport(ctx,640,160)==XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy,&target,640,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK);
     desc.iSize=sizeof(desc);desc.pFont=font;desc.sText=text;desc.sLanguage="c";
@@ -154,8 +154,8 @@ int main(void)
     state.mode=1;state.version++;CHECK(xuiCodeEditSetTokenStyleResolver(edit,resolve,&state)==XUI_OK);paintCount=0;
     CHECK(xuiRender(ctx,target,&damage,1)==XUI_OK && !has(0xe10102ffu));state.version--;
     /* Force the ordinary per-span renderer as well as the retained spans path. */
-    proxy.tProxy.drawTextSpans=NULL;CHECK(xuiCodeEditSetTokenStyleResolver(edit,resolve,&state)==XUI_OK);paintCount=0;
-    CHECK(xuiRender(ctx,target,&damage,1)==XUI_OK && has(0xe10102ffu));proxy.tProxy.drawTextSpans=spans;
+    proxy.hooks.drawTextSpans=NULL;CHECK(xuiCodeEditSetTokenStyleResolver(edit,resolve,&state)==XUI_OK);paintCount=0;
+    CHECK(xuiRender(ctx,target,&damage,1)==XUI_OK && has(0xe10102ffu));proxy.hooks.drawTextSpans=spans;
     CHECK(xuiCodeEditSetTokenStyleResolver(edit,NULL,&state)==XUI_OK);callback=resolve;user=&state;
     CHECK(xuiCodeEditGetTokenStyleResolver(edit,&callback,&user)==XUI_OK && !callback && !user);paintCount=0;
     CHECK(xuiRender(ctx,target,&damage,1)==XUI_OK && !has(0xe10102ffu) && has(0x123abcffu));
@@ -182,11 +182,9 @@ int main(void)
     CHECK(xuiCodeEditGetOffsetRect(edit,state.end-1,&end)==XUI_OK && end.fY>begin.fY);
     state.mode=1;
     state.matching=0;
-    proxy.tProxy.drawTextSpans=NULL;
     CHECK(xuiCodeEditSetTokenStyleResolver(edit,resolve,&state)==XUI_OK);
     paintCount=0;
     CHECK(xuiRender(ctx,target,&damage,1)==XUI_OK && has(0xe10102ffu) && state.matching>1);
-    proxy.tProxy.drawTextSpans=spans;
     CHECK(xuiCodeEditSetTokenStyleResolver(edit,NULL,NULL)==XUI_OK);
 
     state.context=ctx; state.editor=edit; state.surface=target; state.refs=1;
@@ -221,7 +219,7 @@ int main(void)
     printf("xui_token_style_resolver_test passed: %u checks; visible foreground, lexical cache/CSS fallback, no reshaping, span paths and clearing.\n",checks);
 cleanup:
     if(ctx)xuiDestroy(ctx);
-    if(target)proxy.tProxy.surfaceDestroy(&proxy.tProxy,target);
-    if(font)proxy.tProxy.fontDestroy(&proxy.tProxy,font);
+    if(target)proxy.hooks.surfaceDestroy(&proxy.hooks,target);
+    if(font)proxy.hooks.fontDestroy(&proxy.hooks,font);
     return failed;
 }
