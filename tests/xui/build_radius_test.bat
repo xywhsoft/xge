@@ -13,6 +13,7 @@ if not defined SDK (
 
 call :check xui_radius_test
 if not errorlevel 1 call :check xui_xge_handles_test "%SystemRoot%\Fonts\segoeui.ttf"
+if not errorlevel 1 call :check xui_render_scale_test "%SystemRoot%\Fonts\segoeui.ttf"
 set "RESULT=%errorlevel%"
 popd
 exit /b %RESULT%

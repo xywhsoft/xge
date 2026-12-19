@@ -6844,6 +6844,17 @@ XUI_API xui_rect_t xuiRectFromFloatNearest(float fX, float fY, float fWidth, flo
 XUI_API int xuiSetVirtualDpi(xui_context pContext, float fDpiScale);
 /* 读取虚拟 DPI 缩放。 */
 XUI_API float xuiGetVirtualDpi(xui_context pContext);
+/* Optional target density for a resource group (default 1, range 0.5 to 8).
+ * Set between frames. Layout, measurements, RGBA transfers and the virtual
+ * DPI remain in logical units. A target is resized and its previous contents
+ * discarded on its next write. Repaint application-owned targets in full.
+ * Recreate retained text paint when the target density changes. Raw XGE
+ * commands in xuiDrawVisitXge continue to use physical pixels. */
+XUI_API int xuiSetRenderScale(xui_context pContext, float fScale);
+XUI_API float xuiGetRenderScale(xui_context pContext);
+/* Read the current physical pixels. Pass NULL for a size query. */
+XUI_API int xuiSurfaceReadPixels(xui_surface pSurface, void* pPixels, int iStride, xui_surface_read_extent_t* pExtent);
+XUI_API int xuiFontGetPixelMetrics(xui_font pFont, xui_font_metrics_t* pMetrics);
 /* 输出默认交互策略。 */
 XUI_API void xuiInteractionPolicyDefault(xui_interaction_policy_t* pPolicy);
 /* 设置交互策略。 */

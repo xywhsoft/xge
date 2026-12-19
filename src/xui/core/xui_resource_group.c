@@ -7,10 +7,6 @@
 #include <string.h>
 
 #define XUI_OWNED_RESOURCE_MAGIC UINT32_C(0x584F574E)
-struct xui_resource_group_t {
-    xui_owned_resource_t tResource;
-    xui_owned_resource_t* pDeferredDraws;
-};
 static const xrtownershipops resourceOps;
 static int resourceFinish(xui_owned_resource_t*);
 static int resourceRelease(xui_owned_resource_t*,bool,bool,bool*);
@@ -371,6 +367,7 @@ int xuiInternalGroupAllocate(xui_resource_group* output)
     xui_resource_group group=xrtCalloc(1,sizeof(*group));
     if(!group)return XUI_ERROR_OUT_OF_MEMORY;
     resourceInit(&group->tResource,XUI_OWNED_GROUP,xrtThreadCurrentId());
+    group->fRenderScale=1.0f;
     *output=group;
     return XUI_OK;
 }

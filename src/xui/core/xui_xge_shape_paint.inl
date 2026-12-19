@@ -1,11 +1,36 @@
 /* An owned glyph result keeps the XUI font carrier alive, including its
  * fallback carrier. XGE's run holds native references but borrows their struct
  * addresses; freeing the wrapper before the run would leave dangling pointers. */
+typedef struct xui_scaled_run_t {
+    xge_glyph_run_t run;
+    xui_scaled_font_t* font;
+} xui_scaled_run_t;
+
 typedef struct xui_xge_shape_paint {
+    xui_scaled_run_t* pixels;
     xge_glyph_run_t run;
     xui_font font;
     uint64_t iCreatorThread;
 } xui_xge_shape_paint;
+/* Keep caret geometry and line breaks in logical units. Physical glyphs
+ * use the same script, language, context and byte offsets at the target DPI. */
+static int __xuiXgeScaledPaint(xui_xge_shape_paint* paint, xge_text_shape_desc_t* desc, float scale)
+{
+    int result = __xuiFontAtScale(paint->font, scale, &desc->pFont);
+    if (result != XUI_OK) return result;
+    xui_scaled_run_t* pixels = xrtCalloc(1, sizeof(*pixels));
+    if (!pixels) return XUI_ERROR_OUT_OF_MEMORY;
+    result = xgeTextShape(desc, &pixels->run);
+    if (result != XGE_OK) {
+        xrtFree(pixels);
+        return result;
+    }
+    pixels->font = paint->font->pScaled;
+    ++pixels->font->refs;
+    paint->pixels = pixels;
+    return XUI_OK;
+}
+
 static bool __xuiXgeShapePaintDropReady(const void* raw)
 {return raw && ((const xui_xge_shape_paint*)raw)->iCreatorThread==xrtThreadCurrentId();}
 static int __xuiXgeShapePaintFreeChecked(void* owned,bool* consumed)
@@ -16,6 +41,12 @@ static int __xuiXgeShapePaintFreeChecked(void* owned,bool* consumed)
     if(!__xuiXgeShapePaintDropReady(paint))return XUI_ERROR_BUSY;
     xui_font font=paint->font;
     xerror* previous=xrtTakeError();int status=XUI_OK;xerror* first=NULL;
+    if (paint->pixels) {
+        xgeGlyphRunFree(&paint->pixels->run);
+        __xuiScaledFontRelease(paint->pixels->font);
+        xrtFree(paint->pixels);
+        paint->pixels = NULL;
+    }
     xgeGlyphRunFree(&paint->run);
     first=xrtTakeError();if(first)status=XUI_ERROR_BACKEND_FAILED;
     bool fontConsumed=true;
@@ -143,8 +174,22 @@ static int __xuiXgeDrawTextShapeRangeSpansClip(xui_draw_context draw,
         (i && spans[i].iStart<spans[i-1].iEnd))return XUI_ERROR_INVALID_ARGUMENT;
     if(!__xuiXgeDrawValid(draw))return XUI_ERROR_INVALID_ARGUMENT;
     if(start==end || rect.fW<=0 || rect.fH<=0 || !XGE_COLOR_GET_A(color))return XUI_OK;
-    view=paint->run;view.pGlyphs+=first;view.iGlyphCount=last-first;
-    origin=__xuiXgeShapeRangeOrigin(&paint->run,first,last);
+    const xge_glyph_run_t* run = &paint->run;
+    xge_font font = &paint->font->tFont;
+    if (draw->fScale != 1.0f) {
+        if (!paint->pixels || paint->pixels->font->scale != draw->fScale) return XUI_ERROR_UNSUPPORTED;
+        run = &paint->pixels->run;
+        font = &paint->pixels->font->font;
+        first = __xuiXgeShapeGlyphAt(run, start);
+        last = __xuiXgeShapeGlyphAt(run, end);
+        if (first == last || run->pGlyphs[first].iCluster != (uint32_t)start ||
+            run->pGlyphs[last-1].iClusterEnd != (uint32_t)end) return XUI_ERROR_UNSUPPORTED;
+        offset *= draw->fScale;
+        rect = __xuiScaleRect(rect, draw->fScale);
+        clip_rect = __xuiScaleRect(clip_rect, draw->fScale);
+    }
+    view=*run;view.pGlyphs+=first;view.iGlyphCount=last-first;
+    origin=__xuiXgeShapeRangeOrigin(run,first,last);
     if(count>(int)(sizeof(small)/sizeof(*small))){
         if((size_t)count>SIZE_MAX/sizeof(*native))return XUI_ERROR_OUT_OF_MEMORY;
         native=xrtMalloc((size_t)count*sizeof(*native));if(!native)return XUI_ERROR_OUT_OF_MEMORY;
@@ -170,7 +215,7 @@ static int __xuiXgeDrawTextShapeRangeSpansClip(xui_draw_context draw,
     if(flags & XUI_TEXT_UNDERLINE){
         xge_font_metrics_t metrics;float width=0;
         for(i=0;i<view.iGlyphCount;i++)width+=view.pGlyphs[i].fAdvanceX;
-        if(xgeFontGetMetrics(&paint->font->tFont,&metrics)==XGE_OK){
+        if(xgeFontGetMetrics(font,&metrics)==XGE_OK){
             float y=rect.fY+view.fAscent+metrics.fUnderlinePosition;
             xgeShapeLinePx((float)rect.fX+offset,y,(float)rect.fX+offset+width,y,metrics.fUnderlineThickness,color);
         }

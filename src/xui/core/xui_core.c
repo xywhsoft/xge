@@ -1892,7 +1892,11 @@ int xuiInternalCreateXgeContext(xui_resource_group pGroup,const xui_context_desc
         if(!xrtOwnershipMutationBegin(&mutation))status=XUI_ERROR_INVALID_STATE;
         else{
             status=xuiInternalGroupAddRef(pGroup);
-            if(status==XUI_OK)context->pGroup=pGroup;
+            if(status==XUI_OK){
+                context->pGroup=pGroup;
+                context->pNextInGroup=pGroup->pFirstContext;
+                pGroup->pFirstContext=context;
+            }
             if(!xrtOwnershipScopeEnd(&mutation))abort();
         }
     }
@@ -2062,6 +2066,10 @@ static int __xuiContextDestroyNow(xui_context pContext,bool unpublished)
         __xuiContextRecordRetirementStep(pContext,status);
     }
     if(complete && pContext->pGroup){
+        xui_context* link=&pContext->pGroup->pFirstContext;
+        while(*link && *link!=pContext)link=&(*link)->pNextInGroup;
+        if(*link)*link=pContext->pNextInGroup;
+        pContext->pNextInGroup=NULL;
         int status=xuiInternalGroupReleaseOwnerChecked(pContext->pGroup,&complete);
         if(complete)pContext->pGroup=NULL;
         if(status!=XUI_ERROR_BUSY || complete || xrtGetError())
@@ -2212,15 +2220,8 @@ XUI_API xui_rect_t xuiRectFromFloatNearest(float fX, float fY, float fWidth, flo
 	return xuiInternalRectFromFloatNearest(fX, fY, fWidth, fHeight);
 }
 
-XUI_API int xuiSetVirtualDpi(xui_context pContext, float fDpiScale)
+static int __xuiScaleInvalidate(xui_context pContext)
 {
-	if ( !__xuiContextValid(pContext) || (fDpiScale != fDpiScale) || (fDpiScale <= 0.0f) || (fDpiScale > 64.0f) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pContext->fDpiScale == fDpiScale ) {
-		return XUI_OK;
-	}
-	pContext->fDpiScale = fDpiScale;
 	if ( ++pContext->iDpiGeneration == 0u ) pContext->iDpiGeneration = 1u;
 	/* Pixel-valued geometry stays unchanged; dependent metrics and caches do not. */
 	if ( pContext->pRoot != NULL ) {
@@ -2238,6 +2239,43 @@ XUI_API int xuiSetVirtualDpi(xui_context pContext, float fDpiScale)
 		return XUI_OK;
 	}
 	return __xuiContextAddDamage(pContext, __xuiContextFullRect(pContext));
+}
+
+XUI_API int xuiSetVirtualDpi(xui_context pContext, float fDpiScale)
+{
+	if ( !__xuiContextValid(pContext) || (fDpiScale != fDpiScale) || (fDpiScale <= 0.0f) || (fDpiScale > 64.0f) ) {
+		return XUI_ERROR_INVALID_ARGUMENT;
+	}
+	if ( pContext->fDpiScale == fDpiScale ) {
+		return XUI_OK;
+	}
+	pContext->fDpiScale = fDpiScale;
+	return __xuiScaleInvalidate(pContext);
+}
+
+XUI_API float xuiGetRenderScale(xui_context pContext)
+{
+	xui_resource_group group = xuiInternalLiveGroup(pContext);
+	return group ? group->fRenderScale : 0.0f;
+}
+
+XUI_API int xuiSetRenderScale(xui_context pContext, float fScale)
+{
+	xui_resource_group group = xuiInternalLiveGroup(pContext);
+	if ( !group || !(fScale >= 0.5f && fScale <= 8.0f) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !xuiInternalGroupCreator(group) ) return XUI_ERROR_BUSY;
+	if ( fScale == group->fRenderScale ) return XUI_OK;
+	if ( !xgePassIsIdle() ) return XUI_ERROR_BUSY;
+	for ( xui_context ui = group->pFirstContext; ui; ui = ui->pNextInGroup ) {
+		if ( ui->iOperationDepth || ui->iWidgetCallbackDepth || ui->bDestroying ) return XUI_ERROR_BUSY;
+	}
+	group->fRenderScale = fScale;
+	int result = XUI_OK;
+	for ( xui_context ui = group->pFirstContext; ui; ui = ui->pNextInGroup ) {
+		int status = __xuiScaleInvalidate(ui);
+		if ( result == XUI_OK ) result = status;
+	}
+	return result;
 }
 
 XUI_API float xuiGetVirtualDpi(xui_context pContext)

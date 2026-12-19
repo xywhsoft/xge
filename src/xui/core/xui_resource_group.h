@@ -24,6 +24,13 @@ typedef struct xui_owned_resource_t {
     /* Deferred draws retain the final scope pin until End can finish. */
     struct xui_owned_resource_t* pPendingNext;
 } xui_owned_resource_t;
+struct xui_resource_group_t {
+    xui_owned_resource_t tResource;
+    xui_owned_resource_t* pDeferredDraws;
+    xui_context pFirstContext; /* intrusive, non-owning, creator thread only */
+    float fRenderScale;
+};
+
 /* Draw alone owns an additional target slot. Other resource headers keep
  * their existing size, and backend payloads remain in this allocation. */
 typedef struct xui_owned_draw_t {

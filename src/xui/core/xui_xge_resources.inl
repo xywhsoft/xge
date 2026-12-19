@@ -392,7 +392,7 @@ int xuiContextXgeDrawSurfaceQuad(xui_context pContext, xui_surface pSurface, con
 {
 	xui_resource_group pOwner = __xuiContextXgeGroup(pContext);
 	if ( !pOwner || !pVertices || __xuiSurfaceOwner(pSurface) != pOwner ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiXgeSurfaceDrawQuad(pSurface, pVertices, iFlags);
+	return __xuiXgeSurfaceDrawQuad(pSurface, pVertices, iFlags, 1.0f);
 }
 
 int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem,

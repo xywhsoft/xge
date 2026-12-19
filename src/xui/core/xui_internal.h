@@ -674,6 +674,7 @@ struct xui_context_t {
 	int iSystemFontStatus; /* 0 not attempted, XUI_OK loaded, or a stable negative result. */
 	int bSystemFontLoading;
     xui_resource_group pGroup;
+    xui_context pNextInGroup;
     xui_owned_manager_t* pOwnedManagers;
     xui_owned_manager_t* pPendingManagers;
     xui_cleanup_prefix_t* pCleanupPrefixes;

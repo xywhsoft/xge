@@ -228,9 +228,32 @@ struct xui_surface_t {
 	int iFormat;
 	uint32_t iFlags;
 	uint32_t iGeneration;
-	xge_texture_t tTexture;
-	xge_render_target_t tTarget;
+	/* Loaded images always use source pixels. Only targets have a logical size. */
+	union {
+		xge_texture_t tTexture;
+		struct {
+			xge_render_target_t tTarget;
+			int iLogicalWidth, iLogicalHeight;
+			float fScale;
+		};
+	};
 };
+
+/* A retained glyph run borrows stable font addresses. Keep a previous
+ * density alive until its last run and the logical font have both let go. */
+typedef struct xui_scaled_font_t {
+	size_t refs;
+	float scale;
+	xge_font_t font, fallback;
+} xui_scaled_font_t;
+
+static void __xuiScaledFontRelease(xui_scaled_font_t* scaled)
+{
+	if ( !scaled || --scaled->refs ) return;
+	xgeFontFree(&scaled->font);
+	if ( scaled->fallback.iRefCount ) xgeFontFree(&scaled->fallback);
+	xrtFree(scaled);
+}
 
 struct xui_font_t {
 	xui_owned_resource_t tOwned;
@@ -239,6 +262,7 @@ struct xui_font_t {
 	xge_font_t tFont;
 	xge_font_t tFallbackFont;
 	int bHasFallback;
+	xui_scaled_font_t* pScaled;
 };
 _Static_assert(offsetof(struct xui_font_t,iMagic)==sizeof(xui_owned_resource_t),"owned font payload offset");
 _Static_assert(offsetof(struct xui_surface_t,iMagic)==sizeof(xui_owned_resource_t),"owned surface payload offset");
@@ -246,6 +270,7 @@ _Static_assert(offsetof(struct xui_surface_t,iMagic)==sizeof(xui_owned_resource_
 static int __xuiXgeFontPayloadFinalize(xui_resource_group group,void* payload)
 {
 	(void)group;xui_font font=(xui_font)((xui_owned_resource_t*)payload-1);
+	__xuiScaledFontRelease(font->pScaled);
 	xgeFontFree(&font->tFont);
 	if(font->bHasFallback)xgeFontFree(&font->tFallbackFont);
 	font->bHasFallback=0;font->iMagic=0;return XUI_OK;
@@ -282,6 +307,7 @@ struct xui_draw_context_t {
 	xui_owned_draw_t tOwned;
 	uint32_t iMagic;
 	xge_pass_t tPass;
+	float fScale;
 	int bDirty;
 };
 static int __xuiXgeDrawPayloadFinalize(xui_resource_group,void*);
@@ -610,12 +636,20 @@ static uint32_t __xuiXgeSurfaceDrawFlags(xui_surface pSurface, uint32_t iFlags)
 	return iDrawFlags;
 }
 
+#include "xui_xge_scale.inl"
+
 static xge_rect_t __xuiXgeSurfaceSourceRect(xui_surface pSurface, xui_rect_t tSrc)
 {
 	xge_rect_t tRet;
 	int iWidth;
 	int iHeight;
 
+	if ( (pSurface->iFlags & XUI_SURFACE_USAGE_TARGET) && pSurface->fScale != 1.0f ) {
+		if ( !tSrc.fW ) tSrc.fW = pSurface->iLogicalWidth;
+		if ( !tSrc.fH ) tSrc.fH = pSurface->iLogicalHeight;
+		tSrc = __xuiScaleRect(tSrc, pSurface->fScale);
+		return (xge_rect_t){tSrc.fX, tSrc.fY, tSrc.fW, tSrc.fH};
+	}
 	tRet.fX = tSrc.fX;
 	tRet.fY = tSrc.fY;
 	tRet.fW = tSrc.fW;
@@ -658,12 +692,12 @@ static void __xuiXgeSurfaceVertexMapUV(xui_surface pSurface, xge_vertex_t* pVert
 	}
 }
 
-static xge_vec2_t __xuiXgeVec2(xui_vec2_t tPoint)
+static xge_vec2_t __xuiXgeVec2(xui_vec2_t tPoint, float scale)
 {
 	xge_vec2_t tRet;
 
-	tRet.fX = tPoint.fX;
-	tRet.fY = tPoint.fY;
+	tRet.fX = tPoint.fX * scale;
+	tRet.fY = tPoint.fY * scale;
 	return tRet;
 }
 
@@ -692,6 +726,8 @@ static int __xuiXgeTargetBegin(xui_resource_group pGroup, xui_surface pTarget, x
 	if ( !__xuiXgeSurfaceTargetValid(pTarget) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
+	int prepare = __xuiScaledTargetPrepare(pTarget);
+	if ( prepare != XUI_OK ) return prepare;
 	xgePassInit(pPass, &pTarget->tTarget, 0, 0);
 	return xgePassBegin(pPass);
 }
@@ -882,7 +918,7 @@ int xuiInternalXgeSurfaceCreate(xui_resource_group pGroup, xui_surface* ppSurfac
 		return iRet;
 	}
 	if ( (pSurface->iFlags & XUI_SURFACE_USAGE_TARGET) != 0 ) {
-		iRet = xgeRenderTargetCreate(&pSurface->tTarget, pDesc->iWidth, pDesc->iHeight);
+		iRet = __xuiScaledTargetCreate(pSurface, pDesc->iWidth, pDesc->iHeight);
 	} else {
 		iRet = xgeTextureCreateRGBAEx(&pSurface->tTexture, pDesc->iWidth, pDesc->iHeight, NULL, pDesc->iFlags & XUI_SURFACE_COMPRESS_MASK);
 	}
@@ -900,7 +936,6 @@ int xuiInternalXgeSurfaceCreateRGBA(xui_resource_group pGroup, xui_surface* ppSu
 	void* pPacked;
 	const void* pUploadPixels;
 	int iRet;
-	xui_rect_i_t tRect;
 
 	if ( (pGroup == NULL) || (ppSurface == NULL) || (iWidth <= 0) || (iHeight <= 0) ||
 	     ((iFlags & XUI_SURFACE_COMPRESS_MASK) == XUI_SURFACE_COMPRESS_MASK) ) {
@@ -920,13 +955,9 @@ int xuiInternalXgeSurfaceCreateRGBA(xui_resource_group pGroup, xui_surface* ppSu
 		return iRet;
 	}
 	if ( (pSurface->iFlags & XUI_SURFACE_USAGE_TARGET) != 0 ) {
-		iRet = xgeRenderTargetCreate(&pSurface->tTarget, iWidth, iHeight);
-		if ( (iRet == XGE_OK) && (pUploadPixels != NULL) ) {
-			tRect.iX = 0;
-			tRect.iY = 0;
-			tRect.iW = iWidth;
-			tRect.iH = iHeight;
-			iRet = xgeTextureUpdateRGBA(&pSurface->tTarget.tTexture, tRect.iX, tRect.iY, tRect.iW, tRect.iH, pUploadPixels, iWidth * 4);
+		iRet = __xuiScaledTargetCreate(pSurface, iWidth, iHeight);
+		if ( iRet == XGE_OK && pUploadPixels ) {
+			iRet = __xuiScaledUpdate(pSurface, (xui_rect_i_t){0, 0, iWidth, iHeight}, pUploadPixels, iWidth * 4);
 		}
 	} else {
 		iRet = xgeTextureCreateRGBAEx(&pSurface->tTexture, iWidth, iHeight, pUploadPixels, iFlags & XUI_SURFACE_COMPRESS_MASK);
@@ -1063,7 +1094,10 @@ static int __xuiXgeSurfaceUpdateRGBA(xui_resource_group pGroup, xui_surface pSur
 	if ( pTexture == NULL ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
-	iRet = xgeTextureUpdateRGBA(pTexture, tRect.iX, tRect.iY, tRect.iW, tRect.iH, pPixels, iStride);
+	if ( pSurface->iFlags & XUI_SURFACE_USAGE_TARGET )
+		iRet = __xuiScaledUpdate(pSurface, tRect, pPixels, iStride);
+	else
+		iRet = xgeTextureUpdateRGBA(pTexture, tRect.iX, tRect.iY, tRect.iW, tRect.iH, pPixels, iStride);
 	if ( iRet == XGE_OK ) {
 		__xuiXgeSurfaceBump(pSurface);
 	}
@@ -1082,7 +1116,7 @@ int xuiInternalXgeSurfaceReadRGBA(xui_resource_group pGroup, xui_surface pSurfac
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 	if ( (pSurface->iFlags & XUI_SURFACE_USAGE_TARGET) != 0 ) {
-		return xgeRenderTargetReadPixels(&pSurface->tTarget, pPixels, iStride);
+		return __xuiReadLogical(pSurface, pPixels, iStride);
 	}
 	pTexture = __xuiXgeSurfaceTexture(pSurface);
 	if ( pTexture == NULL ) {
@@ -1103,7 +1137,12 @@ int xuiInternalXgeSurfaceGetDesc(xui_surface pSurface, xui_surface_desc_t* pDesc
 	memset(pDesc, 0, sizeof(*pDesc));
 	pDesc->iKind = pSurface->iKind;
 	pDesc->iFormat = pSurface->iFormat;
-	(void)__xuiXgeSurfaceSize(pSurface, &pDesc->iWidth, &pDesc->iHeight);
+	if ( pSurface->iFlags & XUI_SURFACE_USAGE_TARGET ) {
+		pDesc->iWidth = pSurface->iLogicalWidth;
+		pDesc->iHeight = pSurface->iLogicalHeight;
+	} else {
+		(void)__xuiXgeSurfaceSize(pSurface, &pDesc->iWidth, &pDesc->iHeight);
+	}
 	pDesc->iFlags = pSurface->iFlags;
 	return XGE_OK;
 }
@@ -1152,6 +1191,8 @@ int xuiInternalXgeSurfaceClear(xui_resource_group pGroup, xui_surface pTarget, u
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 	(void)xgeFlush();
+	int prepare = __xuiScaledTargetPrepare(pTarget);
+	if ( prepare != XUI_OK ) return prepare;
 	xgePassInit(&tPass, &pTarget->tTarget, XGE_PASS_CLEAR_COLOR, iColor);
 	iRet = xgePassBegin(&tPass);
 	if ( iRet != XGE_OK ) {
@@ -1173,7 +1214,7 @@ static int __xuiXgeSurfaceClearRect(xui_resource_group pGroup, xui_surface pTarg
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
-	iRet = __xuiXgeClearRectLocal(tRect, iColor);
+	iRet = __xuiXgeClearRectLocal(__xuiScaleRect(tRect, pTarget->fScale), iColor);
 	return __xuiXgeTargetEndDirty(&tPass, pTarget, iRet);
 }
 
@@ -1195,12 +1236,14 @@ int xuiInternalXgeSurfaceDrawTo(xui_resource_group pGroup, xui_surface pTarget, 
 		return XGE_OK;
 	}
 	(void)xgeFlush();
+	int prepare = __xuiScaledTargetPrepare(pTarget);
+	if ( prepare != XUI_OK ) return prepare;
 	xgePassInit(&tPass, &pTarget->tTarget, 0, 0);
 	iRet = xgePassBegin(&tPass);
 	if ( iRet != XGE_OK ) {
 		return iRet;
 	}
-	iRet = __xuiXgeSurfaceDraw(pSurface, tSrc, tDst, iColor, iFlags | XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = __xuiXgeSurfaceDraw(pSurface, tSrc, __xuiScaleRect(tDst, pTarget->fScale), iColor, iFlags | XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XGE_OK ) {
 		iRet = xgeFlush();
 	}
@@ -1228,7 +1271,7 @@ int xuiInternalComposeSurface(xui_composition_t* pComposition, xui_surface pSour
 		int iRet = __xuiXgeTargetBegin(pGroup, pTarget, &pComposition->tPass);
 		if ( iRet != XGE_OK ) return iRet;
 	}
-	return __xuiXgeSurfaceDraw(pSource, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	return __xuiXgeSurfaceDraw(pSource, tSrc, __xuiScaleRect(tDst, pTarget->fScale), XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 }
 
 int xuiInternalComposeEnd(xui_composition_t* pComposition)
@@ -1237,7 +1280,7 @@ int xuiInternalComposeEnd(xui_composition_t* pComposition)
 	return __xuiXgeTargetEndDirty(&pComposition->tPass, pComposition->pTarget, XGE_OK);
 }
 
-static int __xuiXgeSurfaceDrawQuad(xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags)
+static int __xuiXgeSurfaceDrawQuad(xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags, float scale)
 {
 	xge_vertex_t arrVertices[4];
 	xge_texture pTexture;
@@ -1264,6 +1307,12 @@ static int __xuiXgeSurfaceDrawQuad(xui_surface pSurface, const xui_surface_verte
 		return XGE_ERROR_NOT_INITIALIZED;
 	}
 	__xuiXgeSurfaceVertexCopy(arrVertices, pVertices);
+	if ( scale != 1.0f ) {
+		for ( int i = 0; i < 4; ++i ) {
+			arrVertices[i].fX *= scale;
+			arrVertices[i].fY *= scale;
+		}
+	}
 	__xuiXgeSurfaceVertexMapUV(pSurface, arrVertices, iFlags);
 	xgeDrawQuad3D(pTexture, arrVertices, __xuiXgeDrawFlags(iFlags & XUI_SURFACE_DRAW_SCREEN_SPACE));
 	return XGE_OK;
@@ -1418,7 +1467,7 @@ int xuiInternalXgeFontLoadSystem(xui_resource_group pGroup,xui_font* ppFont,cons
 	return XGE_OK;
 }
 
-int xuiInternalXgeFontGetMetrics(xui_font pFont, xui_font_metrics_t* pMetrics)
+static int __xuiFontMetricsAtScale(xui_font pFont, float scale, xui_font_metrics_t* pMetrics)
 {
 	xge_font_metrics_t tMetrics;
 	int iRet;
@@ -1429,7 +1478,10 @@ int xuiInternalXgeFontGetMetrics(xui_font pFont, xui_font_metrics_t* pMetrics)
 
 	memset(&tMetrics, 0, sizeof(tMetrics));
 	tMetrics.iSize = sizeof(tMetrics);
-	iRet = xgeFontGetMetrics(&pFont->tFont, &tMetrics);
+	xge_font font;
+	iRet = __xuiFontAtScale(pFont, scale, &font);
+	if ( iRet != XGE_OK ) return iRet;
+	iRet = xgeFontGetMetrics(font, &tMetrics);
 	if ( iRet != XGE_OK ) return iRet;
 	pMetrics->fSize = tMetrics.fPixelSize;
 	pMetrics->fAscent = tMetrics.fAscent;
@@ -1441,6 +1493,17 @@ int xuiInternalXgeFontGetMetrics(xui_font pFont, xui_font_metrics_t* pMetrics)
 	pMetrics->fStrikePosition = tMetrics.fStrikePosition;
 	pMetrics->fStrikeThickness = tMetrics.fStrikeThickness;
 	return XGE_OK;
+}
+
+int xuiInternalXgeFontGetMetrics(xui_font font, xui_font_metrics_t* metrics)
+{
+	return __xuiFontMetricsAtScale(font, 1.0f, metrics);
+}
+
+int xuiFontGetPixelMetrics(xui_font font, xui_font_metrics_t* metrics)
+{
+	if ( !__xuiXgeFontValid(font) ) return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiFontMetricsAtScale(font, font->tOwned.pGroup->fRenderScale, metrics);
 }
 
 void xuiInternalXgeFontDestroy(xui_resource_group pGroup, xui_font pFont)
@@ -1574,6 +1637,7 @@ static int __xuiXgeOwnedDrawBegin(xui_resource_group group,xui_draw_context* out
 	if(status!=XUI_OK){
 		xerror* first=xrtTakeError();(void)xuiDrawReleaseChecked(draw);xrtClearError();xrtSetErrorTake(first);return status;
 	}
+	draw->fScale=target->fScale;
 	*output=draw;return XUI_OK;
 }
 
@@ -1651,7 +1715,7 @@ int xuiInternalDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t 
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 
-	iRet = __xuiXgeClearRectLocal(tRect, iColor);
+	iRet = __xuiXgeClearRectLocal(__xuiScaleRect(tRect, pDraw->fScale), iColor);
 	if ( iRet == XGE_OK ) {
 		__xuiXgeDrawMarkDirty(pDraw);
 	}
@@ -1665,7 +1729,7 @@ int xuiInternalDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rec
 	if ( !__xuiXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
-	iRet = __xuiXgeSurfaceDraw(pSurface, tSrc, tDst, iColor, iFlags | XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = __xuiXgeSurfaceDraw(pSurface, tSrc, __xuiScaleRect(tDst, pDraw->fScale), iColor, iFlags | XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XGE_OK && tDst.fW > 0 && tDst.fH > 0 && XGE_COLOR_GET_A(iColor) != 0 ) {
 		__xuiXgeDrawMarkDirty(pDraw);
 	}
@@ -1679,7 +1743,7 @@ int xuiInternalDrawSurfaceQuad(xui_draw_context pDraw, xui_surface pSurface, con
 	if ( !__xuiXgeDrawValid(pDraw) ) {
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
-	iRet = __xuiXgeSurfaceDrawQuad(pSurface, pVertices, iFlags | XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = __xuiXgeSurfaceDrawQuad(pSurface, pVertices, iFlags | XUI_SURFACE_DRAW_SCREEN_SPACE, pDraw->fScale);
 	if ( iRet == XGE_OK ) {
 		__xuiXgeDrawMarkDirty(pDraw);
 	}
@@ -1720,8 +1784,8 @@ int xuiInternalDrawMeshTriangles(xui_draw_context pDraw, const xui_mesh_vertex_t
 		pXgeVertices = arrStackVertices;
 	}
 	for ( i = 0; i < iVertexCount; i++ ) {
-		pXgeVertices[i].fX = pVertices[i].fX;
-		pXgeVertices[i].fY = pVertices[i].fY;
+		pXgeVertices[i].fX = pVertices[i].fX * pDraw->fScale;
+		pXgeVertices[i].fY = pVertices[i].fY * pDraw->fScale;
 		pXgeVertices[i].iColor = pVertices[i].iColor;
 	}
 	iRet = xgeShapeMeshFillPx(pXgeVertices, iVertexCount, pIndices, iIndexCount);
@@ -1812,7 +1876,11 @@ int xuiInternalXgeDrawPath(xui_draw_context pDraw, const xui_path_command_t* pCo
 	iRet = xgeShapeExCreate(&pShape);
 	if ( iRet == XGE_OK ) iRet = __xuiXgePathAppend(pShape, pCommands, iCommandCount);
 	if ( iRet == XGE_OK ) iRet = __xuiXgePathStyle(pShape, pStyle);
-	if ( iRet == XGE_OK ) iRet = xgeShapeExDrawPx(pShape, fTolerance);
+	if ( iRet == XGE_OK && pDraw->fScale != 1.0f ) {
+		xge_shape_ex_matrix_t matrix = {.fA = pDraw->fScale, .fD = pDraw->fScale};
+		iRet = xgeShapeExTransformSet(pShape, &matrix);
+	}
+	if ( iRet == XGE_OK ) iRet = xgeShapeExDrawPx(pShape, fTolerance / pDraw->fScale);
 	xgeShapeExDestroy(pShape);
 	if ( iRet == XGE_OK ) __xuiXgeDrawMarkDirty(pDraw);
 	return iRet;
@@ -1834,6 +1902,8 @@ int xuiInternalXgeDrawSvgPath(xui_draw_context pDraw, const char* sPath, xui_rec
 	}
 	if ( tTarget.fW <= 0.0f || tTarget.fH <= 0.0f ) return XGE_OK;
 
+	tTarget = __xuiScaleRect(tTarget, pDraw->fScale);
+	if ( tTarget.fW <= 0 || tTarget.fH <= 0 ) return XUI_OK;
 	fScaleX = (float)tTarget.fW / (float)tViewBox.fW;
 	fScaleY = (float)tTarget.fH / (float)tViewBox.fH;
 	fScale = (fScaleX < fScaleY) ? fScaleX : fScaleY;
@@ -1877,7 +1947,7 @@ int xuiInternalDrawPoint(xui_draw_context pDraw, float fX, float fY, float fSize
 		return XGE_OK;
 	}
 
-	xgeShapePointPx(fX, fY, fSize, iColor);
+	xgeShapePointPx(fX * pDraw->fScale, fY * pDraw->fScale, fSize * pDraw->fScale, iColor);
 	__xuiXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
 }
@@ -1892,7 +1962,7 @@ int xuiInternalDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1,
 		return XGE_OK;
 	}
 
-	xgeShapeLinePx(fX0, fY0, fX1, fY1, fWidth, iColor);
+	xgeShapeLinePx(fX0 * pDraw->fScale, fY0 * pDraw->fScale, fX1 * pDraw->fScale, fY1 * pDraw->fScale, fWidth * pDraw->fScale, iColor);
 	__xuiXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
 }
@@ -1906,7 +1976,7 @@ int xuiInternalDrawTriangleFill(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_
 		return XGE_OK;
 	}
 
-	xgeShapeTriangleFillPx(__xuiXgeVec2(tA), __xuiXgeVec2(tB), __xuiXgeVec2(tC), iColor);
+	xgeShapeTriangleFillPx(__xuiXgeVec2(tA, pDraw->fScale), __xuiXgeVec2(tB, pDraw->fScale), __xuiXgeVec2(tC, pDraw->fScale), iColor);
 	__xuiXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
 }
@@ -1921,7 +1991,7 @@ int xuiInternalDrawTriangleStroke(xui_draw_context pDraw, xui_vec2_t tA, xui_vec
 		return XGE_OK;
 	}
 
-	xgeShapeTriangleStrokePx(__xuiXgeVec2(tA), __xuiXgeVec2(tB), __xuiXgeVec2(tC), fWidth, iColor);
+	xgeShapeTriangleStrokePx(__xuiXgeVec2(tA, pDraw->fScale), __xuiXgeVec2(tB, pDraw->fScale), __xuiXgeVec2(tC, pDraw->fScale), fWidth * pDraw->fScale, iColor);
 	__xuiXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
 }
@@ -1936,7 +2006,7 @@ int xuiInternalDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t i
 		return XGE_OK;
 	}
 
-	xgeShapeRectFillPixels(__xuiXgePixelRect(tRect), iColor);
+	xgeShapeRectFillPixels(__xuiXgePixelRect(__xuiScaleRect(tRect, pDraw->fScale)), iColor);
 	__xuiXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
 }
@@ -1953,8 +2023,8 @@ int xuiInternalDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fW
 	}
 
 	{
-		int iWidth = xuiInternalSnapSize(fWidth);
-		xgeShapeRectBorderPixels(__xuiXgePixelRect(tRect),
+		int iWidth = xuiInternalSnapSize(fWidth * pDraw->fScale);
+		xgeShapeRectBorderPixels(__xuiXgePixelRect(__xuiScaleRect(tRect, pDraw->fScale)),
 			(xge_edges_i_t){iWidth, iWidth, iWidth, iWidth}, iColor);
 	}
 	__xuiXgeDrawMarkDirty(pDraw);
@@ -1966,6 +2036,7 @@ int xuiInternalXgeDrawBuiltinIcon(xui_draw_context pDraw,
 	const char* sName, xui_rect_t tRect, uint32_t iColor)
 {
 	if ( !__xuiXgeDrawValid(pDraw) ) return XUI_ERROR_INVALID_ARGUMENT;
+	tRect = __xuiScaleRect(tRect, pDraw->fScale);
 	const float s = (tRect.fW < tRect.fH ? tRect.fW : tRect.fH) / 24.0f;
 	const float x = tRect.fX + tRect.fW * 0.5f, y = tRect.fY + tRect.fH * 0.5f;
 	const float w = s < 0.5f ? 1.0f : 2.0f * s;
@@ -2011,6 +2082,11 @@ int xuiInternalDrawBox(xui_draw_context pDraw, xui_rect_t tRect,
 	int bBorder = fWidth > 0.0f && XGE_COLOR_GET_A(iBorder) != 0;
 	if ( !bFill && !bBorder ) return XUI_OK;
 	if ( !__xuiXgeDrawValid(pDraw) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pDraw->fScale != 1.0f ) {
+		tRect = __xuiScaleRect(tRect, pDraw->fScale);
+		fWidth *= pDraw->fScale;
+		if ( fRadius > 0 ) fRadius *= pDraw->fScale;
+	}
 	int iWidth = bBorder ? xuiInternalSnapSize(fWidth) : 0;
 	if ( fRadius == 0.0f ) {
 		xge_rect_i_t tPixels = __xuiXgePixelRect(tRect);
@@ -2037,7 +2113,9 @@ int xuiInternalFillBoxPart(xui_draw_context pDraw, xui_rect_t tBox,
 	if ( !XGE_COLOR_GET_A(iFill) ) return XUI_OK;
 	xge_rect_i_t tOld = xgeClipGetPixels();
 	int bClipped = tOld.iW > 0 && tOld.iH > 0;
-	xui_rect_t tClip = xuiInternalRectIntersect(tBox, tPart);
+	xui_rect_t tClip = __xuiScaleRect(xuiInternalRectIntersect(tBox, tPart), pDraw->fScale);
+	tBox = __xuiScaleRect(tBox, pDraw->fScale);
+	if ( fRadius > 0 ) fRadius *= pDraw->fScale;
 	if ( bClipped ) {
 		tClip = xuiInternalRectIntersect(tClip, (xui_rect_t){tOld.iX, tOld.iY, tOld.iW, tOld.iH});
 	}
@@ -2060,7 +2138,7 @@ int xuiInternalDrawCircleFill(xui_draw_context pDraw, float fX, float fY, float 
 		return XGE_OK;
 	}
 
-	xgeShapeCircleFillPx(fX, fY, fRadius, iColor);
+	xgeShapeCircleFillPx(fX * pDraw->fScale, fY * pDraw->fScale, fRadius * pDraw->fScale, iColor);
 	__xuiXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
 }
@@ -2076,7 +2154,7 @@ int xuiInternalDrawCircleStroke(xui_draw_context pDraw, float fX, float fY, floa
 		return XGE_OK;
 	}
 
-	xgeShapeCircleStrokePx(fX, fY, fRadius, fWidth, iColor);
+	xgeShapeCircleStrokePx(fX * pDraw->fScale, fY * pDraw->fScale, fRadius * pDraw->fScale, fWidth * pDraw->fScale, iColor);
 	__xuiXgeDrawMarkDirty(pDraw);
 	return XGE_OK;
 }
@@ -2107,6 +2185,11 @@ int xuiInternalDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTex
     iRet=__xuiXgeTextDesc(pTextItem,&tDesc);if(iRet!=XGE_OK)return iRet;
     if(pTextItem->iFlags & XUI_TEXT_SHAPE_RANGE)return __xuiXgeTextRangeDraw(pDraw,pTextItem,tRect,iColor,iFlags,pSpans,iSpanCount);
     if(!tDesc.iTextSize || tRect.fW<=0 || tRect.fH<=0 || !XGE_COLOR_GET_A(iColor))return XGE_OK;
+	if ( pDraw->fScale != 1.0f ) {
+		iRet = __xuiFontAtScale(pTextItem->pFont, pDraw->fScale, &tDesc.pFont);
+		if ( iRet != XUI_OK ) return iRet;
+		tRect = __xuiScaleRect(tRect, pDraw->fScale);
+	}
     /* Direction comes solely from the shared item, never from paint flags. */
     iFlags=(iFlags & ~XUI_TEXT_RTL) | ((pTextItem->iFlags & XUI_TEXT_SHAPE_RTL)?XUI_TEXT_RTL:0);
 	pXgeSpans = sSmall;
@@ -2149,7 +2232,7 @@ int xuiInternalDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTex
 		 * pixel extent, not the fractional logical advance: snapping a fractional
 		 * origin afterwards can otherwise push the last glyph column outside the
 		 * unchanged right or bottom clip edge. */
-		fTextX = (float)tRect.fX + pTextItem->fDrawOffsetX;
+		fTextX = (float)tRect.fX + pTextItem->fDrawOffsetX * pDraw->fScale;
 		fTextY = (float)tRect.fY;
 		if ( (iFlags & XUI_TEXT_ALIGN_RIGHT) == XUI_TEXT_ALIGN_RIGHT )
 			fTextX += (float)(tRect.fW - iTextWidth);
@@ -2206,6 +2289,7 @@ int xuiInternalDrawClipGet(xui_draw_context pDraw, xui_rect_t* pRect, int* pHasC
 	pRect->fY = tClip.iY;
 	pRect->fW = tClip.iW;
 	pRect->fH = tClip.iH;
+	if ( pDraw->fScale != 1.0f ) *pRect = __xuiScaleRect(*pRect, 1.0f / pDraw->fScale);
 	return XGE_OK;
 }
 
@@ -2216,7 +2300,7 @@ int xuiInternalDrawClipSet(xui_draw_context pDraw, xui_rect_t tRect)
 	}
 
 	(void)xgeFlush();
-	xgeClipSetPixels(__xuiXgePixelRect(tRect));
+	xgeClipSetPixels(__xuiXgePixelRect(__xuiScaleRect(tRect, pDraw->fScale)));
 	return XGE_OK;
 }
 
@@ -3022,6 +3106,15 @@ int xuiInternalXgeTextShape(const xui_text_item_t* pTextItem, xui_text_shape_t* 
 		pShape->paintFreeChecked=__xuiXgeShapePaintFreeChecked;
 		pShape->pPaintOwnership=&__xuiXgeShapePaintOwnership;
 		pShape->iPaintBytes=sizeof(*paint)+xgeGlyphRunRetainedBytes(&tRun);
+		float scale = paint->font->tOwned.pGroup->fRenderScale;
+		if ( scale != 1.0f ) {
+			iRet = __xuiXgeScaledPaint(paint, &tDesc, scale);
+			if ( iRet != XUI_OK ) {
+				xuiTextShapeFree(pShape);
+				return iRet;
+			}
+			pShape->iPaintBytes += sizeof(*paint->pixels) + xgeGlyphRunRetainedBytes(&paint->pixels->run);
+		}
 	}else xgeGlyphRunFree(&tRun);
 	return XUI_OK;
 }
