@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set OUT=build\xui_text_break_index_test.exe
-set FLAGS=-std=c99 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXGE_DEBUGMODE=0 -fwhole-program -ffunction-sections -fdata-sections
+set FLAGS=-std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-cast-function-type -DXGE_DLL -DXGE_DEBUGMODE=0 -fwhole-program -ffunction-sections -fdata-sections
 where gcc >nul 2>nul
 if errorlevel 1 exit /b 1
 if not exist build mkdir build

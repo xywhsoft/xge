@@ -71,7 +71,8 @@ static void breakFree(void* p)
 static int breakConformance(const char* sPath, int bGrapheme)
 {
 	FILE* pFile = fopen(sPath, "rb");
-	char sLine[16384], sText[16384], sBreaks[16384];
+	char sLine[16384], sText[16384], sLines[16384], sGraphemes[16384];
+	char* sBreaks = bGrapheme ? sGraphemes : sLines;
 	int iEnds[4096], iExpected[4097];
 	int iTotal = 0, iLine = 0;
 	CHECK(pFile != NULL);
@@ -95,8 +96,8 @@ static int breakConformance(const char* sPath, int bGrapheme)
 			}
 		}
 		CHECK(iCount > 0);
-		if ( bGrapheme ) set_graphemebreaks(sText, (size_t)iBytes, sBreaks, __xuiTextBreakDecode);
-		else __xuiUbLineBreaks(sText, (size_t)iBytes, "-strict", LBOT_PER_CODE_UNIT, sBreaks, __xuiTextBreakDecode);
+		set_graphemebreaks(sText, (size_t)iBytes, sGraphemes, __xuiTextBreakDecode);
+		__xuiUbLineBreaks(sText, (size_t)iBytes, "-strict", LBOT_PER_CODE_UNIT, sLines, __xuiTextBreakDecode);
 		CHECK(iExpected[0] == bGrapheme);
 		for ( i = 0; i < iCount; i++ ) {
 			int iActual = bGrapheme ? sBreaks[iEnds[i] - 1] == GRAPHEMEBREAK_BREAK :
@@ -111,16 +112,16 @@ static int breakConformance(const char* sPath, int bGrapheme)
 			fclose(pFile);
 			return 0;
 		}
-		if ( !bGrapheme ) {
+		{
 			unsigned char arrMap[16385] = {0};
-			char arrGraphemes[16384];
+			g_tWork.iDecode = 0;
 			CHECK(__xuiTextBreakMap(sText, iBytes, arrMap) == XUI_OK && g_iLive == 0);
-			set_graphemebreaks(sText, (size_t)iBytes, arrGraphemes, __xuiTextBreakDecode);
+			CHECK(g_tWork.iDecode <= 2ull * iCount + 1);
 			for ( i = 1; i <= iBytes; i++ ) {
-				int bBoundary = arrGraphemes[i - 1] == GRAPHEMEBREAK_BREAK;
+				int bBoundary = sGraphemes[i - 1] == GRAPHEMEBREAK_BREAK;
 				CHECK(!!(arrMap[i] & XUI_LB_GRAPHEME) == bBoundary);
 				CHECK(!!(arrMap[i] & XUI_LB_NORMAL) ==
-					(bBoundary && sBreaks[i - 1] != LINEBREAK_NOBREAK && sBreaks[i - 1] != LINEBREAK_INSIDEACHAR));
+					(bBoundary && sLines[i - 1] != LINEBREAK_NOBREAK && sLines[i - 1] != LINEBREAK_INSIDEACHAR));
 				CHECK(!(arrMap[i] & XUI_LB_EMERGENCY) || bBoundary);
 			}
 		}
@@ -202,6 +203,20 @@ static int breakPrepare(struct xui_text_layout_t* pLayout, const char* sPattern,
 	return 1;
 }
 
+/* The fixture owns its text and synthetic clusters. Retry the same input
+ * after releasing only the arrays allocated by the layout builder. */
+static void breakClear(struct xui_text_layout_t* layout, const xui_text_layout_payload_t* input)
+{
+	breakFree(layout->pClusterAdvances);
+	breakFree(layout->pBreaks);
+	breakFree(layout->pLines);
+	if ( input ) layout->active = *input;
+	else {
+		xrtFree(layout->tShape.pClusters);
+		xrtFree(layout->sText);
+	}
+}
+
 static int breakScale(void)
 {
 	static const char* const arrPatterns[] = {
@@ -242,7 +257,7 @@ static int breakScale(void)
 			}
 			printf("break scale pattern=%d repeats=%d bytes=%d clusters=%d decode=%llu map=%llu wrap=%llu probes=%llu\n",
 				i, n, tLayout.iTextSize, tLayout.tShape.iClusterCount, g_tWork.iDecode, g_tWork.iMap, g_tWork.iWrapSteps, iWork);
-			__xuiTextLayoutClear(&tLayout);
+			breakClear(&tLayout, NULL);
 			CHECK(g_iLive == 0);
 		}
 	}
@@ -256,15 +271,16 @@ static int breakFailures(void)
 		struct xui_text_layout_t tLayout;
 		int iRet;
 		CHECK(breakPrepare(&tLayout, "abcd \xe4\xb8\xad\xc2\xad", 256));
+		xui_text_layout_payload_t input = tLayout.active;
 		g_iFailAfter = i;
 		iRet = __xuiTextLayoutBuild(&tLayout);
 		g_iFailAfter = -1;
 		if ( iRet == XUI_OK ) iSucceeded++;
 		else { CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY); iFailed++; }
-		__xuiTextLayoutClearGeometry(&tLayout);
+		breakClear(&tLayout, &input);
 		CHECK(g_iLive == 0 && tLayout.sText != NULL);
 		CHECK(__xuiTextLayoutBuild(&tLayout) == XUI_OK);
-		__xuiTextLayoutClear(&tLayout);
+		breakClear(&tLayout, NULL);
 		CHECK(g_iLive == 0);
 	}
 	CHECK(iFailed > 4 && iSucceeded > 0);
@@ -277,7 +293,9 @@ static int breakMalformed(void)
 	static const char arrText[] = {'a', (char)0xf0, (char)0x9f, 0, (char)0x80, (char)0xc0, (char)0xaf};
 	unsigned char arrMap[sizeof(arrText) + 1] = {0};
 	int i;
-	CHECK(__xuiTextBreakMap(arrText, sizeof(arrText), arrMap) == XUI_OK);
+	g_iFailAfter = 0;
+	CHECK(__xuiTextBreakMap(arrText, sizeof(arrText), arrMap) == XUI_OK && g_iFailAfter == 0);
+	g_iFailAfter = -1;
 	for ( i = 1; i <= (int)sizeof(arrText); i++ ) CHECK(arrMap[i] & XUI_LB_GRAPHEME);
 	CHECK(g_iLive == 0);
 	return 1;
@@ -303,7 +321,7 @@ static int breakDisplay(void)
 	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[1], &sDisplay, &iSize) == XUI_OK);
 	CHECK(iSize == 2 && strcmp(sDisplay, "cd") == 0);
 	CHECK(strcmp(tLayout.sText, "ab\xc2\xad" "cd") == 0);
-	__xuiTextLayoutClear(&tLayout);
+	breakClear(&tLayout, NULL);
 	breakFree(tLayout.pScratch);
 	CHECK(g_iLive == 0);
 

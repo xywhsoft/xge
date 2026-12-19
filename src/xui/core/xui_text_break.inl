@@ -86,6 +86,7 @@ static utf32_t __xuiTextBreakDecode(const void* pText, size_t iSize, size_t* pAt
 	XUI_TEXT_BREAK_TEST_COUNT(iDecode, 1);
 	if ( *pAt >= iSize ) return EOS;
 	tView.Data = (const char*)pText + *pAt;
+	if ( (unsigned char)*tView.Data < 0x80 ) { (*pAt)++; return (unsigned char)*tView.Data; }
 	tView.Size = iSize - *pAt;
 	if ( xrtUtf8Decode(tView, &iScalar, &iRead) != XUTF_OK ) {
 		/* Match the existing text fallback: each malformed byte makes progress. */
@@ -110,26 +111,27 @@ static enum LineBreakClass __xuiTextBreakClass(utf32_t iScalar)
 static int __xuiTextBreakMap(const char* sText, int iSize, unsigned char* pMap)
 {
 	enum LineBreakClass iPrevious = LBP_Undefined;
-	char* pWork;
+	xge_grapheme_state_t state = {0};
 	size_t iAt = 0, i;
 	if ( iSize <= 0 ) return XUI_OK;
-	if ( (size_t)iSize > SIZE_MAX / 2u ) return XUI_ERROR_OUT_OF_MEMORY;
-	pWork = (char*)xrtMalloc((size_t)iSize * 2u);
-	if ( pWork == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
+	/* Both maps describe the boundary after each byte. Translate in place
+	 * before adding XUI's control and emergency break flags. */
 	__xuiUbLineBreaks(sText, (size_t)iSize, "-strict", LBOT_PER_CODE_UNIT,
-		pWork, __xuiTextBreakDecode);
-	set_graphemebreaks(sText, (size_t)iSize, pWork + iSize, __xuiTextBreakDecode);
+		(char*)pMap + 1, __xuiTextBreakDecode);
 	for ( i = 1; i <= (size_t)iSize; i++ ) {
 		XUI_TEXT_BREAK_TEST_COUNT(iMap, 1);
-		if ( pWork[iSize + i - 1] == GRAPHEMEBREAK_BREAK ) {
-			pMap[i] |= XUI_LB_GRAPHEME;
-			if ( pWork[i - 1] != LINEBREAK_NOBREAK && pWork[i - 1] != LINEBREAK_INSIDEACHAR ) pMap[i] |= XUI_LB_NORMAL;
-		}
+		pMap[i] = (pMap[i] != LINEBREAK_NOBREAK && pMap[i] != LINEBREAK_INSIDEACHAR) ? XUI_LB_NORMAL : 0;
 	}
-	xrtFree(pWork);
+	pMap[iSize] |= XUI_LB_GRAPHEME; /* GB2 */
 	while ( iAt < (size_t)iSize ) {
 		size_t iStart = iAt, j;
 		utf32_t iScalar = __xuiTextBreakDecode(sText, (size_t)iSize, &iAt);
+		/* Printable ASCII has the default grapheme property. Still advance
+		 * the state for adjacent combining marks and prepending characters. */
+		uint8_t property = iScalar >= 0x20 && iScalar < 0x7f ? XGE_GB_OTHER : __xgeGraphemeProperty(iScalar);
+		if ( __xgeGraphemePush(&state, property) ) {
+			if ( iStart ) pMap[iStart] |= XUI_LB_GRAPHEME;
+		} else pMap[iStart] &= (unsigned char)~XUI_LB_NORMAL;
 		/* Match the full engine's default-language, strict LB1 resolution.
 		 * In particular SA marks resolve to CM, using upstream category data. */
 		enum LineBreakClass iClass = __xuiTextBreakClass(iScalar);
