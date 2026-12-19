@@ -90,6 +90,7 @@ UIDesign 和 xlang IDE 的窗体生成器均改用新接口。保留窗体源文
 ## 验证入口
 
 * `tests/xui/build_radius_test.bat build` 检查轮廓、句柄、跨组拒绝、缩放和裁剪。
+* `tests/xui/run_radius_gallery.ps1 -Sdk build/xui-lite -Dpi 125` 生成两张真实控件对照图。可选 100、125、150、200。需要含有九种控件的构建，可用 `-Font` 指定中文字体。
 * `tests/xui/run_frame_bench.ps1` 可切换 `-Rounded`。参见 [千控件离屏帧对照](../validation/XUI_FRAME_BENCH.md)。
 * `apps/UIDesign/test.bat` 检查组件、工作台、生成代码和宿主。
 * `tests/xui/run_internal.py` 用同一次构建的对象链接白盒测试，录制和故障注入钩子只存在于测试程序中。旧的基线差异审计保留原提交的 ABI，复核旧版时应在对应版本的独立工作树运行。
