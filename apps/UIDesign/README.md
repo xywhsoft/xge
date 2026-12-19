@@ -84,7 +84,7 @@ is redistributed. Property help is always available at the bottom of the
 inspector, and uses the registry's descriptions and default values. Identity
 also shows whether the selected control type supports C export.
 
-Input is delivered through `xuiProxyXgePumpInput`, including native text/IME
+Input is delivered through `xuiPumpInput`, including native text/IME
 events. The focused input control gets the first chance to handle shortcuts;
 design undo/copy/delete operate only when the design canvas is focused.
 Esc cancels the current canvas operation; **Ctrl+W** closes a document and

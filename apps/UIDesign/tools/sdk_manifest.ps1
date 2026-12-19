@@ -25,7 +25,7 @@ if (-not $Verify) {
     }
 }
 $requiredExports = @(
-    'xuiProxyXgePumpInput', 'xuiHotKeyRegister', 'xuiDockPanelSaveState',
+    'xuiCreateXge', 'xuiPumpInput', 'xuiDrawBox', 'xuiDrawText', 'xuiSurfaceCreate', 'xuiHotKeyRegister', 'xuiDockPanelSaveState',
     'xuiDockPanelLoadState', 'xuiTabsCreate', 'xgeRenderRequest',
     'xgeRenderRequestAfter', 'xgePlatformNativeHandle', 'xrtFileWriteAtomic',
     'xuiCodeEditSetLineNumberLayout', 'xuiDocumentViewCreate', 'xuiDocumentEditorCreate',

@@ -102,7 +102,6 @@ typedef struct ui_design_tree_part_t {
 } ui_design_tree_part_t;
 
 typedef struct ui_design_app_t {
-	xui_proxy_t tProxy;
 	xui_context pContext;
 	xui_surface pTarget;
 	int iSurfaceWidth;

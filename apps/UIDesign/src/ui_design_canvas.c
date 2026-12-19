@@ -381,11 +381,11 @@ static int __uiDesignCanvasDrawGuideLabelAt(ui_design_app_t* pApp, xui_draw_cont
 	int iRet;
 
 	if ( (pApp == NULL) || (pDraw == NULL) || (sText == NULL) || (sText[0] == '\0') || tLabel.fW <= 12.0f ) return XUI_OK;
-	iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tLabel, XUI_COLOR_RGBA(255, 255, 255, 235));
+	iRet = xuiDrawBox(pDraw, tLabel, 0, XUI_COLOR_RGBA(255, 255, 255, 235), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tLabel, 1.0f, iColor);
+	iRet = xuiDrawBox(pDraw, tLabel, 0, 0, 1.0f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
-	return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tLabel.fX + 6.0f, tLabel.fY, tLabel.fW - 12.0f, tLabel.fH}, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tLabel.fX + 6.0f, tLabel.fY, tLabel.fW - 12.0f, tLabel.fH}, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 static int __uiDesignCanvasDrawGuideLabel(ui_design_app_t* pApp, xui_draw_context pDraw, xui_rect_t tRect, const char* sText, uint32_t iColor)
@@ -401,12 +401,11 @@ static xui_rect_t __uiDesignCanvasSplitLabelRect(xui_rect_t tPane)
 	return (xui_rect_t){tPane.fX + 2.0f, tPane.fY + 3.0f, __uiDesignMinF(tPane.fW - 4.0f, 132.0f), 18.0f};
 }
 
-static int __uiDesignCanvasDrawLayoutGrid(ui_design_app_t* pApp, xui_draw_context pDraw, xui_rect_t tHost, int iRows, int iColumns, uint32_t iColor)
+static int __uiDesignCanvasDrawLayoutGrid(xui_rect_t tHost, int iRows, int iColumns, uint32_t iColor)
 {
 	float fX;
 	float fY;
 	int i;
-	int iRet;
 
 	if ( iRows < 1 ) iRows = 1;
 	if ( iColumns < 1 ) iColumns = 1;
@@ -414,54 +413,43 @@ static int __uiDesignCanvasDrawLayoutGrid(ui_design_app_t* pApp, xui_draw_contex
 	if ( iColumns > 64 ) iColumns = 64;
 	for ( i = 1; i < iColumns; ++i ) {
 		fX = tHost.fX + tHost.fW * (float)i / (float)iColumns;
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, fX, tHost.fY, fX, tHost.fY + tHost.fH, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
+		xgeShapeLinePx(fX, tHost.fY, fX, tHost.fY + tHost.fH, 1.0f, iColor);
 	}
 	for ( i = 1; i < iRows; ++i ) {
 		fY = tHost.fY + tHost.fH * (float)i / (float)iRows;
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX, fY, tHost.fX + tHost.fW, fY, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
+		xgeShapeLinePx(tHost.fX, fY, tHost.fX + tHost.fW, fY, 1.0f, iColor);
 	}
 	return XUI_OK;
 }
 
-static int __uiDesignCanvasDrawLayoutFlow(ui_design_app_t* pApp, xui_draw_context pDraw, xui_rect_t tHost, int iLayout, uint32_t iColor)
+static int __uiDesignCanvasDrawLayoutFlow(xui_rect_t tHost, int iLayout, uint32_t iColor)
 {
 	float fMidX;
 	float fMidY;
 	float fThirdW;
 	float fThirdH;
-	int iRet;
 
 	fMidX = tHost.fX + tHost.fW * 0.5f;
 	fMidY = tHost.fY + tHost.fH * 0.5f;
 	switch ( iLayout ) {
 	case XUI_LAYOUT_ROW:
 	case XUI_LAYOUT_FLOW:
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX + 8.0f, fMidY, tHost.fX + tHost.fW - 8.0f, fMidY, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
+		xgeShapeLinePx(tHost.fX + 8.0f, fMidY, tHost.fX + tHost.fW - 8.0f, fMidY, 1.0f, iColor);
 		break;
 	case XUI_LAYOUT_COLUMN:
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, fMidX, tHost.fY + 8.0f, fMidX, tHost.fY + tHost.fH - 8.0f, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
+		xgeShapeLinePx(fMidX, tHost.fY + 8.0f, fMidX, tHost.fY + tHost.fH - 8.0f, 1.0f, iColor);
 		break;
 	case XUI_LAYOUT_DOCK:
 		fThirdW = tHost.fW / 3.0f;
 		fThirdH = tHost.fH / 3.0f;
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX + fThirdW, tHost.fY, tHost.fX + fThirdW, tHost.fY + tHost.fH, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX + tHost.fW - fThirdW, tHost.fY, tHost.fX + tHost.fW - fThirdW, tHost.fY + tHost.fH, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX, tHost.fY + fThirdH, tHost.fX + tHost.fW, tHost.fY + fThirdH, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX, tHost.fY + tHost.fH - fThirdH, tHost.fX + tHost.fW, tHost.fY + tHost.fH - fThirdH, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
+		xgeShapeLinePx(tHost.fX + fThirdW, tHost.fY, tHost.fX + fThirdW, tHost.fY + tHost.fH, 1.0f, iColor);
+		xgeShapeLinePx(tHost.fX + tHost.fW - fThirdW, tHost.fY, tHost.fX + tHost.fW - fThirdW, tHost.fY + tHost.fH, 1.0f, iColor);
+		xgeShapeLinePx(tHost.fX, tHost.fY + fThirdH, tHost.fX + tHost.fW, tHost.fY + fThirdH, 1.0f, iColor);
+		xgeShapeLinePx(tHost.fX, tHost.fY + tHost.fH - fThirdH, tHost.fX + tHost.fW, tHost.fY + tHost.fH - fThirdH, 1.0f, iColor);
 		break;
 	case XUI_LAYOUT_OVERLAY:
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX, tHost.fY, tHost.fX + tHost.fW, tHost.fY + tHost.fH, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, tHost.fX + tHost.fW, tHost.fY, tHost.fX, tHost.fY + tHost.fH, 1.0f, iColor);
-		if ( iRet != XUI_OK ) return iRet;
+		xgeShapeLinePx(tHost.fX, tHost.fY, tHost.fX + tHost.fW, tHost.fY + tHost.fH, 1.0f, iColor);
+		xgeShapeLinePx(tHost.fX + tHost.fW, tHost.fY, tHost.fX, tHost.fY + tHost.fH, 1.0f, iColor);
 		break;
 	default:
 		break;
@@ -494,7 +482,7 @@ static int __uiDesignCanvasDrawLayoutGuides(ui_design_app_t* pApp, xui_draw_cont
 		     uiDesignModelGetChildHostRect(&pApp->pSession->tModel, pParent->iId, &tHost)) == XUI_OK ) {
 			iLayout = uiDesignNodeGetPropertyInt(pParent, "layout.type", XUI_LAYOUT_MANUAL);
 			tHost = __uiDesignCanvasScaleRect(pApp, tHost);
-			iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tHost, 1.0f, iParentColor);
+			iRet = xuiDrawBox(pDraw, tHost, 0, 0, 1.0f, iParentColor);
 			if ( iRet != XUI_OK ) return iRet;
 			snprintf(sLabel, sizeof(sLabel), "parent %s", __uiDesignCanvasLayoutName(iLayout));
 			iRet = __uiDesignCanvasDrawGuideLabel(pApp, pDraw, tHost, sLabel, iParentColor);
@@ -505,9 +493,9 @@ static int __uiDesignCanvasDrawLayoutGuides(ui_design_app_t* pApp, xui_draw_cont
 	if ( uiDesignModelGetChildHostRect(&pApp->pSession->tModel, pNode->iId, &tHost) != XUI_OK ) return XUI_OK;
 	iLayout = uiDesignNodeGetPropertyInt(pNode, "layout.type", XUI_LAYOUT_MANUAL);
 	tHost = __uiDesignCanvasScaleRect(pApp, tHost);
-	iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tHost, XUI_COLOR_RGBA(23, 142, 118, 18));
+	iRet = xuiDrawBox(pDraw, tHost, 0, XUI_COLOR_RGBA(23, 142, 118, 18), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tHost, 1.0f, iHostColor);
+	iRet = xuiDrawBox(pDraw, tHost, 0, 0, 1.0f, iHostColor);
 	if ( iRet != XUI_OK ) return iRet;
 	snprintf(sLabel, sizeof(sLabel), "%s layout", __uiDesignCanvasLayoutName(iLayout));
 	iRet = __uiDesignCanvasDrawGuideLabel(pApp, pDraw, tHost, sLabel, iHostColor);
@@ -515,14 +503,14 @@ static int __uiDesignCanvasDrawLayoutGuides(ui_design_app_t* pApp, xui_draw_cont
 	if ( iLayout == XUI_LAYOUT_TABLE ) {
 		iRows = uiDesignNodeGetPropertyInt(pNode, "layout.tableRows", 1);
 		iColumns = uiDesignNodeGetPropertyInt(pNode, "layout.tableColumns", 1);
-		return __uiDesignCanvasDrawLayoutGrid(pApp, pDraw, tHost, iRows, iColumns, XUI_COLOR_RGBA(23, 142, 118, 140));
+		return __uiDesignCanvasDrawLayoutGrid(tHost, iRows, iColumns, XUI_COLOR_RGBA(23, 142, 118, 140));
 	}
 	if ( iLayout == XUI_LAYOUT_GRID ) {
 		iColumns = uiDesignNodeGetPropertyInt(pNode, "layout.gridColumns", 1);
 		iRows = (iColumns > 0 && tHost.fH > 1.0f) ? (int)(tHost.fH / (__uiDesignMaxF(24.0f, uiDesignNodeGetPropertyFloat(pNode, "layout.gridItemHeight", 48.0f)) * pApp->pSession->fZoom)) : 1;
-		return __uiDesignCanvasDrawLayoutGrid(pApp, pDraw, tHost, iRows, iColumns, XUI_COLOR_RGBA(23, 142, 118, 120));
+		return __uiDesignCanvasDrawLayoutGrid(tHost, iRows, iColumns, XUI_COLOR_RGBA(23, 142, 118, 120));
 	}
-	return __uiDesignCanvasDrawLayoutFlow(pApp, pDraw, tHost, iLayout, XUI_COLOR_RGBA(23, 142, 118, 140));
+	return __uiDesignCanvasDrawLayoutFlow(tHost, iLayout, XUI_COLOR_RGBA(23, 142, 118, 140));
 }
 
 static int __uiDesignCanvasDrawContainerGuides(ui_design_app_t* pApp, xui_draw_context pDraw)
@@ -544,9 +532,9 @@ static int __uiDesignCanvasDrawContainerGuides(ui_design_app_t* pApp, xui_draw_c
 	}
 	if ( pDrop != NULL && uiDesignCanvasGetSlotRect(pApp, pDrop, iDropPane, &tRect) == XUI_OK ) {
 		tRect = __uiDesignCanvasScaleRect(pApp, tRect);
-		iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, XUI_COLOR_RGBA(37, 124, 214, 48));
+		iRet = xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(37, 124, 214, 48), 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tRect, 2, iAccent);
+		iRet = xuiDrawBox(pDraw, tRect, 0, 0, 2, iAccent);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pNode == NULL || pNode->iType != UI_DESIGN_NODE_SPLIT_LAYOUT || pNode->pWidget == NULL ) return XUI_OK;
@@ -555,8 +543,7 @@ static int __uiDesignCanvasDrawContainerGuides(ui_design_app_t* pApp, xui_draw_c
 	for ( int i = 0; i < iCount; ++i ) {
 		if ( uiDesignCanvasGetSplitPaneRect(pApp, pNode, i, &tRect) != XUI_OK || tRect.fW <= 0 || tRect.fH <= 0 ) continue;
 		tRect = __uiDesignCanvasScaleRect(pApp, tRect);
-		iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tRect,
-			(pApp->iSelectedPartNodeId == pNode->iId && pApp->iSelectedPartId == arrPanes[i].iId) ? 2 : 1, iAccent);
+		iRet = xuiDrawBox(pDraw, tRect, 0, 0, (pApp->iSelectedPartNodeId == pNode->iId && pApp->iSelectedPartId == arrPanes[i].iId) ? 2 : 1, iAccent);
 		if ( iRet != XUI_OK ) return iRet;
 		iRet = __uiDesignCanvasDrawGuideLabelAt(pApp, pDraw, __uiDesignCanvasSplitLabelRect(tRect), arrPanes[i].sTitle, iAccent);
 		if ( iRet != XUI_OK ) return iRet;
@@ -574,7 +561,7 @@ static int __uiDesignCanvasDrawContainerGuides(ui_design_app_t* pApp, xui_draw_c
 		}
 		tRect.fX += tWorld.fX - tArtboard.fX;
 		tRect.fY += tWorld.fY - tArtboard.fY;
-		return pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, iAccent);
+		return xuiDrawBox(pDraw, tRect, 0, iAccent, 0, 0);
 	}
 	return XUI_OK;
 }
@@ -637,7 +624,7 @@ static int __uiDesignCanvasRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	pApp = (ui_design_app_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pApp == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, XUI_COLOR_RGBA(236, 241, 247, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(236, 241, 247, 255), 0, 0);
 }
 
 static int __uiDesignArtboardRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -653,24 +640,22 @@ static int __uiDesignArtboardRender(xui_widget pWidget, xui_draw_context pDraw, 
 	pApp = (ui_design_app_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pApp == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, XUI_COLOR_RGBA(255, 255, 255, 255));
+	iRet = xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(255, 255, 255, 255), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pApp->pSession->bGridVisible ) {
 		fStep = 20.0f * pApp->pSession->fZoom;
 		if ( fStep < 1.0f ) fStep = 1.0f;
 		for ( x = fStep; x < tRect.fW; x += fStep ) {
-			iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, x, 0.0f, x, tRect.fH, 1.0f, XUI_COLOR_RGBA(232, 237, 244, 255));
-			if ( iRet != XUI_OK ) return iRet;
+			xgeShapeLinePx(x, 0.0f, x, tRect.fH, 1.0f, XUI_COLOR_RGBA(232, 237, 244, 255));
 		}
 		for ( y = fStep; y < tRect.fH; y += fStep ) {
-			iRet = pApp->tProxy.drawLine(&pApp->tProxy, pDraw, 0.0f, y, tRect.fW, y, 1.0f, XUI_COLOR_RGBA(232, 237, 244, 255));
-			if ( iRet != XUI_OK ) return iRet;
+			xgeShapeLinePx(0.0f, y, tRect.fW, y, 1.0f, XUI_COLOR_RGBA(232, 237, 244, 255));
 		}
 	}
-	iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tRect, 1.0f, XUI_COLOR_RGBA(132, 151, 174, 255));
+	iRet = xuiDrawBox(pDraw, tRect, 0, 0, 1.0f, XUI_COLOR_RGBA(132, 151, 174, 255));
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pApp->pSession->tModel.iNodeCount == 0 ) {
-		return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="Empty artboard", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0.0f, tRect.fH * 0.5f - 18.0f, tRect.fW, 36.0f}, XUI_COLOR_RGBA(118, 136, 158, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText="Empty artboard", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){0.0f, tRect.fH * 0.5f - 18.0f, tRect.fW, 36.0f}, XUI_COLOR_RGBA(118, 136, 158, 255), XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	}
 	return XUI_OK;
 }
@@ -695,9 +680,9 @@ static int __uiDesignOverlayRender(xui_widget pWidget, xui_draw_context pDraw, u
 	     pApp->tCanvasDragStartRect.fW > 0.5f &&
 	     pApp->tCanvasDragStartRect.fH > 0.5f ) {
 		tRect = __uiDesignCanvasScaleRect(pApp, pApp->tCanvasDragStartRect);
-		iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, XUI_COLOR_RGBA(53, 131, 205, 36));
+		iRet = xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(53, 131, 205, 36), 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tRect, 1.0f, XUI_COLOR_RGBA(37, 124, 214, 210));
+		iRet = xuiDrawBox(pDraw, tRect, 0, 0, 1.0f, XUI_COLOR_RGBA(37, 124, 214, 210));
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __uiDesignCanvasDrawLayoutGuides(pApp, pDraw);
@@ -709,8 +694,7 @@ static int __uiDesignOverlayRender(xui_widget pWidget, xui_draw_context pDraw, u
 	     pApp->tCanvasEditGuide.fW > 0.0f && pApp->tCanvasEditGuide.fH > 0.0f ) {
 		uint32_t iColor = pApp->iCanvasDragMode == UI_DESIGN_CANVAS_MODE_LAYOUT_CHILD && pApp->iCanvasLayoutKind == XUI_LAYOUT_TABLE ?
 			XUI_COLOR_RGBA(37, 124, 214, 65) : XUI_COLOR_RGBA(37, 124, 214, 255);
-		iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, __uiDesignCanvasWorldGuide(pApp, pApp->tCanvasEditGuide),
-			iColor);
+		iRet = xuiDrawBox(pDraw, __uiDesignCanvasWorldGuide(pApp, pApp->tCanvasEditGuide), 0, iColor, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pApp->iCanvasDragMode == UI_DESIGN_CANVAS_MODE_NONE && pApp->tCanvasHoverRow.fW > 0 && pApp->tCanvasHoverRow.fH > 10 ) {
@@ -720,7 +704,7 @@ static int __uiDesignOverlayRender(xui_widget pWidget, xui_draw_context pDraw, u
 		tGrip.fW = 8;
 		tGrip.fH = 2;
 		for ( int j = 0; j < 3; ++j, tGrip.fY += 4 ) {
-			iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tGrip, XUI_COLOR_RGBA(37, 124, 214, 255));
+			iRet = xuiDrawBox(pDraw, tGrip, 0, XUI_COLOR_RGBA(37, 124, 214, 255), 0, 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -731,20 +715,20 @@ static int __uiDesignOverlayRender(xui_widget pWidget, xui_draw_context pDraw, u
 		if ( __uiDesignCanvasNodeRect(pApp, pNode, &tRect) != XUI_OK ) continue;
 		tRect = __uiDesignCanvasScaleRect(pApp, tRect);
 		iColor = __uiDesignSelectionColor(pApp, pNode);
-		iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tRect, (pNode->iId == pApp->pSession->tModel.iSelectedId) ? 2.0f : 1.0f, iColor);
+		iRet = xuiDrawBox(pDraw, tRect, 0, 0, (pNode->iId == pApp->pSession->tModel.iSelectedId) ? 2.0f : 1.0f, iColor);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( pNode->iId == pApp->pSession->tModel.iSelectedId && !__uiDesignCanvasCanFreeTransform(pApp, pNode) && pNode->pWidget != NULL &&
 		     xuiWidgetGetLayoutType(xuiWidgetGetParent(pNode->pWidget)) == XUI_LAYOUT_TABLE ) {
-			iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, __uiDesignHandleRect(tRect, UI_DESIGN_HANDLE_SE, 7.0f), iColor);
+			iRet = xuiDrawBox(pDraw, __uiDesignHandleRect(tRect, UI_DESIGN_HANDLE_SE, 7.0f), 0, iColor, 0, 0);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( pNode->iId == pApp->pSession->tModel.iSelectedId && __uiDesignCanvasCanFreeTransform(pApp, pNode) ) {
 			int j;
 			for ( j = 0; j < 8; j++ ) {
 				tHandle = __uiDesignHandleRect(tRect, j, 7.0f);
-				iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tHandle, XUI_COLOR_RGBA(255, 255, 255, 255));
+				iRet = xuiDrawBox(pDraw, tHandle, 0, XUI_COLOR_RGBA(255, 255, 255, 255), 0, 0);
 				if ( iRet != XUI_OK ) return iRet;
-				iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tHandle, 1.0f, iColor);
+				iRet = xuiDrawBox(pDraw, tHandle, 0, 0, 1.0f, iColor);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}

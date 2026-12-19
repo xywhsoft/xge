@@ -3374,8 +3374,7 @@ static int __uiDesignComplexDetailsRender(xui_widget pWidget, int iProperty, int
 	tText.iFlags = XUI_TEXT_SHAPE_DEFAULT;
 	tRect.fX += 8;
 	tRect.fW -= 16;
-	(void)pApp->tProxy.drawText(&pApp->tProxy, pDraw, &tText, tRect, XUI_COLOR_RGBA(108, 120, 134, 255),
-		XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	(void)xuiDrawText(pDraw, &tText, tRect, XUI_COLOR_RGBA(108, 120, 134, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	return 1;
 }
 

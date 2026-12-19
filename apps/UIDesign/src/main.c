@@ -155,16 +155,16 @@ static int __uiDesignAppResizeTarget(ui_design_app_t* pApp, int iWidth, int iHei
 	tSurface.iFormat = XUI_SURFACE_FORMAT_RGBA8;
 	tSurface.iFlags = XUI_SURFACE_ALPHA_PREMULTIPLIED | XUI_SURFACE_USAGE_TARGET;
 	pNewTarget = NULL;
-	iRet = pApp->tProxy.surfaceCreate(&pApp->tProxy, &pNewTarget, &tSurface);
+	iRet = xuiSurfaceCreate(pApp->pContext, &pNewTarget, &tSurface);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiSetViewportSize(pApp->pContext, (float)iWidth, (float)iHeight);
 	if ( iRet == XUI_OK ) iRet = xuiInputViewport(pApp->pContext, (float)iWidth, (float)iHeight);
 	if ( iRet != XUI_OK ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pNewTarget);
+		(void)xuiSurfaceReleaseChecked(pNewTarget);
 		return iRet;
 	}
 	if ( pApp->pTarget != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget);
+		(void)xuiSurfaceReleaseChecked(pApp->pTarget);
 	}
 	pApp->pTarget = pNewTarget;
 	pApp->iSurfaceWidth = iWidth;
@@ -1090,20 +1090,20 @@ void uiDesignAppReleaseNodeRuntime(ui_design_app_t* pApp, ui_design_node_t* pNod
 
 	if ( (pApp == NULL) || (pNode == NULL) || (pNode->pRuntime == NULL) ) return;
 	if ( pNode->pRuntimeFont != NULL ) {
-		pApp->tProxy.fontDestroy(&pApp->tProxy, pNode->pRuntimeFont);
+		(void)xuiFontReleaseChecked(pNode->pRuntimeFont);
 		pNode->pRuntimeFont = NULL;
 		pNode->sRuntimeFontSource[0] = '\0';
 		pNode->fRuntimeFontSize = 0.0f;
 		pNode->iRuntimeFontFlags = 0u;
 	}
 	if ( pNode->pRuntimeSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pNode->pRuntimeSurface);
+		(void)xuiSurfaceReleaseChecked(pNode->pRuntimeSurface);
 		pNode->pRuntimeSurface = NULL;
 		pNode->sRuntimeSurfaceSource[0] = '\0';
 	}
 	for ( j = 0; j < UI_DESIGN_RUNTIME_SURFACE_COUNT; j++ ) {
 		if ( pNode->arrRuntimeSurface[j] != NULL ) {
-			pApp->tProxy.surfaceDestroy(&pApp->tProxy, pNode->arrRuntimeSurface[j]);
+			(void)xuiSurfaceReleaseChecked(pNode->arrRuntimeSurface[j]);
 			pNode->arrRuntimeSurface[j] = NULL;
 			pNode->arrRuntimeSurfaceSource[j][0] = '\0';
 		}
@@ -3804,7 +3804,7 @@ static int __uiDesignRootRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	pApp = (ui_design_app_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pApp == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, XUI_COLOR_RGBA(229, 236, 245, 255));
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_RGBA(229, 236, 245, 255), 0, 0);
 }
 
 static int __uiDesignPreviewRootRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -3816,7 +3816,7 @@ static int __uiDesignPreviewRootRender(xui_widget pWidget, xui_draw_context pDra
 	pApp = (ui_design_app_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pApp == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tRect = xuiWidgetGetContentRect(pWidget);
-	return pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRect, XUI_COLOR_WHITE);
+	return xuiDrawBox(pDraw, tRect, 0, XUI_COLOR_WHITE, 0, 0);
 }
 
 static int __uiDesignCreateRoot(ui_design_app_t* pApp)
@@ -11288,12 +11288,12 @@ static int __uiDesignExerciseWorkbench(ui_design_app_t* pApp)
 	WB_CHECK(__uiDesignAppContinueDestructiveCommand(pApp, UI_DESIGN_COMMAND_FILE_RELOAD) == XUI_OK && !first->bDocumentDirty);
 	/* Down and up are queued before a single pump: a frame snapshot would lose them. */
 	WB_CHECK(xuiLayout(pApp->pContext) == XUI_OK);
-	WB_CHECK(xuiProxyXgePumpInput(pApp->pContext) == XUI_OK);
+	WB_CHECK(xuiPumpInput(pApp->pContext) == XUI_OK);
 	(void)xuiSetFocusWidget(pApp->pContext, pApp->pOverlay);
 	event.iSize = sizeof(event); event.iKey = 'N'; event.iModifiers = XGE_KEY_MOD_CTRL;
 	event.iType = XGE_EVENT_KEY_DOWN; WB_CHECK(xgeInputEventPost(&event) == XGE_OK);
 	event.iType = XGE_EVENT_KEY_UP; WB_CHECK(xgeInputEventPost(&event) == XGE_OK);
-	WB_CHECK(xuiProxyXgePumpInput(pApp->pContext) == XUI_OK && pApp->iSessionCount == 3);
+	WB_CHECK(xuiPumpInput(pApp->pContext) == XUI_OK && pApp->iSessionCount == 3);
 	WB_CHECK(uiDesignAppExecuteCommand(pApp, UI_DESIGN_COMMAND_FILE_CLOSE) == XUI_OK && pApp->iSessionCount == 2);
 	WB_CHECK(uiDesignAppSwitchSession(pApp, 0) == XUI_OK);
 	inputDesc.iSize = sizeof(inputDesc); inputDesc.pFont = pApp->pFont; inputDesc.sText = "abc";
@@ -11304,10 +11304,10 @@ static int __uiDesignExerciseWorkbench(ui_design_app_t* pApp)
 	WB_CHECK(xuiSetFocusWidget(pApp->pContext, input) == XUI_OK);
 	historyCount = first->iUndoCount;
 	memset(&event, 0, sizeof(event)); event.iSize = sizeof(event); event.iType = XGE_EVENT_TEXT; event.iCodepoint = 0x4E2D;
-	WB_CHECK(xgeInputEventPost(&event) == XGE_OK && xuiProxyXgePumpInput(pApp->pContext) == XUI_OK);
+	WB_CHECK(xgeInputEventPost(&event) == XGE_OK && xuiPumpInput(pApp->pContext) == XUI_OK);
 	WB_CHECK(strstr(xuiInputGetText(input), "中") != NULL);
 	event.iType = XGE_EVENT_KEY_DOWN; event.iKey = 'Z'; event.iModifiers = XGE_KEY_MOD_CTRL;
-	WB_CHECK(xgeInputEventPost(&event) == XGE_OK && xuiProxyXgePumpInput(pApp->pContext) == XUI_OK);
+	WB_CHECK(xgeInputEventPost(&event) == XGE_OK && xuiPumpInput(pApp->pContext) == XUI_OK);
 	WB_CHECK(strcmp(xuiInputGetText(input), "abc") == 0 && first->iUndoCount == historyCount);
 	xuiWidgetDestroy(input);
 	(void)xuiSetFocusWidget(pApp->pContext, pApp->pOverlay);
@@ -11673,10 +11673,7 @@ static int __uiDesignCreateAssets(ui_design_app_t* pApp)
 	int iHeight;
 	int iRet;
 
-	pApp->tProxy = xuiProxyXge();
-	iRet = xuiCreate(&pApp->pContext);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiSetProxy(pApp->pContext, &pApp->tProxy);
+	iRet = xuiCreateXge(&pApp->pContext);
 	if ( iRet != XUI_OK ) return iRet;
 	iWidth = __uiDesignAppSurfaceWidth(pApp);
 	iHeight = __uiDesignAppSurfaceHeight(pApp);
@@ -11754,8 +11751,8 @@ static void __uiDesignDestroyAssets(ui_design_app_t* pApp)
 	pApp->pSession = NULL;
 	pApp->iSessionCount = 0;
 	free(pApp->pClipboardNodes);
-	if ( pApp->pFont ) { pApp->tProxy.fontDestroy(&pApp->tProxy, pApp->pFont); pApp->pFont = NULL; }
-	if ( pApp->pTarget ) { pApp->tProxy.surfaceDestroy(&pApp->tProxy, pApp->pTarget); pApp->pTarget = NULL; }
+	if ( pApp->pFont ) { xuiFontReleaseChecked(pApp->pFont); pApp->pFont = NULL; }
+	if ( pApp->pTarget ) { xuiSurfaceReleaseChecked(pApp->pTarget); pApp->pTarget = NULL; }
 }
 
 
@@ -11776,7 +11773,7 @@ static int __uiDesignHandleInput(ui_design_app_t* pApp)
 {
 	xgeMouseGet(&pApp->fLastMouseX, &pApp->fLastMouseY);
 	pApp->bHasMouse = 1;
-	return xuiProxyXgePumpInput(pApp->pContext);
+	return xuiPumpInput(pApp->pContext);
 }
 
 static int __uiDesignFrameFail(const char* sStage, int iRet)
@@ -11867,7 +11864,7 @@ static int __uiDesignPreviewFrame(ui_design_app_t* pApp)
 	if ( iRet != XUI_OK ) return __uiDesignFrameFail("layout", iRet);
 	iRet = xuiUpdate(pApp->pContext, xgeGetDelta());
 	if ( iRet != XUI_OK ) return __uiDesignFrameFail("update", iRet);
-	iRet = pApp->tProxy.surfaceClear(&pApp->tProxy, pApp->pTarget, XUI_COLOR_WHITE);
+	iRet = xuiSurfaceClear(pApp->pTarget, XUI_COLOR_WHITE);
 	if ( iRet != XUI_OK ) return __uiDesignFrameFail("surfaceClear", iRet);
 	tFull = (xui_rect_i_t){0, 0, iWidth, iHeight};
 	iRet = xuiRender(pApp->pContext, pApp->pTarget, &tFull, 1);
@@ -11875,7 +11872,7 @@ static int __uiDesignPreviewFrame(ui_design_app_t* pApp)
 	xgeClear(XUI_COLOR_WHITE);
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)iWidth, (float)iHeight};
 	tDst = tSrc;
-	iRet = pApp->tProxy.surfaceDraw(&pApp->tProxy, pApp->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pApp->pContext, pApp->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return __uiDesignFrameFail("present", iRet);
 	pApp->iFrame++;
@@ -11940,7 +11937,7 @@ static int __uiDesignFrame(void* pUser)
 		if ( iRet != XUI_OK ) return __uiDesignFrameFail("workbench-layout", iRet);
 	}
 	if ( pApp->iFrame == 0 || pApp->iMaxFrames > 0 || pApp->fMaxSeconds > 0 ) __uiDesignRunChecks(pApp);
-	iRet = pApp->tProxy.surfaceClear(&pApp->tProxy, pApp->pTarget, XUI_COLOR_RGBA(229, 236, 245, 255));
+	iRet = xuiSurfaceClear(pApp->pTarget, XUI_COLOR_RGBA(229, 236, 245, 255));
 	if ( iRet != XUI_OK ) return __uiDesignFrameFail("surfaceClear", iRet);
 	tFull = (xui_rect_i_t){0, 0, iWidth, iHeight};
 	iRet = xuiRender(pApp->pContext, pApp->pTarget, &tFull, 1);
@@ -11948,7 +11945,7 @@ static int __uiDesignFrame(void* pUser)
 	xgeClear(XUI_COLOR_RGBA(22, 28, 36, 255));
 	tSrc = (xui_rect_t){0.0f, 0.0f, (float)iWidth, (float)iHeight};
 	tDst = tSrc;
-	iRet = pApp->tProxy.surfaceDraw(&pApp->tProxy, pApp->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
+	iRet = xuiContextXgeDrawSurface(pApp->pContext, pApp->pTarget, tSrc, tDst, XUI_COLOR_WHITE, XUI_SURFACE_DRAW_SCREEN_SPACE);
 	if ( iRet == XUI_OK ) iRet = xgeEnd();
 	if ( iRet != XGE_OK ) return __uiDesignFrameFail("present", iRet);
 	pApp->iFrame++;

@@ -173,7 +173,7 @@ static void __uiDesignToolboxScrollChanged(xui_widget pWidget, float fValue, voi
 
 static int __uiDesignToolboxDrawText(ui_design_app_t* pApp, xui_draw_context pDraw, const char* sText, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-	return pApp->tProxy.drawText(&pApp->tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText != NULL ? sText : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags | XUI_TEXT_CLIP);
+	return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pApp->pFont, .sText=sText != NULL ? sText : "", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iFlags | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, iColor, iFlags | XUI_TEXT_CLIP);
 }
 
 static int __uiDesignToolboxHit(ui_design_app_t* pApp, float fWorldX, float fWorldY, ui_design_toolbox_hit_t* pHit)
@@ -245,15 +245,15 @@ static int __uiDesignToolboxRenderItem(ui_design_app_t* pApp, xui_draw_context p
 	if ( (pDesc != NULL) && (pApp->iActiveTool == pDesc->iType) ) {
 		iFill = XUI_COLOR_RGBA(221, 236, 252, 255);
 	}
-	iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRow, iFill);
+	iRet = xuiDrawBox(pDraw, tRow, 0, iFill, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (pDesc != NULL) && (pApp->iActiveTool == pDesc->iType) ) {
-		iRet = pApp->tProxy.drawRectStroke(&pApp->tProxy, pDraw, tRow, 1.0f, XUI_COLOR_RGBA(52, 124, 204, 255));
+		iRet = xuiDrawBox(pDraw, tRow, 0, 0, 1.0f, XUI_COLOR_RGBA(52, 124, 204, 255));
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	tIcon = (xui_rect_t){tRow.fX + 7.0f, tRow.fY + 6.0f, 14.0f, 14.0f};
 	tText = (xui_rect_t){tRow.fX + 28.0f, tRow.fY, tRow.fW - 34.0f, tRow.fH};
-	iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tIcon, (pDesc != NULL) ? __uiDesignToolboxIconColor(pDesc->iType) : XUI_COLOR_RGBA(90, 106, 128, 255));
+	iRet = xuiDrawBox(pDraw, tIcon, 0, (pDesc != NULL) ? __uiDesignToolboxIconColor(pDesc->iType) : XUI_COLOR_RGBA(90, 106, 128, 255), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	return __uiDesignToolboxDrawText(pApp, pDraw, (pDesc != NULL) ? pDesc->sTitle : "Pointer", tText, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
 }
@@ -277,7 +277,7 @@ static int __uiDesignToolboxRender(xui_widget pWidget, xui_draw_context pDraw, u
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pApp == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tContent = __uiDesignToolboxViewportRect(pApp, pWidget);
-	iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tContent, XUI_COLOR_RGBA(246, 249, 253, 255));
+	iRet = xuiDrawBox(pDraw, tContent, 0, XUI_COLOR_RGBA(246, 249, 253, 255), 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	y = -__uiDesignToolboxScrollOffset(pApp);
 	iRet = __uiDesignToolboxDrawText(pApp, pDraw, "Toolbox", (xui_rect_t){UI_DESIGN_TOOLBOX_MARGIN, y + 3.0f, tContent.fW - UI_DESIGN_TOOLBOX_MARGIN * 2.0f, UI_DESIGN_TOOLBOX_TITLE_H - 4.0f}, XUI_COLOR_RGBA(35, 50, 70, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE);
@@ -290,7 +290,7 @@ static int __uiDesignToolboxRender(xui_widget pWidget, xui_draw_context pDraw, u
 	for ( c = 0; c < uiDesignRegistryGetCategoryCount(); c++ ) {
 		sCategory = uiDesignRegistryGetCategory(c);
 		tRow = (xui_rect_t){0.0f, y, tContent.fW, UI_DESIGN_TOOLBOX_HEADER_H};
-		iRet = pApp->tProxy.drawRectFill(&pApp->tProxy, pDraw, tRow, XUI_COLOR_RGBA(229, 237, 247, 255));
+		iRet = xuiDrawBox(pDraw, tRow, 0, XUI_COLOR_RGBA(229, 237, 247, 255), 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
 		tGlyph = (xui_rect_t){9.0f, y, 16.0f, UI_DESIGN_TOOLBOX_HEADER_H};
 		tText = (xui_rect_t){28.0f, y, tContent.fW - 36.0f, UI_DESIGN_TOOLBOX_HEADER_H};

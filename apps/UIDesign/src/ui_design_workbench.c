@@ -38,7 +38,7 @@ int uiDesignWorkbenchLoadFont(ui_design_app_t* app)
 		}
 #endif
 	}
-	ret = app->tProxy.fontLoadFile(&app->tProxy, &app->pFont, app->sFontPath, app->fFontSize, XUI_FONT_FORMAT_TTF);
+	ret = xuiContextXgeLoadFont(app->pContext, &app->pFont, app->sFontPath, app->fFontSize, XUI_FONT_FORMAT_TTF);
 	if ( ret == XUI_OK ) {
 		(void)xuiSetDefaultFont(app->pContext, app->pFont);
 		printf("xui_uidesign font=%s size=%.0f\n", app->sFontPath, app->fFontSize);
@@ -365,7 +365,7 @@ int uiDesignWorkbenchScreenshot(ui_design_app_t* app)
 	if ( app->sScreenshotPath[0] == 0 ) return XUI_OK;
 	pixels = (unsigned char*)malloc((size_t)app->iSurfaceWidth * app->iSurfaceHeight * 4);
 	if ( pixels == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	ret = app->tProxy.surfaceReadRGBA(&app->tProxy, app->pTarget, pixels, app->iSurfaceWidth * 4);
+	ret = xuiSurfaceReadRGBA(app->pTarget, pixels, app->iSurfaceWidth * 4);
 	if ( ret == XUI_OK ) ret = xgeImageSavePNG(app->sScreenshotPath, app->iSurfaceWidth, app->iSurfaceHeight, pixels, app->iSurfaceWidth * 4);
 	free(pixels);
 	return ret;

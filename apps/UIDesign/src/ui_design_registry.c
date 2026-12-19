@@ -2897,9 +2897,7 @@ static uint32_t __uiDesignResolveFontFlags(const ui_design_node_t* pNode, const 
 static void __uiDesignClearNodeRuntimeFont(struct ui_design_app_t* pApp, ui_design_node_t* pNode)
 {
 	if ( (pApp == NULL) || (pNode == NULL) || (pNode->pRuntimeFont == NULL) ) return;
-	if ( pApp->tProxy.fontDestroy != NULL ) {
-		pApp->tProxy.fontDestroy(&pApp->tProxy, pNode->pRuntimeFont);
-	}
+	(void)xuiFontReleaseChecked(pNode->pRuntimeFont);
 	pNode->pRuntimeFont = NULL;
 	pNode->sRuntimeFontSource[0] = '\0';
 	pNode->fRuntimeFontSize = 0.0f;
@@ -2928,16 +2926,14 @@ static xui_font __uiDesignResolveNodeFont(struct ui_design_app_t* pApp, ui_desig
 			return pNode->pRuntimeFont;
 		}
 		__uiDesignClearNodeRuntimeFont(pApp, pNode);
-		if ( pApp->tProxy.fontLoadFile != NULL ) {
-			pFont = NULL;
-			iRet = pApp->tProxy.fontLoadFile(&pApp->tProxy, &pFont, sPath, fSize, iFlags);
-			if ( iRet == XUI_OK && pFont != NULL ) {
-				pNode->pRuntimeFont = pFont;
-				__uiDesignCopyText(pNode->sRuntimeFontSource, sizeof(pNode->sRuntimeFontSource), sPath);
-				pNode->fRuntimeFontSize = fSize;
-				pNode->iRuntimeFontFlags = iFlags;
-				return pFont;
-			}
+		pFont = NULL;
+		iRet = xuiContextXgeLoadFont(pApp->pContext, &pFont, sPath, fSize, iFlags);
+		if ( iRet == XUI_OK && pFont != NULL ) {
+			pNode->pRuntimeFont = pFont;
+			__uiDesignCopyText(pNode->sRuntimeFontSource, sizeof(pNode->sRuntimeFontSource), sPath);
+			pNode->fRuntimeFontSize = fSize;
+			pNode->iRuntimeFontFlags = iFlags;
+			return pFont;
 		}
 		return (pApp->pFont != NULL) ? pApp->pFont : xuiGetDefaultFont(pApp->pContext);
 	}
@@ -8277,7 +8273,6 @@ static int __uiDesignApplyWorkflow(ui_design_node_t* pNode)
 static int __uiDesignWidgetRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	ui_design_node_t* pNode;
-	xui_proxy_t tProxy;
 	xui_rect_t tRect;
 	xui_rect_t tText;
 	uint32_t iFill;
@@ -8287,16 +8282,15 @@ static int __uiDesignWidgetRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	(void)iStateId;
 	pNode = (ui_design_node_t*)pUser;
 	if ( (pWidget == NULL) || (pNode == NULL) || (pDraw == NULL) ) return XUI_OK;
-	if ( xuiGetProxy(xuiWidgetGetContext(pWidget), &tProxy) != XUI_OK ) return XUI_OK;
 	tRect = xuiWidgetGetContentRect(pWidget);
 	iFill = __uiDesignColor(pNode, "appearance.backgroundColor", XUI_COLOR_RGBA(247, 251, 255, 255));
 	iBorder = __uiDesignColor(pNode, "appearance.borderColor", XUI_COLOR_RGBA(111, 135, 164, 255));
-	iRet = tProxy.drawRectFill(&tProxy, pDraw, tRect, iFill);
+	iRet = xuiDrawBox(pDraw, tRect, 0, iFill, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = tProxy.drawRectStroke(&tProxy, pDraw, tRect, 1.0f, iBorder);
+	iRet = xuiDrawBox(pDraw, tRect, 0, 0, 1.0f, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	tText = (xui_rect_t){tRect.fX + 8.0f, tRect.fY + 4.0f, tRect.fW - 16.0f, 20.0f};
-	return tProxy.drawText(&tProxy, pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=xuiGetDefaultFont(xuiWidgetGetContext(pWidget)), .sText=pNode->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, XUI_COLOR_RGBA(72, 88, 108, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	return xuiDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=xuiGetDefaultFont(xuiWidgetGetContext(pWidget)), .sText=pNode->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, XUI_COLOR_RGBA(72, 88, 108, 255), XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 int uiDesignRegistryGetCount(void)
@@ -9143,15 +9137,15 @@ static int __uiDesignLoadRuntimeSurfaceSlot(struct ui_design_app_t* pApp, ui_des
 		return XUI_OK;
 	}
 	if ( pNode->arrRuntimeSurface[iSlot] != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pNode->arrRuntimeSurface[iSlot]);
+		(void)xuiSurfaceReleaseChecked(pNode->arrRuntimeSurface[iSlot]);
 		pNode->arrRuntimeSurface[iSlot] = NULL;
 		pNode->arrRuntimeSurfaceSource[iSlot][0] = '\0';
 	}
-	if ( sSource[0] == '\0' || pApp->tProxy.surfaceLoadFile == NULL ) {
+	if ( sSource[0] == '\0' ) {
 		return XUI_OK;
 	}
 	pSurface = NULL;
-	iRet = pApp->tProxy.surfaceLoadFile(&pApp->tProxy, &pSurface, sSource, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	iRet = xuiSurfaceLoadFile(pApp->pContext, &pSurface, sSource, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	if ( iRet != XUI_OK ) {
 		return XUI_OK;
 	}
@@ -9174,15 +9168,15 @@ static int __uiDesignLoadRuntimeSurface(struct ui_design_app_t* pApp, ui_design_
 		return XUI_OK;
 	}
 	if ( pNode->pRuntimeSurface != NULL ) {
-		pApp->tProxy.surfaceDestroy(&pApp->tProxy, pNode->pRuntimeSurface);
+		(void)xuiSurfaceReleaseChecked(pNode->pRuntimeSurface);
 		pNode->pRuntimeSurface = NULL;
 		pNode->sRuntimeSurfaceSource[0] = '\0';
 	}
-	if ( sSource[0] == '\0' || pApp->tProxy.surfaceLoadFile == NULL ) {
+	if ( sSource[0] == '\0' ) {
 		return XUI_OK;
 	}
 	pSurface = NULL;
-	iRet = pApp->tProxy.surfaceLoadFile(&pApp->tProxy, &pSurface, sSource, XUI_SURFACE_ALPHA_PREMULTIPLIED);
+	iRet = xuiSurfaceLoadFile(pApp->pContext, &pSurface, sSource, XUI_SURFACE_ALPHA_PREMULTIPLIED);
 	if ( iRet != XUI_OK ) {
 		return XUI_OK;
 	}

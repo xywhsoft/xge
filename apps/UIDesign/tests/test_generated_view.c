@@ -1,4 +1,5 @@
 #include "milestone_view.h"
+#include "xge.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -24,7 +25,7 @@ static xui_surface __testResolveSurface(const char* sPath, void* pUser)
 	return NULL;
 }
 
-int main(void)
+static int testGeneratedView(void)
 {
 	milestone_view_callbacks_t tCallbacks;
 	milestone_view_view_t tView;
@@ -34,7 +35,7 @@ int main(void)
 	int iRet;
 
 	pContext = NULL;
-	iRet = xuiCreate(&pContext);
+	iRet = xuiCreateXge(&pContext);
 	if ( iRet != XUI_OK || pContext == NULL ) return 1;
 	memset(&tCallbacks, 0, sizeof(tCallbacks));
 	tCallbacks.onAction = __testAction;
@@ -92,4 +93,13 @@ int main(void)
 	xuiDestroy(pContext);
 	printf("uidesign-generated-view-test passed\n");
 	return 0;
+}
+
+int main(void)
+{
+	xge_desc_t app = {.iWidth = 900, .iHeight = 600, .iRunMode = XGE_RUN_MANUAL, .iFlags = XGE_INIT_OFFSCREEN};
+	if ( xgeInit(&app) != XGE_OK ) return 9;
+	int result = testGeneratedView();
+	if ( xgeUnitChecked() != XGE_OK && result == 0 ) return 10;
+	return result;
 }
