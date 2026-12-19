@@ -6741,6 +6741,14 @@ XUI_API int xuiDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t 
 XUI_API int xuiDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
 XUI_API int xuiDrawSurfaceQuad(xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags);
 XUI_API int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags);
+XUI_API int xuiSurfaceDrawText(xui_surface target, const xui_text_item_t* item, xui_rect_t rect, uint32_t color, uint32_t flags);
+/* 区间使用 UTF-8 字节偏移 [start, end)，要求整形时保留绘制记录。 */
+XUI_API int xuiTextShapeRangeMeasure(const xui_text_shape_t* shape, int start, int end, xui_vec2_t* size);
+XUI_API int xuiDrawTextShapeRangeSpans(xui_draw_context draw, const xui_text_shape_t* shape,
+	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags,
+	float offset, const xui_text_paint_span_t* spans, int count);
+XUI_API int xuiDrawTextShapeRange(xui_draw_context draw, const xui_text_shape_t* shape,
+	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags);
 /* 回调可直接使用当前 XGE Pass。离开时恢复相机、视口和裁剪。
  * 回调应配对结束自己开启的 Pass，不能结束借用的 Pass 或将其带出回调。 */
 typedef int (*xui_draw_xge_visit_proc)(xui_draw_context pDraw, void* pUser);

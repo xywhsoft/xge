@@ -2013,55 +2013,15 @@ done:
 	return status;
 }
 
-static bool __xuiCodeEditCanBidi(xui_proxy proxy, xui_context context, const char* text, int bytes)
+static bool __xuiCodeEditCanBidi(const char* text, int bytes)
 {
-	xui_proxy_caps_t caps;
-	return proxy->drawClipGet && proxy->drawClipSet &&
-		proxy->drawClipClear && proxy->drawText && proxy->drawTextSpans && xuiVisualBidiCandidate(text, bytes) &&
-		xuiGetProxyCaps(context, &caps) == XUI_OK && (caps.iCaps & XUI_PROXY_CAP_TEXT_RTL);
+	return XGE_ENABLE_HARFBUZZ && xuiVisualBidiCandidate(text, bytes);
 }
 
 static int __xuiCodeEditShapeText(xui_proxy pProxy, xui_font pFont, const char* sText, int iTextSize, xui_text_shape_t* pShape)
 {
-	xui_vec2_t tSize;
-	int iAt;
-	int iNext;
-	int iCount;
-	int i;
-
 	if ( pProxy == NULL || pFont == NULL || sText == NULL || iTextSize < 0 || pShape == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pProxy->textShape != NULL ) return xuiInternalXgeTextShape(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=iTextSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pShape);
-	if ( pProxy->textMeasure == NULL ) return XUI_ERROR_UNSUPPORTED;
-	memset(pShape, 0, sizeof(*pShape));
-	pShape->iSize = sizeof(*pShape);
-	pShape->iTextSize = iTextSize;
-	for ( iAt = 0, iCount = 0; iAt < iTextSize; iAt = iNext, iCount++ ) {
-		iNext = __xuiCodeEditUtf8Next(sText, iTextSize, iAt, NULL);
-		if ( iNext <= iAt ) iNext = iAt + 1;
-	}
-	if ( iCount > 0 ) {
-		pShape->pClusters = (xui_text_cluster_t*)xrtCalloc((size_t)iCount, sizeof(*pShape->pClusters));
-		if ( pShape->pClusters == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	}
-	pShape->iClusterCount = iCount;
-	for ( iAt = 0, i = 0; iAt < iTextSize; iAt = iNext, i++ ) {
-		char sUtf8[8];
-		int iBytes;
-		iNext = __xuiCodeEditUtf8Next(sText, iTextSize, iAt, NULL);
-		if ( iNext <= iAt ) iNext = iAt + 1;
-		iBytes = iNext - iAt;
-		if ( iBytes >= (int)sizeof(sUtf8) ) { xuiTextShapeFree(pShape); return XUI_ERROR_INVALID_ARGUMENT; }
-		memcpy(sUtf8, sText + iAt, (size_t)iBytes);
-		sUtf8[iBytes] = '\0';
-		memset(&tSize, 0, sizeof(tSize));
-		if ( xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sUtf8, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) != XUI_OK ) { xuiTextShapeFree(pShape); return XUI_ERROR_UNSUPPORTED; }
-		pShape->pClusters[i].iSize = sizeof(pShape->pClusters[i]);
-		pShape->pClusters[i].iTextStart = iAt;
-		pShape->pClusters[i].iTextEnd = iNext;
-		pShape->pClusters[i].fAdvance = tSize.fX;
-		pShape->fWidth += tSize.fX;
-	}
-	return XUI_OK;
+	return xuiInternalXgeTextShape(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=iTextSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pShape);
 }
 
 static int __xuiCodeEditLineLayoutSourceStart(
@@ -2422,10 +2382,10 @@ build:
 	iRet = __xuiCodeEditLineLayoutAddStop(pLayout, 0, fX);
 	if ( iRet != XUI_OK ) { __xuiCodeEditDiscardLine(pData,pLayout); return NULL; }
 	pLayout->bLongWrapBidi = !inlayRevision && pData->bWordWrap && iTextSize >= XUI_INTERNAL_TEXT_CHUNK_THRESHOLD &&
-		__xuiCodeEditCanBidi(pProxy, pData->pContext, pLayout->sText, iTextSize);
+		__xuiCodeEditCanBidi(pLayout->sText, iTextSize);
 	if ( !inlayRevision && pData->bWordWrap && iTextSize < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD &&
 	     memchr(pLayout->sText, '\t', (size_t)iTextSize) &&
-	     __xuiCodeEditCanBidi(pProxy, pData->pContext, pLayout->sText, iTextSize) ) {
+	     __xuiCodeEditCanBidi(pLayout->sText, iTextSize) ) {
 		xui_text_bidi bidi = NULL;
 		iRet = xuiInternalTextBidiCreate(pLayout->sText, (size_t)iTextSize, XUI_BIDI_AUTO_LTR, &bidi);
 		if ( iRet == XUI_OK && xuiInternalTextBidiParagraphCount(bidi) == 1 ) {
@@ -2525,7 +2485,7 @@ build:
 		xui_code_edit_text_segment_t* segment = &pLayout->pSegments[segmentIndex];
 		if ( i - iStart < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD &&
 		     (!pData->bWordWrap || (iStart == 0 && i == iTextSize)) &&
-		     __xuiCodeEditCanBidi(pProxy, pData->pContext, pLayout->sText + iStart, i - iStart) ) {
+		     __xuiCodeEditCanBidi(pLayout->sText + iStart, i - iStart) ) {
 			xui_text_bidi bidi = NULL;
 			iRet = xuiInternalTextBidiCreate(pLayout->sText + iStart, (size_t)(i - iStart), XUI_BIDI_AUTO_LTR, &bidi);
 			if ( iRet == XUI_OK )
@@ -3423,8 +3383,8 @@ static void __xuiCodeEditWrapProjectionPrepare(xui_widget widget, xui_code_edit_
 	     __xuiCodeEditReadRange(data, start, end, &text) != XUI_OK ||
 	     (first < end && __xuiCodeEditUtf8Continuation((unsigned char)text[first - start])) ||
 	     (last < end && __xuiCodeEditUtf8Continuation((unsigned char)text[last - start])) ||
-	     (!__xuiCodeEditCanBidi(proxy, data->pContext, preview, size) &&
-	      !__xuiCodeEditCanBidi(proxy, data->pContext, text, end - start)) ) return;
+	     (!__xuiCodeEditCanBidi(preview, size) &&
+	      !__xuiCodeEditCanBidi(text, end - start)) ) return;
 	const int bytes = end - start - (last - first) + size;
 	char small[256];
 	char* composed = bytes < (int)sizeof(small) ? small : xrtMalloc((size_t)bytes + 1);

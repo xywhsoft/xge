@@ -162,12 +162,11 @@ static void document_break_font_context(xui_surface target, xui_test_proxy_state
         CHECK(found);
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
-    for (variant = 0; variant < 2; variant++) for (pass = 0; pass < 2; pass++) {
+    for (pass = 0; pass < 2; pass++) {
         xui_proxy_t callbacks = proxy->tProxy; xui_context blank_context;
         xui_document document; xui_document_transaction transaction; xui_document_snapshot snapshot;
         xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0}; xui_doc_node_desc_t node = {0};
         xui_doc_rect_t first, last_rect; uint64_t paragraph, soft[2], unused; xui_draw_context draw;
-        if (variant) callbacks.drawTextSpans = NULL;
         CHECK(xuiCreate(&blank_context) == XUI_OK && xuiSetProxy(blank_context, &callbacks) == XUI_OK &&
             xuiSetDefaultFont(blank_context, font) == XUI_OK && xuiDocumentCreate(NULL, &document) == XUI_OK &&
             xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);

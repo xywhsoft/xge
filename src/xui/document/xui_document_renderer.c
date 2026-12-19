@@ -3947,111 +3947,10 @@ static int doc_render_group_text(xui_document_renderer r,
     else result=doc_render_group_item(group,
         block->runs[doc_fragment_paint_run(&block->fragments[group->origin_fragment])].attrs.sLanguage,&item,&lease);
     if(result!=XUI_OK)return result;
-    if(group->shape.pPaint && !r->proxy->drawTextShapeRangeSpans && (group->input_caps & XUI_PROXY_CAP_TEXT_RANGE)){
-        item.iFlags|=XUI_TEXT_SHAPE_RANGE;item.iRangeStart=0;item.iRangeEnd=(int)group->bytes;item.pShape=&group->shape;
-    }
     item.fDrawOffsetX=offset;
-    if(use_spans && !r->proxy->drawTextSpans && (group->input_caps & XUI_PROXY_CAP_TEXT_RANGE)){
-        if(!(item.iFlags & XUI_TEXT_SHAPE_RANGE)){
-            item.iFlags|=XUI_TEXT_SHAPE_RANGE;item.iRangeStart=0;item.iRangeEnd=item.iTextSize;
-            item.pShape=group->shape.pPaint?&group->shape:NULL;
-        }
-        item.pPaintSpans=spans;item.iPaintSpanCount=count;
-        result=xuiInternalDrawText(r->proxy,draw,&item,rect,color,flags);
-    }
-    else if(use_spans && !r->proxy->drawTextSpans)result=XUI_ERROR_UNSUPPORTED;
-    else if(use_spans)result=xuiInternalDrawTextSpans(r->proxy,draw,&item,rect,color,flags,spans,count);
+    if(use_spans)result=xuiInternalDrawTextSpans(r->proxy,draw,&item,rect,color,flags,spans,count);
     else result=xuiInternalDrawText(r->proxy,draw,&item,rect,color,flags);
     doc_context_hyphen_release(&lease);return result;
-}
-static int doc_render_group_clipped_text(xui_document_renderer r,
-    const doc_render_block* block, const doc_render_paint_group* group, xui_draw_context draw,
-    xui_rect_t rect, xui_rect_t outer, double left, double right, uint32_t color, float offset)
-{
-    xui_rect_t colored = outer;
-    int result, restored;
-    double a = fmax(outer.fX, floor(left + .5));
-    double z = fmin(outer.fX + outer.fW, floor(right + .5));
-    if (z <= a || outer.fH <= 0) return XUI_OK;
-    colored.fX = (float)a; colored.fW = (float)(z - a);
-    result = xuiInternalDrawClipSet(r->proxy, draw, colored);
-    if (result == XUI_OK) result = doc_render_group_text(r,block,group,draw,rect,color,
-        (r->proxy->drawClipSet ? 0 : XUI_TEXT_CLIP) | ((group->bidi_level & 1) ? XUI_TEXT_RTL : 0),offset,NULL,0,0);
-    restored = xuiInternalDrawClipSet(r->proxy, draw, outer);
-    return result == XUI_OK ? restored : result;
-}
-static int doc_render_group_plain_text(xui_document_renderer r,
-    const doc_render_block* block, const doc_render_paint_group* group,
-    xui_draw_context draw, double ox, xui_rect_t rect, xui_rect_t clip)
-{
-    float offset=(float)(ox+doc_render_group_x(block,group)-rect.fX);
-    size_t i, end; uint32_t color = r->desc.iTextColor;
-    int found = 0, uniform = 1, result;
-    double left = clip.fX;
-    for (i = group->first_fragment; i < group->end_fragment; i = end) {
-        int visible = doc_render_group_color_unit(block, group, i, &end);
-        const doc_render_run* run;
-        uint32_t next;
-        r->stats.iDrawFragmentsExamined += end - i;
-        if (visible < 0) return XUI_ERROR_INVALID_STATE;
-        if (!visible) continue;
-        run = &block->runs[doc_fragment_paint_run(&block->fragments[i])];
-        next = doc_render_text_foreground(r, &run->attrs);
-        if (!found) { color = next; found = 1; }
-        else if (color != next) { uniform = 0; break; }
-    }
-    if (uniform) {
-        return doc_render_group_text(r,block,group,draw,rect,color,
-            (r->proxy->drawClipSet?0:XUI_TEXT_CLIP)|((group->bidi_level&1)?XUI_TEXT_RTL:0),offset,NULL,0,0);
-    }
-    if (!r->proxy->drawClipSet || !r->proxy->drawClipGet || !r->proxy->drawClipClear)
-        return XUI_ERROR_UNSUPPORTED;
-    found = 0;
-    if (group->bidi_level & 1) {
-        /* Iterate whole graphemes in physical order, retaining the complete
-         * logical string for every clipped draw call. */
-        i = group->end_fragment;
-        while (i > group->first_fragment) {
-            size_t head, tail;
-            const doc_render_run* run; uint32_t next; int visible;
-            doc_render_grapheme(block, i - 1, &head, &tail);
-            visible = doc_render_group_color_unit(block, group, head, &tail);
-            if (visible < 0) return XUI_ERROR_INVALID_STATE;
-            i = head;
-            r->stats.iDrawFragmentsExamined += tail - head;
-            if (!visible) continue;
-            run = &block->runs[doc_fragment_paint_run(&block->fragments[head])];
-            next = doc_render_text_foreground(r, &run->attrs);
-            if (!found) { color = next; found = 1; }
-            else if (color != next) {
-                double boundary = ox + block->fragments[head].x;
-                result = doc_render_group_clipped_text(r, block, group, draw, rect, clip, left, boundary, color, offset);
-                if (result != XUI_OK) return result;
-                left = boundary; color = next;
-            }
-        }
-        return doc_render_group_clipped_text(r, block, group, draw, rect, clip,
-            left, clip.fX + clip.fW, color, offset);
-    }
-    for (i = group->first_fragment; i < group->end_fragment; i = end) {
-        int visible = doc_render_group_color_unit(block, group, i, &end);
-        const doc_render_run* run; uint32_t next;
-        r->stats.iDrawFragmentsExamined += end - i;
-        if (visible < 0) return XUI_ERROR_INVALID_STATE;
-        if (!visible) continue;
-        run = &block->runs[doc_fragment_paint_run(&block->fragments[i])];
-        next = doc_render_text_foreground(r, &run->attrs);
-        if (!found) { color = next; found = 1; }
-        else if (color != next) {
-            double boundary = ox + block->fragments[i].x;
-            result = doc_render_group_clipped_text(r, block, group, draw, rect,
-                clip, left, boundary, color, offset);
-            if (result != XUI_OK) return result;
-            left = boundary; color = next;
-        }
-    }
-    return doc_render_group_clipped_text(r, block, group, draw, rect, clip,
-        left, clip.fX + clip.fW, color, offset);
 }
 static int doc_render_draw_paint_group(xui_document_renderer r,
     const doc_render_block* block, const doc_render_paint_group* group,
@@ -4067,16 +3966,7 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
     if (!group->bytes) return XUI_OK;
     if (!doc_render_visible(rect, clip)) return XUI_OK;
     r->stats.iDrawFragmentsExamined += 3;
-    /* Retained colour spans are independent of the string span callback.
-     * Prefer them over spatial clipping, which can recolour antialiased ink
-     * extending across a neighbouring space/style boundary. */
-    if (!r->proxy->drawTextSpans && !(r->proxy->drawTextShapeRangeSpans &&
-        (group->shared_seed || group->variant_span || group->shape.pPaint)) &&
-        !(group->input_caps & XUI_PROXY_CAP_TEXT_RANGE)) {
-        result = doc_render_group_plain_text(r, block, group, draw, ox, rect, clip);
-        if (result == XUI_OK) result = doc_render_group_decorations(r, block, group, draw, ox, top);
-        return result;
-    }
+    /* Paint spans in glyph order, including ink crossing style boundaries. */
     count = (size_t)(doc_fragment_paint_run(&block->fragments[group->end_fragment - 1]) -
         doc_fragment_paint_run(first)) + 1;
     if (count > sizeof(small) / sizeof(small[0])) {
@@ -4099,8 +3989,6 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
         (r->proxy->drawClipSet ? 0 : XUI_TEXT_CLIP) | ((group->bidi_level & 1) ? XUI_TEXT_RTL : 0),
         (float)(ox+doc_render_group_x(block,group)-rect.fX),spans,(int)count,1);
     if (spans != small) free(spans);
-    if(result==XUI_ERROR_UNSUPPORTED && !r->proxy->drawTextSpans)
-        result=doc_render_group_plain_text(r,block,group,draw,ox,rect,clip);
     if (result == XUI_OK) result = doc_render_group_decorations(r, block, group, draw, ox, top);
     return result;
 }

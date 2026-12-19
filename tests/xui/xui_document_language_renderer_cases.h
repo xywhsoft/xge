@@ -44,11 +44,11 @@ static void document_language_lifetime(xui_test_proxy_state_t* proxy)
     xui_draw_text_spans_proc spans = proxy->tProxy.drawTextSpans;
     language_lifetime_base_shape = shape; language_lifetime_base_draw = draw; language_lifetime_base_spans = spans;
     proxy->tProxy.textShape = language_lifetime_shape; proxy->tProxy.drawText = language_lifetime_draw;
-    for (unsigned backend = 0; backend < 2; backend++) {
+    {
         xui_context context; xui_font font; xui_surface surface; xui_document document;
         xui_document_transaction transaction; xui_document_snapshot snapshot; xui_document_renderer renderer;
         xui_doc_desc_t desc = {0}; xui_doc_node_desc_t node = {0}; uint64_t paragraph, leaf;
-        proxy->tProxy.drawTextSpans = backend ? NULL : language_lifetime_spans;
+        proxy->tProxy.drawTextSpans = language_lifetime_spans;
         CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
             proxy->tProxy.fontLoadFile(&proxy->tProxy, &font, "language.ttf", 20, 0) == XUI_OK &&
             xuiSetDefaultFont(context, font) == XUI_OK && xuiTestSurfaceCreate(proxy, &surface, 320, 160, XUI_SURFACE_USAGE_TARGET) == XUI_OK);

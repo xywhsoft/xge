@@ -37,19 +37,19 @@ static int retained_spans(xui_proxy proxy,xui_draw_context dc,const xui_text_ite
 {retained_check(item,1);return retained_base_spans(proxy,dc,item,rect,color,flags,spans,count);}
 static void document_retained_context(xui_test_proxy_state_t* proxy)
 {
-    xui_context context;xui_font font;xui_surface target;unsigned profile,backend;int i;
+    xui_context context;xui_font font;xui_surface target;unsigned profile;int i;
     xui_text_shape_proc shape=proxy->tProxy.textShape;xui_draw_text_proc draw=proxy->tProxy.drawText;
     xui_draw_text_spans_proc spans=proxy->tProxy.drawTextSpans;char *text=malloc(56001),*display=malloc(56001);CHECK(text && display);
     for(i=0;i<8000;i++)memcpy(text+i*7,"a(\xce\xbb)a ",7);
     text[56000]=0;
     retained_base_shape=shape;retained_base_draw=draw;retained_base_spans=spans;
     proxy->tProxy.textShape=retained_shape;proxy->tProxy.drawText=retained_draw;
-    for(backend=0;backend<2;backend++)for(profile=0;profile<2;profile++){
+    for(profile=0;profile<2;profile++){
         xui_document document;xui_document_snapshot snapshot;xui_document_renderer lazy,full;
         xui_doc_desc_t desc={0};xui_doc_renderer_stats_t stats={0};uint64_t paragraph,node;
         xui_doc_position_t start,deep;xui_doc_rect_t first,actual,expected;xui_draw_context dc;
         const char* context_text;
-        proxy->tProxy.drawTextSpans=backend?NULL:retained_spans;
+        proxy->tProxy.drawTextSpans=retained_spans;
         CHECK(xuiCreate(&context)==XUI_OK && xuiSetProxy(context,&proxy->tProxy)==XUI_OK &&
             proxy->tProxy.fontLoadFile(&proxy->tProxy,&font,"retained.ttf",20,0)==XUI_OK &&
             xuiSetDefaultFont(context,font)==XUI_OK && xuiTestSurfaceCreate(proxy,&target,320,160,XUI_SURFACE_USAGE_TARGET)==XUI_OK);

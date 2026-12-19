@@ -642,8 +642,7 @@ static int __xuiTextChunkCacheEnsure(xui_context pContext,
 	xui_internal_text_chunk_cache_t* pCache, xui_font pFont,
 	const char* sText, int iTextSize, uint32_t iDpiGeneration, bool bKeepClusters)
 {
-	xui_proxy_caps_t tCaps;
-	int bContext = 0;
+	const int bContext = XGE_ENABLE_HARFBUZZ;
 	int iRet;
 	if ( pContext == NULL || pCache == NULL || pFont == NULL || sText == NULL ||
 	     iTextSize < XUI_INTERNAL_TEXT_CHUNK_THRESHOLD ) return XUI_ERROR_UNSUPPORTED;
@@ -653,10 +652,6 @@ static int __xuiTextChunkCacheEnsure(xui_context pContext,
 	if ( xuiInternalTextCopyDisplay(sText, iTextSize, NULL) != iTextSize )
 		return XUI_ERROR_UNSUPPORTED;
     iRet=xuiInternalTextChunkCacheClearChecked(pContext,pCache);if(iRet!=XUI_OK)return iRet;
-	memset(&tCaps, 0, sizeof(tCaps));
-	tCaps.iSize = sizeof(tCaps);
-	if ( xuiGetProxyCaps(pContext, &tCaps) == XUI_OK )
-		bContext = (tCaps.iCaps & XUI_PROXY_CAP_TEXT_CONTEXT) != 0;
 	if ( !bContext && (bKeepClusters || !__xuiTextChunkCanShapeIsolated(sText, iTextSize)) )
 		return XUI_ERROR_UNSUPPORTED;
     pCache->pFont=pFont;pCache->iTextSize=iTextSize;pCache->iDpiGeneration=iDpiGeneration;
@@ -781,8 +776,7 @@ static int __xuiTextChunkCachePatch(xui_context context,
     int regionStart=cache->pChunks[first].iStart,regionEnd=cache->pChunks[last].iEnd+delta;
     if(regionEnd<regionStart || regionEnd>bytes){cache->iPreparation=0;return XUI_ERROR_INVALID_STATE;}
     cache->iPreparation=1;cache->bValid=0;
-    xui_proxy_caps_t caps={.iSize=sizeof(caps)};int useContext=0;
-    if(xuiGetProxyCaps(context,&caps)==XUI_OK)useContext=(caps.iCaps&XUI_PROXY_CAP_TEXT_CONTEXT)!=0;
+    const int useContext=XGE_ENABLE_HARFBUZZ;
     int status=!useContext && (keepClusters || !__xuiTextChunkCanShapeIsolated(text+start,newEnd-start)) ? XUI_ERROR_UNSUPPORTED:XUI_OK;
     if(status==XUI_OK)status=__xuiTextChunkBuildRange(context,cache,cache->pFont,text,bytes,regionStart,regionEnd,useContext,keepClusters);
     /* Failure keeps both old and appended candidate owners in this one
@@ -1745,88 +1739,17 @@ XUI_API void xuiTextShapeFree(xui_text_shape_t* pShape)
     if(pShape)(void)xuiTextShapeFreeChecked(pShape);
 }
 
-static int __xuiTextShapeWithProxy(xui_proxy pProxy,const xui_proxy_caps_t* caps,const xui_text_item_t* pTextItem,xui_text_shape_t* pShape)
-{
-	xui_text_item_t normalized;
-	xui_font pFont;
-	const char* sText;
-	int iTextSize;
-	uint32_t iFlags;
-	xui_font_metrics_t tMetrics;
-	xui_vec2_t tSize;
-	int iAt;
-	int iNext;
-	int iCount;
-	int i;
-	int iRet;
-
-	if (pProxy==NULL || caps==NULL || pShape==NULL) return XUI_ERROR_INVALID_ARGUMENT;
-	memset(pShape, 0, sizeof(*pShape));
-	iRet = __xuiTextItemNormalize(pTextItem, &normalized);
-	if (iRet != XUI_OK) return iRet;
-	pFont=normalized.pFont;sText=normalized.sText;iTextSize=normalized.iTextSize;iFlags=normalized.iFlags;
-	pShape->iSize = sizeof(*pShape);
-	pShape->iFlags = iFlags;
-	pShape->iTextSize = iTextSize;
-	if ( (normalized.sContext && !(caps->iCaps & XUI_PROXY_CAP_TEXT_CONTEXT)) ||
-	     (normalized.iScript && !(caps->iCaps & XUI_PROXY_CAP_TEXT_SCRIPT)) ||
-	     (normalized.sLanguage && !(caps->iCaps & XUI_PROXY_CAP_TEXT_LANGUAGE)) ||
-	     ((iFlags & XUI_TEXT_SHAPE_RTL) && !(caps->iCaps & XUI_PROXY_CAP_TEXT_RTL)) ||
-	     ((iFlags & XUI_TEXT_SHAPE_RANGE) && !(caps->iCaps & XUI_PROXY_CAP_TEXT_RANGE)) )
-		return XUI_ERROR_UNSUPPORTED;
-	if ( pProxy->textShape != NULL ) return xuiInternalXgeTextShape(pProxy, &normalized, pShape);
-	/* Isolated measurements cannot supply contextual shaping. */
-	if ( (iFlags & (XUI_TEXT_SHAPE_RTL|XUI_TEXT_SHAPE_RANGE)) || pTextItem->sContext || pTextItem->iScript || pTextItem->sLanguage )
-		return XUI_ERROR_UNSUPPORTED;
-
-    if(!pProxy->fontGetMetrics || !pProxy->textMeasure)return XUI_ERROR_UNSUPPORTED;
-	memset(&tMetrics, 0, sizeof(tMetrics));
-	iRet = xuiInternalXgeFontGetMetrics(pProxy, pFont, &tMetrics);
-	if ( iRet != XUI_OK ) return iRet;
-	iCount = 0;
-	for ( iAt = 0; iAt < iTextSize; iAt = xuiInternalTextGraphemeNext(sText, iTextSize, iAt) ) iCount++;
-	if ( iCount > 0 ) {
-		pShape->pClusters = (xui_text_cluster_t*)xrtCalloc((size_t)iCount, sizeof(*pShape->pClusters));
-		if ( pShape->pClusters == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	}
-	pShape->iClusterCount = iCount;
-	pShape->fAscent = tMetrics.fAscent;
-	pShape->fDescent = tMetrics.fDescent;
-	pShape->fLineHeight = tMetrics.fLineHeight;
-	pShape->fHeight = tMetrics.fLineHeight;
-	i = 0;
-	for ( iAt = 0; iAt < iTextSize; iAt = iNext, i++ ) {
-		char sLocal[32];
-		char* sMeasure = sLocal;
-		int iBytes;
-		iNext = xuiInternalTextGraphemeNext(sText, iTextSize, iAt);
-		pShape->pClusters[i].iSize = sizeof(pShape->pClusters[i]);
-		pShape->pClusters[i].iTextStart = iAt;
-		pShape->pClusters[i].iTextEnd = iNext;
-		iBytes = iNext - iAt;
-		if ( iBytes + 1 > (int)sizeof(sLocal) ) {
-			sMeasure = (char*)xrtMalloc((size_t)iBytes + 1u);
-			if ( sMeasure == NULL ) { xuiTextShapeFree(pShape); return XUI_ERROR_OUT_OF_MEMORY; }
-		}
-		memcpy(sMeasure, sText + iAt, (size_t)iBytes);
-		sMeasure[iBytes] = 0;
-		iRet = xuiInternalXgeTextMeasure(pProxy, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sMeasure, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize);
-		if ( sMeasure != sLocal ) xrtFree(sMeasure);
-		if ( iRet != XUI_OK ) { xuiTextShapeFree(pShape); return iRet; }
-		pShape->pClusters[i].fAdvance = tSize.fX;
-		pShape->fWidth += tSize.fX;
-	}
-	return XUI_OK;
-}
-
 XUI_API int xuiTextShape(xui_context context,const xui_text_item_t* item,xui_text_shape_t* shape)
 {
     if(!xuiInternalContextIsValid(context) || !shape)return XUI_ERROR_INVALID_ARGUMENT;
     memset(shape,0,sizeof(*shape));
-    xui_proxy proxy=xuiInternalContextGetProxy(context);if(!proxy)return XUI_ERROR_NOT_INITIALIZED;
-    xui_proxy_caps_t caps;int status=xuiGetProxyCaps(context,&caps);if(status!=XUI_OK)return status;
-    return __xuiTextShapeWithProxy(proxy,&caps,item,shape);
+    xui_proxy owner=xuiInternalContextGetProxy(context);
+    if(!owner)return XUI_ERROR_NOT_INITIALIZED;
+    if(!item || item->iSize<sizeof(*item) || !item->pFont ||
+        (context->pOwnedProxy && xuiFontGetProxy(item->pFont)!=owner))return XUI_ERROR_INVALID_ARGUMENT;
+    return xuiInternalXgeTextShape(owner,item,shape);
 }
+
 XUI_API int xuiTextShapeGetClusters(const xui_text_shape_t* shape,const xui_text_cluster_t** output,size_t* count)
 {
     if(!output || !count)return XUI_ERROR_INVALID_ARGUMENT;
@@ -1879,13 +1802,13 @@ static int __xuiTextShapeOwnedInputStatus(xui_proxy proxy, const xui_text_item_t
     return XUI_OK;
 }
 
-static int __xuiTextShapeCreateWithCaps(xui_proxy proxy, const xui_proxy_caps_t* caps,
+static int __xuiTextShapeCreate(xui_proxy proxy,
     const xui_text_item_t* item, const xui_text_shape_t** output)
 {
     xui_text_shape_t* shape = NULL;
     int status = xuiInternalTextShapeAllocateOwned(proxy, &shape);
     if ( status != XUI_OK ) return status;
-    status = __xuiTextShapeWithProxy(proxy, caps, item, shape);
+    status = xuiInternalXgeTextShape(proxy, item, shape);
     /* Readiness controls cleanup, not validity: an immutable shape with a
      * valid PaintV1 can be returned while an external native lease is busy. */
     if(status==XUI_OK && shape->pPaint && !__xuiTextPaintProtocol(shape->pPaintOwnership))status=XUI_ERROR_UNSUPPORTED;
@@ -1907,13 +1830,7 @@ XUI_API int xuiTextShapeCreateOwned(xui_proxy proxy, const xui_text_item_t* item
     if ( !output ) return XUI_ERROR_INVALID_ARGUMENT;
     *output = NULL;
     int status = __xuiTextShapeOwnedInputStatus(proxy, item);
-    if ( status != XUI_OK ) return status;
-    if ( !proxy->getCaps ) return XUI_ERROR_UNSUPPORTED;
-
-    xui_proxy_caps_t caps = {.iSize = sizeof(caps)};
-    status = proxy->getCaps(proxy, &caps);
-    if ( status != XUI_OK ) return status;
-    return __xuiTextShapeCreateWithCaps(proxy, &caps, item, output);
+    return status == XUI_OK ? __xuiTextShapeCreate(proxy, item, output) : status;
 }
 
 XUI_API int xuiContextTextShapeCreateOwned(xui_context context, const xui_text_item_t* item,
@@ -1926,10 +1843,8 @@ XUI_API int xuiContextTextShapeCreateOwned(xui_context context, const xui_text_i
     if ( status != XUI_OK ) return status;
 
     xui_proxy proxy = xuiInternalContextGetProxy(context);
-    xui_proxy_caps_t caps;
-    status = xuiGetProxyCaps(context, &caps);
-    if ( status == XUI_OK ) status = __xuiTextShapeOwnedInputStatus(proxy, item);
-    if ( status == XUI_OK ) status = __xuiTextShapeCreateWithCaps(proxy, &caps, item, output);
+    status = __xuiTextShapeOwnedInputStatus(proxy, item);
+    if ( status == XUI_OK ) status = __xuiTextShapeCreate(proxy, item, output);
 
     return xuiInternalCallScopeEndRestored(&scope, status, xrtTakeError());
 }

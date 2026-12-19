@@ -48,9 +48,7 @@ int doc_render_reserve(void** data, size_t* capacity, size_t count, size_t item)
 static int doc_layout_context_acquire(xui_document_renderer r,doc_render_block* block,uint64_t node,
     const char* source,size_t bytes,const doc_paragraph_span* spans,size_t count,doc_shape_context** out)
 {
-    xui_proxy_caps_t caps;int result=xuiGetProxyCaps(r->context,&caps);
-    if(result!=XUI_OK)return result;
-    return doc_context_acquire(block,node,source,bytes,spans,count,!!(caps.iCaps & XUI_PROXY_CAP_TEXT_CONTEXT),out);
+    return doc_context_acquire(block,node,source,bytes,spans,count,XGE_ENABLE_HARFBUZZ,out);
 }
 static int doc_layout_cleanup_shape(xui_document_renderer renderer,xui_text_shape_t* shape,int prior)
 {
@@ -1137,7 +1135,7 @@ static int doc_layout_paint_input(xui_document_renderer r,
     const doc_render_block* block, size_t first, size_t end,
     doc_render_paint_group* group, size_t hyphen, doc_render_paint_variant* variant)
 {
-    size_t bytes = 0, at = 0, i; int result, projected = 0;
+    size_t bytes = 0, at = 0, i; int projected = 0;
     for (i = first; i < end; i++) {
         size_t length = variant?variant->offsets[i+1-variant->first_fragment]-variant->offsets[i-variant->first_fragment]:
             i == hyphen ? 1 : (size_t)doc_layout_display_bytes(block, &block->fragments[i]);
@@ -1181,10 +1179,6 @@ static int doc_layout_paint_input(xui_document_renderer r,
     group->first_fragment = first; group->end_fragment = end;
     group->bytes = bytes;
     group->bidi_level = block->fragments[first].bidi_level;
-    {xui_proxy_caps_t caps;
-        result=xuiGetProxyCaps(r->context,&caps);
-        if(result!=XUI_OK)return result;
-        group->input_caps=caps.iCaps;}
     group->context=block->layout_context;
     group->variant=variant;
     if(variant){
@@ -1204,7 +1198,7 @@ static int doc_layout_paint_input(xui_document_renderer r,
         if(hyphen>=first && hyphen<end){
             uint32_t insertion=doc_context_offset(group->context,block->fragments[hyphen].bidi_start);
             if(end_offset-group->context_offset+1!=bytes || group->context_bytes>=INT_MAX)return XUI_ERROR_INVALID_STATE;
-            if(group->input_caps & XUI_PROXY_CAP_TEXT_CONTEXT){
+            if(XGE_ENABLE_HARFBUZZ){
                 group->has_hyphen_context=1;group->hyphen_offset=insertion;
             }
             group->context_bytes++;
@@ -1290,23 +1284,12 @@ static int doc_layout_hyphen_fits(doc_line_plan_context* context,
 /* Measure one candidate in its own line context. No neighbor line advances or
  * cached isolated-node widths participate in the candidate's text width. */
 static int doc_layout_shared_measure(xui_document_renderer r,const doc_render_block* block,
-    size_t index,size_t first,size_t end,uint32_t start,uint32_t stop,xui_vec2_t* measured)
+    size_t index,uint32_t start,uint32_t stop,xui_vec2_t* measured)
 {
     const doc_render_paint_seed* seed=&block->paint_seeds[index-1];
-    doc_render_paint_group group={0};xui_text_item_t item;doc_hyphen_lease lease;xui_text_shape_t* selected=NULL;int result;
-    if(r->proxy->textShapeRangeMeasure){
-        result=xuiInternalXgeTextShapeRangeMeasure(r->proxy,doc_render_seed_shape(block,seed),(int)start,(int)stop,measured);
-        if(result!=XUI_ERROR_UNSUPPORTED)return result;
-    }
-    result=doc_layout_paint_input(r,block,first,end,&group,SIZE_MAX,NULL);
-    if(result!=XUI_OK)goto done;
-    if(!(group.input_caps & XUI_PROXY_CAP_TEXT_RANGE)){result=XUI_ERROR_UNSUPPORTED;goto done;}
-    group.shared_seed=index;group.shape_start=start;group.shape_end=stop;
-    result=doc_render_seed_range_item(block,&group,block->runs[doc_fragment_paint_run(&block->fragments[group.origin_fragment])].attrs.sLanguage,&item,&lease);
-    if(result==XUI_OK){result=doc_render_work_shape_begin(r,&selected);if(result==XUI_OK)result=xuiTextShape(r->context,&item,selected);doc_context_hyphen_release(&lease);}
-    if(result==XUI_OK){measured->fX=selected->fWidth;measured->fY=selected->fHeight;}
-done:
-    free(group.text);free(group.display_ends);return doc_render_work_shape_end(r,selected,result);
+    /* A retained XGE seed already represents the complete input. If a cut
+     * splits a cluster, reshape that row instead of reselecting the same cut. */
+    return xuiInternalXgeTextShapeRangeMeasure(r->proxy,doc_render_seed_shape(block,seed),(int)start,(int)stop,measured);
 }
 static int doc_layout_exact_measure(xui_document_renderer r, const doc_render_block* block,
     size_t first, size_t end, size_t paragraph_end, double* scratch, size_t base,
@@ -1333,7 +1316,7 @@ static int doc_layout_exact_measure(xui_document_renderer r, const doc_render_bl
             if(span_end<=seed->end_fragment && seed->bidi_level==block->fragments[at].bidi_level){
                 uint32_t start=seed->offsets[at-seed->first_fragment];
                 uint32_t stop=seed->offsets[span_end-seed->first_fragment];xui_vec2_t measured;
-                result=doc_layout_shared_measure(r,block,shared[at-base],at,span_end,start,stop,&measured);
+                result=doc_layout_shared_measure(r,block,shared[at-base],start,stop,&measured);
                 if(result==XUI_OK){
                     if(!isfinite(measured.fX) || measured.fX<0 || !isfinite(measured.fY) || measured.fY<0)return XUI_ERROR_INVALID_STATE;
                     memcpy(scratch+at-base,seed->widths+at-seed->first_fragment,(span_end-at)*sizeof(*scratch));
@@ -1444,8 +1427,6 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
     const size_t* shared)
 {
     size_t line_first = first, line;
-    xui_proxy_caps_t caps={0};int cap_result=xuiGetProxyCaps(r->context,&caps);
-    if(cap_result!=XUI_OK)return cap_result;
     *group_count = 0; *match = 1;
     for (line = 0; line < count; line++) {
         size_t line_end = cuts[line];
@@ -1469,7 +1450,7 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
                     uint32_t start=seed->offsets[line_first-seed->first_fragment];
                     uint32_t stop=seed->offsets[span_end-seed->first_fragment];
                     xui_vec2_t size;
-                    result=doc_layout_shared_measure(r,block,shared[line_first-first],line_first,span_end,start,stop,&size);
+                    result=doc_layout_shared_measure(r,block,shared[line_first-first],start,stop,&size);
                     if(result==XUI_OK){
                         size_t at;double advance=0;
                         if(!isfinite(size.fX) || size.fX<0 || !isfinite(size.fY) || size.fY<0)
@@ -1483,7 +1464,6 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
                         group->line_height=shape->fLineHeight;group->ascent=shape->fAscent;
                         group->shared_seed=shared[line_first-first];
                         group->shape_start=start;group->shape_end=stop;
-                        group->range_input=!r->proxy->drawTextShapeRangeSpans || !shape->pPaint;
                     }
                 }
             }
@@ -1492,7 +1472,7 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
             if(result==XUI_ERROR_UNSUPPORTED)
                 result = doc_layout_shape_paint(r, block, line_first, span_end,
                     widths, first, group, match, hyphen,
-                    (r->proxy->drawTextShapeRangeSpans || (caps.iCaps & XUI_PROXY_CAP_TEXT_RANGE))?&group->shape:NULL,NULL);
+                    &group->shape,NULL);
             if (result != XUI_OK || !*match) return result;
             line_first = span_end;
         }
@@ -1683,10 +1663,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
     doc_render_paint_group* pending = NULL;
     uint32_t previous_run = UINT32_MAX;
     size_t i, runs = 0, spans = 0, fragments = end - first;
-    int iteration, result = XUI_OK, projected = 0, has_hyphen = 0, any_shared = 0, range_input=0;
-    xui_proxy_caps_t range_caps={0};
-    if(r->proxy->getCaps){result=r->proxy->getCaps(r->proxy,&range_caps);if(result!=XUI_OK)return result;}
-    range_input=(range_caps.iCaps & XUI_PROXY_CAP_TEXT_RANGE)!=0;
+    int iteration, result = XUI_OK, projected = 0, has_hyphen = 0, any_shared = 0;
     for (i = first; i < end; i++)
         block->fragments[i].flags &= ~(DOC_CONTEXT_LAYOUT | DOC_CONTEXT_LINE_END);
     if (first >= end) return XUI_OK;
@@ -1761,10 +1738,8 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         widths, cuts, fragments, NULL) == 1) goto done;
     /* A deleted, unselected SHY belongs to the base displayed span. Rows
      * selecting it still build their own insertion variant in shape_lines. */
-    if((r->proxy->textShapeRangeMeasure && r->proxy->drawTextShapeRangeSpans) || range_input){
-        shared=calloc(fragments,sizeof(*shared));
-        if(!shared){result=XUI_ERROR_OUT_OF_MEMORY;goto done;}
-    }
+    shared=calloc(fragments,sizeof(*shared));
+    if(!shared){result=XUI_ERROR_OUT_OF_MEMORY;goto done;}
     for (i = first; i < end; ) {
         doc_render_paint_group seed = {0}; int match;
         xui_text_shape_t* captured=NULL;uint32_t source_run=0;
@@ -1787,11 +1762,9 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             if(origin==span_end)origin=i;
             run=&block->runs[doc_fragment_paint_run(&block->fragments[origin])];
         }
-        {
-            if (!block->layout_bidi && i == run->first_fragment && span_end == run->end_fragment &&
-                !shared) {
-                i = span_end; spans++; continue;
-            }
+        if (!projected && !run->shape.pPaint && !block->layout_bidi &&
+            i == run->first_fragment && span_end == run->end_fragment) {
+            i = span_end; spans++; continue;
         }
         for (cached = 0; cached < block->paint_seed_count; cached++) {
             const doc_render_paint_seed* saved = &block->paint_seeds[cached];
@@ -1809,11 +1782,11 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             /* Isolated ASCII in a Unicode paragraph can resolve to another
              * script (for example paired Greek brackets). Borrow its shape
              * only when the paragraph has no script-resolution map. */
-            if(shared && !projected && !block->layout_bidi && i==run->first_fragment && span_end==run->end_fragment && run->shape.pPaint &&
+            if(!projected && !block->layout_bidi && i==run->first_fragment && span_end==run->end_fragment && run->shape.pPaint &&
                 (!block->layout_context || !block->layout_context->scripts))
                 source_run=doc_fragment_paint_run(&block->fragments[i])+1;
             else{
-                if(shared){result=doc_render_work_shape_begin(r,&captured);if(result!=XUI_OK)goto done;}
+                result=doc_render_work_shape_begin(r,&captured);if(result!=XUI_OK)goto done;
                 result = doc_layout_shape_paint(r, block, i, span_end, widths, first, &seed, &match,
                     SIZE_MAX, captured,NULL);
                 free(seed.text); free(seed.display_ends);
@@ -1821,7 +1794,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             }
             saved = malloc((span_end - i) * sizeof(*saved));
             if (!saved) {result=doc_render_work_shape_end(r,captured,XUI_ERROR_OUT_OF_MEMORY);captured=NULL;goto done; }
-            if(source_run || (captured && captured->pPaint) || (range_input && (captured && captured->iSize))){
+            if(source_run || (captured && captured->pPaint)){
                 size_t at;
                 offsets=calloc(span_end-i+1,sizeof(*offsets));
                 if(!offsets){free(saved);result=doc_render_work_shape_end(r,captured,XUI_ERROR_OUT_OF_MEMORY);captured=NULL;goto done;}
@@ -1839,7 +1812,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
                 .source_run=source_run,.offsets=offsets};
             if(captured){doc_render_work_shape_move(r,captured,&block->paint_seeds[block->paint_seed_count-1].shape);captured=NULL;}
         }
-        if(shared && block->paint_seeds[cached].offsets){
+        if(block->paint_seeds[cached].offsets){
             size_t at;
             for(at=i;at<span_end;at++)shared[at-first]=cached+1;
             any_shared=1;
@@ -1847,7 +1820,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         i = span_end; spans++;
     }
     if (!spans) goto done;
-    if(has_hyphen && (any_shared || range_input) && block->layout_context){
+    if(has_hyphen && any_shared && block->layout_context){
         result=doc_layout_variant_lines(r,block,first,end,width,shared,plan_context.scratch,cuts);
         if(result!=XUI_ERROR_NOT_FOUND)goto done;
         result=XUI_OK;
@@ -2183,10 +2156,7 @@ int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
      * through arbitrary OpenType lookahead. Joint-result backends must settle
      * the complete marker pattern before publishing any paragraph prefix. */
     if(strstr(projection.text,"\xc2\xad")){
-        xui_proxy_caps_t caps={0};
-        if(r->proxy->getCaps){result=r->proxy->getCaps(r->proxy,&caps);if(result!=XUI_OK)goto done;}
-        if((r->proxy->textShapeRangeMeasure && r->proxy->drawTextShapeRangeSpans) ||
-            (caps.iCaps & XUI_PROXY_CAP_TEXT_RANGE)){result=XUI_ERROR_NOT_FOUND;goto done;}
+        result=XUI_ERROR_NOT_FOUND;goto done;
     }
     inner_width = fmax(1, width - b->indent);
     spacing = ((paragraph->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) ||

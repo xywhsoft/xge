@@ -36,10 +36,7 @@ static const xui_input_bidi_layout* __xuiInputBidiEnsure(xui_widget widget, xui_
 	if ( layout && layout->valid && data->tBidiCache.version == data->iTextVersion && data->tBidiCache.composing == composing &&
 	     (!composing || data->tBidiCache.composition == data->iBidiImeVersion) && data->tBidiCache.font == font &&
 	     data->tBidiCache.dpi == widget->pContext->iDpiGeneration ) return layout;
-	xui_proxy proxy = xuiInternalContextGetProxy(widget->pContext);
-	xui_proxy_caps_t caps;
-	if ( !proxy || !proxy->drawText || !proxy->drawClipGet || !proxy->drawClipSet || !proxy->drawClipClear ||
-	     xuiGetProxyCaps(widget->pContext, &caps) != XUI_OK || !(caps.iCaps & XUI_PROXY_CAP_TEXT_RTL) ) return NULL;
+	if ( !XGE_ENABLE_HARFBUZZ ) return NULL;
 	int bytes = composing ? (int)strlen(display) : data->iTextLength;
 	if ( !xuiVisualBidiCandidate(display, bytes) ) {
 		if ( !composing ) data->bMaybeBidi = false;

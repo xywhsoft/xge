@@ -79,7 +79,7 @@ typedef struct doc_render_paint_group {
     doc_shape_context* context;
     uint32_t hyphen_offset;
     int has_hyphen_context; /* Recipe, not a retained full-paragraph copy. */
-    uint32_t context_offset, context_bytes, script, input_caps;
+    uint32_t context_offset, context_bytes, script;
     uint32_t* display_ends; /* Optional projected byte ends, one per fragment. */
     uint64_t bytes;
     xui_font font;
@@ -186,7 +186,7 @@ static inline int doc_render_group_item(const doc_render_paint_group* group,
      * Reduced backends may omit derived inputs; explicit language/RTL remain
      * requested and must be supported or rejected. */
     if(group->context){
-        if(group->input_caps & XUI_PROXY_CAP_TEXT_CONTEXT){
+        if(XGE_ENABLE_HARFBUZZ){
             item.sContext=group->variant?group->variant->text:group->context->text;
             if(!group->variant && group->has_hyphen_context){
                 result=doc_context_hyphen_borrow(group->context,group->hyphen_offset,lease);
@@ -195,7 +195,7 @@ static inline int doc_render_group_item(const doc_render_paint_group* group,
             }
             item.iContextSize=(int)group->context_bytes;item.iContextOffset=(int)group->context_offset;
         }
-        if(group->input_caps & XUI_PROXY_CAP_TEXT_SCRIPT)item.iScript=group->script;
+        if(XGE_ENABLE_HARFBUZZ)item.iScript=group->script;
     }
     if(group->range_input && !group->shared_seed){
         const doc_render_paint_variant* variant=group->variant;

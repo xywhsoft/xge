@@ -1813,6 +1813,8 @@ static int __xuiProxyXgeTextDesc(const xui_text_item_t* item, xge_text_shape_des
     xui_text_item_t normalized;int result=__xuiTextItemNormalize(item,&normalized);
     if(result!=XUI_OK)return result;
     if(!__xuiProxyXgeFontValid(normalized.pFont))return XGE_ERROR_INVALID_ARGUMENT;
+    if(!XGE_ENABLE_HARFBUZZ && (normalized.sContext || normalized.iScript || normalized.sLanguage ||
+        (normalized.iFlags & XUI_TEXT_SHAPE_RTL)))return XUI_ERROR_UNSUPPORTED;
     memset(desc,0,sizeof(*desc));desc->iSize=sizeof(*desc);
     desc->pFont=&normalized.pFont->tFont;desc->sText=normalized.sText;desc->iTextSize=normalized.iTextSize;
     desc->sContext=normalized.sContext;desc->iContextSize=normalized.iContextSize;desc->iContextOffset=normalized.iContextOffset;

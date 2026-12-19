@@ -251,24 +251,23 @@ static xui_doc_position_t position(xui_document d, uint64_t id, uint64_t at)
 #include "xui_document_joint_scale_cases.h"
 #include "xui_document_joint_convergence_cases.h"
 #include "xui_document_ligature_renderer_cases.h"
-#include "xui_document_draw_only_cases.h"
+#include "xui_document_span_paint_cases.h"
 #include "xui_document_grapheme_font_cases.h"
 #include "xui_document_context_renderer_cases.h"
 #include "xui_document_shy_context_cases.h"
 #include "xui_document_language_renderer_cases.h"
-#include "xui_text_input_caps_cases.h"
+#include "xui_text_input_fields_cases.h"
 #ifdef _WIN32
 static void native_grapheme_font_pixels(void)
 {
     static const uint32_t marks[] = {0, XUI_DOC_BOLD, XUI_DOC_SUPERSCRIPT, XUI_DOC_SUBSCRIPT};
-    xui_proxy_t proxy = xuiProxyXge(); unsigned backend, sample, style, variant, pass;
+    xui_proxy_t proxy = xuiProxyXge(); unsigned sample, style, variant, pass;
     unsigned char* pixels[2];
     CHECK(proxy.fontLoadFile(&proxy, &unit_fonts[0], "C:\\Windows\\Fonts\\arial.ttf", 18, 0) == XUI_OK &&
         proxy.fontLoadFile(&proxy, &unit_fonts[1], "C:\\Windows\\Fonts\\arialbd.ttf", 30, 0) == XUI_OK);
     pixels[0] = malloc(360 * 180 * 4); pixels[1] = malloc(360 * 180 * 4); CHECK(pixels[0] && pixels[1]);
-    for (backend = 0; backend < 2; backend++) {
+    {
         xui_context context; xui_doc_renderer_desc_t desc = {0};
-        if (backend) proxy.drawTextSpans = NULL;
         CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy) == XUI_OK &&
             xuiSetDefaultFont(context, unit_fonts[0]) == XUI_OK);
         desc.iSize = sizeof(desc); desc.tFonts = (xui_doc_font_set_t){unit_fonts[0], unit_fonts[1], unit_fonts[0], unit_fonts[1], unit_fonts[0]};
@@ -307,16 +306,16 @@ static void native_grapheme_font_pixels(void)
                     at = decoration_position(document[variant], tail[variant], (variant ? length - split : 0) + 1);
                     {
                         int result = xuiDocumentRendererGetCaretRect(renderer[variant], &at, &after[variant]);
-                        if (result != XUI_OK) fprintf(stderr, "Native grapheme font backend=%u sample=%u style=%u variant=%u pass=%u at=%llu:%llu caret=%d\n",
-                            backend, sample, style, variant, pass, (unsigned long long)at.iNodeId, (unsigned long long)at.iOffset, result);
+                        if (result != XUI_OK) fprintf(stderr, "Native grapheme font sample=%u style=%u variant=%u pass=%u at=%llu:%llu caret=%d\n",
+                            sample, style, variant, pass, (unsigned long long)at.iNodeId, (unsigned long long)at.iOffset, result);
                         CHECK(result == XUI_OK);
                     }
                     CHECK(proxy.surfaceClear(&proxy, surfaces[variant], 0) == XUI_OK);
                     CHECK(proxy.drawBegin(&proxy, &draw, surfaces[variant]) == XUI_OK);
                     {
                         int result = xuiDocumentRendererDraw(renderer[variant], draw, 0, 0, (xui_rect_t){0, 0, 360, 180}, NULL, 0);
-                        if (result != XUI_OK) fprintf(stderr, "Native grapheme font backend=%u sample=%u style=%u variant=%u pass=%u draw=%d\n",
-                            backend, sample, style, variant, pass, result);
+                        if (result != XUI_OK) fprintf(stderr, "Native grapheme font sample=%u style=%u variant=%u pass=%u draw=%d\n",
+                            sample, style, variant, pass, result);
                         CHECK(result == XUI_OK && proxy.drawEnd(&proxy, draw) == XUI_OK &&
                             proxy.surfaceReadRGBA(&proxy, surfaces[variant], pixels[variant], 360 * 4) == XUI_OK);
                     }
@@ -940,18 +939,6 @@ static int native_vertical_font_frame(void* user)
     native_soft_wrap_pixels(&proxy, context, font, pixels[0], pixels[1]);
     native_format_pixels(&proxy, context, font, pixels[0], pixels[1]);
     native_joint_scale_pixels(&proxy, context, font, pixels[0], pixels[1]);
-    {
-        xui_proxy_t plain = proxy; xui_context plain_context;
-        plain.drawTextSpans = NULL;
-        CHECK(xuiCreate(&plain_context) == XUI_OK && xuiSetProxy(plain_context, &plain) == XUI_OK &&
-            xuiSetDefaultFont(plain_context, font) == XUI_OK);
-        native_mandatory_break_pixels(&plain, plain_context, font, pixels[0], pixels[1]);
-        native_boundary_affinity_pixels(&plain, plain_context, font, pixels[0], pixels[1]);
-        native_format_pixels(&plain, plain_context, font, pixels[0], pixels[1]);
-        native_joint_scale_pixels(&plain, plain_context, font, pixels[0], pixels[1]);
-        xuiDestroy(plain_context);
-        puts("DrawText-only native Arial: mandatory/trailing controls, boundary affinity, same-color and 105 color-node full-frame equivalence, reflow and 90 KiB continuation passed");
-    }
     native_grapheme_font_pixels();
     xuiDestroy(context); proxy.fontDestroy(&proxy, font);
     puts("Native XGE Arial script sizing/kerning/reflow and identical split/join RGBA pixels with raised/lowered colors passed");
@@ -3668,13 +3655,12 @@ int main(int argc, char** argv)
     document_joint_scale(&proxy);
     document_joint_convergence(&proxy);
     document_ligature_carets(&proxy);
-    document_draw_only(&proxy);
+    document_span_paint(&proxy);
     document_grapheme_fonts(target, &proxy);
     document_retained_context(&proxy);
     document_shy_context(&proxy);
     document_language_lifetime(&proxy);
-    text_input_capability_cases(&proxy);
-    document_input_capability_cases(&proxy);
+    document_input_cases(&proxy);
     document_retained_paint_contract(&proxy);
     document_shared_span_contract(&proxy);
     document_shared_shy_convergence(&proxy);

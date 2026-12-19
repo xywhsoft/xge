@@ -312,13 +312,12 @@ static void document_format_controls(xui_test_proxy_state_t* proxy)
             fabs(caret.x - (sample == 1 ? 10 : 20)) < .01 && fabs(caret.y - (sample == 1 ? 24 : 0)) < .01);
         xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     }
-    /* DrawText-only hosts use the same deletion projection inside a run. */
+    /* Project an invisible soft hyphen inside a run. */
     {
         xui_context fallback; xui_proxy_t callbacks = proxy->tProxy;
         xui_document document; xui_document_transaction transaction; xui_document_snapshot snapshot;
         xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0}; uint64_t paragraph, last; xui_draw_context draw;
         xui_doc_position_t at; xui_doc_rect_t caret;
-        callbacks.drawTextSpans = NULL;
         CHECK(xuiCreate(&fallback) == XUI_OK && xuiSetProxy(fallback, &callbacks) == XUI_OK && xuiSetDefaultFont(fallback, font) == XUI_OK);
         CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK && xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
         paragraph = decoration_insert(transaction, 1, NULL, 0, 0); last = decoration_insert(transaction, paragraph, "A\xc2\xadV", XUI_DOC_UNDERLINE, 0);

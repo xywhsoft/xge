@@ -148,14 +148,12 @@ static int doc_layout_variant_row(xui_document_renderer r,const doc_render_block
                     xui_text_item_t item;doc_hyphen_lease lease;xui_text_shape_t* selected=NULL;
                     result=doc_layout_paint_input(r,block,at,stop,row,hyphen,variant);
                     if(result!=XUI_OK)goto row_done;
-                    if(row->input_caps & XUI_PROXY_CAP_TEXT_RANGE){
-                        row->range_input=1;row->variant_span=index;row->shape_start=start;row->shape_end=finish;
-                        result=doc_render_group_item(row,block->runs[doc_fragment_paint_run(&block->fragments[row->origin_fragment])].attrs.sLanguage,&item,&lease);
-                        if(result==XUI_OK){result=doc_render_work_shape_begin(r,&selected);if(result==XUI_OK)result=xuiTextShape(r->context,&item,selected);doc_context_hyphen_release(&lease);}
-                        if(result==XUI_OK){measured.fX=selected->fWidth;measured.fY=selected->fHeight;}
-                        result=doc_render_work_shape_end(r,selected,result);
-                        if(result!=XUI_OK){row->range_input=0;row->variant_span=0;}
-                    }else result=XUI_ERROR_UNSUPPORTED;
+                    row->range_input=1;row->variant_span=index;row->shape_start=start;row->shape_end=finish;
+                    result=doc_render_group_item(row,block->runs[doc_fragment_paint_run(&block->fragments[row->origin_fragment])].attrs.sLanguage,&item,&lease);
+                    if(result==XUI_OK){result=doc_render_work_shape_begin(r,&selected);if(result==XUI_OK)result=xuiTextShape(r->context,&item,selected);doc_context_hyphen_release(&lease);}
+                    if(result==XUI_OK){measured.fX=selected->fWidth;measured.fY=selected->fHeight;}
+                    result=doc_render_work_shape_end(r,selected,result);
+                    if(result!=XUI_OK){row->range_input=0;row->variant_span=0;}
                 }
                 if(result==XUI_OK){
                     double advance=0;

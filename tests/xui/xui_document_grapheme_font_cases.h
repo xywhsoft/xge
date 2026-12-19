@@ -55,13 +55,13 @@ static xui_doc_position_t unit_at(xui_document document, uint64_t paragraph, uin
 static void document_grapheme_fonts(xui_surface target, xui_test_proxy_state_t* proxy)
 {
     static const uint32_t styles[] = {0, XUI_DOC_BOLD, XUI_DOC_SUPERSCRIPT, XUI_DOC_SUBSCRIPT};
-    xui_proxy_t saved = proxy->tProxy; unsigned backend, style, form, empty, variant, pass;
+    xui_proxy_t saved = proxy->tProxy; unsigned style, form, empty, variant, pass;
     unit_font_base_shape = saved.textShape; unit_font_base_spans = saved.drawTextSpans; unit_font_base_text = saved.drawText;
     CHECK(saved.fontLoadFile(&saved, &unit_fonts[0], "unit-normal.ttf", 20, 0) == XUI_OK &&
         saved.fontLoadFile(&saved, &unit_fonts[1], "unit-bold.ttf", 40, 0) == XUI_OK);
-    for (backend = 0; backend < 2; backend++) {
+    {
         xui_context context; xui_doc_renderer_desc_t desc = {0};
-        proxy->tProxy.textShape = unit_shape; proxy->tProxy.drawTextSpans = backend ? NULL : unit_spans;
+        proxy->tProxy.textShape = unit_shape; proxy->tProxy.drawTextSpans = unit_spans;
         proxy->tProxy.drawText = unit_text;
         CHECK(xuiCreate(&context) == XUI_OK && xuiSetProxy(context, &proxy->tProxy) == XUI_OK &&
             xuiSetDefaultFont(context, unit_fonts[0]) == XUI_OK);
@@ -126,8 +126,8 @@ static void document_grapheme_fonts(xui_surface target, xui_test_proxy_state_t* 
                         xuiDocumentRendererGetCaretRect(renderer[variant], &head, &heads[variant]) == XUI_OK &&
                         xuiDocumentRendererGetCaretRect(renderer[variant], &end, &ends[variant]) == XUI_OK);
                     if (fabs(ends[variant].x - heads[variant].x - (style == 1 ? 22 : 11)) >= .01)
-                        fprintf(stderr, "Grapheme font backend=%u sample=%u style=%u form=%u empty=%u variant=%u pass=%u advance=%g\n",
-                            backend, unit_sample, style, form, empty, variant, pass, ends[variant].x - heads[variant].x);
+                        fprintf(stderr, "Grapheme font sample=%u style=%u form=%u empty=%u variant=%u pass=%u advance=%g\n",
+                            unit_sample, style, form, empty, variant, pass, ends[variant].x - heads[variant].x);
                     CHECK(fabs(ends[variant].x - heads[variant].x - (style == 1 ? 22 : 11)) < .01);
                     at = unit_at(document[variant], parents[variant], length + 1, XUI_DOC_AFTER);
                     CHECK(xuiDocumentRendererGetCaretRect(renderer[variant], &at, &next[variant]) == XUI_OK &&
@@ -136,8 +136,8 @@ static void document_grapheme_fonts(xui_surface target, xui_test_proxy_state_t* 
                             heads[variant].y + heads[variant].height * .5, &hit) == XUI_OK &&
                         xuiDocumentAcquireSnapshot(document[variant], &snapshot) == XUI_OK &&
                         xuiDocumentSnapshotComparePositions(snapshot, &end, &hit, &order) == XUI_OK);
-                    if (order) fprintf(stderr, "Grapheme font hit backend=%u sample=%u style=%u form=%u empty=%u variant=%u pass=%u expected=%llu:%llu hit=%llu:%llu order=%d\n",
-                        backend, unit_sample, style, form, empty, variant, pass, (unsigned long long)end.iNodeId,
+                    if (order) fprintf(stderr, "Grapheme font hit sample=%u style=%u form=%u empty=%u variant=%u pass=%u expected=%llu:%llu hit=%llu:%llu order=%d\n",
+                        unit_sample, style, form, empty, variant, pass, (unsigned long long)end.iNodeId,
                         (unsigned long long)end.iOffset, (unsigned long long)hit.iNodeId, (unsigned long long)hit.iOffset, order);
                     CHECK(!order);
                     xuiDocumentSnapshotRelease(snapshot);

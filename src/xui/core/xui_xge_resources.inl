@@ -410,6 +410,54 @@ int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem,
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
+int xuiSurfaceDrawText(xui_surface target, const xui_text_item_t* item, xui_rect_t rect, uint32_t color, uint32_t flags)
+{
+	xui_proxy owner = __xuiSurfaceOwner(target);
+	if ( !owner || !item || item->iSize < sizeof(*item) || __xuiFontOwner(item->pFont) != owner )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiInternalXgeTextDraw(owner, target, item, rect, color, flags);
+}
+
+static int __xuiShapeOwner(const xui_text_shape_t* shape, xui_proxy* owner)
+{
+	if ( !shape || shape->iSize < sizeof(*shape) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !shape->pPaint || shape->paintFree != __xuiProxyXgeShapePaintFree ) return XUI_ERROR_UNSUPPORTED;
+	const xui_xge_shape_paint* paint = shape->pPaint;
+	if ( !__xuiProxyXgeShapePaintDropReady(paint) ) return XUI_ERROR_BUSY;
+	*owner = __xuiFontOwner(paint->font);
+	return *owner ? XUI_OK : XUI_ERROR_INVALID_STATE;
+}
+
+int xuiTextShapeRangeMeasure(const xui_text_shape_t* shape, int start, int end, xui_vec2_t* size)
+{
+	xui_proxy owner;
+	int status = __xuiShapeOwner(shape, &owner);
+	if ( status != XUI_OK ) return status;
+	return xuiInternalXgeTextShapeRangeMeasure(owner, shape, start, end, size);
+}
+
+int xuiDrawTextShapeRangeSpans(xui_draw_context draw, const xui_text_shape_t* shape,
+	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags,
+	float offset, const xui_text_paint_span_t* spans, int count)
+{
+	xui_proxy owner;
+	int status = __xuiShapeOwner(shape, &owner);
+	if ( status != XUI_OK ) return status;
+	xui_draw_scope_t scope = {0};
+	status = __xuiNativeDrawEnter(draw, &scope);
+	if ( status != XUI_OK ) return status;
+	if ( draw->tOwned.tResource.pProxy != owner ) status = XUI_ERROR_INVALID_ARGUMENT;
+	else status = xuiInternalXgeDrawTextShapeRangeSpans(owner, draw, shape,
+		start, end, rect, color, flags, offset, spans, count);
+	return __xuiNativeDrawLeave(&scope, status);
+}
+
+int xuiDrawTextShapeRange(xui_draw_context draw, const xui_text_shape_t* shape,
+	int start, int end, xui_rect_t rect, uint32_t color, uint32_t flags)
+{
+	return xuiDrawTextShapeRangeSpans(draw, shape, start, end, rect, color, flags, 0, NULL, 0);
+}
+
 int xuiDrawVisitXge(xui_draw_context pDraw, xui_draw_xge_visit_proc onDraw, void* pUser)
 {
 	if ( !onDraw ) return XUI_ERROR_INVALID_ARGUMENT;

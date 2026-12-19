@@ -410,12 +410,12 @@ static void check_table_alignment(xui_context context)
 #include "xui_document_joint_scale_cases.h"
 #include "xui_document_joint_convergence_cases.h"
 #include "xui_document_ligature_renderer_cases.h"
-#include "xui_document_draw_only_cases.h"
+#include "xui_document_span_paint_cases.h"
 #include "xui_document_grapheme_font_cases.h"
 #include "xui_document_context_renderer_cases.h"
 #include "xui_document_shy_context_cases.h"
 #include "xui_document_language_renderer_cases.h"
-#include "xui_text_input_caps_cases.h"
+#include "xui_text_input_fields_cases.h"
 #include "xui_document_shape_paint_cases.h"
 #include "xui_document_shared_span_cases.h"
 #include "xui_document_line_paint_cases.h"
@@ -507,13 +507,12 @@ int main(void)
     document_joint_scale(&proxy);
     document_joint_convergence(&proxy);
     document_ligature_carets(&proxy);
-    document_draw_only(&proxy);
+    document_span_paint(&proxy);
     document_grapheme_fonts(target, &proxy);
     document_retained_context(&proxy);
     document_shy_context(&proxy);
     document_language_lifetime(&proxy);
-    text_input_capability_cases(&proxy);
-    document_input_capability_cases(&proxy);
+    document_input_cases(&proxy);
     document_retained_paint_contract(&proxy);
     document_shared_span_contract(&proxy);
     document_shared_shy_convergence(&proxy);

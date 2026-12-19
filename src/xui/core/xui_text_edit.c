@@ -1043,10 +1043,7 @@ static xui_text_bidi __xuiTextEditBidiParagraph(xui_widget widget, xui_text_edit
 	data->bBidiParagraphProjection = projection;
 	const char* text = data->sText + start;
 	if ( !xuiVisualBidiCandidate(text, end - start) ) return NULL;
-	xui_proxy proxy = xuiInternalContextGetProxy(widget->pContext);
-	xui_proxy_caps_t caps;
-	if ( !proxy || !proxy->drawText || !proxy->drawClipGet || !proxy->drawClipSet || !proxy->drawClipClear ||
-	     xuiGetProxyCaps(widget->pContext, &caps) != XUI_OK || !(caps.iCaps & XUI_PROXY_CAP_TEXT_RTL) ) return NULL;
+	if ( !XGE_ENABLE_HARFBUZZ ) return NULL;
 	(void)xuiInternalTextBidiCreate(text, (size_t)(end - start), XUI_BIDI_AUTO_LTR, &data->pBidiParagraph);
 	return data->pBidiParagraph;
 }

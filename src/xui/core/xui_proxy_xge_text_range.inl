@@ -4,18 +4,14 @@
 static int __xuiProxyXgeRangeAcquire(xui_proxy proxy,const xui_text_item_t* input,
     xui_text_item_t* item,xui_text_shape_t* owned,const xui_text_shape_t** shape,xui_vec2_t* size)
 {
-    xui_text_item_t full;xui_proxy_caps_t caps={0};int result;
+    xui_text_item_t full;int result;
     const xui_xge_shape_paint* paint;int first,last;
     memset(owned,0,sizeof(*owned));*shape=NULL;memset(size,0,sizeof(*size));
     result=__xuiTextItemNormalize(input,item);if(result!=XUI_OK)return result;
     if(!proxy || !__xuiProxyXgeFontValid(item->pFont) || !(item->iFlags & XUI_TEXT_SHAPE_RANGE))
         return XUI_ERROR_INVALID_ARGUMENT;
-    result=__xuiProxyXgeGetCaps(proxy,&caps);if(result!=XUI_OK)return result;
-    if((item->sContext && !(caps.iCaps & XUI_PROXY_CAP_TEXT_CONTEXT)) ||
-        (item->iScript && !(caps.iCaps & XUI_PROXY_CAP_TEXT_SCRIPT)) ||
-        (item->sLanguage && !(caps.iCaps & XUI_PROXY_CAP_TEXT_LANGUAGE)) ||
-        ((item->iFlags & XUI_TEXT_SHAPE_RTL) && !(caps.iCaps & XUI_PROXY_CAP_TEXT_RTL)))
-        return XUI_ERROR_UNSUPPORTED;
+    if(!XGE_ENABLE_HARFBUZZ && (item->sContext || item->iScript || item->sLanguage ||
+        (item->iFlags & XUI_TEXT_SHAPE_RTL)))return XUI_ERROR_UNSUPPORTED;
     if(item->pShape){
         *shape=item->pShape;
         if(((*shape)->iFlags & ~(XUI_TEXT_SHAPE_RETAIN_PAINT)) !=

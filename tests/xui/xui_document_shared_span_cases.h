@@ -82,7 +82,6 @@ static void document_shared_span_sample(xui_test_proxy_state_t* state,const char
     shared_text=text;shared_offsets=offsets;shared_bytes=offsets[3];
     shared_created=shared_freed=shared_draws=0;
     shared_base_shape=p.textShape;p.textShape=shared_shape;
-    if((unsigned char)text[0]==0xd7)p.drawTextSpans=NULL;
     p.textShapeRangeMeasure=shared_measure;p.drawTextShapeRangeSpans=shared_draw;
     CHECK(xuiCreate(&c)==XUI_OK && xuiSetProxy(c,&p)==XUI_OK &&
         p.fontLoadFile(&p,&font,"shared-result.ttf",20,0)==XUI_OK && xuiSetDefaultFont(c,font)==XUI_OK &&
