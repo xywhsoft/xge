@@ -2696,8 +2696,6 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
     } while (doc_render_block_at(r, y) != index);
     result = doc_render_cover_line(r, index, b, x, 0);
     if (result != XUI_OK) return result;
-    doc_render_hit_fragments(b, y - top, &first, &end);
-    doc_render_line_fragments_at_x(b, x, x, &first, &end);
     for (i = 0; i < b->box_count; i++) {
         doc_box* box = &b->boxes[i]; double area;
         if (box->kind != XUI_DOC_CELL || x < box->x || x >= box->x + box->width ||
@@ -2705,6 +2703,13 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         area = box->width * box->height;
         if (area < cell_area) { cell = box->node; cell_area = area; }
     }
+    /* Include both sides of a shared border. Outside a table preserve
+     * nearest-text hits across rows with different amounts of padding. */
+    if (cell) doc_render_visible_fragments(b, y - top - .001, y - top + .001, &first, &end);
+    else if (b->box_count && b->boxes[b->box_count - 1].table) {
+        first = 0; end = b->fragment_count;
+    } else doc_render_hit_fragments(b, y - top, &first, &end);
+    doc_render_line_fragments_at_x(b, x, x, &first, &end);
     for (i = first; i < end; i++) {
         doc_fragment* f = &b->fragments[i];
         r->stats.iHitFragmentsExamined++;
@@ -4016,6 +4021,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             clip.fX + clip.fW - ox + 1, &first_fragment, &end_fragment);
         for (i = b->box_count; i > 0; i--) {
             doc_box* box = &b->boxes[i - 1]; xui_rect_t rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);
+            if (!doc_render_visible(rect, clip)) continue;
             uint32_t color = box->kind == XUI_DOC_RULE ? r->desc.iRuleColor :
                 box->kind == XUI_DOC_QUOTE ? r->desc.iQuoteBorderColor :
                 box->kind == XUI_DOC_CODE_BLOCK ? r->desc.iCodeBackground : box->color;
@@ -4032,7 +4038,6 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                     else color = r->desc.iParagraphBackgroundColor;
                 }
             }
-            if (!doc_render_visible(rect, clip)) continue;
             if (color) xuiInternalDrawRectFill(draw, rect, color);
             if (box->kind == XUI_DOC_CELL && !((r->table_selection.iTableId && doc_render_cell_selected(r, box))))
                 xuiInternalDrawRectStroke(draw, rect, 1, r->desc.iTableBorderColor);

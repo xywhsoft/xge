@@ -42,22 +42,31 @@ static int has_fill(uint32_t color, double x, double y, double width, double hei
         fills[i].rect.fW == right - left && fills[i].rect.fH == bottom - top) return 1;
     return 0;
 }
-static void table_text_after_row_relocation(xui_context context)
+static void table_text_after_row_relocation(xui_context context,
+    xui_test_recorder_t* proxy, xui_surface target)
 {
     xui_document document; xui_document_transaction txn;
     xui_document_snapshot snapshot; xui_document_renderer renderer;
     xui_doc_position_t caret = {0}, hit = {0}; xui_doc_rect_t rect;
-    uint64_t table, row, cell, paragraph, text_id = 0; int i;
+    xui_doc_cell_hit_t bounds = {.iSize = sizeof(bounds)};
+    xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)}; xui_draw_context draw;
+    uint64_t table, row, cell = 0, paragraph, text_id = 0, merged_text = 0; int i;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < 128; i++) {
         xui_doc_node_desc_t text = {0};
         row = insert(txn, table, XUI_DOC_ROW, 1, 1, 0);
+        text.iSize = sizeof(text); text.iKind = XUI_DOC_TEXT;
+        text.sText = "sample"; text.iTextBytes = strlen(text.sText);
+        if (!(i % 2)) {
+            cell = insert(txn, row, XUI_DOC_CELL, 2, 1, 0);
+            paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
+            CHECK(xuiDocumentTxnInsertNode(txn, paragraph, XUI_DOCUMENT_APPEND,
+                &text, &merged_text) == XUI_OK);
+        }
         cell = insert(txn, row, XUI_DOC_CELL, 1, 1, 0);
         paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
-        text.iSize = sizeof(text); text.iKind = XUI_DOC_TEXT;
-        text.sText = i ? "second" : "first"; text.iTextBytes = strlen(text.sText);
         CHECK(xuiDocumentTxnInsertNode(txn, paragraph, XUI_DOCUMENT_APPEND,
             &text, &text_id) == XUI_OK);
     }
@@ -74,8 +83,21 @@ static void table_text_after_row_relocation(xui_context context)
     CHECK(xuiDocumentRendererGetCaretRect(renderer, &caret, &rect) == XUI_OK && rect.y > 25);
     CHECK(xuiDocumentRendererHitTest(renderer, rect.x + 1,
         rect.y + rect.height / 2, &hit) == XUI_OK && hit.iNodeId == text_id);
+    CHECK(xuiDocumentRendererGetCellRect(renderer, cell, &bounds) == XUI_OK);
+    CHECK(xuiDocumentRendererHitTest(renderer, rect.x, bounds.tBounds.y, &hit) == XUI_OK &&
+        hit.iNodeId == text_id);
+    /* The left cell starts a row earlier. Its text still owns the lower padding. */
+    CHECK(xuiDocumentRendererHitTest(renderer, 10, rect.y, &hit) == XUI_OK &&
+        hit.iNodeId == merged_text);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
+    CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -bounds.tBounds.y,
+        (xui_rect_t){0, 0, 160, 24}, NULL, 0) == XUI_OK);
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
+    CHECK(stats.iHitFragmentsExamined > 0 && stats.iHitFragmentsExamined < 200);
+    CHECK(stats.iDrawFragmentsExamined > 0 && stats.iDrawFragmentsExamined < 100);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
-    puts("Table text line index falls back after row relocation; second-row hit remains correct");
+    puts("Table row index bounds drawing and text hits across merged rows");
 }
 static void large_row_span(xui_context context)
 {
@@ -287,7 +309,7 @@ int main(int argc, char** argv)
     CHECK(xuiSetRootWidget(context, NULL) == XUI_OK);
     xuiWidgetDestroy(view); xuiDocumentRendererRelease(renderer);
     xuiDocumentRelease(document);
-    table_text_after_row_relocation(context);
+    table_text_after_row_relocation(context, &proxy, target);
     nested_cells(context);
     preferred_column_widths(context);
     if (argc > 1 && !strcmp(argv[1], "span")) large_row_span(context);

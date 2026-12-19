@@ -2528,7 +2528,7 @@ static int doc_layout_table(xui_document_renderer r, doc_render_block* b, doc_no
             for (k = 0; k < cell->attrs->iColumnSpan; k++) occupied[column + k] = cell->attrs->iRowSpan;
             column += cell->attrs->iColumnSpan; if (column > columns) columns = column;
         }
-        for (k = 0; k < 1024; k++) if (occupied[k]) occupied[k]--;
+        for (k = 0; k < columns; k++) if (occupied[k]) occupied[k]--;
     }
     if (table->column_widths) {
         double explicit_width = 0, auto_width; unsigned auto_columns = 0, column;
@@ -2586,6 +2586,21 @@ static int doc_layout_table(xui_document_renderer r, doc_render_block* b, doc_no
         b->boxes[b->box_count - 1].table = table->id;
         b->boxes[b->box_count - 1].row = (uint32_t)c->row;
         b->boxes[b->box_count - 1].column = c->column;
+    }
+    /* Cell content is contiguous in row order. Include earlier cells while
+     * they span this row. Both cursors only advance, even across empty rows.
+     * Nested tables share the outer block and its final coordinates. */
+    if (table->id == b->node && count && doc_render_reserve((void**)&b->lines,
+        &b->line_capacity, (size_t)rows, sizeof(*b->lines)) == XUI_OK) {
+        size_t first = 0, end = 0;
+        for (row = 0; row < rows; row++) {
+            while (end < count && cells[end].row <= row) end++;
+            while (first < end && cells[first].row + cells[first].node->attrs->iRowSpan <= row) first++;
+            if (first < end && tops[row] < tops[row + 1])
+                b->lines[b->line_count++] = (doc_render_line){cells[first].fragment_start,
+                    cells[end - 1].fragment_end, y + tops[row], y + tops[row + 1]};
+        }
+        b->lines_sorted = 1;
     }
     *height = tops[rows]; if (x + positions[columns] > b->width) b->width = x + positions[columns];
 done:
