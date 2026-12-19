@@ -7989,6 +7989,99 @@ XUI_API int xuiHotKeyInputSetOnChangedOwned(xui_widget w, xui_hotkey_input_chang
 XUI_API int xuiHotKeyInputSetOnChanged(xui_widget w, xui_hotkey_input_change_proc callback, void* user);
 #endif
 
+#if XUI_ENABLE_CURVE_EDITOR
+/* 单通道曲线。时间严格递增，切线为 dy/dt。0 ID 在导入或添加时自动分配。
+ * 粒子预设限 8 点且时间在 [0,1]，不需要启用粒子模块。 */
+#define XUI_CURVE_LINEAR 0
+#define XUI_CURVE_STEP 1
+#define XUI_CURVE_HERMITE 2
+#define XUI_CURVE_PRESET_GENERAL 0
+#define XUI_CURVE_PRESET_PARTICLE 1
+#define XUI_CURVE_EDIT_BEGIN 1
+#define XUI_CURVE_EDIT_PREVIEW 2
+#define XUI_CURVE_EDIT_COMMIT 3
+#define XUI_CURVE_EDIT_CANCEL 4
+
+typedef struct xui_curve_key_t {
+	uint64_t iId;
+	float fTime, fValue, fInTangent, fOutTangent;
+} xui_curve_key_t;
+
+typedef struct xui_curve_view_t {
+	float fTimeMin, fTimeMax, fValueMin, fValueMax;
+} xui_curve_view_t;
+
+typedef struct xui_curve_limits_t {
+	xui_curve_view_t tBounds;
+	int iMaxKeys; /* 0 表示无额外限制。 */
+} xui_curve_limits_t;
+
+typedef struct xui_curve_colors_t {
+	uint32_t iBackground, iBorder, iGrid, iText, iCurve, iKey, iSelected, iTangent, iCursor;
+} xui_curve_colors_t;
+
+/* 用户编辑事件中的快照只在回调期间有效。新增时 before.iId 为 0，删除时 after.iId 为 0。
+ * 拖动有 BEGIN、PREVIEW、COMMIT 或 CANCEL。单步操作直接发送 COMMIT。程序修改静默。 */
+typedef struct xui_curve_edit_t {
+	int iPhase;
+	xui_curve_key_t before, after;
+} xui_curve_edit_t;
+typedef void (*xui_curve_edit_proc)(xui_widget widget, const xui_curve_edit_t* edit, void* user);
+
+typedef struct xui_curve_editor_desc_t {
+	uint32_t iSize;
+	int iInterpolation, iPreset, iCount;
+	const xui_curve_key_t* pKeys;
+	xui_font pFont;
+	float fRadius, fLineWidth, fTimeStep, fValueStep;
+	int bBrokenTangents, bReadOnly;
+} xui_curve_editor_desc_t;
+
+XUI_API xui_widget_type xuiCurveEditorGetType(xui_context ctx);
+XUI_API int xuiCurveEditorCreate(xui_context ctx, xui_widget* out, const xui_curve_editor_desc_t* desc);
+XUI_API int xuiCurveEditorSetReadOnly(xui_widget w, int readOnly);
+XUI_API int xuiCurveEditorGetReadOnly(xui_widget w);
+XUI_API float xuiCurveEditorEvaluate(xui_widget w, float time, float fallback);
+XUI_API int xuiCurveEditorSetKeys(xui_widget w, const xui_curve_key_t* keys, int count);
+XUI_API int xuiCurveEditorGetKeyCount(xui_widget w);
+XUI_API int xuiCurveEditorCopyKeys(xui_widget w, xui_curve_key_t* keys, int capacity, int* count);
+XUI_API int xuiCurveEditorGetKey(xui_widget w, uint64_t id, xui_curve_key_t* key);
+XUI_API int xuiCurveEditorAddKey(xui_widget w, const xui_curve_key_t* key, uint64_t* id);
+XUI_API int xuiCurveEditorRemoveKey(xui_widget w, uint64_t id);
+XUI_API int xuiCurveEditorSetKey(xui_widget w, const xui_curve_key_t* key);
+XUI_API uint64_t xuiCurveEditorGetSelectedKey(xui_widget w);
+XUI_API int xuiCurveEditorSetSelectedKey(xui_widget w, uint64_t id);
+XUI_API int xuiCurveEditorSetLimits(xui_widget w, xui_curve_limits_t limits);
+XUI_API int xuiCurveEditorGetLimits(xui_widget w, xui_curve_limits_t* out);
+XUI_API int xuiCurveEditorSetPreset(xui_widget w, int preset);
+XUI_API int xuiCurveEditorGetPreset(xui_widget w);
+XUI_API int xuiCurveEditorSetSnap(xui_widget w, float timeStep, float valueStep);
+XUI_API int xuiCurveEditorGetSnap(xui_widget w, float* timeStep, float* valueStep);
+XUI_API int xuiCurveEditorSetInterpolation(xui_widget w, int mode);
+XUI_API int xuiCurveEditorGetInterpolation(xui_widget w);
+XUI_API int xuiCurveEditorSetView(xui_widget w, xui_curve_view_t view);
+XUI_API int xuiCurveEditorGetView(xui_widget w, xui_curve_view_t* view);
+XUI_API int xuiCurveEditorFitView(xui_widget w);
+XUI_API int xuiCurveEditorSetCursorTime(xui_widget w, float time);
+XUI_API float xuiCurveEditorGetCursorTime(xui_widget w);
+XUI_API int xuiCurveEditorSetColors(xui_widget w, const xui_curve_colors_t* colors);
+XUI_API int xuiCurveEditorGetColors(xui_widget w, xui_curve_colors_t* colors);
+XUI_API int xuiCurveEditorSetFont(xui_widget w, xui_font font);
+XUI_API xui_font xuiCurveEditorGetFont(xui_widget w);
+XUI_API int xuiCurveEditorSetRadius(xui_widget widget, float value);
+XUI_API float xuiCurveEditorGetRadius(xui_widget widget);
+XUI_API int xuiCurveEditorSetLineWidth(xui_widget widget, float value);
+XUI_API float xuiCurveEditorGetLineWidth(xui_widget widget);
+XUI_API int xuiCurveEditorSetCursorVisible(xui_widget widget, int value);
+XUI_API int xuiCurveEditorGetCursorVisible(xui_widget widget);
+XUI_API int xuiCurveEditorSetLinkedTangents(xui_widget widget, int value);
+XUI_API int xuiCurveEditorGetLinkedTangents(xui_widget widget);
+XUI_API int xuiCurveEditorSetOnEditOwned(xui_widget w, xui_curve_edit_proc callback,
+	void* user, const xui_callback_owner_t* owner);
+XUI_API int xuiCurveEditorSetOnEdit(xui_widget w, xui_curve_edit_proc callback, void* user);
+XUI_API xui_rect_t xuiCurveEditorGetPlotRect(xui_widget w);
+#endif
+
 /* 取进度条控件类型。 */
 #if XUI_ENABLE_PROGRESS
 XUI_API xui_widget_type xuiProgressGetType(xui_context pContext);
