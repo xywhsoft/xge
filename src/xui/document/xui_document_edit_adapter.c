@@ -7,7 +7,6 @@
 #include "xui_accessibility_text_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_unicode_core.h"
-#include "xui_document_image_resource_internal.h"
 #include <limits.h>
 #include <math.h>
 
@@ -173,76 +172,11 @@ static int doc_view_edit_select_all(xui_widget w)
 }
 static int doc_view_edit_copy(xui_widget w)
 {
-    doc_view_data* v = doc_view_get(w); char* text; uint64_t bytes; int result;
-    char* native = NULL; uint64_t native_bytes = 0;
-    char* html = NULL; uint64_t html_bytes = 0;
-    void* image_png = NULL; size_t image_png_bytes = 0;
-    xui_document_fragment fragment = NULL;
-    int order = 0, semantic_selection = 0;
+    doc_view_data* v = doc_view_get(w); int result;
     if (!v) return XUI_ERROR_INVALID_ARGUMENT;
     if (v->onBeforeSelection && (result = v->onBeforeSelection(w)) != XUI_OK) return result;
     result = doc_view_sync(v);
-    if (result == XUI_OK) {
-        if (v->table_selection.iTableId) {
-            const xui_doc_table_selection_t* selected = &v->table_selection;
-            result = xuiDocumentSnapshotCopyTableMatrix(v->renderer->snapshot,
-                selected->iTableId, selected->iRow, selected->iColumn,
-                selected->iRows, selected->iColumns, &text, &bytes);
-        } else result = doc_render_copy_range(v->renderer, &v->selection, &text, &bytes);
-        if (result == XUI_OK) {
-            if (!v->table_selection.iTableId && v->renderer->mode == XUI_DOC_VISUAL &&
-                doc_render_compare(v->renderer, &v->selection.tAnchor,
-                    &v->selection.tCaret, &order) == XUI_OK && order)
-                semantic_selection = 1;
-            if (memchr(text, 0, (size_t)bytes)) result = XUI_DOC_ERROR_UNREPRESENTABLE;
-            else if (bytes || v->table_selection.iTableId || semantic_selection) {
-                if (semantic_selection) {
-                    int capture = xuiDocumentFragmentCreateRange(
-                        v->renderer->snapshot, &v->selection, &fragment);
-                    int fatal_image = 0;
-                    if (capture == XUI_OK) capture = xuiDocumentFragmentSerialize(
-                        fragment, &native, &native_bytes);
-                    if (capture == XUI_OK) capture = xuiDocumentFragmentExportHtml(
-                        fragment, &html, &html_bytes);
-                    if (capture == XUI_OK) {
-                        const char* image_resource = doc_fragment_single_image_resource(fragment);
-                        if (image_resource) {
-                            int image_result = doc_image_resource_export_png(
-                                xuiWidgetGetContext(w), image_resource, &image_png, &image_png_bytes);
-                            if (!xuiInternalWidgetIsValid(w)) image_result = XUI_DOC_ERROR_STALE;
-                            if (image_result != XUI_OK && image_result != XUI_ERROR_NOT_FOUND &&
-                                image_result != XUI_ERROR_UNSUPPORTED) {
-                                capture = image_result;
-                                fatal_image = 1;
-                            }
-                        }
-                    }
-                    xuiDocumentFragmentRelease(fragment);
-                    if (capture == XUI_ERROR_OUT_OF_MEMORY || capture == XUI_DOC_ERROR_LIMIT ||
-                        capture == XUI_DOC_ERROR_STALE || fatal_image)
-                        result = capture;
-                }
-                if (result == XUI_OK && native) {
-                    xui_clipboard_item_t items[4] = {
-                        {XUI_CLIPBOARD_FORMAT_TEXT_UTF8, text, (size_t)bytes},
-                        {XUI_CLIPBOARD_FORMAT_DOCUMENT_FRAGMENT, native, (size_t)native_bytes},
-                        {XUI_CLIPBOARD_FORMAT_HTML, html, (size_t)html_bytes},
-                        {XUI_CLIPBOARD_FORMAT_IMAGE_PNG, image_png, image_png_bytes}
-                    };
-                    result = xuiClipboardSetItems(v->renderer->context,
-                        items, image_png ? 4 : (html ? 3 : 2));
-                } else if (result == XUI_OK && (bytes || v->table_selection.iTableId))
-                    result = xuiClipboardSetText(v->renderer->context, text);
-                else if (result == XUI_OK && !v->table_selection.iTableId)
-                    result = XUI_ERROR_UNSUPPORTED;
-            }
-            xuiDocumentFreeBuffer(native);
-            xuiDocumentFreeBuffer(html);
-            xrtFree(image_png);
-            xuiDocumentFreeBuffer(text);
-        }
-    }
-    return result;
+    return result == XUI_OK ? doc_view_copy_selection(v) : result;
 }
 static int doc_view_read_only(xui_widget w) { (void)w; return 1; }
 static int doc_editor_edit_set_text(xui_widget w, const char* text)

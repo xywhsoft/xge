@@ -89,6 +89,7 @@ int doc_view_render(xui_widget, xui_draw_context, uint32_t, void*);
 int doc_view_update(xui_widget, float, void*);
 int doc_view_drag_autoscroll(doc_view_data*, double);
 int doc_view_register_edit(xui_widget, int);
+int doc_view_copy_selection(doc_view_data*);
 void doc_view_invalidate_edit(doc_view_data*);
 int doc_view_ime_range(doc_view_data*, int, int, xui_doc_range_t*);
 void doc_view_format_cache_clear(doc_view_data*);

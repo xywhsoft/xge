@@ -2083,83 +2083,63 @@ static int doc_editor_clipboard_result(doc_editor_data* e, xui_widget w, uint64_
     e->in_clipboard = 0;
     return epoch == e->input_epoch ? result : XUI_DOC_ERROR_STALE;
 }
-static int doc_editor_copy(doc_editor_data* e)
+/* Callers synchronize the selection first. Only editors own an input queue
+ * and must reject changes to its epoch during clipboard callbacks. */
+static int doc_copy_selection(doc_view_data* v, doc_editor_data* e)
 {
-    char* text; uint64_t bytes, epoch = e->input_epoch; int result;
-    char* native = NULL; uint64_t native_bytes = 0;
-    char* html = NULL; uint64_t html_bytes = 0;
-    void* image_png = NULL; size_t image_png_bytes = 0;
-    xui_document_fragment fragment = NULL;
-    int order = 0, semantic_selection = 0;
-    xui_widget w = e->view.widget; xui_context context = e->view.renderer->context;
-    if (e->view.table_selection.iTableId) {
-        const xui_doc_table_selection_t* selected = &e->view.table_selection;
-        result = xuiDocumentSnapshotCopyTableMatrix(e->view.renderer->snapshot,
-            selected->iTableId, selected->iRow, selected->iColumn,
-            selected->iRows, selected->iColumns, &text, &bytes);
-    } else result = doc_render_copy_range(e->view.renderer, &e->view.selection, &text, &bytes);
-    if (result == XUI_OK) {
-        if (!e->view.table_selection.iTableId &&
-            e->view.renderer->mode == XUI_DOC_VISUAL &&
-            doc_render_compare(e->view.renderer, &e->view.selection.tAnchor,
-                &e->view.selection.tCaret, &order) == XUI_OK && order)
-            semantic_selection = 1;
-        if (memchr(text, 0, (size_t)bytes)) {
-            xuiDocumentFreeBuffer(text); return XUI_DOC_ERROR_UNREPRESENTABLE;
+    xui_widget w = v->widget;
+    xui_document_renderer r = v->renderer;
+    xui_context context = r->context;
+    const xui_doc_table_selection_t* table = &v->table_selection;
+    int matrix = table->iTableId != 0, order, result;
+    uint64_t bytes, epoch = e ? e->input_epoch : 0, native_bytes = 0, html_bytes = 0;
+    char *text, *native = NULL, *html = NULL;
+    void* png = NULL; size_t png_bytes = 0;
+    if (matrix) result = xuiDocumentSnapshotCopyTableMatrix(r->snapshot,
+        table->iTableId, table->iRow, table->iColumn, table->iRows, table->iColumns, &text, &bytes);
+    else result = doc_render_copy_range(r, &v->selection, &text, &bytes);
+    if (result != XUI_OK) return result;
+    if (memchr(text, 0, (size_t)bytes)) { result = XUI_DOC_ERROR_UNREPRESENTABLE; goto done; }
+    if (!matrix && r->mode == XUI_DOC_VISUAL &&
+        doc_render_compare(r, &v->selection.tAnchor, &v->selection.tCaret, &order) == XUI_OK && order) {
+        xui_document_fragment fragment = NULL;
+        int capture = xuiDocumentFragmentCreateRange(r->snapshot, &v->selection, &fragment);
+        if (capture == XUI_OK) capture = xuiDocumentFragmentSerialize(fragment, &native, &native_bytes);
+        if (capture == XUI_OK) capture = xuiDocumentFragmentExportHtml(fragment, &html, &html_bytes);
+        const char* resource = capture == XUI_OK ? doc_fragment_single_image_resource(fragment) : NULL;
+        if (resource) {
+            if (e) e->in_clipboard = 1;
+            result = doc_image_resource_export_png(context, resource, &png, &png_bytes);
+            if (e) result = doc_editor_clipboard_result(e, w, epoch, result);
+            else if (!xuiInternalWidgetIsValid(w)) result = XUI_DOC_ERROR_STALE;
+            if (result == XUI_ERROR_NOT_FOUND || result == XUI_ERROR_UNSUPPORTED) result = XUI_OK;
         }
-        if (bytes || e->view.table_selection.iTableId || semantic_selection) {
-            if (semantic_selection) {
-                int capture = xuiDocumentFragmentCreateRange(
-                    e->view.renderer->snapshot, &e->view.selection, &fragment);
-                int fatal_image = 0;
-                if (capture == XUI_OK) capture = xuiDocumentFragmentSerialize(
-                    fragment, &native, &native_bytes);
-                if (capture == XUI_OK) capture = xuiDocumentFragmentExportHtml(
-                    fragment, &html, &html_bytes);
-                if (capture == XUI_OK) {
-                    const char* image_resource = doc_fragment_single_image_resource(fragment);
-                    if (image_resource) {
-                        e->in_clipboard = 1;
-                        int image_result = doc_image_resource_export_png(
-                            xuiWidgetGetContext(w), image_resource, &image_png, &image_png_bytes);
-                        image_result = doc_editor_clipboard_result(e, w, epoch, image_result);
-                        if (image_result != XUI_OK && image_result != XUI_ERROR_NOT_FOUND &&
-                            image_result != XUI_ERROR_UNSUPPORTED) {
-                            capture = image_result;
-                            fatal_image = 1;
-                        }
-                    }
-                }
-                xuiDocumentFragmentRelease(fragment);
-                if (capture == XUI_ERROR_OUT_OF_MEMORY || capture == XUI_DOC_ERROR_LIMIT ||
-                    capture == XUI_DOC_ERROR_STALE || fatal_image) {
-                    xuiDocumentFreeBuffer(html); xuiDocumentFreeBuffer(native);
-                    xrtFree(image_png);
-                    xuiDocumentFreeBuffer(text); return capture;
-                }
-            }
-            if (!native && !bytes && !e->view.table_selection.iTableId) {
-                xuiDocumentFreeBuffer(text); return XUI_ERROR_UNSUPPORTED;
-            }
-            e->in_clipboard = 1;
-            if (native) {
-                xui_clipboard_item_t items[4] = {
-                    {XUI_CLIPBOARD_FORMAT_TEXT_UTF8, text, (size_t)bytes},
-                    {XUI_CLIPBOARD_FORMAT_DOCUMENT_FRAGMENT, native, (size_t)native_bytes},
-                    {XUI_CLIPBOARD_FORMAT_HTML, html, (size_t)html_bytes},
-                    {XUI_CLIPBOARD_FORMAT_IMAGE_PNG, image_png, image_png_bytes}
-                };
-                result = xuiClipboardSetItems(context, items,
-                    image_png ? 4 : (html ? 3 : 2));
-            } else result = xuiClipboardSetText(context, text);
-            result = doc_editor_clipboard_result(e, w, epoch, result);
-        }
-        xuiDocumentFreeBuffer(native);
-        xuiDocumentFreeBuffer(html);
-        xrtFree(image_png);
-        xuiDocumentFreeBuffer(text);
-    }
+        xuiDocumentFragmentRelease(fragment);
+        if (result != XUI_OK) goto done;
+        if (capture == XUI_ERROR_OUT_OF_MEMORY || capture == XUI_DOC_ERROR_LIMIT ||
+            capture == XUI_DOC_ERROR_STALE) { result = capture; goto done; }
+        /* A selected object can have empty alternative text. */
+        if (!native && !bytes) { result = XUI_ERROR_UNSUPPORTED; goto done; }
+    } else if (!bytes && !matrix) goto done;
+    if (e) e->in_clipboard = 1;
+    if (native) {
+        xui_clipboard_item_t items[] = {
+            {XUI_CLIPBOARD_FORMAT_TEXT_UTF8, text, (size_t)bytes},
+            {XUI_CLIPBOARD_FORMAT_DOCUMENT_FRAGMENT, native, (size_t)native_bytes},
+            {XUI_CLIPBOARD_FORMAT_HTML, html, (size_t)html_bytes},
+            {XUI_CLIPBOARD_FORMAT_IMAGE_PNG, png, png_bytes}
+        };
+        result = xuiClipboardSetItems(context, items, png ? 4 : html ? 3 : 2);
+    } else result = xuiClipboardSetText(context, text);
+    if (e) result = doc_editor_clipboard_result(e, w, epoch, result);
+done:
+    xuiDocumentFreeBuffer(native); xuiDocumentFreeBuffer(html);
+    xrtFree(png); xuiDocumentFreeBuffer(text);
     return result;
+}
+int doc_view_copy_selection(doc_view_data* v)
+{
+    return doc_copy_selection(v, NULL);
 }
 static int doc_editor_paste_fragment(doc_editor_data* e, int html)
 {
@@ -2971,7 +2951,7 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, int interact
     xui_widget w = e->view.widget; xui_doc_range_t range; int order, result; uint32_t mark;
     if (doc_editor_blocked(e) && command != XUI_DOC_EDIT_COPY && command != XUI_DOC_EDIT_SELECT_ALL) return XUI_DOC_ERROR_BUSY;
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
-    if (command == XUI_DOC_EDIT_COPY) return doc_editor_copy(e);
+    if (command == XUI_DOC_EDIT_COPY) return doc_copy_selection(&e->view, e);
     if (e->view.table_selection.iTableId && command == XUI_DOC_EDIT_ENTER)
         return doc_editor_enter_table_selection(e);
     doc_editor_cancel_composition(e);
@@ -3008,7 +2988,7 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, int interact
         (command == XUI_DOC_EDIT_CUT || command == XUI_DOC_EDIT_BACKSPACE ||
             command == XUI_DOC_EDIT_DELETE)) {
         if (command == XUI_DOC_EDIT_CUT) {
-            result = doc_editor_copy(e); if (result != XUI_OK) return result;
+            result = doc_copy_selection(&e->view, e); if (result != XUI_OK) return result;
         }
         return doc_editor_clear_table_selection(e);
     }
@@ -3089,7 +3069,7 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, int interact
         }
         return result;
     }
-    case XUI_DOC_EDIT_CUT: result = doc_editor_copy(e); return result == XUI_OK ? doc_editor_replace(e, &e->view.selection, "", 0, interactive ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM) : result;
+    case XUI_DOC_EDIT_CUT: result = doc_copy_selection(&e->view, e); return result == XUI_OK ? doc_editor_replace(e, &e->view.selection, "", 0, interactive ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM) : result;
     case XUI_DOC_EDIT_PASTE: return doc_editor_paste(e, interactive ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM);
     case XUI_DOC_EDIT_ENTER: return doc_editor_replace(e, &e->view.selection, "\n", 1, interactive ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM);
     case XUI_DOC_EDIT_INDENT_LIST: case XUI_DOC_EDIT_OUTDENT_LIST: {

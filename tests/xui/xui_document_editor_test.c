@@ -3919,6 +3919,18 @@ static void native_fragment_image_view_cases(xui_context context,
         proxy->arrClipboardPng, (int)proxy->iClipboardPngSize,
         &image_width, &image_height) == XGE_OK &&
         image_width == 8 && image_height == 8);
+    size_t native_size = proxy->iClipboardDocumentSize, html_size = proxy->iClipboardHtmlSize;
+    size_t png_size = proxy->iClipboardPngSize;
+    unsigned char* saved = malloc(native_size + html_size + png_size);
+    CHECK(saved);
+    memcpy(saved, proxy->arrClipboardDocument, native_size);
+    memcpy(saved + native_size, proxy->arrClipboardHtml, html_size);
+    memcpy(saved + native_size + html_size, proxy->arrClipboardPng, png_size);
+    CHECK(xuiTestRecorderSetClipboardText(proxy, "unchanged") == XUI_OK);
+    range.tCaret.iOffset = 0;
+    CHECK(xuiDocumentViewSetSelection(view, &range) == XUI_OK && xuiEditCopy(view) == XUI_OK &&
+        !strcmp(proxy->sClipboard, "unchanged"));
+    range.tCaret.iOffset = 1;
     xuiWidgetDestroy(view);
     editor_desc.iSize = sizeof(editor_desc);
     editor_desc.tView.iSize = sizeof(editor_desc.tView);
@@ -3927,14 +3939,11 @@ static void native_fragment_image_view_cases(xui_context context,
     CHECK(xuiSetRootWidget(context, editor) == XUI_OK);
     CHECK(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 320, 240}) == XUI_OK);
     CHECK(xuiDocumentViewSetSelection(editor, &range) == XUI_OK);
-    CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_COPY) == XUI_OK &&
-        proxy->iClipboardDocumentSize > 16 && !proxy->sClipboard[0]);
-    CHECK(proxy->iClipboardHtmlSize > 0 &&
-        proxy->iClipboardHtmlSize < sizeof(proxy->arrClipboardHtml));
-    proxy->arrClipboardHtml[proxy->iClipboardHtmlSize] = 0;
-    CHECK(strstr((const char*)proxy->arrClipboardHtml,
-        "<img src=\"/empty-alt\" alt=\"\">"));
-    CHECK(proxy->iClipboardPngSize > 8);
+    CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_COPY) == XUI_OK && !proxy->sClipboard[0]);
+    CHECK(proxy->iClipboardDocumentSize == native_size && !memcmp(proxy->arrClipboardDocument, saved, native_size));
+    CHECK(proxy->iClipboardHtmlSize == html_size && !memcmp(proxy->arrClipboardHtml, saved + native_size, html_size));
+    CHECK(proxy->iClipboardPngSize == png_size && !memcmp(proxy->arrClipboardPng, saved + native_size + html_size, png_size));
+    free(saved);
     xuiWidgetDestroy(editor); xuiDocumentRelease(origin);
 
     CHECK(xuiDocumentCreate(NULL, &target) == XUI_OK);
