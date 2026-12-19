@@ -2946,9 +2946,10 @@ static int doc_editor_enter_table_selection(doc_editor_data* e)
     }
     xuiDocumentTxnRelease(t); return result;
 }
-static int doc_editor_execute(doc_editor_data* e, uint32_t command, int interactive)
+static int doc_editor_execute(doc_editor_data* e, uint32_t command, const xui_event_t* key)
 {
     xui_widget w = e->view.widget; xui_doc_range_t range; int order, result; uint32_t mark;
+    unsigned kind = key ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM;
     if (doc_editor_blocked(e) && command != XUI_DOC_EDIT_COPY && command != XUI_DOC_EDIT_SELECT_ALL) return XUI_DOC_ERROR_BUSY;
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
     if (command == XUI_DOC_EDIT_COPY) return doc_copy_selection(&e->view, e);
@@ -3069,9 +3070,9 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, int interact
         }
         return result;
     }
-    case XUI_DOC_EDIT_CUT: result = doc_copy_selection(&e->view, e); return result == XUI_OK ? doc_editor_replace(e, &e->view.selection, "", 0, interactive ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM) : result;
-    case XUI_DOC_EDIT_PASTE: return doc_editor_paste(e, interactive ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM);
-    case XUI_DOC_EDIT_ENTER: return doc_editor_replace(e, &e->view.selection, "\n", 1, interactive ? DOC_EDITOR_ISOLATED : DOC_EDITOR_PROGRAM);
+    case XUI_DOC_EDIT_CUT: result = doc_copy_selection(&e->view, e); return result == XUI_OK ? doc_editor_replace(e, &e->view.selection, "", 0, kind) : result;
+    case XUI_DOC_EDIT_PASTE: return doc_editor_paste(e, kind);
+    case XUI_DOC_EDIT_ENTER: return doc_editor_replace(e, &e->view.selection, "\n", 1, kind);
     case XUI_DOC_EDIT_INDENT_LIST: case XUI_DOC_EDIT_OUTDENT_LIST: {
         xui_doc_command_state_t state = {0}; xui_document_transaction t = NULL; xui_doc_position_t caret;
         xui_doc_range_t after;
@@ -3183,11 +3184,18 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, int interact
         if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
         xuiDocumentTxnRelease(t); return result;
     }
-    case XUI_DOC_EDIT_BACKSPACE: case XUI_DOC_EDIT_DELETE:
+    case XUI_DOC_EDIT_BACKSPACE: case XUI_DOC_EDIT_DELETE: {
+        int right = command == XUI_DOC_EDIT_DELETE;
+        int word = key && (key->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT)) == XUI_MOD_CTRL;
         range = e->view.selection; result = doc_render_compare(e->view.renderer, &range.tAnchor, &range.tCaret, &order);
         if (result != XUI_OK) return result;
-        if (!order) { result = doc_editor_horizontal(e, range.tCaret, command == XUI_DOC_EDIT_DELETE, 0, &range.tCaret); if (result != XUI_OK) return result; }
-        return doc_editor_replace(e, &range, "", 0, !interactive ? DOC_EDITOR_PROGRAM : command == XUI_DOC_EDIT_BACKSPACE ? DOC_EDITOR_BACKSPACE : DOC_EDITOR_DELETE);
+        if (!order) {
+            result = doc_editor_horizontal(e, range.tCaret, right, word, &range.tCaret);
+            if (result != XUI_OK) return result;
+        }
+        if (key && !word) kind = right ? DOC_EDITOR_DELETE : DOC_EDITOR_BACKSPACE;
+        return doc_editor_replace(e, &range, "", 0, kind);
+    }
     case XUI_DOC_EDIT_BOLD: case XUI_DOC_EDIT_ITALIC: case XUI_DOC_EDIT_UNDERLINE: case XUI_DOC_EDIT_STRIKE:
     case XUI_DOC_EDIT_CODE: case XUI_DOC_EDIT_SUBSCRIPT: case XUI_DOC_EDIT_SUPERSCRIPT:
     case XUI_DOC_EDIT_HIGHLIGHT:
@@ -3218,7 +3226,7 @@ XUI_API int xuiDocumentEditorExecute(xui_widget w, uint32_t command)
         if (result != XUI_OK) return result;
         if (!state.bEnabled) return state.iDisabledReason;
     }
-    e->action_time = xgeClockMicroseconds(); return doc_editor_execute(e, command, 0);
+    e->action_time = xgeClockMicroseconds(); return doc_editor_execute(e, command, NULL);
 }
 static int doc_editor_composition(doc_editor_data* e, const xui_event_t* event)
 {
@@ -3412,13 +3420,13 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
         xui_doc_command_state_t state = {0};
         command = shift ? XUI_DOC_EDIT_TABLE_PREVIOUS_CELL : XUI_DOC_EDIT_TABLE_NEXT_CELL;
         result = doc_editor_query_command(e, command, &state); if (result != XUI_OK) return result;
-        if (state.bEnabled) return doc_editor_execute(e, command, 1);
+        if (state.bEnabled) return doc_editor_execute(e, command, event);
         command = shift ? XUI_DOC_EDIT_OUTDENT_LIST : XUI_DOC_EDIT_INDENT_LIST;
         result = doc_editor_query_command(e, command, &state); if (result != XUI_OK) return result;
         if (!state.bEnabled) return XUI_ERROR_NOT_FOUND;
     }
     if (command) {
-        return doc_editor_execute(e, command, 1);
+        return doc_editor_execute(e, command, event);
     }
     if (e->composing) return XUI_OK;
     if ((event->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SHIFT)) ==

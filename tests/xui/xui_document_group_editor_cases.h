@@ -103,6 +103,23 @@ static void group_editor_cases(void)
         CHECK(group_undo_count(d) == 3 && xuiEditUndo(editor) == XUI_OK && xuiEditUndo(editor) == XUI_OK);
         group_content(d, "basea"); CHECK(xuiEditUndo(editor) == XUI_OK); group_content(d, "base");
 
+        /* Word deletion follows Ctrl+Arrow across punctuation and a combining mark. */
+        group_reset(context, editor, d); group_typed(context, editor, " cafe\xcc\x81/end");
+        for (i = 0; i < 2; ++i) {
+            int at = i ? 5 : 12;
+            CHECK(xuiEditSetSelection(editor, at, at) == XUI_OK);
+            ordered_key(context, editor, i ? XUI_KEY_DELETE : XUI_KEY_BACKSPACE, XUI_MOD_CTRL);
+            async_editor_flush(context, editor);
+            group_content(d, "base end"); group_selection(editor, 5, 5);
+            CHECK(group_undo_count(d) == 2 && xuiEditUndo(editor) == XUI_OK);
+            group_content(d, mode == 3 ? "base cafe\xcc\x81\\/end" : "base cafe\xcc\x81/end");
+            group_selection(editor, at, at);
+        }
+        CHECK(xuiEditSetSelection(editor, 8, 6) == XUI_OK);
+        ordered_key(context, editor, XUI_KEY_DELETE, XUI_MOD_CTRL); async_editor_flush(context, editor);
+        group_content(d, mode == 3 ? "base ce\xcc\x81\\/end" : "base ce\xcc\x81/end");
+        CHECK(xuiEditUndo(editor) == XUI_OK); group_selection(editor, 8, 6);
+
         /* A saved state stays reachable inside the coalescing interval. */
         group_reset(context, editor, d); group_typed(context, editor, "a");
         CHECK(xuiDocumentAcquireSnapshot(d, &saved) == XUI_OK && xuiDocumentMarkSaved(d, saved) == XUI_OK);
@@ -163,7 +180,7 @@ static void group_editor_cases(void)
         xuiWidgetDestroy(editor); xuiDocumentRelease(d); CHECK(!atomic_load(&allocator.live) && !allocator.errors);
         xuiDestroy(context); proxy.hooks.fontDestroy(&proxy.hooks, font);
     }
-    puts("Document Editor input groups: rich/SOURCE/LIVE/VISUAL, cross-publication typing/deletion, navigation/paste/IME/save boundaries, programmatic batches and Undo/Redo selections passed.");
+    puts("Document Editor input groups: rich/SOURCE/LIVE/VISUAL, cross-publication typing/deletion, word deletion, navigation/paste/IME/save boundaries, programmatic batches and Undo/Redo selections passed.");
 }
 static void group_editor_boundary_cases(void)
 {
