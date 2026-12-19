@@ -6723,6 +6723,20 @@ XUI_API int xuiTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize);
 
 /* 手动绘制使用 xuiDrawReleaseChecked 归还本次获取的引用。控件回调收到的 Draw 仅借用。 */
 XUI_API int xuiDrawBegin(xui_surface pTarget, xui_draw_context* ppDraw);
+/* 可在控件回调或手动 Draw 中调用。坐标、裁剪均相对于当前目标，调用不会结束 Pass。 */
+XUI_API int xuiDrawPoint(xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor);
+XUI_API int xuiDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor);
+XUI_API int xuiDrawTriangleFill(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor);
+XUI_API int xuiDrawTriangleStroke(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor);
+XUI_API int xuiDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
+XUI_API int xuiDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor);
+XUI_API int xuiDrawCircleFill(xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor);
+XUI_API int xuiDrawCircleStroke(xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor);
+XUI_API int xuiDrawMeshTriangles(xui_draw_context pDraw, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags);
+XUI_API int xuiDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags, const xui_text_paint_span_t* pSpans, int iSpanCount);
+XUI_API int xuiDrawClipGet(xui_draw_context pDraw, xui_rect_t* pRect, int* pHasClip);
+XUI_API int xuiDrawClipSet(xui_draw_context pDraw, xui_rect_t tRect);
+XUI_API int xuiDrawClipClear(xui_draw_context pDraw);
 XUI_API int xuiDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
 XUI_API int xuiDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
 XUI_API int xuiDrawSurfaceQuad(xui_draw_context pDraw, xui_surface pSurface, const xui_surface_vertex_t* pVertices, uint32_t iFlags);
@@ -8417,7 +8431,7 @@ XUI_API int xuiChartSetSeriesData(xui_widget pWidget, int iSeries, const xui_cha
 XUI_API int xuiChartSetSeriesColor(xui_widget pWidget, int iSeries, uint32_t iColor);
 /* 读取序列颜色。 */
 XUI_API uint32_t xuiChartGetSeriesColor(xui_widget pWidget, int iSeries);
-/* 设置折线下方面积填充。 */
+/* 设置折线下方面积填充。数值 X 轴的数据需按 X 单调排列，折返时返回 XUI_ERROR_UNSUPPORTED。 */
 XUI_API int xuiChartSetSeriesAreaFill(xui_widget pWidget, int iSeries, int bEnabled, uint32_t iColor);
 /* 输出面积填充色与开关。 */
 XUI_API int xuiChartGetSeriesAreaFill(xui_widget pWidget, int iSeries, uint32_t* pColor);

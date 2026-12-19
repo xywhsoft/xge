@@ -105,6 +105,15 @@ int main(int argc, char** argv)
 	CHECK(xuiDrawSurfaceQuad(draw, foreign, quad, 0) == XUI_ERROR_INVALID_ARGUMENT);
 	CHECK(xuiDrawSurfaceQuad(draw, target, quad, 0) == XUI_ERROR_INVALID_ARGUMENT);
 	OK(xuiDrawSurfaceQuad(draw, source, quad, 0));
+	int clipped = 0;
+	xui_rect_t bounds;
+	OK(xuiDrawClipSet(draw, (xui_rect_t){12, 12, 4, 4}));
+	OK(xuiDrawClipGet(draw, &bounds, &clipped));
+	CHECK(clipped && bounds.fX == 12 && bounds.fW == 4);
+	OK(xuiDrawRectFill(draw, (xui_rect_t){0, 0, 32, 32}, XUI_COLOR_WHITE));
+	OK(xuiDrawClipClear(draw));
+	OK(xuiDrawCircleFill(draw, 26, 8, 3, XUI_COLOR_WHITE));
+	OK(xuiDrawLine(draw, 4, 26, 14, 26, 3, XUI_COLOR_WHITE));
 	xgeClipSetPixels((xge_rect_i_t){1, 1, 28, 28});
 	xge_camera_t saved = xgeCameraGet();
 	CHECK(xuiDrawVisitXge(draw, drawSample, target) == XUI_ERROR);
@@ -126,6 +135,8 @@ int main(int argc, char** argv)
 		CHECK(abs((int)pixels[y][x][2] - 127) <= 1);
 		CHECK(pixels[y][x][3] == 255);
 	}
+	CHECK(!pixels[12][11][3] && pixels[12][12][3] == 255 && !pixels[12][16][3]);
+	CHECK(pixels[8][26][3] == 255 && pixels[26][9][3] == 255);
 	OK(xuiSurfaceReleaseChecked(foreign));
 	OK(xuiSurfaceReleaseChecked(source));
 	OK(xuiSurfaceReleaseChecked(target));

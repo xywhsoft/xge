@@ -230,6 +230,127 @@ XUI_API int xuiDrawBox(xui_draw_context pDraw, xui_rect_t tRect, float fRadius,
 	return __xuiNativeDrawLeave(&tScope, iRet);
 }
 
+int xuiDrawPoint(xui_draw_context pDraw, float fX, float fY, float fSize, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawPoint(pDraw->tOwned.tResource.pProxy, pDraw, fX, fY, fSize, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawLine(pDraw->tOwned.tResource.pProxy, pDraw, fX0, fY0, fX1, fY1, fWidth, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawTriangleFill(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawTriangleFill(pDraw->tOwned.tResource.pProxy, pDraw, tA, tB, tC, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawTriangleStroke(xui_draw_context pDraw, xui_vec2_t tA, xui_vec2_t tB, xui_vec2_t tC, float fWidth, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawTriangleStroke(pDraw->tOwned.tResource.pProxy, pDraw, tA, tB, tC, fWidth, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawRectFill(pDraw->tOwned.tResource.pProxy, pDraw, tRect, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawRectStroke(pDraw->tOwned.tResource.pProxy, pDraw, tRect, fWidth, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawCircleFill(xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawCircleFill(pDraw->tOwned.tResource.pProxy, pDraw, fX, fY, fRadius, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawCircleStroke(xui_draw_context pDraw, float fX, float fY, float fRadius, float fWidth, uint32_t iColor)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawCircleStroke(pDraw->tOwned.tResource.pProxy, pDraw, fX, fY, fRadius, fWidth, iColor);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawMeshTriangles(xui_draw_context pDraw, const xui_mesh_vertex_t* pVertices, int iVertexCount, const uint32_t* pIndices, int iIndexCount, uint32_t iFlags)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawMeshTriangles(pDraw->tOwned.tResource.pProxy, pDraw, pVertices, iVertexCount, pIndices, iIndexCount, iFlags);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags, const xui_text_paint_span_t* pSpans, int iSpanCount)
+{
+	if ( !pTextItem || pTextItem->iSize < sizeof(*pTextItem) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( __xuiFontOwner(pTextItem->pFont) != pDraw->tOwned.tResource.pProxy )
+		iRet = XUI_ERROR_INVALID_ARGUMENT;
+	else
+		iRet = xuiInternalDrawTextSpans(pDraw->tOwned.tResource.pProxy, pDraw, pTextItem, tRect, iColor, iFlags, pSpans, iSpanCount);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawClipGet(xui_draw_context pDraw, xui_rect_t* pRect, int* pHasClip)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawClipGet(pDraw->tOwned.tResource.pProxy, pDraw, pRect, pHasClip);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawClipSet(xui_draw_context pDraw, xui_rect_t tRect)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawClipSet(pDraw->tOwned.tResource.pProxy, pDraw, tRect);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
+int xuiDrawClipClear(xui_draw_context pDraw)
+{
+	xui_draw_scope_t tScope = {0};
+	int iRet = __xuiNativeDrawEnter(pDraw, &tScope);
+	if ( iRet != XUI_OK ) return iRet;
+	iRet = xuiInternalDrawClipClear(pDraw->tOwned.tResource.pProxy, pDraw);
+	return __xuiNativeDrawLeave(&tScope, iRet);
+}
+
 int xuiDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	xui_draw_scope_t tScope = {0};
