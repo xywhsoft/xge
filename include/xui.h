@@ -11547,6 +11547,9 @@ XUI_API int xuiAccordionGetChangeCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiWindowGetType(xui_context pContext);
 /* 创建 MDI 虚拟窗口（标题栏/拖动/缩放/折叠/最大化）。 */
 XUI_API int xuiWindowCreate(xui_context pContext, xui_widget* ppWidget, const xui_window_desc_t* pDesc);
+/* 外框圆角（window.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiWindowSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiWindowGetRadius(xui_widget pWidget);
 /* 注册关闭完成通知；回调在窗口隐藏后运行，可销毁窗口或其上下文。 */
 XUI_API int xuiWindowSetClose(xui_widget pWidget, xui_window_close_proc onClose, void* pUser);
 /* 注册带所有者的关闭完成通知；响应关闭请求并隐藏窗口后调用，回调可销毁窗口或上下文。 */
@@ -11684,6 +11687,9 @@ XUI_API int xuiWindowGetCloseCount(xui_widget pWidget);
 XUI_API xui_widget_type xuiDockPanelGetType(xui_context pContext);
 /* 创建停靠面板（窗槽/窗格/区域三级结构，MDI 布局宿主）。 */
 XUI_API int xuiDockPanelCreate(xui_context pContext, xui_widget* ppWidget, const xui_dock_panel_desc_t* pDesc);
+/* 外框圆角（dockpanel.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiDockPanelSetRadius(xui_widget pWidget, float fRadius);
+XUI_API float xuiDockPanelGetRadius(xui_widget pWidget);
 /* 清空全部停靠窗口与布局。 */
 XUI_API int xuiDockPanelClear(xui_widget pWidget);
 /* 添加停靠窗口；返回窗口句柄。标题会被复制，内容控件会重设父级到内部宿主，
@@ -11859,6 +11865,9 @@ XUI_API int xuiDockPanelGetWindowChangeCount(xui_widget pWidget);
 /* 创建消息框（模态对话框，内建四态图标）；失败时总会清空 *ppBox。 */
 #if XUI_ENABLE_MSGBOX
 XUI_API int xuiMsgBoxCreate(xui_context pContext, xui_msgbox* ppBox, const xui_msgbox_desc_t* pDesc);
+/* 外框圆角（window.radius）。0 为直角，XUI_RADIUS_CAPSULE 为胶囊。Getter 返回实例值。 */
+XUI_API int xuiMsgBoxSetRadius(xui_msgbox pBox, float fRadius);
+XUI_API float xuiMsgBoxGetRadius(xui_msgbox pBox);
 /* 创建或复用已关闭的消息框并显示。*ppBox 为 NULL 时创建；非 NULL 时必须属于
  * pContext。复用时仅更新描述中明确提供的文本、样式和模态字段，字体不可变。 */
 XUI_API int xuiMsgBoxShow(xui_context pContext, xui_msgbox* ppBox, const xui_msgbox_desc_t* pDesc);

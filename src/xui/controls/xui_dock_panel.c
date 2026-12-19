@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_DOCK_PANEL
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #include "../core/xui_tab_strip_internal.h"
 
@@ -213,6 +214,7 @@ struct xui_dock_panel_data_t {
 	int iLayoutChangeCount;
 	int iWindowChangeCount;
 	int bTabScrollButtonsVisible;
+	float fRadius;
 };
 
 static xui_dock_panel_data_t* __xuiDockPanelGetData(xui_widget pWidget);
@@ -396,6 +398,7 @@ static int __xuiDockSyncMenuFonts(xui_dock_panel_data_t* pData, xui_font pFont, 
 
 static void __xuiDockRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "dockpanel.radius");
 	static const char* arrExtraNames[] = {
 		"dockpanel.button.icon_color", "dockpanel.button.disabled_color",
 		"dockpanel.button.close_icon_color", "dockpanel.auto_hide.border_color",
@@ -779,24 +782,25 @@ static int __xuiDockDrawLine(xui_draw_context pDraw, float x0, float y0, float x
 	return XUI_OK;
 }
 
-static int __xuiDockDrawEdgeRect(xui_draw_context pDraw, xui_rect_t r, uint32_t c, int bLeft, int bTop, int bRight, int bBottom)
+static int __xuiDockDrawEdgeRect(xui_draw_context pDraw, xui_rect_t outer, float radius,
+	xui_rect_t r, uint32_t c, int bLeft, int bTop, int bRight, int bBottom)
 {
 	int ret;
 	if ( (__xuiDockAlpha(c) == 0) || !__xuiDockRectRenderable(r) ) return XUI_OK;
 	if ( bTop ) {
-		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX, r.fY, r.fW, 1.0f), c);
+		ret = xuiInternalFillBoxPart(pDraw, outer, __xuiDockRect(r.fX, r.fY, r.fW, 1.0f), radius, c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( bLeft ) {
-		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX, r.fY, 1.0f, r.fH), c);
+		ret = xuiInternalFillBoxPart(pDraw, outer, __xuiDockRect(r.fX, r.fY, 1.0f, r.fH), radius, c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( bRight ) {
-		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX + r.fW - 1.0f, r.fY, 1.0f, r.fH), c);
+		ret = xuiInternalFillBoxPart(pDraw, outer, __xuiDockRect(r.fX + r.fW - 1.0f, r.fY, 1.0f, r.fH), radius, c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( bBottom ) {
-		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(r.fX, r.fY + r.fH - 1.0f, r.fW, 1.0f), c);
+		ret = xuiInternalFillBoxPart(pDraw, outer, __xuiDockRect(r.fX, r.fY + r.fH - 1.0f, r.fW, 1.0f), radius, c);
 		if ( ret != XUI_OK ) return ret;
 	}
 	return XUI_OK;
@@ -6403,7 +6407,8 @@ static int __xuiDockHostRender(xui_widget pHost, xui_draw_context pDraw, uint32_
 	return __xuiDockDrawRectStroke(pDraw, r, borderWidth, borderColor);
 }
 
-static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData, xui_dock_pane_slot_t* pPane)
+static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_dock_panel_data_t* pData,
+	xui_dock_pane_slot_t* pPane, xui_rect_t outer, float radius)
 {
 	const xui_dock_panel_colors_t* c = __xuiDockColors(pData);
 	xui_dock_panel_metrics_t* m = &pData->tMetrics;
@@ -6418,10 +6423,10 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 	pFont = __xuiDockResolveFont(pWidget, pData->pFont);
 	activeWindow = __xuiDockPaneActiveWindow(pPane);
 	bTabs = __xuiDockPaneUsesTabs(pPane);
-	ret = __xuiDockDrawFill(pDraw, pPane->tRect, c->iPaneColor);
+	ret = xuiInternalFillBoxPart(pDraw, outer, pPane->tRect, radius, c->iPaneColor);
 	if ( ret != XUI_OK ) return ret;
 	if ( pPane->tClientRect.fW > 0.0f && pPane->tClientRect.fH > 0.0f ) {
-		ret = __xuiDockDrawFill(pDraw, pPane->tClientRect, c->iClientColor);
+		ret = xuiInternalFillBoxPart(pDraw, outer, pPane->tClientRect, radius, c->iClientColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( !bTabs && __xuiDockRectRenderable(pPane->tCaptionRect) ) {
@@ -6431,17 +6436,17 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 		if ( pPane->tOptionRect.fW > 0.0f && pPane->tOptionRect.fX < textRight ) textRight = pPane->tOptionRect.fX - 4.0f;
 		if ( pPane->tPinRect.fW > 0.0f && pPane->tPinRect.fX < textRight ) textRight = pPane->tPinRect.fX - 4.0f;
 		if ( pPane->tCloseRect.fW > 0.0f && pPane->tCloseRect.fX < textRight ) textRight = pPane->tCloseRect.fX - 4.0f;
-		ret = __xuiDockDrawFill(pDraw, caption, c->iCaptionColor);
+		ret = xuiInternalFillBoxPart(pDraw, outer, caption, radius, c->iCaptionColor);
 		if ( ret != XUI_OK ) return ret;
 		if ( active != NULL ) {
 			ret = __xuiDockDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=active->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, __xuiDockRect(caption.fX + 8.0f, caption.fY, __xuiDockMax(0.0f, textRight - caption.fX - 8.0f), caption.fH), c->iCaptionTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( ret != XUI_OK ) return ret;
 		}
-		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(caption.fX, caption.fY + caption.fH - 1.0f, caption.fW, 1.0f), c->iBorderColor);
+		ret = xuiInternalFillBoxPart(pDraw, outer, __xuiDockRect(caption.fX, caption.fY + caption.fH - 1.0f, caption.fW, 1.0f), radius, c->iBorderColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	if ( __xuiDockRectRenderable(pPane->tTabStripRect) ) {
-		ret = __xuiDockDrawFill(pDraw, pPane->tTabStripRect, c->iPaneColor);
+		ret = xuiInternalFillBoxPart(pDraw, outer, pPane->tTabStripRect, radius, c->iPaneColor);
 		if ( ret != XUI_OK ) return ret;
 	}
 	activeTab = __xuiDockRect(0.0f, 0.0f, 0.0f, 0.0f);
@@ -6489,9 +6494,9 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 			border = __xuiDockStyleColor(pData, "dockpanel.tab.disabled_border_color", XUI_COLOR_RGBA(150, 174, 198, 155));
 			text = __xuiDockStyleColor(pData, "dockpanel.tab.disabled_text_color", XUI_COLOR_RGBA(112, 132, 154, 185));
 		}
-		ret = __xuiDockDrawFill(pDraw, tab, fill);
+		ret = xuiInternalFillBoxPart(pDraw, outer, tab, radius, fill);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawEdgeRect(pDraw, tab, border, 1, 1, 1, 1);
+		ret = __xuiDockDrawEdgeRect(pDraw, outer, radius, tab, border, 1, 1, 1, 1);
 		if ( ret != XUI_OK ) return ret;
 		close = w->tTabCloseRect;
 		textRight = tab.fX + tab.fW - m->fTabPaddingX;
@@ -6503,11 +6508,11 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 	}
 	if ( __xuiDockRectRenderable(activeTab) ) {
 		xui_dock_window_slot_t* active = __xuiDockWindowAt(pData, activeWindow);
-		ret = __xuiDockDrawFill(pDraw, activeTab, c->iActiveTabColor);
+		ret = xuiInternalFillBoxPart(pDraw, outer, activeTab, radius, c->iActiveTabColor);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawEdgeRect(pDraw, activeTab, c->iBorderColor, 1, 1, 1, 0);
+		ret = __xuiDockDrawEdgeRect(pDraw, outer, radius, activeTab, c->iBorderColor, 1, 1, 1, 0);
 		if ( ret != XUI_OK ) return ret;
-		ret = __xuiDockDrawFill(pDraw, __xuiDockRect(activeTab.fX + 1.0f, activeTab.fY + 1.0f, __xuiDockMax(0.0f, activeTab.fW - 2.0f), 2.0f),
+		ret = xuiInternalFillBoxPart(pDraw, outer, __xuiDockRect(activeTab.fX + 1.0f, activeTab.fY + 1.0f, __xuiDockMax(0.0f, activeTab.fW - 2.0f), 2.0f), radius,
 			__xuiDockStyleColor(pData, "dockpanel.tab.indicator_color", XUI_COLOR_RGBA(238, 126, 24, 255)));
 		if ( ret != XUI_OK ) return ret;
 		if ( active != NULL ) {
@@ -6540,6 +6545,9 @@ static int __xuiDockDrawPane(xui_widget pWidget, xui_draw_context pDraw, xui_doc
 	if ( ret != XUI_OK ) return ret;
 	ret = __xuiDockDrawPaneButton(pWidget, pDraw, pData, pPane->tOptionRect, "dock_pane_option", pData->iHoverType == XUI_DOCK_PANEL_HIT_PANE_OPTION && pData->iHoverPane == pPane->iPane, 1);
 	if ( ret != XUI_OK ) return ret;
+	if ( radius != 0 ) {
+		return xuiInternalDrawBox(pDraw, pPane->tRect, radius, 0, m->fBorderWidth, c->iBorderColor);
+	}
 	ret = __xuiDockDrawStroke(pDraw, pPane->tRect, m->fBorderWidth, c->iBorderColor);
 	return ret;
 }
@@ -6717,17 +6725,18 @@ static int __xuiDockCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	pData = (xui_dock_panel_data_t*)pUser;
 	if ( (pWidget == NULL) || (pDraw == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	r = xuiWidgetGetContentRect(pWidget);
-	ret = __xuiDockDrawFill(pDraw, r, __xuiDockColors(pData)->iBackgroundColor);
+	float radius = xuiInternalStyleRadius(pWidget, "dockpanel.radius", pData->fRadius);
+	ret = xuiInternalDrawBox(pDraw, r, radius, __xuiDockColors(pData)->iBackgroundColor, 0, 0);
 	if ( ret != XUI_OK ) return ret;
 	for ( i = 0; i < XUI_DOCK_PANEL_REGION_COUNT; i++ ) {
 		if ( pData->arrRegions[i].iRootNode >= 0 ) {
-			ret = __xuiDockDrawFill(pDraw, pData->arrRegions[i].tRect, __xuiDockColors(pData)->iPaneColor);
+			ret = xuiInternalFillBoxPart(pDraw, r, pData->arrRegions[i].tRect, radius, __xuiDockColors(pData)->iPaneColor);
 			if ( ret != XUI_OK ) return ret;
 		}
 		if ( pData->arrRegions[i].tSplitterRect.fW > 0.0f && pData->arrRegions[i].tSplitterRect.fH > 0.0f ) {
 			uint32_t color = (pData->iDragType == XUI_DOCK_DRAG_SPLITTER && pData->iDragRegion == i) ? __xuiDockColors(pData)->iSplitterActiveColor :
 				((pData->iHoverType == XUI_DOCK_PANEL_HIT_SPLITTER && pData->iHoverRegion == i) ? __xuiDockColors(pData)->iSplitterHoverColor : __xuiDockColors(pData)->iSplitterColor);
-			ret = __xuiDockDrawFill(pDraw, pData->arrRegions[i].tSplitterRect, color);
+			ret = xuiInternalFillBoxPart(pDraw, r, pData->arrRegions[i].tSplitterRect, radius, color);
 			if ( ret != XUI_OK ) return ret;
 		}
 	}
@@ -6737,11 +6746,11 @@ static int __xuiDockCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 		if ( !n->bUsed || n->iType != XUI_DOCK_NODE_SPLIT ) continue;
 		color = (pData->iDragType == XUI_DOCK_DRAG_SPLITTER && pData->iDragNode == i) ? __xuiDockColors(pData)->iSplitterActiveColor :
 			((pData->iHoverType == XUI_DOCK_PANEL_HIT_SPLITTER && pData->iHoverNode == i) ? __xuiDockColors(pData)->iSplitterHoverColor : __xuiDockColors(pData)->iSplitterColor);
-		ret = __xuiDockDrawFill(pDraw, n->tSplitterRect, color);
+		ret = xuiInternalFillBoxPart(pDraw, r, n->tSplitterRect, radius, color);
 		if ( ret != XUI_OK ) return ret;
 	}
 	for ( i = 0; i < XUI_DOCK_PANEL_PANE_CAPACITY; i++ ) {
-		ret = __xuiDockDrawPane(pWidget, pDraw, pData, &pData->arrPanes[i]);
+		ret = __xuiDockDrawPane(pWidget, pDraw, pData, &pData->arrPanes[i], r, radius);
 		if ( ret != XUI_OK ) return ret;
 	}
 	ret = __xuiDockDrawAutoHide(pWidget, pDraw, pData);
@@ -7154,6 +7163,18 @@ XUI_API int xuiDockPanelCreate(xui_context pContext, xui_widget* ppWidget, const
 	pType = xuiDockPanelGetType(pContext);
 	if ( pType == NULL ) return XUI_ERROR_NOT_INITIALIZED;
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
+}
+
+XUI_API int xuiDockPanelSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
+	return xuiInternalSetRadius(pWidget, pData ? &pData->fRadius : NULL, fRadius);
+}
+
+XUI_API float xuiDockPanelGetRadius(xui_widget pWidget)
+{
+	xui_dock_panel_data_t* pData = __xuiDockPanelGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 static int __xuiDockClear(xui_widget pWidget, xui_dock_panel_data_t* pData, xvalue*** pppRetired)

@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_MSGBOX
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_callback_hold_internal.h"
 #include "xui_text_internal.h"
 #include "xui_owned_manager.h"
@@ -1159,6 +1160,14 @@ static int __xuiMsgBoxClientRender(xui_widget pWidget, xui_draw_context pDraw, u
 	iColor = __xuiMsgBoxColor(pBox, "window.client.color", iColor);
 	iColor = __xuiMsgBoxColor(pBox, "msgbox.client.color", iColor);
 	if ((iColor & 0xffu) == 0u) return XUI_OK;
+	float fRadius = xuiInternalStyleRadius(pBox->pWindow, "window.radius", xuiWindowGetRadius(pBox->pWindow));
+	if ( fRadius != 0 ) {
+		xui_rect_t tOuter = xuiInternalBoxInPart(pBox->pWindow, pWidget);
+		float fBorder = 0;
+		(void)xuiWindowGetChrome(pBox->pWindow, NULL, &fBorder, NULL, NULL);
+		return xuiInternalFillBoxPart(pDraw, xuiInternalInsetRect(tOuter, fBorder), xuiWidgetGetContentRect(pWidget),
+			xuiInternalInsetRadius(tOuter, fRadius, fBorder), iColor);
+	}
 	return xuiInternalDrawRectFill(pDraw, xuiWidgetGetContentRect(pWidget), iColor);
 }
 
@@ -2298,6 +2307,22 @@ XUI_API int xuiMsgBoxGetMetrics(xui_msgbox pBox, xui_msgbox_metrics_t* pMetrics)
 	*pMetrics = pBox->tMetrics;
 	pMetrics->iSize = sizeof(*pMetrics);
 	return ((XUI_OK));
+}
+
+XUI_API int xuiMsgBoxSetRadius(xui_msgbox pBox, float fRadius)
+{
+    if(!pBox || pBox->iMagic!=XUI_MSGBOX_MAGIC)return XUI_ERROR_INVALID_ARGUMENT;
+    xui_manager_scope_t managerCall={0};
+    int managerAdmission=xuiInternalManagerScopeBegin(&pBox->tOwned,&managerCall);
+    if(managerAdmission!=XUI_OK)return managerAdmission;
+	if ( !__xuiMsgBoxValid(pBox) ) XUI_MSGBOX_STATUS_RETURN(XUI_ERROR_INVALID_ARGUMENT);
+	XUI_MSGBOX_STATUS_RETURN(xuiWindowSetRadius(pBox->pWindow, fRadius));
+}
+
+XUI_API float xuiMsgBoxGetRadius(xui_msgbox pBox)
+{
+	if ( xuiInternalManagerReadStatus(pBox ? &pBox->tOwned : NULL) != XUI_OK ) return 0.0f;
+	return __xuiMsgBoxValid(pBox) ? xuiWindowGetRadius(pBox->pWindow) : 0.0f;
 }
 
 XUI_API int xuiMsgBoxSetColors(xui_msgbox pBox, const xui_msgbox_colors_t* pColors)

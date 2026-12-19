@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_WINDOW
 #include "xui_internal.h"
+#include "xui_box.h"
 #include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
@@ -89,6 +90,7 @@ typedef struct xui_window_data_t {
 	int iCloseCount;
 	uint32_t iChromeStyleVersion;
 	xui_surface_dependency_t tIconDependency;
+	float fRadius;
 } xui_window_data_t;
 
 /* Typed native snapshot, retained through the callback's physical return.
@@ -1081,7 +1083,10 @@ static int __xuiWindowButtonRender(xui_widget pButton, xui_draw_context pDraw, u
 	}
 	iIcon = (iPart == XUI_WINDOW_PART_CLOSE) ? tResolved.iCloseIconColor :
 		(pData->bActive ? tResolved.iTitleTextColor : tResolved.iInactiveTitleTextColor);
-	iRet = __xuiWindowDrawRectFill(pDraw, tRect, iFill);
+	float fRadius = xuiInternalStyleRadius(pWindow, "window.radius", pData->fRadius);
+	iRet = fRadius == 0 ? __xuiWindowDrawRectFill(pDraw, tRect, iFill) :
+		xuiInternalFillBoxPart(pDraw, xuiInternalInsetRect(xuiInternalBoxInPart(pWindow, pButton), tResolved.fBorderWidth),
+			tRect, xuiInternalInsetRadius(xuiWidgetGetRect(pWindow), fRadius, tResolved.fBorderWidth), iFill);
 	if ( iRet != XUI_OK ) return iRet;
 	tIcon = xuiInternalRectFromFloatNearest(tRect.fX + (tRect.fW - 10.0f) * 0.5f,
 		tRect.fY + (tRect.fH - 10.0f) * 0.5f, 10.0f, 10.0f);
@@ -1223,6 +1228,13 @@ static int __xuiWindowClientRender(xui_widget pClient, xui_draw_context pDraw, u
 	tRect = xuiWidgetGetRect(pClient);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
+	float fRadius = xuiInternalStyleRadius(pWindow, "window.radius", pData->fRadius);
+	if ( fRadius != 0 ) {
+		xui_rect_t tOuter = xuiInternalBoxInPart(pWindow, pClient);
+		float fBorder = tResolved.fBorderWidth;
+		return xuiInternalFillBoxPart(pDraw, xuiInternalInsetRect(tOuter, fBorder), xuiInternalSnapRect(tRect),
+			xuiInternalInsetRadius(tOuter, fRadius, fBorder), tResolved.iClientColor);
+	}
 	return __xuiWindowDrawRectFill(pDraw, xuiInternalSnapRect(tRect), tResolved.iClientColor);
 }
 
@@ -1255,19 +1267,20 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	iBorder = pData->bActive ? tResolved.iActiveBorderColor : tResolved.iBorderColor;
 	iTitle = pData->bActive ? tResolved.iTitleBarColor : tResolved.iInactiveTitleBarColor;
 	iTitleText = pData->bActive ? tResolved.iTitleTextColor : tResolved.iInactiveTitleTextColor;
-	iRet = __xuiWindowDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
+	float fRadius = xuiInternalStyleRadius(pWidget, "window.radius", pData->fRadius);
+	iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, tResolved.iBackgroundColor, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->bShowTitleBar && pData->tTitleBarRect.fW > 0 && pData->tTitleBarRect.fH > 0 ) {
 		tTitle = pData->tTitleBarRect;
 		tTitle = xuiInternalSnapRect(tTitle);
-		iRet = __xuiWindowDrawRectFill(pDraw, tTitle, iTitle);
+		iRet = xuiInternalFillBoxPart(pDraw, tRect, tTitle, fRadius, iTitle);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( tTitle.fH > 1.0f ) {
-			iRet = __xuiWindowDrawRectFill(pDraw, (xui_rect_t){tTitle.fX, tTitle.fY + tTitle.fH - 1.0f, tTitle.fW, 1.0f}, iBorder);
+			iRet = xuiInternalFillBoxPart(pDraw, tRect, (xui_rect_t){tTitle.fX, tTitle.fY + tTitle.fH - 1.0f, tTitle.fW, 1.0f}, fRadius, iBorder);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( pData->bTopMost ) {
-			iRet = __xuiWindowDrawRectFill(pDraw, (xui_rect_t){tTitle.fX, tTitle.fY, tTitle.fW, tTitle.fH < 2 ? tTitle.fH : 2}, tResolved.iTopMostColor);
+			iRet = xuiInternalFillBoxPart(pDraw, tRect, (xui_rect_t){tTitle.fX, tTitle.fY, tTitle.fW, tTitle.fH < 2 ? tTitle.fH : 2}, fRadius, tResolved.iTopMostColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		tText = tTitle;
@@ -1296,6 +1309,7 @@ static int __xuiWindowCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			}
 		}
 	}
+	if ( fRadius != 0 ) return xuiInternalDrawBox(pDraw, tRect, fRadius, 0, tResolved.fBorderWidth, iBorder);
 	return __xuiWindowDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, iBorder);
 }
 
@@ -1926,6 +1940,7 @@ static int __xuiWindowPreparePaint(xui_widget pWidget)
 
 static int __xuiWindowRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
+	xuiInternalRegisterRadius(pContext, pType, "window.radius");
 	static const struct {const char* name;int type;uint32_t dirty;uint32_t flags;} properties[] = {
 		{"font.name", XUI_STYLE_VALUE_STRING, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED},
 		{"window.background.color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0},
@@ -2097,6 +2112,22 @@ int xuiInternalWindowCreatePart(xui_widget pOwner,xui_widget* ppWidget,const xui
     int status=__xuiWindowCreateWithOwner(context,ppWidget,pDesc,pOwner);
     xuiInternalOperationLeave(context);
     return status;
+}
+
+XUI_API int xuiWindowSetRadius(xui_widget pWidget, float fRadius)
+{
+	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
+	if ( !pData || !xuiInternalRadiusValid(fRadius) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->fRadius == fRadius ) return XUI_OK;
+	int iRet = __xuiWindowInvalidateVisualTree(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet == XUI_OK ) pData->fRadius = fRadius;
+	return iRet;
+}
+
+XUI_API float xuiWindowGetRadius(xui_widget pWidget)
+{
+	xui_window_data_t* pData = __xuiWindowGetData(pWidget);
+	return pData ? pData->fRadius : 0.0f;
 }
 
 
