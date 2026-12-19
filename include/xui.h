@@ -6695,6 +6695,41 @@ XUI_API int xuiContextXgeClearSurface(xui_context pContext, xui_surface pTarget,
 /* Draws a region of a surface from the context's default XGE proxy into the active XGE pass. */
 XUI_API int xuiContextXgeDrawSurface(xui_context pContext, xui_surface pSurface, xui_rect_t tSrc,
     xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
+/* 创建独立的控件树，与已有上下文共享字体和图像。两个上下文可独立销毁。 */
+XUI_API int xuiCreateShared(xui_context pSource, const xui_context_desc_t* pDesc, xui_context* ppContext);
+
+/* 图像由创建它的资源组持有。使用 xuiSurfaceReleaseChecked 释放应用的引用。 */
+XUI_API int xuiSurfaceCreate(xui_context pContext, xui_surface* ppSurface, const xui_surface_desc_t* pDesc);
+XUI_API int xuiSurfaceLoadFile(xui_context pContext, xui_surface* ppSurface, const char* sPath, uint32_t iFlags);
+XUI_API int xuiSurfaceLoadMemory(xui_context pContext, xui_surface* ppSurface, const void* pData, int iSize, uint32_t iFlags);
+XUI_API int xuiSurfaceLoadSvgFile(xui_context pContext, xui_surface* ppSurface, const char* sPath, int iWidth, int iHeight, uint32_t iFlags);
+XUI_API int xuiSurfaceLoadSvgMemory(xui_context pContext, xui_surface* ppSurface, const void* pData, int iSize, int iWidth, int iHeight, uint32_t iFlags);
+XUI_API int xuiSurfaceGetDesc(xui_surface pSurface, xui_surface_desc_t* pDesc);
+XUI_API int xuiSurfaceGetGeneration(xui_surface pSurface, uint32_t* pGeneration);
+XUI_API int xuiSurfaceGetSampler(xui_surface pSurface, xui_surface_sampler_t* pSampler);
+XUI_API int xuiSurfaceSetSampler(xui_surface pSurface, const xui_surface_sampler_t* pSampler);
+XUI_API int xuiSurfaceReadRGBA(xui_surface pSurface, void* pPixels, int iStride);
+XUI_API int xuiSurfaceUpdateRGBA(xui_surface pSurface, xui_rect_i_t tRect, const void* pPixels, int iStride);
+XUI_API int xuiSurfaceClear(xui_surface pTarget, uint32_t iColor);
+XUI_API int xuiSurfaceClearRect(xui_surface pTarget, xui_rect_t tRect, uint32_t iColor);
+
+/* 字体和字形测量保留原有上下文及 UTF-8 字节范围。 */
+XUI_API int xuiFontLoadMemory(xui_context pContext, xui_font* ppFont, const void* pData, int iSize, float fSize, uint32_t iFlags);
+XUI_API int xuiFontLoadSystem(xui_context pContext, xui_font* ppFont, const xui_system_font_desc_t* pDesc);
+XUI_API int xuiFontCreateSized(xui_font pSource, xui_font* ppFont, float fSize);
+XUI_API int xuiFontGetMetrics(xui_font pFont, xui_font_metrics_t* pMetrics);
+XUI_API int xuiTextMeasure(const xui_text_item_t* pTextItem, xui_vec2_t* pSize);
+
+/* 手动绘制使用 xuiDrawReleaseChecked 归还本次获取的引用。控件回调收到的 Draw 仅借用。 */
+XUI_API int xuiDrawBegin(xui_surface pTarget, xui_draw_context* ppDraw);
+XUI_API int xuiDrawClearRect(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor);
+XUI_API int xuiDrawSurface(xui_draw_context pDraw, xui_surface pSurface, xui_rect_t tSrc, xui_rect_t tDst, uint32_t iColor, uint32_t iFlags);
+XUI_API int xuiDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags);
+/* 回调可直接使用当前 XGE Pass。离开时恢复相机、视口和裁剪。
+ * 回调应配对结束自己开启的 Pass，不能结束借用的 Pass 或将其带出回调。 */
+typedef int (*xui_draw_xge_visit_proc)(xui_draw_context pDraw, void* pUser);
+XUI_API int xuiDrawVisitXge(xui_draw_context pDraw, xui_draw_xge_visit_proc onDraw, void* pUser);
+
 /* Managed-context variant with an explicit system-font policy descriptor. */
 XUI_API int xuiCreateOwnedEx(xui_proxy pProxy, const xui_context_desc_t* pDesc, xui_context* ppContext);
 /* Borrows the Context's managed Proxy without adding a reference. Returns
@@ -6867,6 +6902,7 @@ typedef struct xui_surface_read_extent_t {
 	int iWidth;
 	int iHeight;
 } xui_surface_read_extent_t;
+XUI_API int xuiSurfaceGetReadExtent(xui_surface pSurface, xui_surface_read_extent_t* pExtent);
 /* Query the fixed RGBA extent of a matching custom value-owned Surface on
  * its creator thread. The first query may call surfaceGetDesc; reentrant
  * first queries are busy. Failure leaves *pExtent unchanged. */

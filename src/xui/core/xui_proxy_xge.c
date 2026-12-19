@@ -2286,24 +2286,6 @@ int xuiInternalDrawBox(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tRec
 	return XUI_OK;
 }
 
-XUI_API int xuiDrawBox(xui_draw_context pDraw, xui_rect_t tRect, float fRadius,
-	uint32_t iFillColor, float fBorderWidth, uint32_t iBorderColor)
-{
-	if ( !xuiInternalRadiusValid(fRadius) || !isfinite(fBorderWidth) || fBorderWidth < 0.0f ||
-	     fBorderWidth > XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
-	xui_draw_scope_t tScope = {0};
-	int iRet = xuiDrawCallScopeBegin(pDraw, &tScope);
-	if ( iRet != XUI_OK ) return iRet;
-	xui_proxy pProxy = xuiDrawGetProxy(pDraw);
-	if ( !pProxy || pProxy->drawBegin != __xuiProxyXgeManualDrawBegin ) {
-		iRet = XUI_ERROR_UNSUPPORTED;
-	} else {
-		iRet = xuiInternalDrawBox(pProxy, pDraw, tRect, fRadius, iFillColor, fBorderWidth, iBorderColor);
-	}
-	int iEnd = xuiDrawCallScopeEnd(&tScope);
-	return iRet == XUI_OK ? iEnd : iRet;
-}
-
 /* Reveal a portion of the outer silhouette without allocating a mask.
  * Keep a straight internal edge even for a one-pixel progress value. */
 int xuiInternalFillBoxPart(xui_proxy pProxy, xui_draw_context pDraw, xui_rect_t tBox,
@@ -3898,6 +3880,8 @@ int xuiContextXgeDrawSurface(xui_context context,xui_surface surface,xui_rect_t 
     }
     return __xuiProxyXgeSurfaceDraw(proxy,surface,source,destination,color,flags);
 }
+
+#include "xui_xge_resources.inl"
 
 int xuiInternalXgeLoadSvgIcon(xui_proxy proxy,xui_surface* output,const char* path,
     const void* memory,int size,int width,int height)

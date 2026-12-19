@@ -102,9 +102,8 @@ static void compose(void)
 	xge_pass_t pass = {0};
 	OK(xgeRenderTargetCreate(&host, 64, 64));
 	OK(xuiContextXgeClearSurface(ui, target, 0));
-	xui_proxy proxy = xuiGetProxyOwned(ui);
 	uint32_t before, after;
-	OK(proxy->surfaceGetGeneration(proxy, target, &before));
+	OK(xuiSurfaceGetGeneration(target, &before));
 	xgePassInit(&pass, &host, 0, 0);
 	OK(xgePassBegin(&pass));
 	xge_camera_t camera = xgeCameraDefault(64, 64);
@@ -120,7 +119,7 @@ static void compose(void)
 	REQUIRE(clip.iX == 8 && clip.iY == 9 && clip.iW == 25 && clip.iH == 26);
 	REQUIRE(xgeCameraGet().fRotation == camera.fRotation);
 	OK(xgePassEnd(&pass));
-	OK(proxy->surfaceGetGeneration(proxy, target, &after));
+	OK(xuiSurfaceGetGeneration(target, &after));
 	REQUIRE(after == before + 1);
 	OK(xuiContextXgeReadSurfaceRGBA(ui, target, pixels, W * 4));
 	REQUIRE(!memcmp(reference, pixels, sizeof(pixels)));

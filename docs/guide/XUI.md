@@ -14,6 +14,14 @@ XUI 是 XGE 附带的保留式 UI 库。它提供 context、控件树、布局�
 
 默认字体采用按需加载的 `AUTO` 策略。自带字体的应用可设置 `desc.iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED`，详见 [系统字体与字体加载策略](FONTS.md)。
 
+## 资源与自绘
+
+- 用 `xuiSurfaceCreate(ui, &target, &desc)` 创建纹理或绘制目标。`xuiSurfaceGetDesc`、`xuiSurfaceReadRGBA`、`xuiSurfaceUpdateRGBA` 和采样器接口直接接受图像句柄。`xuiContextXgeDrawSurface` 将结果贴到当前 XGE Pass。
+- 每个新上下文有自己的资源组。需要为同一组字体、纹理建立独立控件树时，使用 `xuiCreateShared(ui, &desc, &second)`。销毁第一个上下文后，另一个上下文和应用持有的资源仍可继续使用。独立资源组之间不能交叉绘制。
+- 控件回调借用 `xui_draw_context`，可以调用 `xuiDrawBox`、`xuiDrawSurface` 和 `xuiDrawText`。用 `xuiDrawVisitXge(draw, onDraw, user)` 在回调内直接使用 XGE 像素图元。回调返回时恢复相机、视口与裁剪，即使返回错误也会标记目标可能被写入。回调应在返回前结束自己开启的所有嵌套 Pass，并保持借用的 Pass 有效。
+- 手动绘制需在没有活动 Pass 时调用 `xuiDrawBegin(target, &draw)`，完成后用 `xuiDrawReleaseChecked(draw)` 归还自己的引用。控件回调收到的 Draw 由框架释放。
+- 创建图像、字体和绘制操作应使用创建线程。窗口关闭时先停止新绘制，再释放所持资源。可参考 `tests/xui/xui_xge_handles_test.c` 中的共享、跨组拒绝和回调重入测试。
+
 ## 控件外形与精简构建
 
 默认皮肤使用基础 shape 和像素图元。常规底板和轨道默认直角，Toggle 默认胶囊轨道和圆形滑块。自定义九宫格和指示器贴图保留原有外观。表格、属性表等单元格保持直角。

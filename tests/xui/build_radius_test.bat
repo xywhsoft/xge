@@ -11,8 +11,14 @@ if not defined SDK (
 	)
 )
 
-gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -include "%SDK%\xge_build_config.h" @config/includes.rsp tests\xui\xui_radius_test.c "%SDK%\xge.lib" -o "%SDK%\xui_radius_test.exe"
-if not errorlevel 1 "%SDK%\xui_radius_test.exe"
+call :check xui_radius_test
+if not errorlevel 1 call :check xui_xge_handles_test "%SystemRoot%\Fonts\segoeui.ttf"
 set "RESULT=%errorlevel%"
 popd
 exit /b %RESULT%
+
+:check
+gcc -std=c11 -O2 -Wall -Wextra -Werror -DXGE_DLL -DXUI_DLL -include "%SDK%\xge_build_config.h" @config/includes.rsp "tests\xui\%~1.c" "%SDK%\xge.lib" -o "%SDK%\%~1.exe"
+if errorlevel 1 exit /b 1
+"%SDK%\%~1.exe" %2
+exit /b %errorlevel%

@@ -4062,6 +4062,11 @@ static int __xuiRenderOperation(xui_context pContext, xui_surface pTarget, const
 			"render.arguments", "The render target or damage rectangle arguments are invalid.");
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( pContext->bXgeDefault && xuiSurfaceGetProxy(pTarget) != pContext->pOwnedProxy ) {
+		xuiInternalReportError(pContext, NULL, XUI_ERROR_INVALID_ARGUMENT, XUI_ERROR_STAGE_RENDER, 0,
+			"render.target", "The target belongs to a different XUI resource group.");
+		return XUI_ERROR_INVALID_ARGUMENT;
+	}
 	if ( !pContext->bHasProxy ) {
 		xuiInternalReportError(pContext, NULL, XUI_ERROR_NOT_INITIALIZED, XUI_ERROR_STAGE_RENDER, 0,
 			"render.proxy", "No render proxy is attached to the XUI context.");
