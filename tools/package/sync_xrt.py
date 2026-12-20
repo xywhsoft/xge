@@ -76,11 +76,24 @@ def archive_snapshot(source: Path, commit: str, roots):
                                     "archive", "--format=zip", commit, "--", *roots], cwd=source)
 
 
+def overlay_bytes(source: Path, name: str, commit: str | None) -> bytes:
+    relative = PurePosixPath(name)
+    if relative.is_absolute() or ".." in relative.parts or ":" in name or "\\" in name:
+        raise ValueError(f"Unsafe overlay path: {name}")
+    if commit:
+        return subprocess.check_output(["git", "cat-file", "blob", f"{commit}:{name}"], cwd=source)
+    path = (source / name).resolve()
+    if source not in path.parents or not path.is_file():
+        raise ValueError(f"Invalid overlay source: {name}")
+    return path.read_bytes()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--base-ref", help="Generate from an immutable source commit rather than the current worktree")
-    parser.add_argument("--overlay", action="append", default=[], help="Explicit worktree file to apply on top of --base-ref")
+    parser.add_argument("--overlay", action="append", default=[], help="Explicit file to apply on top of --base-ref")
+    parser.add_argument("--overlay-ref", help="Read all --overlay files from this commit instead of the worktree")
     parser.add_argument("--check", action="store_true", help="Compare generated public headers without replacing the vendored snapshot")
     args = parser.parse_args()
     source = args.source.resolve()
@@ -89,6 +102,13 @@ def main() -> int:
         parser.error("source must be an XRT source repository")
     if args.overlay and not args.base_ref:
         parser.error("--overlay requires --base-ref")
+    if args.overlay_ref and not args.overlay:
+        parser.error("--overlay-ref requires --overlay")
+    overlay_commit = None
+    if args.overlay_ref:
+        overlay_commit = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "--end-of-options", f"{args.overlay_ref}^{{commit}}"],
+            cwd=source, text=True).strip()
     with tempfile.TemporaryDirectory(prefix="xge-xrt-sync-") as directory:
         snapshot = Path(directory)
         commit = subprocess.check_output(["git", "rev-parse", f"{args.base_ref or 'HEAD'}^{{commit}}"], cwd=source, text=True).strip()
@@ -97,10 +117,7 @@ def main() -> int:
             if args.base_ref and name not in args.overlay:
                 data = subprocess.check_output(["git", "show", f"{commit}:{name}"], cwd=source)
             else:
-                path = (source / name).resolve()
-                if source not in path.parents or not path.is_file():
-                    raise ValueError("Invalid manifest source: " + name)
-                data = path.read_bytes()
+                data = overlay_bytes(source, name, overlay_commit)
                 if args.base_ref:
                     manifest_overlays[name] = data
             result = json.loads(data.decode("utf-8-sig"))
@@ -119,19 +136,15 @@ def main() -> int:
                         raise RuntimeError(f"Unsafe archived path: {item.filename}")
                 files.extractall(snapshot)
             for name in args.overlay:
-                relative = PurePosixPath(name)
-                path = (source / name).resolve()
-                if relative.is_absolute() or ".." in relative.parts or ":" in name or "\\" in name or source not in path.parents or not path.is_file():
-                    raise RuntimeError(f"Unsafe overlay path: {name}")
                 if name not in roots and not any(name.startswith(root + "/") for root in roots):
                     raise RuntimeError(f"Overlay outside source roots: {name}")
-                data = path.read_bytes()
+                data = overlay_bytes(source, name, overlay_commit)
                 if name in manifest_overlays and data != manifest_overlays[name]:
                     raise RuntimeError(f"Manifest overlay changed during dependency resolution: {name}")
                 dest = snapshot / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
-                if data != path.read_bytes():
+                if not overlay_commit and data != overlay_bytes(source, name, None):
                     raise RuntimeError(f"Overlay changed during snapshot: {name}")
                 overlays[name] = hashlib.sha256(data).hexdigest()
         else:
@@ -179,6 +192,8 @@ def main() -> int:
         if args.base_ref:
             record["snapshot_mode"] = "immutable_base_with_explicit_overlays"
             record["overlay_files"] = overlays
+            if overlay_commit:
+                record["overlay_commit"] = overlay_commit
         record["requested_extensions"] = list(EXTENSIONS)
         record["extensions"] = list(extensions)
         if args.check:
@@ -193,6 +208,8 @@ def main() -> int:
                 if not path.is_file() or path.read_bytes() != expected:
                     raise RuntimeError(f"Vendored source differs from the snapshot: {path}")
             installed = json.loads((target / "upstream.json").read_text(encoding="utf-8"))
+            if installed.get("overlay_commit") != overlay_commit or installed.get("overlay_files", {}) != overlays:
+                raise RuntimeError("Vendored overlay provenance differs from the snapshot")
             for key in ("source_commit", "source_snapshot_sha256", "header_sha256", "declaration_header_sha256", "extensions", "text_eol"):
                 if installed.get(key) != record[key]:
                     raise RuntimeError(f"Vendored provenance differs from the snapshot: {key}")

@@ -13,6 +13,28 @@ spec.loader.exec_module(sync)
 
 
 class ExtensionClosure(unittest.TestCase):
+    def test_pinned_overlay_is_independent_of_worktree(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.STDOUT)
+            git("init", "--quiet")
+            git("config", "core.autocrlf", "false")
+            path = root / "fix.c"
+            path.write_bytes(b"pinned\n")
+            git("add", "fix.c")
+            git("-c", "user.name=Snapshot test", "-c", "user.email=snapshot@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fix")
+            commit = git("rev-parse", "HEAD").decode().strip()
+            path.write_bytes(b"unrelated\n")
+            self.assertEqual(sync.overlay_bytes(root, "fix.c", None), b"unrelated\n")
+            self.assertEqual(sync.overlay_bytes(root, "fix.c", commit), b"pinned\n")
+            path.unlink()
+            self.assertEqual(sync.overlay_bytes(root, "fix.c", commit), b"pinned\n")
+            for source in (None, commit):
+                with self.assertRaises(ValueError):
+                    sync.overlay_bytes(root, "../other.c", source)
+
     def test_commit_archive_ignores_user_checkout_eol(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
