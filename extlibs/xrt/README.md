@@ -17,8 +17,21 @@ python tools/package/sync_xrt.py D:\GIT\xrt
 依赖修复需要保留当前基线时，可以使用 `--base-ref <提交>`，并用多个
 `--overlay <仓库相对文件>` 明确选择要合入的源码。工具从该不可变提交生成
 临时快照，只覆盖列出的文件，不带入工作区中其他正在开发的内容；来源记录
-保存基线提交和覆盖文件摘要。`--check` 只核对生成的实现及声明头，不替换本地
-快照。不要直接编辑生成头来增加功能。
+保存基线提交和覆盖文件摘要。`--check` 核对实现头、声明头、模块源码与快照记录，
+不替换本地文件。不要直接编辑生成头来增加功能。
+
+需要从另一个固定提交保留少量修复时，用 `--overlay-ref` 指定来源提交，
+`--overlay` 仍逐个指定文件。工具读取 Git 对象，记录提交号与每个文件的
+SHA-256。当前快照保留了尚未合入 XRT 主线的 BBRE 搜索起点和重复匹配修复。
+在包含这两个提交的 XRT 仓库上，可按记录复验当前快照。
+
+```powershell
+$snapshot = Get-Content -Raw extlibs/xrt/upstream.json | ConvertFrom-Json
+python tools/package/sync_xrt.py D:\git\xrt --base-ref $snapshot.source_commit `
+    --overlay-ref $snapshot.overlay_commit --overlay src/third_party/bbre/bbre.c --check
+```
+
+后续升级前先核对主线对该文件的修改。若已包含两项修复，移除覆盖参数。
 
 同步还生成 `xrt_decl.h`，供匹配的 SDK 作为声明头发布。它与 `xrt.h` 来自同一次
 生成，不应从另一个版本拼接。`XGE_XRT_PROFILE_IDE` 在默认模块之外启用 IDE / AI
