@@ -9,6 +9,18 @@
 #define CHECK(e) do { if (!(e)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); exit(1); } } while (0)
 #define PARAGRAPHS 10000
 #define COLUMNS 96
+
+/* Bound selection work independently of machine speed and font metrics. */
+static _Thread_local uint64_t position_compares;
+int __real_xuiDocumentSnapshotComparePositions(xui_document_snapshot s,
+    const xui_doc_position_t* a, const xui_doc_position_t* b, int* order);
+int __wrap_xuiDocumentSnapshotComparePositions(xui_document_snapshot s,
+    const xui_doc_position_t* a, const xui_doc_position_t* b, int* order)
+{
+    position_compares++;
+    return __real_xuiDocumentSnapshotComparePositions(s, a, b, order);
+}
+
 static double now_ms(void)
 {
     LARGE_INTEGER rate, value;
@@ -434,8 +446,10 @@ static void paragraph_prefix_geometry(xui_context context, const char* pattern,
     if (expect_prefix) {
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &lazy_position,
             &lazy_before) == XUI_OK);
+        position_compares = 0;
         CHECK(xuiDocumentRendererGetRangeRects(renderer, &lazy_range,
             NULL, 0, &prefix_rects) == XUI_OK && prefix_rects > 0);
+        CHECK(position_compares < 16);
         CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK && !exact);
     }
     if (expect_prefix)

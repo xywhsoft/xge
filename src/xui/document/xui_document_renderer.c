@@ -3393,13 +3393,48 @@ static int doc_render_fragment_range(xui_document_renderer r, const doc_fragment
     out->tCaret.iAffinity = XUI_DOC_BEFORE;
     return XUI_OK;
 }
-static int doc_render_selected(xui_document_renderer r, const doc_fragment* f, const xui_doc_range_t* range)
+/* Order and validate once per paint/query. A text leaf containing neither
+ * endpoint is either wholly selected or wholly outside the range. */
+typedef struct doc_render_selection {
+    const xui_doc_position_t *start, *end;
+    uint64_t node;
+    int included;
+} doc_render_selection;
+
+static int doc_render_order_selection(xui_document_renderer r, const xui_doc_range_t* range,
+    doc_render_selection* selection)
 {
-    xui_doc_range_t fragment; const xui_doc_position_t *a, *b; int order, left, right;
-    if (!range || range->tAnchor.iRevision != r->snapshot->revision ||
-        range->tCaret.iRevision != r->snapshot->revision) return 0;
-    if (doc_render_compare(r, &range->tAnchor, &range->tCaret, &order) != XUI_OK || !order) return 0;
-    a = order < 0 ? &range->tAnchor : &range->tCaret; b = order < 0 ? &range->tCaret : &range->tAnchor;
+    int order, result;
+    *selection = (doc_render_selection){0};
+    if (!range) return XUI_OK;
+    result = doc_render_compare(r, &range->tAnchor, &range->tCaret, &order);
+    if (result != XUI_OK || !order) return result;
+    selection->start = order < 0 ? &range->tAnchor : &range->tCaret;
+    selection->end = order < 0 ? &range->tCaret : &range->tAnchor;
+    return XUI_OK;
+}
+static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
+    doc_render_selection* selection)
+{
+    const xui_doc_position_t *a = selection->start, *b = selection->end;
+    xui_doc_range_t fragment;
+    int left, right;
+    if (!a) return 0;
+    if (r->mode == XUI_DOC_SOURCE_TEXT && a->iKind == XUI_DOC_POSITION_SOURCE)
+        return a->iOffset < f->end && b->iOffset > f->start;
+    if (r->mode == XUI_DOC_VISUAL && f->run != UINT32_MAX && a->iKind != XUI_DOC_POSITION_SOURCE) {
+        if (a->iNodeId == f->node || b->iNodeId == f->node)
+            return (a->iNodeId != f->node || a->iOffset < f->end) &&
+                (b->iNodeId != f->node || b->iOffset > f->start);
+        if (a->iKind == XUI_DOC_POSITION_TEXT && a->iNodeId == b->iNodeId) return 0;
+        if (selection->node != f->node) {
+            doc_render_position(r, f->node, f->start, &fragment.tAnchor);
+            selection->node = f->node;
+            selection->included = doc_render_compare(r, a, &fragment.tAnchor, &left) == XUI_OK && left < 0 &&
+                doc_render_compare(r, b, &fragment.tAnchor, &right) == XUI_OK && right > 0;
+        }
+        return selection->included;
+    }
     if (r->mode == XUI_DOC_LIVE_MARKDOWN && f->node != DOC_ROOT &&
         f->run != UINT32_MAX && doc_text_kind(f->kind)) {
         uint64_t start, end;
@@ -3481,12 +3516,22 @@ static int doc_render_horizontal_row_range(xui_document_renderer r,
     range.tCaret.iAffinity = XUI_DOC_BEFORE;
     *out = range; return XUI_OK;
 }
+static size_t doc_render_row_first(const doc_render_block* block, size_t at)
+{
+    size_t low = 0, high = at, end = block->fragments[at].line_end;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (block->fragments[middle].line_end < end) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
 static int doc_impl_GetLineRange(xui_document_renderer r,
     const xui_doc_position_t* position, xui_doc_range_t* out)
 {
     xui_doc_rect_t caret; xui_doc_position_t carrier; xui_doc_range_t range, fragment;
     doc_render_block* block; doc_fragment* chosen;
-    size_t index, first, end, next, low, high; int result, empty, after;
+    size_t index, first, end, next; int result, empty, after;
     if (!r || !r->snapshot || !position || !out) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     { int order; result = doc_render_compare(r, position, position, &order); if (result != XUI_OK) return result; }
@@ -3528,13 +3573,7 @@ static int doc_impl_GetLineRange(xui_document_renderer r,
     if (next != SIZE_MAX) first = next;
     end = block->fragments[first].line_end;
     if (end <= first || end > block->fragment_count) return XUI_ERROR_INVALID_STATE;
-    low = 0; high = first;
-    while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        if (block->fragments[middle].line_end < end) low = middle + 1;
-        else high = middle;
-    }
-    first = low;
+    first = doc_render_row_first(block, first);
     result = doc_render_fragment_range(r, &block->fragments[first], &range);
     if (result == XUI_OK) result = doc_render_fragment_range(r, &block->fragments[end - 1], &fragment);
     if (result != XUI_OK) return result;
@@ -3543,11 +3582,12 @@ static int doc_impl_GetLineRange(xui_document_renderer r,
 }
 static int doc_render_grapheme_selected(xui_document_renderer r,
     const doc_render_block* block, size_t first, size_t end,
-    const xui_doc_range_t* range)
+    doc_render_selection* selection)
 {
     size_t i;
+    if (!selection->start) return 0;
     for (i = first; i < end; i++)
-        if (doc_render_selected(r, &block->fragments[i], range)) return 1;
+        if (doc_render_selected(r, &block->fragments[i], selection)) return 1;
     return 0;
 }
 static int doc_render_range_emit(doc_query_rows* rows, const xui_doc_rect_t* rect)
@@ -3621,20 +3661,37 @@ int doc_render_position_may_bidi(xui_document_renderer r, const xui_doc_position
      * merely to collapse a selection towards the visible start. */
     return !block->measured && !block->line_lazy && !block->virtual_gap;
 }
+/* A logical selection is contiguous before bidi reordering. Keep the
+ * entire boundary row when its visual order may differ, and the entire
+ * boundary grapheme otherwise. LIVE positions can cover several glyphs. */
+static size_t doc_render_range_edge(xui_document_renderer r, doc_render_block* block,
+    const xui_doc_position_t* p, int first, doc_fragment* known)
+{
+    size_t at, head, tail;
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN || p->iKind == XUI_DOC_POSITION_GAP)
+        return first ? 0 : block->fragment_count;
+    if (!known) known = doc_render_caret_fragment(r, block, p);
+    if (!known || known->run == UINT32_MAX) return first ? 0 : block->fragment_count;
+    at = (size_t)(known - block->fragments);
+    if (block->visual_fragments)
+        return first ? doc_render_row_first(block, at) : known->line_end;
+    doc_render_grapheme(block, at, &head, &tail);
+    return first ? head : tail;
+}
+
 static int doc_impl_GetRangeRects(xui_document_renderer r,
     const xui_doc_range_t* range, doc_query_rows* rows)
 {
+    doc_render_selection selection;
     const xui_doc_position_t *start, *end;
     xui_doc_rect_t pending = {0};
     size_t first = 0, last, block_index, pending_block = SIZE_MAX;
-    int order, result, has_pending = 0;
+    int result, has_pending = 0;
     if (!r->snapshot || !range) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
-    result = doc_render_compare(r, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) return result;
-    if (!order || !r->count) return XUI_OK;
-    start = order < 0 ? &range->tAnchor : &range->tCaret;
-    end = order < 0 ? &range->tCaret : &range->tAnchor;
+    result = doc_render_order_selection(r, range, &selection);
+    if (result != XUI_OK || !selection.start || !r->count) return result;
+    start = selection.start; end = selection.end;
     last = r->count - 1;
     if (r->mode == XUI_DOC_SOURCE_TEXT &&
         start->iKind == XUI_DOC_POSITION_SOURCE &&
@@ -3656,7 +3713,7 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     for (block_index = first; block_index <= last; block_index++) {
         doc_render_block* block = doc_render_block_at_index(r, block_index);
         doc_fragment* covered = NULL;
-        double top; size_t i;
+        double top; size_t i, stop;
         if (block_index == last && block && !block->measured &&
             ((end->iKind == XUI_DOC_POSITION_TEXT &&
                 doc_render_find_text(r, end->iNodeId, end->iOffset,
@@ -3681,28 +3738,23 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
         }
         block = doc_render_block_at_index(r, block_index);
         top = doc_render_height_before(r, block_index);
-        for (i = 0; i < block->fragment_count; ) {
+        i = block_index == first ? doc_render_range_edge(r, block, start, 1, NULL) : 0;
+        stop = block_index == last ? doc_render_range_edge(r, block, end, 0, covered) :
+            block->fragment_count;
+        while (i < stop) {
             size_t cluster_first, cluster_end;
             xui_doc_rect_t next;
             int selected;
             doc_render_grapheme(block, block->visual_fragments ? block->visual_fragments[i] : i,
                 &cluster_first, &cluster_end);
-            selected = doc_render_grapheme_selected(r, block, cluster_first,
-                cluster_end, range);
             next = doc_render_grapheme_rect(block, cluster_first, cluster_end, top);
             i += cluster_end - cluster_first;
             /* Invisible source controls create no physical gap. Keep a
              * neighbouring visual selection connected across those units. */
             if (next.width <= 0 || next.height <= 0) continue;
-            if (!selected) {
-                if (has_pending) {
-                    result = doc_render_range_emit(rows, &pending);
-                    if (result != XUI_OK) return result;
-                    has_pending = 0;
-                }
-                continue;
-            }
-            if (has_pending && pending_block == block_index &&
+            selected = doc_render_grapheme_selected(r, block, cluster_first,
+                cluster_end, &selection);
+            if (selected && has_pending && pending_block == block_index &&
                 fabs(pending.y - next.y) < .001 &&
                 fabs(pending.height - next.height) < .001 &&
                 next.x >= pending.x - .001 &&
@@ -3714,7 +3766,8 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
                     result = doc_render_range_emit(rows, &pending);
                     if (result != XUI_OK) return result;
                 }
-                pending = next; pending_block = block_index; has_pending = 1;
+                has_pending = selected;
+                if (selected) { pending = next; pending_block = block_index; }
             }
         }
     }
@@ -3730,7 +3783,9 @@ static uint64_t doc_render_find_hit(xui_document_renderer r, const doc_fragment*
         if (doc_render_compare(r, &r->find_matches[mid].tCaret, &start, &order) != XUI_OK) return DOC_NONE;
         if (order <= 0) low = mid + 1; else high = mid;
     }
-    return low < r->find_count && doc_render_selected(r, fragment, &r->find_matches[low]) ? low : DOC_NONE;
+    doc_render_selection match;
+    return low < r->find_count && doc_render_order_selection(r, &r->find_matches[low], &match) == XUI_OK &&
+        doc_render_selected(r, fragment, &match) ? low : DOC_NONE;
 }
 static int doc_render_cell_selected(const xui_document_renderer r, const doc_box* box)
 {
@@ -4037,6 +4092,8 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
     if (result != XUI_OK) return result;
     result = xuiInternalDrawClipSet(draw, clip);
     if (result != XUI_OK) goto draw_done;
+    doc_render_selection selected;
+    (void)doc_render_order_selection(r, selection, &selected);
     index = doc_render_block_at(r, fmax(0, clip.fY - oy));
     for (; index < r->count; index++) {
         doc_render_block* b; size_t first_fragment, end_fragment;
@@ -4132,7 +4189,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             if (background) xuiInternalDrawRectFill(draw, rect, background);
             if (found)
                 xuiInternalDrawRectFill(draw, rect, r->find_result_color);
-            if (doc_render_grapheme_selected(r, b, first, end, selection))
+            if (doc_render_grapheme_selected(r, b, first, end, &selected))
                 xuiInternalDrawRectFill(draw, rect, selection_color);
             if (active)
                 xuiInternalDrawRectFill(draw, rect, r->find_active_color);
@@ -4173,7 +4230,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                             doc_index_get(r->snapshot->state->index, f->node), draw, rect);
                     if (object_result == XUI_ERROR_UNSUPPORTED) xuiInternalDrawRectStroke(draw, rect, 1, r->desc.iBorderColor);
                     else if (object_result != XUI_OK && object_result != XUI_ERROR_UNSUPPORTED) { result = object_result; break; }
-                    if (doc_render_selected(r, f, selection)) {
+                    if (doc_render_selected(r, f, &selected)) {
                         xuiInternalDrawRectFill(draw, rect, selection_color);
                         xuiInternalDrawRectStroke(draw, rect, 1, selection_color);
                     }
