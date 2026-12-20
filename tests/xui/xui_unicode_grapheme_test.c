@@ -97,6 +97,34 @@ static void stress64(void)
         CHECK(xuiInternalTextWordPrev64Read(read_byte64,&reader,reader.length,base+5,XUI_INTERNAL_WORD_NATURAL)==base);
         CHECK(reader.reads<4096);
     }
+    /* Seek a nearby word boundary without scanning the distant end. */
+    for(i=0;i<3;i++) {
+        unsigned char word[4102]={'a','b','c',' '};
+        reader64_t reader={word,sizeof(word),0,sizeof(word),0};
+        xui_internal_word_policy_t policy=(xui_internal_word_policy_t)i;
+        for(j=4;j<4100;j++) word[j]='x';
+        word[4100]=' '; word[4101]='y';
+        CHECK(xuiInternalTextWordNext64Read(read_byte64,&reader,reader.length,0,policy)==4);
+        CHECK(xuiInternalTextWordPrev64Read(read_byte64,&reader,reader.length,5,policy)==4);
+        CHECK(xuiInternalTextWordNext64Read(read_byte64,&reader,reader.length,4099,policy)==4101);
+        CHECK(reader.reads<1024);
+        CHECK(xuiInternalTextWordNext64Read(read_byte64,&reader,reader.length,4,policy)==4101);
+        CHECK(xuiInternalTextWordPrev64Read(read_byte64,&reader,reader.length,4100,policy)==4);
+        for(j=4;j<4100;j++) word[j]=j%2?' ':'\t';
+        CHECK(xuiInternalTextWordNext64Read(read_byte64,&reader,reader.length,0,policy)==4101);
+        CHECK(xuiInternalTextWordPrev64Read(read_byte64,&reader,reader.length,4101,policy)==0);
+        CHECK(reader.reads<6*sizeof(word));
+        /* A Prepend and a combining mark belong to the first and last ASCII clusters. */
+        {
+            static const unsigned char edge[]="\n\xd8\x80" "abc_9\xcc\x81 \t y";
+            int64_t base=INT64_MAX-(sizeof(edge)-1),a,b;
+            reader64_t r={edge,INT64_MAX,base,sizeof(edge)-1,0};
+            CHECK(xuiInternalTextWordRange64Read(read_byte64,&r,r.length,base+5,policy,&a,&b)==XUI_INTERNAL_WORD_TEXT);
+            CHECK(a==base+1 && b==base+10);
+            CHECK(xuiInternalTextWordPrev64Read(read_byte64,&r,r.length,base+13,policy)==base+1);
+            CHECK(xuiInternalTextWordNext64Read(read_byte64,&r,r.length,base+4,policy)==base+13);
+        }
+    }
     puts("Unicode 64-bit navigation: INT_MAX+, 1TiB and INT64_MAX virtual offsets; bounded grapheme and natural-word queries passed");
 }
 static void corpus(const char* path)

@@ -448,43 +448,75 @@ int xuiInternalTextWordBoundary64Read(xui_internal_text_read64_proc onRead, void
 	return (iRegionalCount & 1) == 0;
 }
 
-xui_internal_word_kind_t xuiInternalTextWordRange64Read(xui_internal_text_read64_proc onRead,
+/* All three policies join ASCII word bytes. While navigating, adjacent
+ * blanks can also be skipped together. Keep the edge grapheme for Prepend
+ * on the left and combining marks on the right. */
+static int __xuiUnicodeWordRunClass(uint32_t c)
+{
+	if ( c == ' ' || c == '\t' ) return 2;
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		(c >= '0' && c <= '9') || c == '_';
+}
+
+static int64_t __xuiUnicodeWordRun(xui_internal_text_read64_proc onRead, void* pUser,
+	int64_t iLength, const xui_unicode_word_unit_t* pUnit, int iStep)
+{
+	int iClass = __xuiUnicodeWordRunClass(pUnit->iCodepoint);
+	int64_t iAt = pUnit->iStart;
+	unsigned char c;
+
+	if ( !iClass ) return iAt;
+	while ( iAt + iStep >= 0 && iAt + iStep < iLength && onRead(pUser, iAt + iStep, &c) &&
+	        __xuiUnicodeWordRunClass(c) == iClass ) iAt += iStep;
+	if ( iStep < 0 && iAt > 0 && iAt < pUnit->iStart ) iAt++;
+	return iAt;
+}
+
+/* iOffset is a grapheme start. iSeek is zero for a range query, -1/+1
+ * when looking for a text start. Only ambiguous units (e.g. an apostrophe
+ * in a word) need both edges to determine the kind. */
+static xui_internal_word_kind_t __xuiUnicodeWordAt(xui_internal_text_read64_proc onRead,
 	void* pUser, int64_t iLength, int64_t iOffset, xui_internal_word_policy_t iPolicy,
-	int64_t* pStart, int64_t* pEnd)
+	int64_t* pStart, int64_t* pEnd, int iSeek)
 {
 	xui_unicode_word_unit_t tUnit;
 	xui_unicode_word_unit_t tRangeUnit;
 	int64_t iStart;
 	int64_t iEnd;
 	int64_t iAt;
+	int bText;
 
-	if ( pStart != NULL ) *pStart = 0;
+	if ( pStart != NULL ) *pStart = iSeek ? iOffset : 0;
 	if ( pEnd != NULL ) *pEnd = 0;
-	if ( onRead == NULL || iLength <= 0 ) return XUI_INTERNAL_WORD_SPACE;
-	iOffset = xuiInternalTextGraphemeClamp64Read(onRead, pUser, iLength, iOffset);
-	if ( iOffset >= iLength ) iOffset = xuiInternalTextGraphemePrev64Read(onRead, pUser, iLength, iLength);
 	if ( !__xuiUnicodeWordUnitRead(onRead, pUser, iLength, iOffset, &tUnit) ) return XUI_INTERNAL_WORD_SPACE;
 	if ( __xuiUnicodeWordWhitespace(tUnit.iCodepoint) ) {
+		if ( iSeek ) iOffset = __xuiUnicodeWordRun(onRead, pUser, iLength, &tUnit, iSeek);
 		if ( pStart != NULL ) *pStart = iOffset;
 		if ( pEnd != NULL ) *pEnd = iOffset;
 		return XUI_INTERNAL_WORD_SPACE;
 	}
-	iStart = tUnit.iStart;
+	bText = __xuiUnicodeWordPolicyUnit(&tUnit, iPolicy);
+	iStart = iOffset;
+	if ( pStart != NULL || !bText ) {
+		iStart = __xuiUnicodeWordRun(onRead, pUser, iLength, &tUnit, -1);
+		while ( iStart > 0 && !xuiInternalTextWordBoundary64Read(onRead, pUser, iLength, iStart, iPolicy) ) {
+			int64_t iPrevious = xuiInternalTextGraphemePrev64Read(onRead, pUser, iLength, iStart);
+			if ( iPrevious >= iStart ) break;
+			iStart = iPrevious;
+		}
+		if ( pStart != NULL ) *pStart = iStart;
+	}
+	if ( bText && (iSeek || pEnd == NULL) ) return XUI_INTERNAL_WORD_TEXT;
+	iOffset = __xuiUnicodeWordRun(onRead, pUser, iLength, &tUnit, 1);
 	iEnd = xuiInternalTextGraphemeNext64Read(onRead, pUser, iLength, iOffset);
 	if ( iEnd <= iOffset ) iEnd = tUnit.iEnd;
-	while ( iStart > 0 && !xuiInternalTextWordBoundary64Read(onRead, pUser, iLength, iStart, iPolicy) ) {
-		int64_t iPrevious = xuiInternalTextGraphemePrev64Read(onRead, pUser, iLength, iStart);
-		if ( iPrevious >= iStart ) break;
-		iStart = iPrevious;
-	}
 	while ( iEnd < iLength && !xuiInternalTextWordBoundary64Read(onRead, pUser, iLength, iEnd, iPolicy) ) {
 		int64_t iNext = xuiInternalTextGraphemeNext64Read(onRead, pUser, iLength, iEnd);
 		if ( iNext <= iEnd ) break;
 		iEnd = iNext;
 	}
-	if ( pStart != NULL ) *pStart = iStart;
 	if ( pEnd != NULL ) *pEnd = iEnd;
-	if ( __xuiUnicodeWordPolicyUnit(&tUnit, iPolicy) ) return XUI_INTERNAL_WORD_TEXT;
+	if ( bText ) return XUI_INTERNAL_WORD_TEXT;
 	for ( iAt = iStart; iAt < iEnd; iAt = tRangeUnit.iEnd ) {
 		if ( !__xuiUnicodeWordUnitRead(onRead, pUser, iLength, iAt, &tRangeUnit) ||
 		     tRangeUnit.iEnd <= iAt ) break;
@@ -493,25 +525,25 @@ xui_internal_word_kind_t xuiInternalTextWordRange64Read(xui_internal_text_read64
 	return XUI_INTERNAL_WORD_SYMBOL;
 }
 
+xui_internal_word_kind_t xuiInternalTextWordRange64Read(xui_internal_text_read64_proc onRead,
+	void* pUser, int64_t iLength, int64_t iOffset, xui_internal_word_policy_t iPolicy,
+	int64_t* pStart, int64_t* pEnd)
+{
+	iOffset = xuiInternalTextGraphemeClamp64Read(onRead, pUser, iLength, iOffset);
+	if ( iOffset >= iLength ) iOffset = xuiInternalTextGraphemePrev64Read(onRead, pUser, iLength, iLength);
+	return __xuiUnicodeWordAt(onRead, pUser, iLength, iOffset, iPolicy, pStart, pEnd, 0);
+}
+
 int64_t xuiInternalTextWordPrev64Read(xui_internal_text_read64_proc onRead, void* pUser,
 	int64_t iLength, int64_t iOffset, xui_internal_word_policy_t iPolicy)
 {
-	int64_t iStart;
-	int64_t iEnd;
-	int64_t iProbe;
-	xui_internal_word_kind_t iKind;
-
-	if ( onRead == NULL || iLength <= 0 ) return 0;
 	iOffset = xuiInternalTextGraphemeClamp64Read(onRead, pUser, iLength, iOffset);
 	while ( iOffset > 0 ) {
-		iProbe = xuiInternalTextGraphemePrev64Read(onRead, pUser, iLength, iOffset);
-		iKind = xuiInternalTextWordRange64Read(onRead, pUser, iLength, iProbe,
-			iPolicy, &iStart, &iEnd);
-		if ( iKind == XUI_INTERNAL_WORD_TEXT ) return iStart;
-		if ( iKind == XUI_INTERNAL_WORD_SYMBOL && iStart < iOffset ) iOffset = iStart;
-		else iOffset = iProbe;
+		int64_t iProbe = xuiInternalTextGraphemePrev64Read(onRead, pUser, iLength, iOffset);
+		if ( __xuiUnicodeWordAt(onRead, pUser, iLength, iProbe, iPolicy,
+				&iOffset, NULL, -1) == XUI_INTERNAL_WORD_TEXT ) break;
 	}
-	return 0;
+	return iOffset;
 }
 
 int64_t xuiInternalTextWordNext64Read(xui_internal_text_read64_proc onRead, void* pUser,
@@ -519,30 +551,21 @@ int64_t xuiInternalTextWordNext64Read(xui_internal_text_read64_proc onRead, void
 {
 	int64_t iStart;
 	int64_t iEnd;
-	int64_t iNext;
+	int bFind = 0;  /* Skip the current range before looking for the next word. */
 	xui_internal_word_kind_t iKind;
 
 	if ( onRead == NULL || iLength <= 0 ) return 0;
 	iOffset = xuiInternalTextGraphemeClamp64Read(onRead, pUser, iLength, iOffset);
-	if ( iOffset >= iLength ) return iLength;
-	iKind = xuiInternalTextWordRange64Read(onRead, pUser, iLength, iOffset,
-		iPolicy, &iStart, &iEnd);
-	if ( iKind == XUI_INTERNAL_WORD_SPACE || iEnd <= iOffset ) {
-		iOffset = xuiInternalTextGraphemeNext64Read(onRead, pUser, iLength, iOffset);
-	} else {
-		iOffset = iEnd;
-	}
 	while ( iOffset < iLength ) {
-		iKind = xuiInternalTextWordRange64Read(onRead, pUser, iLength, iOffset,
-			iPolicy, &iStart, &iEnd);
-		if ( iKind == XUI_INTERNAL_WORD_TEXT ) return iStart;
-		if ( iKind == XUI_INTERNAL_WORD_SYMBOL && iEnd > iOffset ) {
-			iOffset = iEnd;
-		} else {
-			iNext = xuiInternalTextGraphemeNext64Read(onRead, pUser, iLength, iOffset);
-			if ( iNext <= iOffset ) break;
-			iOffset = iNext;
+		iKind = __xuiUnicodeWordAt(onRead, pUser, iLength, iOffset,
+			iPolicy, bFind ? &iStart : NULL, &iEnd, bFind);
+		if ( bFind && iKind == XUI_INTERNAL_WORD_TEXT ) return iStart;
+		if ( iEnd <= iOffset ) {
+			iEnd = xuiInternalTextGraphemeNext64Read(onRead, pUser, iLength, iOffset);
+			if ( iEnd <= iOffset ) break;
 		}
+		iOffset = iEnd;
+		bFind = 1;
 	}
 	return iLength;
 }
