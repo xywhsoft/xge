@@ -130,6 +130,17 @@ int main(void)
     CHECK(probe.tree_events == 0 && probe.selection_events == 5);
     CHECK(xuiGetFocusWidget(c) == input && xuiDocumentGetRevision(doc) == revision);
 
+    /* After a manual selection, seek from either edge, including equality. */
+    {
+        xui_doc_range_t hit, caret;
+        REQUIRE(OK(xuiDocumentViewGetFindResult(editor, MATCHES / 2, &hit, NULL)));
+        for (int back = 0; back <= 1; ++back) {
+            caret.tAnchor = caret.tCaret = back ? hit.tCaret : hit.tAnchor;
+            REQUIRE(OK(xuiDocumentViewSetSelection(editor, &caret)) &&
+                step_key(c, back ? XUI_MOD_SHIFT : 0));
+            CHECK(result_selected(editor, probe.table, MATCHES / 2));
+        }
+    }
     probe.tree_events = 0;
     REQUIRE(OK(xuiDocumentViewGetFindResult(editor, 0, &scope, NULL)));
     REQUIRE(OK(xuiDocumentViewSetFindScope(editor, &scope)) && frame(c));

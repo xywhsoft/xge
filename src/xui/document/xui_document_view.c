@@ -1552,7 +1552,7 @@ XUI_API int xuiDocumentViewFindEx(xui_widget widget, const char* pattern,
     uint64_t bytes, uint32_t flags, int backward, int wrap,
     xui_doc_range_t* match)
 {
-    doc_view_data* v = doc_view_get(widget); uint64_t i, chosen = DOC_NONE; int result, order;
+    doc_view_data* v = doc_view_get(widget); uint64_t chosen = DOC_NONE; int result, order;
     xui_doc_position_t boundary;
     if (!v || !match) return XUI_ERROR_INVALID_ARGUMENT;
     result = xuiDocumentViewSetFindQueryEx(widget, pattern, bytes, flags);
@@ -1565,12 +1565,17 @@ XUI_API int xuiDocumentViewFindEx(xui_widget widget, const char* pattern,
         result = doc_position_compare(v->renderer->snapshot->state, &v->selection.tAnchor, &v->selection.tCaret, &order);
         if (result != XUI_OK) return result;
         boundary = (backward ? order < 0 : order > 0) ? v->selection.tAnchor : v->selection.tCaret;
-        for (i = 0; i < v->find_count; i++) {
-            uint64_t index = backward ? v->find_count - 1 - i : i;
+        /* Search in navigation order. Probe its first match directly so a
+         * search from the start or end of the document stays cheap. */
+        uint64_t low = 0, high = v->find_count;
+        while (low < high) {
+            uint64_t mid = low ? low + (high - low) / 2 : 0;
+            uint64_t index = backward ? v->find_count - 1 - mid : mid;
             result = doc_position_compare(v->renderer->snapshot->state,
                 backward ? &v->find_matches[index].tCaret : &v->find_matches[index].tAnchor, &boundary, &order);
             if (result != XUI_OK) return result;
-            if (backward ? order <= 0 : order >= 0) { chosen = index; break; }
+            if (backward ? order <= 0 : order >= 0) { chosen = index; high = mid; }
+            else low = mid + 1;
         }
     }
     if (chosen == DOC_NONE && wrap) chosen = backward ? v->find_count - 1 : 0;
