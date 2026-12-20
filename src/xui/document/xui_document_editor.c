@@ -1903,33 +1903,43 @@ typedef struct doc_edit_projection {
     uint64_t block;
 } doc_edit_projection;
 
+static int doc_editor_append_span(doc_edit_projection* out, doc_node* child)
+{
+    uint64_t length = doc_selectable_object_kind(child->kind) ? 3 : doc_text_kind(child->kind) ? doc_seq_size(child->text) : 1;
+    if (length > (uint64_t)(INT_MAX - out->length)) return 0;
+    out->spans[out->count++] = (doc_edit_span){child->id, out->length, out->length + (int)length};
+    out->length += (int)length;
+    return 1;
+}
+static int doc_editor_map_children(doc_edit_projection* out, doc_sequence* p)
+{
+    for (; p; p = p->right) {
+        if (p->left && !doc_editor_map_children(out, p->left)) return 0;
+        if (!doc_editor_append_span(out, doc_index_get(out->index, p->id))) return 0;
+    }
+    return 1;
+}
 static int doc_editor_map_spans(doc_editor_data* e, doc_node* n, doc_edit_projection* out)
 {
-    uint64_t i, count = doc_text_kind(n->kind) ? 1 : doc_seq_size(n->children);
+    uint64_t count = doc_seq_size(n->children);
     doc_edit_map* map = NULL;
     out->block = n->id;
+    if (doc_text_kind(n->kind)) return doc_editor_append_span(out, n) ? XUI_OK : XUI_DOC_ERROR_LIMIT;
     if (count > (SIZE_MAX - sizeof(doc_edit_map)) / sizeof(*out->spans)) return XUI_DOC_ERROR_LIMIT;
-    out->count = (size_t)count;
     if (count > sizeof(out->local) / sizeof(*out->local)) {
         xui_document_snapshot snapshot = e->view.renderer->snapshot;
         map = e->navigation;
         if (map && map->block == n->id && map->revision == snapshot->revision && map->document == snapshot->identity) {
-            out->spans = map->spans; out->length = out->spans[count - 1].end;
+            out->count = (size_t)count; out->spans = map->spans; out->length = out->spans[count - 1].end;
             return XUI_OK;
         }
         free(map); e->navigation = NULL;
-        map = malloc(sizeof(*map) + out->count * sizeof(*out->spans));
+        map = malloc(sizeof(*map) + (size_t)count * sizeof(*out->spans));
         if (!map) return XUI_ERROR_OUT_OF_MEMORY;
         map->document = snapshot->identity; map->revision = snapshot->revision; map->block = n->id;
         out->spans = map->spans;
     }
-    for (i = 0; i < count; i++) {
-        doc_node* child = doc_text_kind(n->kind) ? n : doc_index_get(out->index, doc_seq_get_id(n->children, i));
-        uint64_t length = doc_selectable_object_kind(child->kind) ? 3 : doc_text_kind(child->kind) ? doc_seq_size(child->text) : 1;
-        if (length > (uint64_t)(INT_MAX - out->length)) { free(map); return XUI_DOC_ERROR_LIMIT; }
-        out->spans[i] = (doc_edit_span){child->id, out->length, out->length + (int)length};
-        out->length += (int)length;
-    }
+    if (!doc_editor_map_children(out, n->children)) { free(map); return XUI_DOC_ERROR_LIMIT; }
     if (map) e->navigation = map;
     return XUI_OK;
 }
