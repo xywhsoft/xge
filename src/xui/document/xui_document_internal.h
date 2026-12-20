@@ -633,10 +633,19 @@ int doc_plain_project_position(const doc_plain_projection*, const xui_doc_positi
 xui_doc_position_t doc_plain_unproject(const doc_plain_projection*, uint64_t, int);
 int doc_snapshot_copy_range_limit(xui_document_snapshot, const xui_doc_range_t*,
     uint64_t, char**, uint64_t*);
-int doc_find_expand_matches(xui_document_snapshot, uint32_t, const char*,
+static inline int doc_find_range_equal(const xui_doc_range_t* a,
+    const xui_doc_range_t* b)
+{
+    return a->tAnchor.iKind == b->tAnchor.iKind &&
+        a->tAnchor.iNodeId == b->tAnchor.iNodeId &&
+        a->tAnchor.iOffset == b->tAnchor.iOffset &&
+        a->tCaret.iKind == b->tCaret.iKind &&
+        a->tCaret.iNodeId == b->tCaret.iNodeId &&
+        a->tCaret.iOffset == b->tCaret.iOffset;
+}
+int doc_find_expand_current(xui_document_snapshot, uint32_t, const char*,
     uint64_t, uint32_t, const xui_doc_range_t*, const xui_doc_range_t*,
-    uint64_t, const char*, uint64_t, doc_find_expansion**);
-void doc_find_expansions_free(doc_find_expansion*, uint64_t);
+    const char*, uint64_t, doc_find_expansion*);
 int doc_split_text(xui_document_transaction, uint64_t, uint64_t, uint64_t*);
 int doc_semantic_equal(doc_state*, doc_state*);
 int doc_semantic_markdown_projection_equal(doc_state* desired,doc_state* actual);

@@ -7157,6 +7157,14 @@ int main(void)
             NULL, &replaced) == XUI_OK && replaced == 2);
         plain(d, "Q\nQ\n");
         CHECK(xuiEditUndo(editor) == XUI_OK); plain(d, "abCD\nabCD\n");
+        /* Seeking the second match must not turn it into a new input start. */
+        CHECK(xuiDocumentViewSetFindQueryEx(editor, "(^ab)|(ab)", 10, XUI_DOC_FIND_REGEX) == XUI_OK &&
+            xuiDocumentViewGetFindResult(editor, 1, &match, NULL) == XUI_OK &&
+            xuiDocumentViewSetSelection(editor, &match) == XUI_OK);
+        CHECK(xuiDocumentEditorReplaceCurrentEx(editor, "(^ab)|(ab)", 10, "$1-$2", 5,
+            XUI_DOC_FIND_REGEX | XUI_DOC_REPLACE_EXPAND) == XUI_OK);
+        plain(d, "abCD\n-abCD\n");
+        CHECK(xuiEditUndo(editor) == XUI_OK);
         CHECK(xuiEditSetSelection(editor, 0, 0) == XUI_OK);
         CHECK(xuiDocumentViewFindEx(editor, "([a-z]+)([A-Z]+)", 16,
             XUI_DOC_FIND_REGEX, 0, 0, &match) == XUI_OK);

@@ -59,6 +59,7 @@ void doc_view_text_ranges_input(doc_view_data*, xui_document_prepare, xui_docume
 void doc_view_text_ranges_visual(doc_view_data*, xui_document_prepare, xui_document_prepare);
 void doc_view_find_invalidate(doc_view_data*);
 void doc_view_find_query_clear(doc_view_data*);
+uint64_t doc_view_find_selected(const doc_view_data*);
 int doc_view_refresh_resources(doc_view_data*);
 #if XUI_ENABLE_WEBVIEW
 void doc_view_web_objects_changed(void* widget);

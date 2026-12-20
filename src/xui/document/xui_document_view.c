@@ -171,23 +171,22 @@ static int doc_view_find_collect(doc_view_data* v, const char* pattern,
     if (result != XUI_OK) { free(*matches); *matches = NULL; *count = 0; }
     return result;
 }
-static int doc_view_find_range_equal(const xui_doc_range_t* a, const xui_doc_range_t* b)
+uint64_t doc_view_find_selected(const doc_view_data* v)
 {
-    return a->tAnchor.iKind == b->tAnchor.iKind && a->tAnchor.iNodeId == b->tAnchor.iNodeId &&
-        a->tAnchor.iOffset == b->tAnchor.iOffset && a->tCaret.iKind == b->tCaret.iKind &&
-        a->tCaret.iNodeId == b->tCaret.iNodeId && a->tCaret.iOffset == b->tCaret.iOffset;
+    uint64_t i = v->find_active;
+    if (i < v->find_count && doc_find_range_equal(&v->find_matches[i], &v->selection)) return i;
+    for (i = 0; i < v->find_count; i++)
+        if (doc_find_range_equal(&v->find_matches[i], &v->selection)) return i;
+    return DOC_NONE;
 }
 static void doc_view_find_store(doc_view_data* v, xui_doc_range_t* matches, uint64_t count)
 {
-    uint64_t i;
     doc_view_find_invalidate(v);
     v->find_matches = matches; v->find_count = count;
     v->find_identity = v->renderer->snapshot->identity;
     v->find_revision = v->renderer->snapshot->revision;
     v->find_mode = v->renderer->mode; v->find_valid = 1;
-    for (i = 0; i < count; i++) if (doc_view_find_range_equal(&matches[i], &v->selection)) {
-        v->find_active = i; break;
-    }
+    v->find_active = doc_view_find_selected(v);
 }
 static int doc_view_find_refresh(doc_view_data* v)
 {
@@ -1462,7 +1461,7 @@ XUI_API int xuiDocumentViewSetFindScope(xui_widget widget,
         &mapped.tAnchor, &mapped.tCaret, &order);
     if (result != XUI_OK) return result;
     if (!order) return XUI_ERROR_INVALID_ARGUMENT;
-    if (v->find_scope_active && doc_view_find_range_equal(&v->find_scope, &mapped))
+    if (v->find_scope_active && doc_find_range_equal(&v->find_scope, &mapped))
         return XUI_OK;
     v->find_scope = mapped; v->find_scope_active = 1;
     doc_view_find_invalidate(v);
@@ -1558,7 +1557,7 @@ XUI_API int xuiDocumentViewFindEx(xui_widget widget, const char* pattern,
     result = xuiDocumentViewSetFindQueryEx(widget, pattern, bytes, flags);
     if (result != XUI_OK) return result;
     if (!v->find_count) return XUI_ERROR_NOT_FOUND;
-    if (v->find_active != DOC_NONE && doc_view_find_range_equal(&v->selection, &v->find_matches[v->find_active])) {
+    if (v->find_active != DOC_NONE && doc_find_range_equal(&v->selection, &v->find_matches[v->find_active])) {
         if (backward && v->find_active) chosen = v->find_active - 1;
         else if (!backward && v->find_active + 1 < v->find_count) chosen = v->find_active + 1;
     } else {

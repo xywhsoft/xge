@@ -1783,10 +1783,9 @@ XUI_API int xuiDocumentEditorReplaceCurrentEx(xui_widget w,
 {
     doc_editor_data* e = doc_editor_get(w);
     xui_doc_range_t selected;
-    doc_find_expansion* expansions = NULL;
-    doc_allocator* expansion_allocator;
+    doc_find_expansion expansion = {0};
+    doc_allocator* allocator = NULL;
     uint32_t search_flags = flags & ~XUI_DOC_REPLACE_EXPAND;
-    uint64_t i;
     int result;
     if (!e || !pattern || !pattern_bytes || (!replacement && replacement_bytes))
         return XUI_ERROR_INVALID_ARGUMENT;
@@ -1798,40 +1797,27 @@ XUI_API int xuiDocumentEditorReplaceCurrentEx(xui_widget w,
     if (doc_editor_api_busy(e) || doc_editor_blocked(e)) return XUI_DOC_ERROR_BUSY;
     result = xuiDocumentViewSetFindQueryEx(w, pattern, pattern_bytes, search_flags);
     if (result != XUI_OK) return result;
+    if (doc_view_find_selected(&e->view) == DOC_NONE) return XUI_ERROR_NOT_FOUND;
     selected = e->view.selection;
-    for (i = 0; i < e->view.find_count; i++) {
-        const xui_doc_range_t* match = &e->view.find_matches[i];
-        if (selected.tAnchor.iKind == match->tAnchor.iKind &&
-            selected.tAnchor.iNodeId == match->tAnchor.iNodeId &&
-            selected.tAnchor.iOffset == match->tAnchor.iOffset &&
-            selected.tCaret.iKind == match->tCaret.iKind &&
-            selected.tCaret.iNodeId == match->tCaret.iNodeId &&
-            selected.tCaret.iOffset == match->tCaret.iOffset) {
-            if (flags & XUI_DOC_REPLACE_EXPAND) {
-                uint32_t domain = e->view.renderer->mode == XUI_DOC_VISUAL ?
-                    XUI_DOC_SEMANTIC : XUI_DOC_SOURCE;
-                uint64_t expansion_count = e->view.find_count;
-                result = doc_find_expand_matches(e->view.renderer->snapshot,
-                    domain, pattern, pattern_bytes, search_flags,
-                    e->view.find_scope_active ? &e->view.find_scope : NULL,
-                    e->view.find_matches, expansion_count,
-                    replacement, replacement_bytes, &expansions);
-                if (result != XUI_OK) return result;
-                expansion_allocator = e->view.renderer->snapshot->state->allocator;
-                doc_allocator_retain(expansion_allocator);
-                doc_editor_break_group(e);
-                result = doc_editor_replace(e, &selected, expansions[i].text,
-                    expansions[i].bytes, DOC_EDITOR_PROGRAM);
-                doc_find_expansions_free(expansions, expansion_count);
-                doc_allocator_release(expansion_allocator);
-                return result;
-            }
-            doc_editor_break_group(e);
-            return doc_editor_replace(e, &selected, replacement ? replacement : "",
-                replacement_bytes, DOC_EDITOR_PROGRAM);
-        }
+    if (flags & XUI_DOC_REPLACE_EXPAND) {
+        xui_document_snapshot snapshot = e->view.renderer->snapshot;
+        uint32_t domain = e->view.renderer->mode == XUI_DOC_VISUAL ?
+            XUI_DOC_SEMANTIC : XUI_DOC_SOURCE;
+        result = doc_find_expand_current(snapshot, domain, pattern, pattern_bytes, search_flags,
+            e->view.find_scope_active ? &e->view.find_scope : NULL, &selected,
+            replacement, replacement_bytes, &expansion);
+        if (result != XUI_OK) return result;
+        allocator = snapshot->state->allocator;
+        doc_allocator_retain(allocator);
+        replacement = expansion.text;
+        replacement_bytes = expansion.bytes;
     }
-    return XUI_ERROR_NOT_FOUND;
+    doc_editor_break_group(e);
+    result = doc_editor_replace(e, &selected, replacement ? replacement : "",
+        replacement_bytes, DOC_EDITOR_PROGRAM);
+    doc_free(expansion.text);
+    doc_allocator_release(allocator);
+    return result;
 }
 XUI_API int xuiDocumentEditorReplaceCurrent(xui_widget w,
     const char* pattern, uint64_t pattern_bytes,

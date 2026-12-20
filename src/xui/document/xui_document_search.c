@@ -217,9 +217,18 @@ static int doc_regex_error(int fallback)
         return XUI_DOC_ERROR_LIMIT;
     return fallback;
 }
+typedef struct doc_find_replace {
+    const char* text;
+    size_t bytes;
+    const xui_doc_range_t* selected;
+    doc_find_expansion* values;
+} doc_find_replace;
+
+static int doc_template_expand(doc_allocator*, const xregex*, const xregexmatcher*,
+    const char*, size_t, doc_find_expansion*);
 static int doc_snapshot_find_ex(xui_document_snapshot snapshot, uint32_t domain,
     const char* pattern, uint64_t pattern_bytes, uint32_t flags,
-    const xui_doc_range_t* scope, doc_query_rows* rows)
+    const xui_doc_range_t* scope, doc_query_rows* rows, doc_find_replace* expand)
 {
     doc_plain_projection projection;
     xregexconfig config;
@@ -251,10 +260,9 @@ static int doc_snapshot_find_ex(xui_document_snapshot snapshot, uint32_t domain,
     xrtFree(escaped);
     if (!regex) return doc_regex_error(XUI_ERROR_INVALID_ARGUMENT);
     matcher = xrtRegexMatcherCreate(regex);
-    xrtRegexRelease(regex);
-    if (!matcher) return doc_regex_error(XUI_ERROR_OUT_OF_MEMORY);
+    if (!matcher) { xrtRegexRelease(regex); return doc_regex_error(XUI_ERROR_OUT_OF_MEMORY); }
     result = doc_plain_project(snapshot, domain, &projection);
-    if (result != XUI_OK) { xrtRegexMatcherFree(matcher); return result; }
+    if (result != XUI_OK) goto done_regex;
     if ((flags & XUI_DOC_FIND_WHOLE_WORD) && projection.bytes > INT_MAX) {
         result = XUI_DOC_ERROR_LIMIT; goto done_regex;
     }
@@ -269,8 +277,18 @@ static int doc_snapshot_find_ex(xui_document_snapshot snapshot, uint32_t domain,
         if (first > last) { uint64_t swap = first; first = last; last = swap; }
     }
     text = (xstrview){projection.text + first, (size_t)(last - first)};
-    state = xrtRegexMatcherFind(matcher, text, 0);
-    while (state == XREGEX_MATCH) {
+    if (expand && expand->selected) {
+        /* Recover captures at the cached selection inside the original scope.
+         * Slicing the input at the match would change ^ and word boundaries. */
+        uint64_t at;
+        result = doc_plain_project_position(&projection, &expand->selected->tAnchor, &at);
+        if (result != XUI_OK) goto done_regex;
+        if (at < first || at > last) { result = XUI_ERROR_INVALID_STATE; goto done_regex; }
+        state = xrtRegexMatcherAt(matcher, text, (size_t)(at - first));
+    } else state = xrtRegexMatcherFind(matcher, text, 0);
+    int count_only = !rows->allocator && !rows->capacity && !(flags & XUI_DOC_FIND_WHOLE_WORD);
+    for (; state == XREGEX_MATCH; state = xrtRegexMatcherNext(matcher)) {
+        if (count_only) { rows->count++; continue; }
         xregexcapture capture = {0};
         uint64_t begin, end;
         if (!xrtRegexMatcherCapture(matcher, 0, &capture) ||
@@ -284,21 +302,32 @@ static int doc_snapshot_find_ex(xui_document_snapshot snapshot, uint32_t domain,
             (!xuiInternalTextWordBoundary(projection.text, (int)projection.bytes,
                 (int)begin, XUI_INTERNAL_WORD_NATURAL) ||
              !xuiInternalTextWordBoundary(projection.text, (int)projection.bytes,
-                (int)end, XUI_INTERNAL_WORD_NATURAL))) {
-            state = xrtRegexMatcherNext(matcher); continue;
-        }
+                (int)end, XUI_INTERNAL_WORD_NATURAL))) continue;
         xui_doc_range_t* match = doc_query_rows_next(rows, sizeof(*match));
         if (rows->status != XUI_OK) { result = rows->status; goto done_regex; }
         if (match) {
             match->tAnchor = doc_plain_unproject(&projection, begin, 1);
             match->tCaret = begin == end ? match->tAnchor :
                 doc_plain_unproject(&projection, end, 0);
+            if (expand && expand->values) {
+                if (expand->selected && !doc_find_range_equal(match, expand->selected)) {
+                    result = XUI_ERROR_INVALID_STATE; goto done_regex;
+                }
+                result = doc_template_expand(projection.allocator, regex, matcher,
+                    expand->text, expand->bytes, &expand->values[rows->count - 1]);
+                if (result != XUI_OK || expand->selected) goto done_regex;
+            }
         }
-        state = xrtRegexMatcherNext(matcher);
     }
     if (state == XREGEX_ERROR) result = doc_regex_error(XUI_ERROR_INVALID_STATE);
+    else if (expand && expand->selected) result = XUI_ERROR_INVALID_STATE;
+    /* Counting validates the template even when the query has no matches. */
+    else if (expand && !expand->values)
+        result = doc_template_expand(projection.allocator, regex, NULL,
+            expand->text, expand->bytes, NULL);
 done_regex:
     xrtRegexMatcherFree(matcher);
+    xrtRegexRelease(regex);
     doc_plain_projection_free(&projection);
     return result;
 }
@@ -311,7 +340,7 @@ XUI_API int xuiDocumentSnapshotFindEx(xui_document_snapshot snapshot, uint32_t d
     if (total) *total = 0;
     if (!total || (!matches && capacity)) return XUI_ERROR_INVALID_ARGUMENT;
     doc_query_rows rows = {.items = matches, .capacity = capacity};
-    int status = doc_snapshot_find_ex(snapshot, domain, pattern, pattern_bytes, flags, scope, &rows);
+    int status = doc_snapshot_find_ex(snapshot, domain, pattern, pattern_bytes, flags, scope, &rows, NULL);
     if (status == XUI_OK) *total = rows.count;
     return status;
 }
@@ -358,7 +387,7 @@ XUI_API int xuiDocumentSnapshotFindOwned(xui_document_snapshot snapshot, uint32_
     if (!doc_model_readable(&snapshot->owned)) return XUI_ERROR_INVALID_STATE;
     doc_allocator* allocator = snapshot->state->allocator;
     doc_query_rows rows = {.allocator = allocator};
-    int status = doc_snapshot_find_ex(snapshot, domain, pattern, pattern_bytes, flags, scope, &rows);
+    int status = doc_snapshot_find_ex(snapshot, domain, pattern, pattern_bytes, flags, scope, &rows, NULL);
     if (status == XUI_OK) {
         xui_document_matches matches = doc_alloc(allocator, sizeof(*matches));
         if (matches) {
@@ -458,116 +487,24 @@ static int doc_template_expand(doc_allocator* allocator, const xregex* regex,
     else doc_free(output);
     return result;
 }
-void doc_find_expansions_free(doc_find_expansion* values, uint64_t count)
+static void doc_find_expansions_free(doc_find_expansion* values, uint64_t count)
 {
     uint64_t i;
     if (!values) return;
     for (i = 0; i < count; i++) doc_free(values[i].text);
     doc_free(values);
 }
-static int doc_find_range_equal(const xui_doc_range_t* a,
-    const xui_doc_range_t* b)
-{
-    return a->tAnchor.iKind == b->tAnchor.iKind &&
-        a->tAnchor.iNodeId == b->tAnchor.iNodeId &&
-        a->tAnchor.iOffset == b->tAnchor.iOffset &&
-        a->tCaret.iKind == b->tCaret.iKind &&
-        a->tCaret.iNodeId == b->tCaret.iNodeId &&
-        a->tCaret.iOffset == b->tCaret.iOffset;
-}
-int doc_find_expand_matches(xui_document_snapshot snapshot, uint32_t domain,
+int doc_find_expand_current(xui_document_snapshot snapshot, uint32_t domain,
     const char* pattern, uint64_t pattern_bytes, uint32_t flags,
-    const xui_doc_range_t* scope, const xui_doc_range_t* matches,
-    uint64_t count, const char* replacement, uint64_t replacement_bytes,
-    doc_find_expansion** out)
+    const xui_doc_range_t* scope, const xui_doc_range_t* selected,
+    const char* replacement, uint64_t replacement_bytes, doc_find_expansion* out)
 {
-    doc_plain_projection projection;
-    xregexconfig config;
-    xregex *regex = NULL;
-    xregexmatcher* matcher = NULL;
-    doc_find_expansion* values = NULL;
-    xstrview text;
-    xregexresult state;
-    uint64_t first = 0, last, index = 0;
-    int result, projected = 0;
-    if (out) *out = NULL;
-    if (!snapshot || !out || (!matches && count) || !pattern ||
-        !pattern_bytes || pattern_bytes > SIZE_MAX ||
-        (!replacement && replacement_bytes) || replacement_bytes > SIZE_MAX ||
-        !doc_utf8(replacement, replacement_bytes) ||
-        !(flags & XUI_DOC_FIND_REGEX) ||
-        (flags & ~(XUI_DOC_FIND_REGEX | XUI_DOC_FIND_IGNORE_CASE |
-            XUI_DOC_FIND_WHOLE_WORD))) return XUI_ERROR_INVALID_ARGUMENT;
-    xrtRegexConfigInit(&config);
-    if (flags & XUI_DOC_FIND_IGNORE_CASE) config.Flags |= XREGEX_IGNORE_CASE;
-    regex = xrtRegexCompileConfig(
-        (xstrview){pattern, (size_t)pattern_bytes}, &config);
-    if (!regex) return doc_regex_error(XUI_ERROR_INVALID_ARGUMENT);
-    result = doc_template_expand(snapshot->state->allocator, regex, NULL,
-        replacement ? replacement : "", (size_t)replacement_bytes, NULL);
-    if (result != XUI_OK) goto done_expand;
-    matcher = xrtRegexMatcherCreate(regex);
-    if (!matcher) { result = doc_regex_error(XUI_ERROR_OUT_OF_MEMORY); goto done_expand; }
-    result = doc_plain_project(snapshot, domain, &projection);
-    if (result != XUI_OK) goto done_expand;
-    projected = 1; last = projection.bytes;
-    if ((flags & XUI_DOC_FIND_WHOLE_WORD) && projection.bytes > INT_MAX) {
-        result = XUI_DOC_ERROR_LIMIT; goto done_expand;
-    }
-    if (scope) {
-        result = doc_plain_project_position(&projection, &scope->tAnchor, &first);
-        if (result == XUI_OK)
-            result = doc_plain_project_position(&projection, &scope->tCaret, &last);
-        if (result != XUI_OK) goto done_expand;
-        if (first > last) { uint64_t swap = first; first = last; last = swap; }
-    }
-    if (count > SIZE_MAX / sizeof(*values)) {
-        result = XUI_DOC_ERROR_LIMIT; goto done_expand;
-    }
-    if (count) {
-        values = doc_alloc(projection.allocator, (size_t)count * sizeof(*values));
-        if (!values) { result = XUI_ERROR_OUT_OF_MEMORY; goto done_expand; }
-    }
-    text = (xstrview){projection.text + first, (size_t)(last - first)};
-    state = xrtRegexMatcherFind(matcher, text, 0);
-    while (state == XREGEX_MATCH) {
-        xregexcapture capture = {0};
-        uint64_t begin, end;
-        xui_doc_range_t range;
-        if (!xrtRegexMatcherCapture(matcher, 0, &capture) ||
-            !capture.Matched || capture.Span.Begin > capture.Span.End ||
-            capture.Span.End > text.Size) {
-            result = XUI_ERROR_INVALID_STATE; goto done_expand;
-        }
-        begin = first + capture.Span.Begin; end = first + capture.Span.End;
-        if ((flags & XUI_DOC_FIND_WHOLE_WORD) &&
-            (!xuiInternalTextWordBoundary(projection.text, (int)projection.bytes,
-                (int)begin, XUI_INTERNAL_WORD_NATURAL) ||
-             !xuiInternalTextWordBoundary(projection.text, (int)projection.bytes,
-                (int)end, XUI_INTERNAL_WORD_NATURAL))) {
-            state = xrtRegexMatcherNext(matcher); continue;
-        }
-        range.tAnchor = doc_plain_unproject(&projection, begin, 1);
-        range.tCaret = begin == end ? range.tAnchor :
-            doc_plain_unproject(&projection, end, 0);
-        if (index >= count || !doc_find_range_equal(&range, &matches[index])) {
-            result = XUI_ERROR_INVALID_STATE; goto done_expand;
-        }
-        result = doc_template_expand(projection.allocator, regex, matcher,
-            replacement ? replacement : "", (size_t)replacement_bytes,
-            &values[index]);
-        if (result != XUI_OK) goto done_expand;
-        index++; state = xrtRegexMatcherNext(matcher);
-    }
-    if (state == XREGEX_ERROR) result = doc_regex_error(XUI_ERROR_INVALID_STATE);
-    else if (index != count) result = XUI_ERROR_INVALID_STATE;
-    else { *out = values; values = NULL; result = XUI_OK; }
-done_expand:
-    doc_find_expansions_free(values, count);
-    if (projected) doc_plain_projection_free(&projection);
-    xrtRegexMatcherFree(matcher);
-    xrtRegexRelease(regex);
-    return result;
+    xui_doc_range_t match;
+    doc_query_rows rows = {.items = &match, .capacity = 1};
+    if (replacement_bytes > SIZE_MAX || !doc_utf8(replacement, replacement_bytes))
+        return XUI_ERROR_INVALID_ARGUMENT;
+    doc_find_replace expand = {replacement ? replacement : "", (size_t)replacement_bytes, selected, out};
+    return doc_snapshot_find_ex(snapshot, domain, pattern, pattern_bytes, flags, scope, &rows, &expand);
 }
 XUI_API int xuiDocumentTxnReplaceAllEx(xui_document_transaction t,
     const char* pattern, uint64_t pattern_bytes,
@@ -575,37 +512,38 @@ XUI_API int xuiDocumentTxnReplaceAllEx(xui_document_transaction t,
     const xui_doc_range_t* scope, uint64_t* replaced)
 {
     struct xui_doc_snapshot_t snapshot = {0}; xui_doc_range_t* matches = NULL;
-    doc_find_expansion* expansions = NULL;
+    doc_find_replace replacement_data = {replacement ? replacement : "",
+        (size_t)replacement_bytes, NULL, NULL};
+    doc_find_replace* expand = flags & XUI_DOC_REPLACE_EXPAND ? &replacement_data : NULL;
+    doc_query_rows rows = {0};
     uint64_t count = 0, i;
     struct xui_doc_transaction_t native = {0}; xui_document_transaction target = t; int result = doc_txn_check(t, 0);
     if (replaced) *replaced = 0;
     if (result != XUI_OK) return result;
-    if (!replaced || !doc_utf8(replacement, replacement_bytes) ||
+    if (!replaced || replacement_bytes > SIZE_MAX || !doc_utf8(replacement, replacement_bytes) ||
         (flags & ~(XUI_DOC_FIND_REGEX | XUI_DOC_FIND_IGNORE_CASE |
             XUI_DOC_FIND_WHOLE_WORD | XUI_DOC_REPLACE_EXPAND)) ||
         ((flags & XUI_DOC_REPLACE_EXPAND) && !(flags & XUI_DOC_FIND_REGEX)))
         return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
     snapshot.identity = t->document->identity; snapshot.revision = t->base_revision; snapshot.state = t->draft;
-    result = xuiDocumentSnapshotFindEx(&snapshot, t->domain, pattern,
-        pattern_bytes, flags & ~XUI_DOC_REPLACE_EXPAND, scope, NULL, 0, &count);
+    result = doc_snapshot_find_ex(&snapshot, t->domain, pattern, pattern_bytes,
+        flags & ~XUI_DOC_REPLACE_EXPAND, scope, &rows, expand);
     if (result != XUI_OK) return doc_txn_fail(t, result);
-    if (!count) {
-        if (flags & XUI_DOC_REPLACE_EXPAND) {
-            result = doc_find_expand_matches(&snapshot, t->domain, pattern,
-                pattern_bytes, flags & ~XUI_DOC_REPLACE_EXPAND, scope,
-                NULL, 0, replacement, replacement_bytes, &expansions);
-            doc_find_expansions_free(expansions, 0);
-        }
-        return result == XUI_OK ? XUI_OK : doc_txn_fail(t, result);
-    }
+    count = rows.count;
+    if (!count) return XUI_OK;
     if (count > SIZE_MAX / sizeof(*matches)) return doc_txn_fail(t, XUI_DOC_ERROR_LIMIT);
-    matches = doc_alloc(t->document->allocator, (size_t)count * sizeof(*matches)); if (!matches) return doc_txn_fail(t, XUI_ERROR_OUT_OF_MEMORY);
-    result = xuiDocumentSnapshotFindEx(&snapshot, t->domain, pattern,
-        pattern_bytes, flags & ~XUI_DOC_REPLACE_EXPAND, scope, matches, count, &count);
-    if (result == XUI_OK && (flags & XUI_DOC_REPLACE_EXPAND))
-        result = doc_find_expand_matches(&snapshot, t->domain, pattern,
-            pattern_bytes, flags & ~XUI_DOC_REPLACE_EXPAND, scope,
-            matches, count, replacement, replacement_bytes, &expansions);
+    matches = doc_alloc(t->document->allocator, (size_t)count * sizeof(*matches));
+    if (!matches) return doc_txn_fail(t, XUI_ERROR_OUT_OF_MEMORY);
+    if (expand) {
+        expand->values = doc_alloc(t->document->allocator, (size_t)count * sizeof(*expand->values));
+        if (!expand->values) result = XUI_ERROR_OUT_OF_MEMORY;
+    }
+    if (result == XUI_OK) {
+        rows = (doc_query_rows){.items = matches, .capacity = count};
+        result = doc_snapshot_find_ex(&snapshot, t->domain, pattern, pattern_bytes,
+            flags & ~XUI_DOC_REPLACE_EXPAND, scope, &rows, expand);
+        if (result == XUI_OK && rows.count != count) result = XUI_ERROR_INVALID_STATE;
+    }
     /* Semantic Markdown replacements share one shadow tree and one source patch,
      * so an early reparse cannot invalidate later match node identities. */
     if (result == XUI_OK && t->draft->profile == XUI_DOCUMENT_MARKDOWN && t->domain == XUI_DOC_SEMANTIC) {
@@ -614,8 +552,8 @@ XUI_API int xuiDocumentTxnReplaceAllEx(xui_document_transaction t,
     }
     for (i = count; i > 0 && result == XUI_OK; i--) {
         xui_doc_position_t caret;
-        const char* value = expansions ? expansions[i - 1].text : replacement;
-        uint64_t value_bytes = expansions ? expansions[i - 1].bytes : replacement_bytes;
+        const char* value = expand ? expand->values[i - 1].text : replacement;
+        uint64_t value_bytes = expand ? expand->values[i - 1].bytes : replacement_bytes;
         if (t->domain == XUI_DOC_SOURCE)
             result = doc_txn_source_patch(t, matches[i - 1].tAnchor.iOffset, matches[i - 1].tCaret.iOffset, value, value_bytes, 0);
         else result = xuiDocumentTxnReplaceRange(target, &matches[i - 1], value, value_bytes, &caret);
@@ -623,7 +561,7 @@ XUI_API int xuiDocumentTxnReplaceAllEx(xui_document_transaction t,
     if (result == XUI_OK && t->domain == XUI_DOC_SOURCE && t->parse_op_start < t->count) result = doc_markdown_parse(t);
     if (target == &native) result = doc_markdown_shadow_end(t, &native, result, NULL, NULL);
     if (result == XUI_OK) *replaced = count;
-    doc_find_expansions_free(expansions, count);
+    doc_find_expansions_free(replacement_data.values, count);
     doc_free(matches); return result == XUI_OK ? result : doc_txn_fail(t, result);
 }
 XUI_API int xuiDocumentTxnReplaceAll(xui_document_transaction t,
