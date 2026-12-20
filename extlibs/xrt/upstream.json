@@ -1,10 +1,10 @@
 {
   "source_repository": "D:\\git\\xrt",
   "source_branch": "master",
-  "source_commit": "af0805c236c6799a10ebc15ae7da46ded6eb9728",
+  "source_commit": "0c4698484441cf9422198cc74019e60bf9a26d26",
   "source_worktree_dirty": true,
-  "source_snapshot_sha256": "161d536dfeb02a7c755f161e24f140ccb74fb207b99168cdfd2e8f66a53ffa79",
-  "header_sha256": "528c5be6226485d5848783637bf01826602f6a45606340df87a42d530e2f5aba",
+  "source_snapshot_sha256": "cd3ba4716ddb5580864316fc8b05370334db5e0e495702585d770b4b24fd2cd7",
+  "header_sha256": "25a7319c80d2b6d7059850625d5b99331f8efe2a3234d73e59509a308f84dd5d",
   "declaration_header_sha256": "450a0bcce01af2e99c02737d9afd0fc4d77cbe75080c2fa4936fd496c76ec398",
   "generation": "tools/amalgamate.py in isolated source snapshot",
   "text_eol": "lf",

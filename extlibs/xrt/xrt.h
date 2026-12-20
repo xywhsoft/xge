@@ -348830,9 +348830,7 @@ static int bbre_dfa_match(
       reversed ? BBRE_PROG_ENTRY_REVERSE : BBRE_PROG_ENTRY_DOTSTAR;
   bbre_uint prev_ch = reversed ? (pos == n ? BBRE_SENTINEL_CH : s[pos])
                                : (pos == 0 ? BBRE_SENTINEL_CH : s[pos - 1]);
-  /* Reverse recovery must stop at the requested search start. Its preceding
-   * byte still provides context for line and word boundary assertions. */
-  bbre_uint boundary = reversed && lower ? s[lower - 1] : BBRE_SENTINEL_CH;
+  bbre_uint boundary;
   bbre_uint incoming_assert_flag =
       (prev_ch == BBRE_SENTINEL_CH) * BBRE_DFA_STATE_FLAG_FROM_TEXT_BEGIN |
       (prev_ch == BBRE_SENTINEL_CH || prev_ch == '\n') *
@@ -348849,75 +348847,55 @@ static int bbre_dfa_match(
       goto error;
   }
   {
-    const bbre_byte *start = s + pos, *end = s + (reversed ? lower : n);
-    int offset = reversed ? -1 : 0;
-    size_t cursor = pos;
-    /* The amount to increment each iteration of the loop. */
+    size_t cursor = pos, end = reversed ? lower : n;
     int increment = reversed ? -1 : 1;
     if (!(state = exec->dfa.entry[entry][incoming_assert_flag]) &&
         (err = bbre_dfa_construct_start(
              exec, &exec->dfa, entry, incoming_assert_flag, &state)))
       goto error;
-    /* This is a *very* hot loop. Don't change this without profiling first. */
-    /* Originally this loop used an index on the `s` variable. It was determined
-     * through profiling that it was faster to just keep a pointer and
-     * dereference+increment it every iteration of the character loop. So, we
-     * compute the start and end pointers of the span of the string, and then
-     * rip through the string until start == end. */
-    while (start != end) {
-      bbre_byte ch = start[offset];
-      bbre_dfa_state *next = state->ptrs[ch];
-      if (exit_early) {
-        if (state->num_set) {
-          err = 1;
-          goto error;
-        }
-      } else {
-        if (state->num_set)
-          last_match = reversed ? cursor + 1 : cursor - 1;
-        if (!state->num_state) {
-          if (last_match != BBRE_UNSET_POSN) {
-            *out_pos = last_match;
-            goto done_success;
-          }
-          err = 0;
-          goto error;
-        }
-        if (many)
-          bbre_dfa_save_matches(&exec->dfa, state);
-      }
-      start += increment;
-      if (reversed)
-        --cursor;
-      else
-        ++cursor;
-      if (!next) {
-        if ((err = bbre_dfa_construct_chr(
-                 exec, &exec->dfa, &exec->nfa, state, ch, &next, pri)))
-          goto error;
-      }
-      state = next;
-    }
-    if (exit_early) {
+    /* A match in this state ends before the last byte consumed. Check the
+     * state once more at the bound, before applying the boundary context. */
+    for (;;) {
+      bbre_byte ch;
       if (state->num_set) {
-        err = 1;
-        goto error;
-      }
-    } else {
-      if (state->num_set)
-        last_match = reversed ? cursor + 1 : cursor - 1;
-      if (!state->num_state) {
-        if (last_match != BBRE_UNSET_POSN) {
-          *out_pos = last_match;
-          goto done_success;
+        if (exit_early)
+          return 1;
+        if (many) {
+          if (state->num_state)
+            bbre_dfa_save_matches(&exec->dfa, state);
+        } else {
+          /* A single span only needs the last acceptance. Follow cached
+           * transitions while they continue to accept, in either direction. */
+          while (cursor != end && state->num_state) {
+            bbre_dfa_state *next = state->ptrs[s[cursor - reversed]];
+            if (!next || !next->num_set)
+              break;
+            state = next;
+            cursor += increment;
+          }
         }
-        err = 0;
-        goto error;
+        last_match = cursor - increment;
       }
-      if (many)
-        bbre_dfa_save_matches(&exec->dfa, state);
+      if (!state->num_state && !exit_early) {
+        if (last_match == BBRE_UNSET_POSN)
+          return 0;
+        *out_pos = last_match;
+        return 1;
+      }
+      if (cursor == end)
+        break;
+      ch = s[cursor - reversed];
+      cursor += increment;
+      if (state->ptrs[ch])
+        state = state->ptrs[ch];
+      else if ((err = bbre_dfa_construct_chr(
+                    exec, &exec->dfa, &exec->nfa, state, ch, &state, pri)))
+        goto error;
     }
   }
+  /* Reverse recovery must stop at the requested search start. Its preceding
+   * byte still provides context for line and word boundary assertions. */
+  boundary = reversed && lower ? s[lower - 1] : BBRE_SENTINEL_CH;
   if (!state->ptrs[boundary]) {
     if ((err = bbre_dfa_construct_chr(
              exec, &exec->dfa, &exec->nfa, state, boundary, &state,
@@ -348936,9 +348914,6 @@ static int bbre_dfa_match(
     *out_pos = last_match;
   assert(state);
   err = last_match != BBRE_UNSET_POSN;
-  goto error;
-done_success:
-  err = 1;
 error:
   return err;
 }
@@ -349012,8 +348987,8 @@ static int bbre_exec_match(
         BBRE_DFA_MATCH_FLAG_PRI);
     if (err <= 0)
       goto error;
-    if (out_span[0].end == 0) {
-      out_span[0].begin = 0;
+    if (out_span[0].end == pos) {
+      out_span[0].begin = pos;
     } else {
       err = bbre_dfa_match(
           exec, (bbre_byte *)s, n, out_span[0].end, pos, &out_span[0].begin,
