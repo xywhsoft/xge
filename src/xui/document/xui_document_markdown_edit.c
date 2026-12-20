@@ -1223,9 +1223,8 @@ static int doc_md_list_split_source_patch(xui_document_transaction t, doc_state*
         doc_index_get(old->index, new_item->id) || !new_list ||
         doc_seq_size(list->children) == UINT64_MAX ||
         doc_seq_size(new_list->children) != doc_seq_size(list->children) + 1) return result;
-    for (item_index = 0; item_index < doc_seq_size(list->children); item_index++)
-        if (doc_seq_get_id(list->children, item_index) == item->id) break;
-    if (item_index == doc_seq_size(list->children) ||
+    item_index = doc_child_index(list, item->id);
+    if (item_index == DOC_NONE ||
         doc_seq_get_id(new_list->children, item_index) != item->id ||
         doc_seq_get_id(new_list->children, item_index + 1) != new_item->id) return result;
     doc_node_source_range_get(old, paragraph, &range);
@@ -4538,10 +4537,8 @@ static int doc_md_list_split_inline_patch(xui_document_transaction t, doc_state*
     }
     if (start < range->syntax_start || start > range->syntax_end) return result;
     if (last && !(item->attrs->iFlags & XUI_DOC_TASK)) {
-        uint64_t child_index;
-        for (child_index = 0; child_index < doc_seq_size(item->children); child_index++)
-            if (doc_seq_get_id(item->children, child_index) == paragraph->id) break;
-        if (child_index + 1 < doc_seq_size(item->children)) {
+        uint64_t child_index = doc_child_index(item, paragraph->id);
+        if (child_index != DOC_NONE && child_index + 1 < doc_seq_size(item->children)) {
             doc_node* next = doc_index_get(old->index, doc_seq_get_id(item->children, child_index + 1));
             doc_node_source_range next_range;
             if (!next) return result;

@@ -1077,11 +1077,27 @@ int doc_schema_attrs(uint32_t kind, const xui_doc_attributes_t* a)
     if ((a->iMarks & XUI_DOC_SUBSCRIPT) && (a->iMarks & XUI_DOC_SUPERSCRIPT)) return 0;
     return kind >= XUI_DOC_ROOT && kind <= XUI_DOC_EXTENSION;
 }
+/* Child lists are implicit trees. Walk each preceding entry once in document order. */
+static uint64_t doc_child_find(doc_sequence* p, uint64_t id, uint64_t index)
+{
+    for (; p; p = p->right) {
+        if (p->left) {
+            uint64_t found = doc_child_find(p->left, id, index);
+            if (found != DOC_NONE) return found;
+            index += p->left->total;
+        }
+        if (p->id == id) return index;
+        ++index;
+    }
+    return DOC_NONE;
+}
 uint64_t doc_child_index(const doc_node* parent, uint64_t id)
 {
-    uint64_t i, n = doc_seq_size(parent->children);
-    for (i = 0; i < n; i++) if (doc_seq_get_id(parent->children, i) == id) return i;
-    return DOC_NONE;
+    doc_sequence* first = parent->children;
+    if (!first) return DOC_NONE;
+    while (first->left) first = first->left;
+    if (first->id == id) return 0;
+    return doc_child_find(parent->children, id, 0);
 }
 
 #endif

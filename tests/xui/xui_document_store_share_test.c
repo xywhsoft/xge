@@ -20,10 +20,11 @@ static int64_t share_index_shift(doc_sequence* p,uint64_t ordinal)
 }
 static void share_expect(doc_sequence* out,int prepend,int64_t source,int64_t index)
 {
-    uint64_t i;CHECK(doc_seq_size(out)==4);
+    doc_node parent={.children=out};
+    uint64_t i;CHECK(doc_seq_size(out)==4 && doc_child_index(&parent,5)==DOC_NONE);
     for(i=0;i<4;i++){
         int inserted=prepend?i==0:i==3;uint64_t id=inserted?4:prepend?i:i+1;
-        CHECK(doc_seq_get_id(out,i)==id);
+        CHECK(doc_seq_get_id(out,i)==id && doc_child_index(&parent,id)==i);
         CHECK(doc_seq_source_shift(out,i)==(inserted?0:source));
         CHECK(share_index_shift(out,i)==(inserted?0:index));
     }
