@@ -102,10 +102,12 @@ int xuiInternalTextBreakMap(const char* text, int bytes, unsigned char* boundari
     return __xuiTextBreakMap(text, bytes, boundaries);
 }
 
-int xuiInternalTextIsIdeographic(const char* text, int bytes)
+int xuiInternalTextCjkJustifyAfter(const char* text, int bytes)
 {
     size_t at = 0;
-    return __xuiTextBreakClass(__xuiTextBreakDecode(text, (size_t)bytes, &at)) == LBP_ID;
+    utf32_t cp = __xuiTextBreakDecode(text, (size_t)bytes, &at);
+    enum LineBreakClass cls = __xuiTextBreakClass(cp);
+    return cls == LBP_ID || ((cls == LBP_CL || cls == LBP_CP || cls == LBP_EX) && is_east_asian(cp));
 }
 
 int xuiInternalTextNextHardLine(const char* sText, int iSize, int iStart, int* pEnd, int* pNext)

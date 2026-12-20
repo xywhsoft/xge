@@ -1108,13 +1108,20 @@ static void justified_rows(int retained)
     static const struct row_case {
         const char *prefix, *text;
         int width, start, end;
-        double caret, ink, last, wide_caret, wide_last;
+        double caret, ink, last, wide_caret, wide_ink, wide_last;
     } cases[] = {
-        {NULL, "aaa bbb ccc ddd eee", 104, 3, 4, 41.5, 83, 49, 28, 133},
-        {NULL, "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95", 32, 6, 9, 25, 25, 14, 21, 42},
+        {NULL, "aaa bbb ccc ddd eee", 104, 3, 4, 41.5, 83, 49, 28, 0, 133},
+        {NULL, "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95", 32, 6, 9, 25, 25, 14, 21, 0, 42},
+        /* Expand after the closing mark, even when the next ideograph is in a new run. */
+        {"\xe4\xb8\xad\xef\xbc\x8c", "\xe6\x96\x87\xe3\x80\x82\xe6\xb5\x8b\xef\xbc\x8c\xe8\xaf\x95\xe3\x80\x82",
+            32, 0, 3, 25, 18, 28, 21, 0, 56},
+        {NULL, "\xe4\xb8\xad\xef\xbc\x81\xe6\x96\x87\xef\xbc\x9f\xe6\xb5\x8b\xef\xbc\x8c\xe8\xaf\x95\xe3\x80\x82",
+            32, 3, 6, 18, 18, 28, 14, 0, 56},
+        /* Prefer the ordinary word gap over the punctuation gap. */
+        {NULL, "\xe4\xb8\xad\xef\xbc\x8c\xe6\x96\x87 a \xe4\xb8\xad\xe6\x96\x87", 38, 3, 6, 14, 31, 14, 14, 42, 56},
         /* Both words fit. The following spaces cross the limit and hang at the break. */
-        {"aaa ", "bbb  ccc ddd", 51, 0, 3, 51, 30, 49, 49, 112},
-        {"aaa ", "bbb  ccc ddd", 49, 0, 3, 49, 0, 49, 49, 112}
+        {"aaa ", "bbb  ccc ddd", 51, 0, 3, 51, 30, 49, 49, 0, 112},
+        {"aaa ", "bbb  ccc ddd", 49, 0, 3, 49, 0, 49, 49, 0, 112}
     };
     for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
         const struct row_case* row = &cases[i];
@@ -1157,8 +1164,8 @@ static void justified_rows(int retained)
             xui_rect_t selected = xuiTestSurfaceGetLastRectFillColorRect(target, 0x4488ffff);
             CHECK(selected.fX + selected.fW == floor(rect.x + .5));
             xui_rect_t ink = xuiTestSurfaceGetLastTextRect(target);
-            CHECK(ink.fX == (pass == 1 ? 0 : row->ink));
-            if (pass != 1) CHECK(ink.fX + ink.fW == width);
+            CHECK(ink.fX == (pass == 1 ? row->wide_ink : row->ink));
+            CHECK(ink.fX + ink.fW == (pass == 1 ? row->wide_last : width));
             range.tCaret = position(d, tail, 3);
             CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK && fabs(rect.x - 21) < .001);
             range.tCaret = position(d, text, strlen(row->text));

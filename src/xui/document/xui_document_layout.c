@@ -11,6 +11,7 @@
 #define DOC_NORMAL_BREAK UINT32_C(0x40000000)
 #define DOC_EMERGENCY_BREAK UINT32_C(0x20000000)
 #define DOC_JUSTIFY_SPACE UINT32_C(0x00020000)
+#define DOC_JUSTIFY_CJK UINT32_C(0x00010000)
 /* SOURCE rows use a temporary, nonpersistent node; it never enters a state. */
 static const xui_doc_attributes_t doc_source_line_attrs = { .iMarks = XUI_DOC_CODE };
 typedef struct doc_paragraph_span {
@@ -709,7 +710,7 @@ static int doc_layout_projection_apply(doc_render_block* block,
                 projection->text[at] == '\n')
                 fragment->flags &= ~DOC_FORCED_BREAK;
             fragment->flags &= ~(DOC_NORMAL_BREAK | DOC_EMERGENCY_BREAK |
-                DOC_GRAPHEME_JOIN | DOC_GRAPHEME_MEMBER | DOC_JUSTIFY_SPACE);
+                DOC_GRAPHEME_JOIN | DOC_GRAPHEME_MEMBER | DOC_JUSTIFY_SPACE | DOC_JUSTIFY_CJK);
             /* The break map stores boundaries after bytes; zero has no entry
              * and is always the paragraph's initial grapheme boundary. */
             if (fragment->run != UINT32_MAX && at > 0 && at < projection->bytes &&
@@ -2029,35 +2030,38 @@ static int doc_layout_row_graphemes(xui_document_renderer r, doc_render_block* b
     }
     return XUI_OK;
 }
-/* Use normal Unicode boundaries only. Emergency word breaks and joined
- * graphemes must not turn into letter spacing. */
-enum { DOC_GAP_NONE, DOC_GAP_WORD, DOC_GAP_IDEOGRAPH };
-static int doc_layout_gap(const doc_render_block* b, const doc_fragment* f)
-{
-    if (!(f->flags & DOC_NORMAL_BREAK) || (f->flags & DOC_GRAPHEME_JOIN)) return DOC_GAP_NONE;
-    if (f->flags & DOC_JUSTIFY_SPACE) return DOC_GAP_WORD;
-    if (f->run == UINT32_MAX || f->end - f->start < 3 || (f->flags & XUI_TEXT_CLUSTER_EMOJI)) return DOC_GAP_NONE;
-    const doc_render_run* run = &b->runs[f->run];
-    return xuiInternalTextIsIdeographic(run->text + (f->start - run->base_offset),
-        (int)(f->end - f->start)) ? DOC_GAP_IDEOGRAPH : DOC_GAP_NONE;
-}
 static void doc_layout_justify(doc_render_block* b, size_t first, size_t end,
     double spare, size_t paint)
 {
-    size_t i, last = end, gaps[3] = {0};
+    size_t i, last = end, words = 0, cjk = 0;
     while (first < last && (b->fragments[first].flags & DOC_JUSTIFY_SPACE)) first++;
     while (last > first && (b->fragments[last - 1].flags & DOC_JUSTIFY_SPACE))
         spare += b->fragments[--last].width;
     if (spare <= 0 && last == end) return;
-    for (i = first; i + 1 < last; i++) gaps[doc_layout_gap(b, &b->fragments[i])]++;
-    int kind = gaps[DOC_GAP_WORD] ? DOC_GAP_WORD : DOC_GAP_IDEOGRAPH;
+    /* Prefer word spaces. Classify each eligible East Asian gap at most once,
+     * and never expand an emergency break or a joined grapheme. */
+    for (i = first; i + 1 < last; i++) {
+        doc_fragment* f = &b->fragments[i];
+        if (!(f->flags & DOC_NORMAL_BREAK) || (f->flags & DOC_GRAPHEME_JOIN)) continue;
+        if (f->flags & DOC_JUSTIFY_SPACE) { words++; continue; }
+        if (words || f->run == UINT32_MAX || f->end - f->start < 3 ||
+            (f->flags & XUI_TEXT_CLUSTER_EMOJI)) continue;
+        const doc_render_run* run = &b->runs[f->run];
+        if (xuiInternalTextCjkJustifyAfter(run->text + (f->start - run->base_offset),
+                (int)(f->end - f->start))) {
+            f->flags |= DOC_JUSTIFY_CJK;
+            cjk++;
+        }
+    }
+    uint32_t mask = DOC_NORMAL_BREAK | (words ? DOC_JUSTIFY_SPACE : DOC_JUSTIFY_CJK);
+    size_t gaps = words ? words : cjk;
     /* Keep the natural shape and line cuts. The published advances drive
      * caret, hit, selection and decoration geometry together. */
-    double extra = gaps[kind] ? fmax(0, spare) / gaps[kind] : 0;
+    double extra = gaps ? fmax(0, spare) / gaps : 0;
     if (!extra) first = last;
     for (i = first; i < end; i++) {
         doc_fragment* f = &b->fragments[i];
-        if (i < last && (i + 1 == last || doc_layout_gap(b, f) != kind)) continue;
+        if (i < last && (i + 1 == last || (f->flags & mask) != mask)) continue;
         double change = i < last ? extra : -f->width;
         f->width += change;
         while (paint < b->paint_group_count && b->paint_groups[paint].end_fragment <= i) paint++;
