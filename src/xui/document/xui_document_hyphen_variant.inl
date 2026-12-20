@@ -133,7 +133,7 @@ static int doc_layout_variant_row(xui_document_renderer r,const doc_render_block
         size_t stop,index,j;int match=1;
         if(!doc_layout_paintable(block,&block->fragments[at])){
             if(pending)(*count)--;
-            widths[at-base]=block->fragments[at].width;*total+=widths[at-base];at++;continue;
+            widths[at-base]=block->fragments[at].width;at++;continue;
         }
         stop=doc_layout_shape_stop(block,at,end,hyphen,variant);index=variant->span_map[at-variant->first_fragment];
         result=XUI_ERROR_UNSUPPORTED;
@@ -174,8 +174,8 @@ static int doc_layout_variant_row(xui_document_renderer r,const doc_render_block
 row_done:
         if(!pending){free(row->text);free(row->display_ends);xuiTextShapeFree(&row->shape);}
         if(result!=XUI_OK || !match)return result==XUI_OK?XUI_ERROR_UNSUPPORTED:result;
-        for(j=at;j<stop;j++)*total+=widths[j-base];
         at=stop;
     }
+    *total = doc_layout_fit_width(block->fragments, first, end, widths, base);
     return XUI_OK;
 }

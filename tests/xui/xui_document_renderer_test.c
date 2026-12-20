@@ -1105,18 +1105,33 @@ static void justified_rows(int retained)
     CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiTestSurfaceCreate(&proxy, &target, 160, 120, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
-    for (int cjk = 0; cjk < 2; cjk++) {
+    static const struct row_case {
+        const char *prefix, *text;
+        int width, start, end;
+        double caret, ink, last, wide_caret, wide_last;
+    } cases[] = {
+        {NULL, "aaa bbb ccc ddd eee", 104, 3, 4, 41.5, 83, 49, 28, 133},
+        {NULL, "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95", 32, 6, 9, 25, 25, 14, 21, 42},
+        /* Both words fit. The following spaces cross the limit and hang at the break. */
+        {"aaa ", "bbb  ccc ddd", 51, 0, 3, 51, 30, 49, 49, 112},
+        {"aaa ", "bbb  ccc ddd", 49, 0, 3, 49, 0, 49, 49, 112}
+    };
+    for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
+        const struct row_case* row = &cases[i];
         xui_document d; xui_document_transaction t; xui_document_snapshot s;
         xui_document_renderer r; xui_doc_attributes_t attrs = {0};
         xui_doc_rect_t rect, rects[4]; xui_doc_range_t range; xui_doc_position_t hit;
         uint64_t paragraph, text, count, tail;
-        const char* sample = cjk ? "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95" :
-            "aaa bbb ccc ddd eee";
         CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
         paragraph = add(t, 1, XUI_DOC_PARAGRAPH, NULL);
         attrs.iAlignment = 3;
         CHECK(xuiDocumentTxnSetAttributes(t, paragraph, &attrs) == XUI_OK);
-        text = add(t, paragraph, XUI_DOC_TEXT, sample);
+        if (row->prefix) {
+            uint64_t prefix = add(t, paragraph, XUI_DOC_TEXT, row->prefix);
+            xui_doc_attributes_t bold = {.iMarks = XUI_DOC_BOLD};
+            CHECK(xuiDocumentTxnSetAttributes(t, prefix, &bold) == XUI_OK);
+        }
+        text = add(t, paragraph, XUI_DOC_TEXT, row->text);
         add(t, paragraph, XUI_DOC_HARD_BREAK, NULL);
         tail = add(t, paragraph, XUI_DOC_TEXT, "a b");
         CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
@@ -1125,12 +1140,12 @@ static void justified_rows(int retained)
             xuiDocumentRendererSetSnapshot(r, s, NULL) == XUI_OK);
         xuiDocumentSnapshotRelease(s);
         for (int pass = 0; pass < 3; pass++) {
-            double width = pass == 1 ? 160 : cjk ? 32 : 104;
+            double width = pass == 1 ? 160 : row->width;
             CHECK(xuiDocumentRendererLayout(r, width, 0, 120) == XUI_OK);
-            range.tAnchor = position(d, text, cjk ? 6 : 3);
-            range.tCaret = position(d, text, cjk ? 9 : 4);
+            range.tAnchor = position(d, text, row->start);
+            range.tCaret = position(d, text, row->end);
             CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK);
-            CHECK(fabs(rect.x - (pass == 1 ? (cjk ? 21 : 28) : (cjk ? 25 : 41.5))) < .001);
+            CHECK(fabs(rect.x - (pass == 1 ? row->wide_caret : row->caret)) < .001);
             CHECK(xuiDocumentRendererGetRangeRects(r, &range, rects, 4, &count) == XUI_OK && count == 1);
             CHECK(fabs(rects[0].x + rects[0].width - rect.x) < .001);
             CHECK(xuiDocumentRendererHitTest(r, rect.x - .25, 7, &hit) == XUI_OK &&
@@ -1142,13 +1157,13 @@ static void justified_rows(int retained)
             xui_rect_t selected = xuiTestSurfaceGetLastRectFillColorRect(target, 0x4488ffff);
             CHECK(selected.fX + selected.fW == floor(rect.x + .5));
             xui_rect_t ink = xuiTestSurfaceGetLastTextRect(target);
-            CHECK(ink.fX == (pass == 1 ? 0 : cjk ? 25 : 83));
+            CHECK(ink.fX == (pass == 1 ? 0 : row->ink));
             if (pass != 1) CHECK(ink.fX + ink.fW == width);
             range.tCaret = position(d, tail, 3);
             CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK && fabs(rect.x - 21) < .001);
-            range.tCaret = position(d, text, strlen(sample));
+            range.tCaret = position(d, text, strlen(row->text));
             CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK);
-            CHECK(fabs(rect.x - (pass == 1 ? (cjk ? 42 : 133) : (cjk ? 14 : 49))) < .001);
+            CHECK(fabs(rect.x - (pass == 1 ? row->wide_last : row->last)) < .001);
         }
         xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
     }

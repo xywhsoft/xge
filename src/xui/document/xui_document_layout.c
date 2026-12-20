@@ -10,6 +10,7 @@
 
 #define DOC_NORMAL_BREAK UINT32_C(0x40000000)
 #define DOC_EMERGENCY_BREAK UINT32_C(0x20000000)
+#define DOC_JUSTIFY_SPACE UINT32_C(0x00020000)
 /* SOURCE rows use a temporary, nonpersistent node; it never enters a state. */
 static const xui_doc_attributes_t doc_source_line_attrs = { .iMarks = XUI_DOC_CODE };
 typedef struct doc_paragraph_span {
@@ -687,7 +688,7 @@ static void doc_layout_control_flags(doc_render_block* block, doc_fragment* frag
     if (map[end] & XUI_LB_HARD_END) fragment->flags |= DOC_FORCED_BREAK;
 }
 static int doc_layout_projection_apply(doc_render_block* block,
-    const doc_paragraph_projection* projection)
+    const doc_paragraph_projection* projection, uint32_t alignment)
 {
     uint64_t i;
     int previous_join = 0;
@@ -708,7 +709,7 @@ static int doc_layout_projection_apply(doc_render_block* block,
                 projection->text[at] == '\n')
                 fragment->flags &= ~DOC_FORCED_BREAK;
             fragment->flags &= ~(DOC_NORMAL_BREAK | DOC_EMERGENCY_BREAK |
-                DOC_GRAPHEME_JOIN | DOC_GRAPHEME_MEMBER);
+                DOC_GRAPHEME_JOIN | DOC_GRAPHEME_MEMBER | DOC_JUSTIFY_SPACE);
             /* The break map stores boundaries after bytes; zero has no entry
              * and is always the paragraph's initial grapheme boundary. */
             if (fragment->run != UINT32_MAX && at > 0 && at < projection->bytes &&
@@ -717,6 +718,12 @@ static int doc_layout_projection_apply(doc_render_block* block,
             if (previous_join || (fragment->flags & DOC_GRAPHEME_JOIN))
                 fragment->flags |= DOC_GRAPHEME_MEMBER;
             previous_join = !!(fragment->flags & DOC_GRAPHEME_JOIN);
+            /* Keep terminal whitespace on the last line at its natural advance. */
+            if (alignment == 3 && at < projection->bytes &&
+                (fragment->kind == XUI_DOC_SOFT_BREAK ||
+                 (fragment->run != UINT32_MAX && fragment->end == fragment->start + 1 &&
+                  !(fragment->flags & DOC_GRAPHEME_MEMBER) && projection->text[at - 1] == ' ')))
+                fragment->flags |= DOC_JUSTIFY_SPACE;
             if (projection->breaks[at] & XUI_LB_NORMAL) fragment->flags |= DOC_NORMAL_BREAK;
             if (projection->breaks[at] & XUI_LB_EMERGENCY) fragment->flags |= DOC_EMERGENCY_BREAK;
             fragment->bidi_start = (size_t)(span->start + fragment->start);
@@ -863,6 +870,24 @@ static size_t doc_layout_hyphen_after(doc_line_plan_context* context,
     }
     return candidate;
 }
+/* Fit and paint justified rows against the same visible width. A run of
+ * spaces can hang only at an actual word break, after visible content. */
+static size_t doc_layout_space_start(const doc_fragment* f, size_t first, size_t end)
+{
+    while (end > first && (f[end - 1].flags & DOC_JUSTIFY_SPACE)) end--;
+    return end;
+}
+static double doc_layout_fit_width(const doc_fragment* f, size_t first, size_t end,
+    const double* widths, size_t base)
+{
+    double total = 0;
+    if (end > first && (f[end - 1].flags & DOC_NORMAL_BREAK)) {
+        size_t last = doc_layout_space_start(f, first, end);
+        if (last > first) end = last;
+    }
+    for (; first < end; first++) total += widths[first - base];
+    return total;
+}
 static size_t doc_layout_line_stop(const doc_render_block* block,
     size_t first, size_t end, double width, int wrap,
     const double* widths, size_t width_base, doc_line_plan_context* context)
@@ -870,13 +895,6 @@ static size_t doc_layout_line_stop(const doc_render_block* block,
     const doc_fragment* fragments=block->fragments;
     size_t at = first, stop, last_break = first, emergency = first;
     double advance = 0;
-    /* Exact line strings have already been shaped. Reborrowing advances from
-     * the next line can recreate a context-dependent cut cycle. */
-    if (wrap && !widths && (fragments[first].flags & DOC_CONTEXT_LAYOUT)) {
-        for (stop = first; stop < end; stop++)
-            if (fragments[stop].flags & DOC_CONTEXT_LINE_END) return stop + 1;
-        return end;
-    }
     while (at < end) {
         const doc_fragment* fragment = &fragments[at];
         double fragment_width = fragment->flags & DOC_SOFT_HYPHEN ? 0 :
@@ -885,6 +903,12 @@ static size_t doc_layout_line_stop(const doc_render_block* block,
             widths[at - width_base] : fragment->hyphen_width;
         if (wrap && at > first && advance + fragment_width > width &&
             (last_break > first || emergency > first)) {
+            if ((fragment->flags & DOC_JUSTIFY_SPACE) && advance <= width &&
+                doc_layout_space_start(fragments, first, at) > first) {
+                size_t after = at + 1;
+                while (after < end && (fragments[after].flags & DOC_JUSTIFY_SPACE)) after++;
+                if (fragments[after - 1].flags & DOC_NORMAL_BREAK) return after;
+            }
             size_t candidate = doc_layout_hyphen_after(context, fragments,
                 first, at, end, widths, width_base, width);
             if (candidate > first) return candidate;
@@ -1295,7 +1319,7 @@ static int doc_layout_exact_measure(xui_document_renderer r, const doc_render_bl
     size_t first, size_t end, size_t paragraph_end, double* scratch, size_t base,
     double* total, int* match,const size_t* shared)
 {
-    size_t at = first, i;
+    size_t at = first;
     size_t hyphen=doc_layout_line_hyphen(block,first,end,paragraph_end);
     *total = 0; *match = 1;
     {
@@ -1305,7 +1329,7 @@ static int doc_layout_exact_measure(xui_document_renderer r, const doc_render_bl
     while (at < end) {
         doc_render_paint_group group = {0}; size_t span_end; int result;
         if (!doc_layout_paintable(block, &block->fragments[at])) {
-            *total += block->fragments[at++].width; continue;
+            scratch[at - base] = block->fragments[at].width; at++; continue;
         }
         span_end = doc_layout_shape_stop(block, at, end, hyphen,NULL);
         /* Exact fallback candidates must use the same complete glyph ranges
@@ -1320,7 +1344,6 @@ static int doc_layout_exact_measure(xui_document_renderer r, const doc_render_bl
                 if(result==XUI_OK){
                     if(!isfinite(measured.fX) || measured.fX<0 || !isfinite(measured.fY) || measured.fY<0)return XUI_ERROR_INVALID_STATE;
                     memcpy(scratch+at-base,seed->widths+at-seed->first_fragment,(span_end-at)*sizeof(*scratch));
-                    for(i=at;i<span_end;i++)*total+=scratch[i-base];
                     at=span_end;continue;
                 }
                 if(result!=XUI_ERROR_UNSUPPORTED)return result;
@@ -1329,9 +1352,9 @@ static int doc_layout_exact_measure(xui_document_renderer r, const doc_render_bl
         result = doc_layout_shape_paint(r, block, at, span_end, scratch, base, &group, match, hyphen, NULL,NULL);
         free(group.text); free(group.display_ends);
         if (result != XUI_OK || !*match) return result;
-        for (i = at; i < span_end; i++) *total += scratch[i - base];
         at = span_end;
     }
+    *total = doc_layout_fit_width(block->fragments, first, end, scratch, base);
     return XUI_OK;
 }
 static int doc_layout_variant_probe(doc_line_plan_context* context,size_t first,size_t end,
@@ -1479,7 +1502,7 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
     }
     return XUI_OK;
 }
-static int doc_layout_publish_lines(doc_render_block* block, size_t first, size_t end,
+static int doc_layout_publish_lines(doc_render_block* block, size_t first,
     const double* widths, const size_t* cuts, size_t count,
     const doc_render_paint_group* pending, size_t group_count)
 {
@@ -1503,8 +1526,13 @@ static int doc_layout_publish_lines(doc_render_block* block, size_t first, size_
             }
         }
     }
-    for (i = first; i < end; i++) block->fragments[i].flags |= DOC_CONTEXT_LAYOUT;
-    for (i = 0; i < count; i++) block->fragments[cuts[i] - 1].flags |= DOC_CONTEXT_LINE_END;
+    /* The shaping plan covers this entire range. Store each cut on its
+     * row head so positioning can consume it without rescanning the row. */
+    block->fragments[first].flags |= DOC_CONTEXT_LAYOUT;
+    for (i = 0; i < count; i++) {
+        block->fragments[first].line_end = cuts[i];
+        first = cuts[i];
+    }
     if (group_count) memcpy(block->paint_groups + block->paint_group_count, pending, group_count * sizeof(*pending));
     block->paint_group_count += group_count;
     return XUI_OK;
@@ -1611,7 +1639,7 @@ static int doc_layout_variant_lines(xui_document_renderer r,doc_render_block* bl
         for(line=0;line<count;line++){
             double total=0;size_t stop=cuts[line],hyphen=doc_layout_line_hyphen(block,at,stop,end),j;
             if(variant)result=doc_layout_variant_row(r,block,at,stop,hyphen,variant,widths,first,pending,&groups,&total);
-            else for(j=at;j<stop;j++)total+=widths[j-first];
+            else total = doc_layout_fit_width(block->fragments, at, stop, widths, first);
             if(result!=XUI_OK)goto pending_done;
             if(total>width){
                 if(hyphen!=SIZE_MAX){retry=hyphen;retry_marker=1;break;}
@@ -1633,7 +1661,7 @@ static int doc_layout_variant_lines(xui_document_renderer r,doc_render_block* bl
             at=stop;
         }
         if(retry==SIZE_MAX){
-            result=doc_layout_publish_lines(block,first,end,widths,cuts,count,pending,groups);
+            result=doc_layout_publish_lines(block,first,widths,cuts,count,pending,groups);
             if(result==XUI_OK){
                 doc_layout_pending_paint_moved(r,pending);pending=NULL;
                 if(variant){doc_layout_variant_unlink(r,variant);variant->next=block->variants;block->variants=variant;variant=NULL;}
@@ -1678,9 +1706,8 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
     uint32_t previous_run = UINT32_MAX;
     size_t i, runs = 0, spans = 0, fragments = end - first;
     int iteration, result = XUI_OK, projected = 0, has_hyphen = 0, any_shared = 0;
-    for (i = first; i < end; i++)
-        block->fragments[i].flags &= ~(DOC_CONTEXT_LAYOUT | DOC_CONTEXT_LINE_END);
     if (first >= end) return XUI_OK;
+    block->fragments[first].flags &= ~DOC_CONTEXT_LAYOUT;
     if (block->layout_bidi) {
         size_t bytes = xuiInternalTextBidiTextBytes(block->layout_bidi);
         for (i = first; i < end; i++) {
@@ -1877,7 +1904,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
             }
             if (next_count == count &&
                 memcmp(cuts, next_cuts, count * sizeof(*cuts)) == 0) {
-                result = doc_layout_publish_lines(block, first, end, next_widths,
+                result = doc_layout_publish_lines(block, first, next_widths,
                     cuts, count, pending, group_count);
                 if (result != XUI_OK) {
                     doc_layout_pending_paint_free(r,pending, group_count);
@@ -1905,7 +1932,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         result = doc_layout_shape_lines(r, block, first, end, cuts, count,
             next_widths, pending, &group_count, &match, shared);
         if (result == XUI_OK && match) {
-            result = doc_layout_publish_lines(block, first, end, next_widths,
+            result = doc_layout_publish_lines(block, first, next_widths,
                 cuts, count, pending, group_count);
             if (result == XUI_OK) { doc_layout_pending_paint_moved(r,pending); pending = NULL; }
         }
@@ -2002,20 +2029,13 @@ static int doc_layout_row_graphemes(xui_document_renderer r, doc_render_block* b
     }
     return XUI_OK;
 }
-static int doc_layout_space(const doc_render_block* b, const doc_fragment* f)
-{
-    if (f->kind == XUI_DOC_SOFT_BREAK) return 1;
-    if (f->run == UINT32_MAX || f->end != f->start + 1 || (f->flags & DOC_GRAPHEME_MEMBER)) return 0;
-    const doc_render_run* run = &b->runs[f->run];
-    return run->text[f->start - run->base_offset] == ' ';
-}
 /* Use normal Unicode boundaries only. Emergency word breaks and joined
  * graphemes must not turn into letter spacing. */
 enum { DOC_GAP_NONE, DOC_GAP_WORD, DOC_GAP_IDEOGRAPH };
 static int doc_layout_gap(const doc_render_block* b, const doc_fragment* f)
 {
     if (!(f->flags & DOC_NORMAL_BREAK) || (f->flags & DOC_GRAPHEME_JOIN)) return DOC_GAP_NONE;
-    if (doc_layout_space(b, f)) return DOC_GAP_WORD;
+    if (f->flags & DOC_JUSTIFY_SPACE) return DOC_GAP_WORD;
     if (f->run == UINT32_MAX || f->end - f->start < 3 || (f->flags & XUI_TEXT_CLUSTER_EMOJI)) return DOC_GAP_NONE;
     const doc_render_run* run = &b->runs[f->run];
     return xuiInternalTextIsIdeographic(run->text + (f->start - run->base_offset),
@@ -2025,16 +2045,16 @@ static void doc_layout_justify(doc_render_block* b, size_t first, size_t end,
     double spare, size_t paint)
 {
     size_t i, last = end, gaps[3] = {0};
-    while (first < last && doc_layout_space(b, &b->fragments[first])) first++;
-    while (last > first && doc_layout_space(b, &b->fragments[last - 1]))
+    while (first < last && (b->fragments[first].flags & DOC_JUSTIFY_SPACE)) first++;
+    while (last > first && (b->fragments[last - 1].flags & DOC_JUSTIFY_SPACE))
         spare += b->fragments[--last].width;
-    if (spare <= 0) return;
+    if (spare <= 0 && last == end) return;
     for (i = first; i + 1 < last; i++) gaps[doc_layout_gap(b, &b->fragments[i])]++;
     int kind = gaps[DOC_GAP_WORD] ? DOC_GAP_WORD : DOC_GAP_IDEOGRAPH;
-    if (!gaps[kind]) return;
     /* Keep the natural shape and line cuts. The published advances drive
      * caret, hit, selection and decoration geometry together. */
-    double extra = spare / gaps[kind];
+    double extra = gaps[kind] ? fmax(0, spare) / gaps[kind] : 0;
+    if (!extra) first = last;
     for (i = first; i < end; i++) {
         doc_fragment* f = &b->fragments[i];
         if (i < last && (i + 1 == last || doc_layout_gap(b, f) != kind)) continue;
@@ -2059,6 +2079,7 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
     size_t end = b->fragment_count, first = start, scan;
     size_t paint_at = 0, paint_end = b->paint_group_count;
     double top = y;
+    int planned = wrap && first < end && (b->fragments[first].flags & DOC_CONTEXT_LAYOUT);
     while (paint_at < paint_end) {
         size_t middle = paint_at + (paint_end - paint_at) / 2;
         if (b->paint_groups[middle].end_fragment <= start) paint_at = middle + 1;
@@ -2082,8 +2103,8 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
         }
     }
     while (first < end) {
-        size_t stop = doc_layout_line_stop(b, first, end,
-            width, wrap, NULL, 0, NULL), i;
+        size_t stop = planned ? b->fragments[first].line_end :
+            doc_layout_line_stop(b, first, end, width, wrap, NULL, 0, NULL), i;
         double advance, ascent = 0, descent = 0, total = 0;
         if (wrap && doc_layout_line_hyphen(b,first,stop,end)!=SIZE_MAX) {
             b->fragments[stop - 1].flags |= DOC_HYPHEN_USED;
@@ -2246,12 +2267,12 @@ int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
         &projection, 0, cutoff, inner_width);
     if (result != XUI_OK) goto done;
     if (reuse && b->run_cursor != b->run_count) { result = XUI_DOC_ERROR_STALE; goto done; }
-    result = doc_layout_projection_apply(b, &projection);
+    uint32_t alignment = doc_effective_alignment(r->snapshot->state, paragraph);
+    result = doc_layout_projection_apply(b, &projection, alignment);
     if (result != XUI_OK) goto done;
     result = doc_layout_paint_group(r, b, 0, b->fragment_count, inner_width);
     if (result != XUI_OK) goto done;
-    shaped_height = doc_layout_lines(r, b, 0, b->indent, 0, inner_width,
-        doc_effective_alignment(r->snapshot->state, paragraph), 1);
+    shaped_height = doc_layout_lines(r, b, 0, b->indent, 0, inner_width, alignment, 1);
     if (b->layout_error != XUI_OK) { result = b->layout_error; goto done; }
     committed = b->lines_sorted && b->line_count > 1 ?
         b->lines[b->line_count - 1].top : 0;
@@ -2355,7 +2376,8 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         result = doc_layout_paragraph_inlines(r, b, paragraph, projection,
             current, cutoff, inner_width);
         if (result != XUI_OK) goto rollback;
-        result = doc_layout_projection_apply(b, projection);
+        uint32_t alignment = doc_effective_alignment(r->snapshot->state, paragraph);
+        result = doc_layout_projection_apply(b, projection, alignment);
         if (result != XUI_OK) goto rollback;
         {
             size_t previous = b->paint_group_count, keep = previous;
@@ -2370,8 +2392,7 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         b->run_cursor = 0; b->line_count--;
         b->width = committed_width;
         shaped_height = resume_top + doc_layout_lines(r, b,
-            resume_first, b->indent, resume_top, inner_width,
-            doc_effective_alignment(r->snapshot->state, paragraph), 1);
+            resume_first, b->indent, resume_top, inner_width, alignment, 1);
         if (b->layout_error != XUI_OK) { result = b->layout_error; goto rollback; }
         if (!b->lines_sorted) goto abandoned;
         committed = b->lines_sorted && b->line_count > 1 ?
@@ -2708,12 +2729,12 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
             if (result != XUI_OK) { doc_layout_projection_free(&projection); return result; }
         }
         b->layout_bidi = projection.bidi;
-        result = doc_layout_projection_apply(b, &projection);
+        uint32_t alignment = doc_effective_alignment(r->snapshot->state, n);
+        result = doc_layout_projection_apply(b, &projection, alignment);
         if (result == XUI_OK) result = doc_layout_paint_group(r, b, first, b->fragment_count, width);
         if (result == XUI_OK) result = doc_layout_trailing_line(r, b, first);
         if (result == XUI_OK) {
-            h = doc_layout_lines(r, b, first, x, y, width,
-                doc_effective_alignment(r->snapshot->state, n), 1);
+            h = doc_layout_lines(r, b, first, x, y, width, alignment, 1);
             result = b->layout_error;
         }
         b->layout_bidi = NULL; b->layout_context = NULL;
