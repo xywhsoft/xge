@@ -45,7 +45,6 @@ typedef struct xui_unicode_word_unit_t {
 	int64_t iEnd;
 	uint32_t iCodepoint;
 	xui_word_break_property_t iProperty;
-	int bXidContinue;
 } xui_unicode_word_unit_t;
 
 #include "xui_unicode_word_data.inc"
@@ -293,7 +292,6 @@ static int __xuiUnicodeWordUnitRead(xui_internal_text_read64_proc onRead, void* 
 	pUnit->iEnd = iScalarEnd;
 	pUnit->iCodepoint = iCodepoint;
 	pUnit->iProperty = __xuiUnicodeWordProperty(iCodepoint);
-	pUnit->bXidContinue = __xuiUnicodeXidContinue(iCodepoint);
 	return 1;
 }
 
@@ -353,25 +351,21 @@ static int __xuiUnicodeWordPolicyUnit(const xui_unicode_word_unit_t* pUnit,
 {
 	if ( pUnit == NULL ) return 0;
 	if ( __xuiUnicodeWordIgnored(pUnit->iProperty) ) return 0;
-	if ( iPolicy == XUI_INTERNAL_WORD_IDENTIFIER ) return pUnit->bXidContinue;
+	if ( iPolicy == XUI_INTERNAL_WORD_IDENTIFIER ) return __xuiUnicodeXidContinue(pUnit->iCodepoint);
 	if ( iPolicy == XUI_INTERNAL_WORD_TERMINAL ) {
-		return pUnit->bXidContinue || __xuiUnicodeWordTerminalExtra(pUnit->iCodepoint);
+		return __xuiUnicodeXidContinue(pUnit->iCodepoint) || __xuiUnicodeWordTerminalExtra(pUnit->iCodepoint);
 	}
 	return __xuiUnicodeWordAhLetter(pUnit->iProperty) ||
 		pUnit->iProperty == XUI_WB_NUMERIC || pUnit->iProperty == XUI_WB_KATAKANA ||
-		pUnit->iProperty == XUI_WB_EXTEND_NUM_LET || pUnit->bXidContinue;
+		pUnit->iProperty == XUI_WB_EXTEND_NUM_LET || __xuiUnicodeXidContinue(pUnit->iCodepoint);
 }
 
 static int __xuiUnicodeWordPreviousSignificant(xui_internal_text_read64_proc onRead,
 	void* pUser, int64_t iLength, int64_t iOffset, xui_unicode_word_unit_t* pUnit)
 {
-	xui_unicode_word_unit_t tUnit;
-	while ( __xuiUnicodeWordUnitBefore(onRead, pUser, iLength, iOffset, &tUnit) ) {
-		if ( !__xuiUnicodeWordIgnored(tUnit.iProperty) ) {
-			if ( pUnit != NULL ) *pUnit = tUnit;
-			return 1;
-		}
-		iOffset = tUnit.iStart;
+	while ( __xuiUnicodeWordUnitBefore(onRead, pUser, iLength, iOffset, pUnit) ) {
+		if ( !__xuiUnicodeWordIgnored(pUnit->iProperty) ) return 1;
+		iOffset = pUnit->iStart;
 	}
 	return 0;
 }
@@ -379,42 +373,40 @@ static int __xuiUnicodeWordPreviousSignificant(xui_internal_text_read64_proc onR
 static int __xuiUnicodeWordNextSignificant(xui_internal_text_read64_proc onRead,
 	void* pUser, int64_t iLength, int64_t iOffset, xui_unicode_word_unit_t* pUnit)
 {
-	xui_unicode_word_unit_t tUnit;
-	while ( iOffset < iLength && __xuiUnicodeWordUnitRead(onRead, pUser, iLength, iOffset, &tUnit) ) {
-		if ( !__xuiUnicodeWordIgnored(tUnit.iProperty) ) {
-			if ( pUnit != NULL ) *pUnit = tUnit;
-			return 1;
-		}
-		if ( tUnit.iEnd <= iOffset ) break;
-		iOffset = tUnit.iEnd;
+	while ( __xuiUnicodeWordUnitRead(onRead, pUser, iLength, iOffset, pUnit) ) {
+		if ( !__xuiUnicodeWordIgnored(pUnit->iProperty) ) return 1;
+		iOffset = pUnit->iEnd;
 	}
 	return 0;
 }
 
-static int __xuiUnicodeWordNaturalBoundary(xui_internal_text_read64_proc onRead,
-	void* pUser, int64_t iLength, int64_t iOffset)
+int xuiInternalTextWordBoundary64Read(xui_internal_text_read64_proc onRead, void* pUser,
+	int64_t iLength, int64_t iOffset, xui_internal_word_policy_t iPolicy)
 {
-	xui_unicode_word_unit_t tImmediateLeft;
-	xui_unicode_word_unit_t tImmediateRight;
 	xui_unicode_word_unit_t tLeft;
 	xui_unicode_word_unit_t tRight;
 	xui_unicode_word_unit_t tOuter;
 	int64_t iRegionalCount;
 	int64_t iAt;
 
-	if ( !__xuiUnicodeWordUnitBefore(onRead, pUser, iLength, iOffset, &tImmediateLeft) ||
-	     !__xuiUnicodeWordUnitRead(onRead, pUser, iLength, iOffset, &tImmediateRight) ) return 1;
-	if ( tImmediateLeft.iProperty == XUI_WB_CR && tImmediateRight.iProperty == XUI_WB_LF ) return 0;
-	if ( __xuiUnicodeWordNewline(tImmediateLeft.iProperty) ||
-	     __xuiUnicodeWordNewline(tImmediateRight.iProperty) ) return 1;
-	if ( tImmediateLeft.iProperty == XUI_WB_WSEG_SPACE &&
-	     tImmediateRight.iProperty == XUI_WB_WSEG_SPACE ) return 0;
-	if ( tImmediateLeft.iProperty == XUI_WB_ZWJ &&
-	     (__xgeGraphemeProperty(tImmediateRight.iCodepoint) & 64u) != 0 ) return 0;
-	if ( __xuiUnicodeWordIgnored(tImmediateRight.iProperty) ) return 0;
-	if ( !__xuiUnicodeWordPreviousSignificant(onRead, pUser, iLength, iOffset, &tLeft) ||
-	     !__xuiUnicodeWordNextSignificant(onRead, pUser, iLength, iOffset, &tRight) ) return 1;
+	if ( onRead == NULL || iLength <= 0 || iOffset <= 0 || iOffset >= iLength ) return 1;
+	iOffset = __xuiUnicodeCodepointClamp(onRead, pUser, iLength, iOffset);
+	if ( !__xuiUnicodeWordUnitBefore(onRead, pUser, iLength, iOffset, &tLeft) ||
+	     !__xuiUnicodeWordUnitRead(onRead, pUser, iLength, iOffset, &tRight) ) return 1;
+	if ( tLeft.iProperty == XUI_WB_CR && tRight.iProperty == XUI_WB_LF ) return 0;
 	if ( __xuiUnicodeWordNewline(tLeft.iProperty) || __xuiUnicodeWordNewline(tRight.iProperty) ) return 1;
+	if ( iPolicy == XUI_INTERNAL_WORD_NATURAL ) {
+		if ( tLeft.iProperty == XUI_WB_WSEG_SPACE && tRight.iProperty == XUI_WB_WSEG_SPACE ) return 0;
+		if ( tLeft.iProperty == XUI_WB_ZWJ && (__xgeGraphemeProperty(tRight.iCodepoint) & 64u) != 0 ) return 0;
+	} else if ( __xuiUnicodeWordWhitespace(tLeft.iCodepoint) || __xuiUnicodeWordWhitespace(tRight.iCodepoint) ) {
+		return 1;
+	}
+	/* WB4 comes after immediate-neighbor rules. Only an ignored left unit needs another lookup. */
+	if ( __xuiUnicodeWordIgnored(tRight.iProperty) ) return 0;
+	if ( __xuiUnicodeWordIgnored(tLeft.iProperty) &&
+	     !__xuiUnicodeWordPreviousSignificant(onRead, pUser, iLength, tLeft.iStart, &tLeft) ) return 1;
+	if ( iPolicy != XUI_INTERNAL_WORD_NATURAL )
+		return !(__xuiUnicodeWordPolicyUnit(&tLeft, iPolicy) && __xuiUnicodeWordPolicyUnit(&tRight, iPolicy));
 	if ( __xuiUnicodeWordAhLetter(tLeft.iProperty) && __xuiUnicodeWordAhLetter(tRight.iProperty) ) return 0;
 	if ( __xuiUnicodeWordAhLetter(tLeft.iProperty) && __xuiUnicodeWordMidLetter(tRight.iProperty) &&
 	     __xuiUnicodeWordNextSignificant(onRead, pUser, iLength, tRight.iEnd, &tOuter) &&
@@ -446,42 +438,14 @@ static int __xuiUnicodeWordNaturalBoundary(xui_internal_text_read64_proc onRead,
 	     (__xuiUnicodeWordAhLetter(tRight.iProperty) || tRight.iProperty == XUI_WB_NUMERIC ||
 	      tRight.iProperty == XUI_WB_KATAKANA) ) return 0;
 	if ( tLeft.iProperty != XUI_WB_REGIONAL || tRight.iProperty != XUI_WB_REGIONAL ) return 1;
-	iRegionalCount = 0;
-	iAt = iOffset;
+	iRegionalCount = 1;
+	iAt = tLeft.iStart;
 	while ( __xuiUnicodeWordPreviousSignificant(onRead, pUser, iLength, iAt, &tOuter) &&
 	        tOuter.iProperty == XUI_WB_REGIONAL ) {
 		iRegionalCount++;
 		iAt = tOuter.iStart;
 	}
 	return (iRegionalCount & 1) == 0;
-}
-
-int xuiInternalTextWordBoundary64Read(xui_internal_text_read64_proc onRead, void* pUser,
-	int64_t iLength, int64_t iOffset, xui_internal_word_policy_t iPolicy)
-{
-	xui_unicode_word_unit_t tImmediateLeft;
-	xui_unicode_word_unit_t tImmediateRight;
-	xui_unicode_word_unit_t tLeft;
-	xui_unicode_word_unit_t tRight;
-
-	if ( onRead == NULL || iLength <= 0 || iOffset <= 0 || iOffset >= iLength ) return 1;
-	iOffset = __xuiUnicodeCodepointClamp(onRead, pUser, iLength, iOffset);
-	if ( iOffset <= 0 || iOffset >= iLength ) return 1;
-	if ( iPolicy == XUI_INTERNAL_WORD_NATURAL ) {
-		return __xuiUnicodeWordNaturalBoundary(onRead, pUser, iLength, iOffset);
-	}
-	if ( !__xuiUnicodeWordUnitBefore(onRead, pUser, iLength, iOffset, &tImmediateLeft) ||
-	     !__xuiUnicodeWordUnitRead(onRead, pUser, iLength, iOffset, &tImmediateRight) ) return 1;
-	if ( tImmediateLeft.iProperty == XUI_WB_CR && tImmediateRight.iProperty == XUI_WB_LF ) return 0;
-	if ( __xuiUnicodeWordNewline(tImmediateLeft.iProperty) ||
-	     __xuiUnicodeWordNewline(tImmediateRight.iProperty) ||
-	     __xuiUnicodeWordWhitespace(tImmediateLeft.iCodepoint) ||
-	     __xuiUnicodeWordWhitespace(tImmediateRight.iCodepoint) ) return 1;
-	if ( __xuiUnicodeWordIgnored(tImmediateRight.iProperty) ) return 0;
-	if ( !__xuiUnicodeWordPreviousSignificant(onRead, pUser, iLength, iOffset, &tLeft) ||
-	     !__xuiUnicodeWordNextSignificant(onRead, pUser, iLength, iOffset, &tRight) ) return 1;
-	return !(__xuiUnicodeWordPolicyUnit(&tLeft, iPolicy) &&
-		__xuiUnicodeWordPolicyUnit(&tRight, iPolicy));
 }
 
 xui_internal_word_kind_t xuiInternalTextWordRange64Read(xui_internal_text_read64_proc onRead,
