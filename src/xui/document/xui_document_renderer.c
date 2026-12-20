@@ -3773,19 +3773,37 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     }
     return has_pending ? doc_render_range_emit(rows, &pending) : XUI_OK;
 }
-static uint64_t doc_render_find_hit(xui_document_renderer r, const doc_fragment* fragment)
-{
-    xui_doc_position_t start; uint64_t low = 0, high = r->find_count; int order;
-    if (!r->find_matches || !r->find_count || !fragment->end) return DOC_NONE;
-    doc_render_position(r, fragment->node, fragment->start, &start);
-    while (low < high) {
-        uint64_t mid = low + (high - low) / 2;
-        if (doc_render_compare(r, &r->find_matches[mid].tCaret, &start, &order) != XUI_OK) return DOC_NONE;
-        if (order <= 0) low = mid + 1; else high = mid;
-    }
+typedef struct doc_render_find_cursor {
+    uint64_t node, end, index;
     doc_render_selection match;
-    return low < r->find_count && doc_render_order_selection(r, &r->find_matches[low], &match) == XUI_OK &&
-        doc_render_selected(r, fragment, &match) ? low : DOC_NONE;
+} doc_render_find_cursor;
+
+static uint64_t doc_render_find_hit(xui_document_renderer r, const doc_fragment* fragment,
+    doc_render_find_cursor* cursor)
+{
+    uint64_t low = 0, high = r->find_count;
+    if (!fragment->end) return DOC_NONE;
+    /* Consecutive text fragments share the same lower bound until a match
+     * ends in this leaf. Seek again after a jump or a LIVE source mapping. */
+    if (cursor->node == fragment->node && cursor->end == fragment->start) {
+        low = cursor->index;
+        while (low < high && r->find_matches[low].tCaret.iNodeId == fragment->node &&
+            r->find_matches[low].tCaret.iOffset <= fragment->start) low++;
+    } else {
+        xui_doc_position_t start; int order;
+        doc_render_position(r, fragment->node, fragment->start, &start);
+        while (low < high) {
+            uint64_t mid = low + (high - low) / 2;
+            if (doc_render_compare(r, &r->find_matches[mid].tCaret, &start, &order) != XUI_OK) return DOC_NONE;
+            if (order <= 0) low = mid + 1; else high = mid;
+        }
+    }
+    cursor->node = fragment->run != UINT32_MAX && r->mode != XUI_DOC_LIVE_MARKDOWN ? fragment->node : 0;
+    cursor->end = fragment->end;
+    if (low < r->find_count && (cursor->index != low || !cursor->match.start))
+        (void)doc_render_order_selection(r, &r->find_matches[low], &cursor->match);
+    cursor->index = low;
+    return low < r->find_count && doc_render_selected(r, fragment, &cursor->match) ? low : DOC_NONE;
 }
 static int doc_render_cell_selected(const xui_document_renderer r, const doc_box* box)
 {
@@ -4093,6 +4111,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
     result = xuiInternalDrawClipSet(draw, clip);
     if (result != XUI_OK) goto draw_done;
     doc_render_selection selected;
+    doc_render_find_cursor find = {0};
     (void)doc_render_order_selection(r, selection, &selected);
     index = doc_render_block_at(r, fmax(0, clip.fY - oy));
     for (; index < r->count; index++) {
@@ -4164,13 +4183,9 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             int found = 0, active = 0;
             doc_render_grapheme(b, i, &first, &end);
             r->stats.iDrawFragmentsExamined += doc_render_grapheme_visits(b, first, end);
-            bounds = doc_render_grapheme_rect(b, first, end, top);
-            rect = doc_render_rect(ox + bounds.x, bounds.y, bounds.width, bounds.height);
             i = end;
-            if (!doc_render_visible(rect, clip)) continue;
             for (j = first; j < end; j++) {
                 const doc_fragment* f = &b->fragments[j];
-                uint64_t hit;
                 r->stats.iDrawFragmentsExamined++;
                 if (f->run != UINT32_MAX || f->kind == XUI_DOC_SOFT_BREAK || f->kind == XUI_DOC_HARD_BREAK) {
                     const xui_doc_attributes_t* attrs = &b->runs[f->run != UINT32_MAX ? f->run : f->break_style_run].attrs;
@@ -4180,10 +4195,19 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                         attrs->iMarks & XUI_DOC_HIGHLIGHT ? r->desc.iHighlightColor : 0;
                     if (color) background = color;
                 }
-                hit = doc_render_find_hit(r, f);
-                if (hit != DOC_NONE) {
-                    found = 1;
-                    if (hit == r->find_active) active = 1;
+            }
+            if (!background && !selected.start && !r->find_count && end == first + 1) continue;
+            bounds = doc_render_grapheme_rect(b, first, end, top);
+            rect = doc_render_rect(ox + bounds.x, bounds.y, bounds.width, bounds.height);
+            if (!doc_render_visible(rect, clip)) continue;
+            if (r->find_count && r->find_matches) {
+                r->stats.iDrawFragmentsExamined += end - first;
+                for (j = first; j < end; j++) {
+                    uint64_t hit = doc_render_find_hit(r, &b->fragments[j], &find);
+                    if (hit != DOC_NONE) {
+                        found = 1;
+                        if (hit == r->find_active) active = 1;
+                    }
                 }
             }
             if (background) xuiInternalDrawRectFill(draw, rect, background);

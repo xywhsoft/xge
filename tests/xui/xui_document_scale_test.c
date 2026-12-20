@@ -257,6 +257,12 @@ static void single_large_paragraph(xui_context context, xui_surface target,
     after_hit = render_stats(view);
     CHECK(after_hit.iHitFragmentsExamined - warm.iHitFragmentsExamined < 1000 &&
         after_hit.iShapedBytes == warm.iShapedBytes);
+    CHECK(xuiDocumentViewSetFindQuery(view, "styled", 6) == XUI_OK);
+    position_compares = 0;
+    frame(context, target);
+    CHECK(render_stats(view).iDrawFragmentsExamined > warm.iDrawFragmentsExamined);
+    CHECK(position_compares < 1000);
+    CHECK(xuiDocumentViewClearFind(view) == XUI_OK);
     CHECK(xuiInputViewport(context, 520, 640) == XUI_OK);
     CHECK(xuiWidgetSetRect(view, (xui_rect_t){0, 0, 520, 616}) == XUI_OK);
     frame(context, target); narrow = render_stats(view);
