@@ -348816,8 +348816,8 @@ static void bbre_dfa_save_matches(bbre_dfa *dfa, bbre_dfa_state *state)
 }
 
 static int bbre_dfa_match(
-    bbre_exec *exec, bbre_byte *s, size_t n, size_t pos, size_t *out_pos,
-    const bbre_dfa_match_flags flags)
+    bbre_exec *exec, bbre_byte *s, size_t n, size_t pos, size_t lower,
+    size_t *out_pos, const bbre_dfa_match_flags flags)
 {
   int err;
   bbre_dfa_state *state = NULL;
@@ -348830,6 +348830,9 @@ static int bbre_dfa_match(
       reversed ? BBRE_PROG_ENTRY_REVERSE : BBRE_PROG_ENTRY_DOTSTAR;
   bbre_uint prev_ch = reversed ? (pos == n ? BBRE_SENTINEL_CH : s[pos])
                                : (pos == 0 ? BBRE_SENTINEL_CH : s[pos - 1]);
+  /* Reverse recovery must stop at the requested search start. Its preceding
+   * byte still provides context for line and word boundary assertions. */
+  bbre_uint boundary = reversed && lower ? s[lower - 1] : BBRE_SENTINEL_CH;
   bbre_uint incoming_assert_flag =
       (prev_ch == BBRE_SENTINEL_CH) * BBRE_DFA_STATE_FLAG_FROM_TEXT_BEGIN |
       (prev_ch == BBRE_SENTINEL_CH || prev_ch == '\n') *
@@ -348846,8 +348849,8 @@ static int bbre_dfa_match(
       goto error;
   }
   {
-    const bbre_byte *start = reversed ? s + pos - 1 : s + pos,
-                    *end = reversed ? s - 1 : s + n;
+    const bbre_byte *start = s + pos, *end = s + (reversed ? lower : n);
+    int offset = reversed ? -1 : 0;
     size_t cursor = pos;
     /* The amount to increment each iteration of the loop. */
     int increment = reversed ? -1 : 1;
@@ -348862,7 +348865,7 @@ static int bbre_dfa_match(
      * compute the start and end pointers of the span of the string, and then
      * rip through the string until start == end. */
     while (start != end) {
-      bbre_byte ch = *start;
+      bbre_byte ch = start[offset];
       bbre_dfa_state *next = state->ptrs[ch];
       if (exit_early) {
         if (state->num_set) {
@@ -348915,20 +348918,20 @@ static int bbre_dfa_match(
         bbre_dfa_save_matches(&exec->dfa, state);
     }
   }
-  if (!state->ptrs[BBRE_SENTINEL_CH]) {
+  if (!state->ptrs[boundary]) {
     if ((err = bbre_dfa_construct_chr(
-             exec, &exec->dfa, &exec->nfa, state, BBRE_SENTINEL_CH, &state,
+             exec, &exec->dfa, &exec->nfa, state, boundary, &state,
              pri)))
       goto error;
   } else
-    state = state->ptrs[BBRE_SENTINEL_CH];
+    state = state->ptrs[boundary];
   if (many)
     bbre_dfa_save_matches(&exec->dfa, state);
   /* A live repetition can consume the rest of the input after an earlier
-   * acceptance. The sentinel need not accept: keep that earlier position in
+   * acceptance. The boundary need not accept: keep that earlier position in
    * both directions instead of discarding a successful search. */
   if (state->num_set)
-    last_match = reversed ? 0 : n;
+    last_match = reversed ? lower : n;
   if (out_pos && last_match != BBRE_UNSET_POSN)
     *out_pos = last_match;
   assert(state);
@@ -349000,12 +349003,12 @@ static int bbre_exec_match(
   prev_ch = pos ? ((const bbre_byte *)s)[pos - 1] : BBRE_SENTINEL_CH;
   if (max_span == 0) {
     err = bbre_dfa_match(
-        exec, (bbre_byte *)s, n, pos, NULL,
+        exec, (bbre_byte *)s, n, pos, 0, NULL,
         BBRE_DFA_MATCH_FLAG_EXIT_EARLY | BBRE_DFA_MATCH_FLAG_PRI);
     goto error;
   } else if (max_span == 1) {
     err = bbre_dfa_match(
-        exec, (bbre_byte *)s, n, pos, &out_span[0].end,
+        exec, (bbre_byte *)s, n, pos, 0, &out_span[0].end,
         BBRE_DFA_MATCH_FLAG_PRI);
     if (err <= 0)
       goto error;
@@ -349013,7 +349016,7 @@ static int bbre_exec_match(
       out_span[0].begin = 0;
     } else {
       err = bbre_dfa_match(
-          exec, (bbre_byte *)s, n, out_span[0].end, &out_span[0].begin,
+          exec, (bbre_byte *)s, n, out_span[0].end, pos, &out_span[0].begin,
           BBRE_DFA_MATCH_FLAG_REVERSED);
       if (err < 0)
         goto error;
@@ -349091,13 +349094,13 @@ static int bbre_exec_set_match(
   if (!idxs_size) {
     /* boolean match */
     err = bbre_dfa_match(
-        exec, (bbre_byte *)s, n, pos, NULL,
+        exec, (bbre_byte *)s, n, pos, 0, NULL,
         BBRE_DFA_MATCH_FLAG_EXIT_EARLY | BBRE_DFA_MATCH_FLAG_PRI);
   } else {
     bbre_uint i, j;
     size_t dummy;
     err = bbre_dfa_match(
-        exec, (bbre_byte *)s, n, pos, &dummy,
+        exec, (bbre_byte *)s, n, pos, 0, &dummy,
         BBRE_DFA_MATCH_FLAG_MANY | BBRE_DFA_MATCH_FLAG_PRI);
     if (err < 0)
       goto error;

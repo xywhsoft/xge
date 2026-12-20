@@ -3198,6 +3198,14 @@ static void regex_search_and_replace(void)
         XUI_DOC_FIND_REGEX, &scope, matches, 4, &total) == XUI_OK && total == 1);
     CHECK(matches[0].tAnchor.iNodeId == matches[0].tCaret.iNodeId &&
         matches[0].tAnchor.iOffset == matches[0].tCaret.iOffset);
+    /* The nonempty match ends at the scope limit. Return the terminal
+     * empty match once, without recovering the preceding word again. */
+    CHECK(xuiDocumentSnapshotFindEx(s, XUI_DOC_SEMANTIC, "[a-z]*", 6,
+        XUI_DOC_FIND_REGEX, &scope, matches, 4, &total) == XUI_OK && total == 2);
+    CHECK(matches[0].tAnchor.iOffset == scope.tAnchor.iOffset &&
+        matches[0].tCaret.iOffset == scope.tCaret.iOffset &&
+        matches[1].tAnchor.iOffset == scope.tCaret.iOffset &&
+        matches[1].tCaret.iOffset == scope.tCaret.iOffset);
     total = 99;
     CHECK(xuiDocumentSnapshotFindEx(s, XUI_DOC_SEMANTIC, "(", 1,
         XUI_DOC_FIND_REGEX, NULL, matches, 4, &total) == XUI_ERROR_INVALID_ARGUMENT && !total);
