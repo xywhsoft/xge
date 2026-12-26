@@ -68,6 +68,11 @@ static void table(xui_context ctx)
     p.iOffset=6;CHECK(xuiDocumentRendererGetCaretRect(r,&p,&b)==XUI_OK && b.x<a.x);
     p=pos(d,ids[1],0);CHECK(xuiDocumentRendererGetCaretRect(r,&p,&a)==XUI_OK);
     p.iOffset=2;CHECK(xuiDocumentRendererGetCaretRect(r,&p,&b)==XUI_OK && b.x>a.x);
+    /* Pause after width invalidation, before the visible layout rewrites the table. */
+    CHECK(xuiDocumentRendererLayout(r,160,0,0)==XUI_OK && !live);
+    doc_render_block* block=&r->blocks[0];
+    CHECK(block->reflow && !block->measured && block->fragments && !block->fragment_count &&
+        block->boxes && !block->box_count && r->cache_bytes==doc_render_block_cache_bytes(block));
     CHECK(xuiDocumentRendererLayout(r,160,0,400)==XUI_OK && !live && xuiDocumentRendererLayout(r,320,0,400)==XUI_OK && !live);
     xuiDocumentRendererRelease(r);xuiDocumentRelease(d);
 }
@@ -94,7 +99,8 @@ static void object(xui_context ctx)
 }
 static void formats(void)
 {
-    const char* text="a\xd8\x9c\xe2\x80\x8e\xe2\x80\x8f\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac\xe2\x80\xad\xe2\x80\xae\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9" "b";
+    const char* text="a\xd8\x9c\xe2\x80\x8e\xe2\x80\x8f\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac\xe2\x80\xad\xe2\x80\xae\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9"
+        "\xc2\xad\xe2\x80\x8b\xe2\x81\xa0\xef\xbb\xbf" "b";
     char display[3]={0};unsigned char map[64]={0};size_t i,bytes=strlen(text);
     CHECK(xuiInternalTextCopyDisplay(text,(int)bytes,display)==2 && !strcmp(display,"ab"));
     CHECK(xuiInternalTextBreakMap(text,(int)bytes,map)==XUI_OK);

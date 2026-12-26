@@ -663,28 +663,48 @@ static int doc_layout_projection_build(xui_document_renderer r, doc_node* paragr
     }
     return XUI_OK;
 }
-static void doc_layout_control_flags(doc_render_block* block, doc_fragment* fragment,
-    const unsigned char* map, uint64_t begin, uint64_t end)
+/* Paragraphs and code rows share the same byte boundaries. The map
+ * already marks every hidden byte, even inside a mixed glyph cluster. */
+static int doc_layout_break_flags(doc_render_block* block, doc_fragment* f,
+    const unsigned char* map, uint64_t begin, uint64_t end, uint64_t bytes,
+    int previous_join, xui_text_bidi bidi)
 {
-    const doc_render_run* run; uint64_t bytes; int control_start, control_end;
-    if (fragment->run == UINT32_MAX || begin == end) return;
-    run = &block->runs[fragment->run]; bytes = fragment->end - fragment->start;
-    if (bytes <= INT_MAX && xuiInternalTextCopyDisplay(
-        run->text + fragment->start - run->base_offset, (int)bytes, NULL) < (int)bytes) {
-        fragment->flags |= DOC_FORMATTED;
-        if (!xuiInternalTextCopyDisplay(run->text + fragment->start - run->base_offset, (int)bytes, NULL)) {
-            fragment->flags |= DOC_INVISIBLE; fragment->width = 0;
-            if (map[end] & XUI_LB_SOFT_HYPHEN) fragment->flags |= DOC_SOFT_HYPHEN;
+    if (f->run != UINT32_MAX && begin < end) {
+        uint64_t hidden = 0;
+        for (uint64_t i = begin; i < end; i++) hidden += !!(map[i] & XUI_LB_INVISIBLE);
+
+        if (hidden) {
+            f->flags |= DOC_FORMATTED;
+            if (hidden == end - begin) {
+                f->flags |= DOC_INVISIBLE; f->width = 0;
+                if (map[end] & XUI_LB_SOFT_HYPHEN) f->flags |= DOC_SOFT_HYPHEN;
+            }
+        }
+        if (map[begin] & XUI_LB_HARD) {
+            const doc_render_run* run = &block->runs[f->run];
+            int start, stop;
+            if (xuiInternalTextNextHardLine(run->text + f->start - run->base_offset,
+                (int)(end - begin), 0, &start, &stop) == XUI_OK && !start && stop == (int)(end - begin)) {
+                f->flags |= DOC_LINE_CONTROL;
+                f->width = 0;
+                /* CRLF has a single HARD_END even across text styles. */
+                f->flags &= ~DOC_FORCED_BREAK;
+                if (map[end] & XUI_LB_HARD_END) f->flags |= DOC_FORCED_BREAK;
+            }
         }
     }
-    if (!(map[begin] & XUI_LB_HARD)) return;
-    if (bytes > INT_MAX || xuiInternalTextNextHardLine(run->text + fragment->start - run->base_offset,
-        (int)bytes, 0, &control_start, &control_end) != XUI_OK || control_start ||
-        control_end != (int)bytes) return;
-    fragment->flags |= DOC_LINE_CONTROL;
-    fragment->width = 0;
-    fragment->flags &= ~DOC_FORCED_BREAK;
-    if (map[end] & XUI_LB_HARD_END) fragment->flags |= DOC_FORCED_BREAK;
+    f->flags &= ~(DOC_NORMAL_BREAK | DOC_EMERGENCY_BREAK | DOC_GRAPHEME_JOIN |
+        DOC_GRAPHEME_MEMBER | DOC_JUSTIFY_SPACE | DOC_JUSTIFY_CJK);
+    if (f->run != UINT32_MAX && end > 0 && end < bytes && !(map[end] & XUI_LB_GRAPHEME))
+        f->flags |= DOC_GRAPHEME_JOIN;
+    if (previous_join || (f->flags & DOC_GRAPHEME_JOIN)) f->flags |= DOC_GRAPHEME_MEMBER;
+    if (map[end] & XUI_LB_NORMAL) f->flags |= DOC_NORMAL_BREAK;
+    if (map[end] & XUI_LB_EMERGENCY) f->flags |= DOC_EMERGENCY_BREAK;
+    /* paint_group resolves levels for the whole pending range, including
+     * any last line resumed from a previously laid out prefix. */
+    f->bidi_start = (size_t)begin; f->bidi_end = (size_t)end;
+    f->bidi_active = bidi != NULL; f->bidi_level = 0;
+    return !!(f->flags & DOC_GRAPHEME_JOIN);
 }
 static int doc_layout_projection_apply(doc_render_block* block,
     const doc_paragraph_projection* projection, uint32_t alignment)
@@ -698,42 +718,14 @@ static int doc_layout_projection_apply(doc_render_block* block,
             doc_fragment* fragment = &block->fragments[j];
             uint64_t at = span->start + (fragment->run == UINT32_MAX ? 3 : fragment->end);
             if (at > span->end) return XUI_DOC_ERROR_SCHEMA;
-            doc_layout_control_flags(block, fragment, projection->breaks,
-                span->start + fragment->start, at);
-            /* A shaper can emit CR and LF as separate clusters, including
-             * when a style boundary falls between them. The paragraph stream
-             * still treats CRLF as one mandatory break. */
-            if (fragment->run != UINT32_MAX && fragment->end == fragment->start + 1 &&
-                at < projection->bytes && projection->text[at - 1] == '\r' &&
-                projection->text[at] == '\n')
-                fragment->flags &= ~DOC_FORCED_BREAK;
-            fragment->flags &= ~(DOC_NORMAL_BREAK | DOC_EMERGENCY_BREAK |
-                DOC_GRAPHEME_JOIN | DOC_GRAPHEME_MEMBER | DOC_JUSTIFY_SPACE | DOC_JUSTIFY_CJK);
-            /* The break map stores boundaries after bytes; zero has no entry
-             * and is always the paragraph's initial grapheme boundary. */
-            if (fragment->run != UINT32_MAX && at > 0 && at < projection->bytes &&
-                !(projection->breaks[at] & XUI_LB_GRAPHEME))
-                fragment->flags |= DOC_GRAPHEME_JOIN;
-            if (previous_join || (fragment->flags & DOC_GRAPHEME_JOIN))
-                fragment->flags |= DOC_GRAPHEME_MEMBER;
-            previous_join = !!(fragment->flags & DOC_GRAPHEME_JOIN);
+            previous_join = doc_layout_break_flags(block, fragment, projection->breaks,
+                span->start + fragment->start, at, projection->bytes, previous_join, projection->bidi);
             /* Keep terminal whitespace on the last line at its natural advance. */
             if (alignment == 3 && at < projection->bytes &&
                 (fragment->kind == XUI_DOC_SOFT_BREAK ||
                  (fragment->run != UINT32_MAX && fragment->end == fragment->start + 1 &&
                   !(fragment->flags & DOC_GRAPHEME_MEMBER) && projection->text[at - 1] == ' ')))
                 fragment->flags |= DOC_JUSTIFY_SPACE;
-            if (projection->breaks[at] & XUI_LB_NORMAL) fragment->flags |= DOC_NORMAL_BREAK;
-            if (projection->breaks[at] & XUI_LB_EMERGENCY) fragment->flags |= DOC_EMERGENCY_BREAK;
-            fragment->bidi_start = (size_t)(span->start + fragment->start);
-            fragment->bidi_end = (size_t)at;
-            fragment->bidi_active = projection->bidi != NULL;
-            fragment->bidi_level = 0;
-            if (projection->bidi && fragment->bidi_start < projection->bytes) {
-                int result = xuiInternalTextBidiLevel(projection->bidi,
-                    fragment->bidi_start, &fragment->bidi_level);
-                if (result != XUI_OK) return result;
-            }
         }
     }
     return XUI_OK;
@@ -1958,18 +1950,18 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
     if(start>=b->fragment_count)return XUI_OK;
     for (i = start; i < b->fragment_count; i++) bytes += b->fragments[i].run != UINT32_MAX ? b->fragments[i].end - b->fragments[i].start : 3;
     if (bytes > INT_MAX) return XUI_DOC_ERROR_LIMIT;
-    text = malloc((size_t)bytes + 1); map = calloc((size_t)bytes + 1, 1);
-    if (!text || !map) { free(text); free(map); return XUI_ERROR_OUT_OF_MEMORY; }
+    text = calloc((size_t)bytes + 1, 2);
+    if (!text) return XUI_ERROR_OUT_OF_MEMORY;
+    map = (unsigned char*)text + bytes + 1;
     for (i = start; i < b->fragment_count; i++) {
         doc_fragment* f = &b->fragments[i]; uint64_t length = f->run != UINT32_MAX ? f->end - f->start : 3;
         if (f->run != UINT32_MAX) memcpy(text + at, b->runs[f->run].text + f->start - b->runs[f->run].base_offset, (size_t)length);
         else memcpy(text + at, doc_layout_inline_marker(f->kind), 3);
         at += length;
     }
-    text[at] = 0;
     {doc_shape_context* retained=NULL;
         result=doc_layout_context_acquire(r,b,b->fragments[start].node,text,(size_t)bytes,NULL,0,&retained);
-        if(result!=XUI_OK){free(text);free(map);return result;}
+        if (result != XUI_OK) { free(text); return result; }
         b->layout_context=retained;
     }
     result = xuiInternalTextBreakMap(text, (int)bytes, map);
@@ -1980,24 +1972,9 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
         doc_fragment* f = &b->fragments[i];
         uint64_t begin = at;
         at += f->run != UINT32_MAX ? f->end - f->start : 3;
-        doc_layout_control_flags(b, f, map, begin, at);
-        f->flags &= ~(DOC_NORMAL_BREAK | DOC_EMERGENCY_BREAK |
-            DOC_GRAPHEME_JOIN | DOC_GRAPHEME_MEMBER);
-        if (f->run != UINT32_MAX && at > 0 && at < bytes && !(map[at] & XUI_LB_GRAPHEME))
-            f->flags |= DOC_GRAPHEME_JOIN;
-        if (previous_join || (f->flags & DOC_GRAPHEME_JOIN))
-            f->flags |= DOC_GRAPHEME_MEMBER;
-        previous_join = !!(f->flags & DOC_GRAPHEME_JOIN);
-        if (map[at] & XUI_LB_NORMAL) f->flags |= DOC_NORMAL_BREAK;
-        if (map[at] & XUI_LB_EMERGENCY) f->flags |= DOC_EMERGENCY_BREAK;
-        f->bidi_start = (size_t)begin; f->bidi_end = (size_t)at;
-        f->bidi_active = *bidi != NULL; f->bidi_level = 0;
-        if (*bidi && begin < bytes) {
-            result = xuiInternalTextBidiLevel(*bidi, (size_t)begin, &f->bidi_level);
-            if (result != XUI_OK) break;
-        }
+        previous_join = doc_layout_break_flags(b, f, map, begin, at, bytes, previous_join, *bidi);
     }
-    free(text); free(map); return result;
+    free(text); return result;
 }
 /* Nonwrapping SOURCE/code rows still need grapheme endpoints. Printable
  * ASCII rows, including their horizontal continuation path, have no
