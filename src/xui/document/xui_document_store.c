@@ -1077,6 +1077,27 @@ int doc_schema_attrs(uint32_t kind, const xui_doc_attributes_t* a)
     if ((a->iMarks & XUI_DOC_SUBSCRIPT) && (a->iMarks & XUI_DOC_SUPERSCRIPT)) return 0;
     return kind >= XUI_DOC_ROOT && kind <= XUI_DOC_EXTENSION;
 }
+/* Each subtree uses local ranks. Skip prefixes by size and stop at the
+ * exclusive end before subtracting the left subtree and current node. */
+int doc_visit_children(doc_state* s, doc_sequence* p, uint64_t start, uint64_t end,
+    doc_child_visitor visit, void* user)
+{
+    for (; p && start < end; p = p->right) {
+        uint64_t left = doc_seq_size(p->left);
+        int result;
+        if (start < left) {
+            result = doc_visit_children(s, p->left, start, end, visit, user);
+            if (result || end <= left) return result;
+        }
+        if (start <= left) {
+            result = visit(s, doc_index_get(s->index, p->id), user);
+            if (result) return result;
+            start = 0;
+        } else start -= left + 1;
+        end -= left + 1;
+    }
+    return XUI_OK;
+}
 /* Child lists are implicit trees. Walk each preceding entry once in document order. */
 static uint64_t doc_child_find(doc_sequence* p, uint64_t id, uint64_t index)
 {

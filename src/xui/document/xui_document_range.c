@@ -7,7 +7,7 @@ typedef struct doc_mark_target { uint64_t id, start, end; } doc_mark_target;
 typedef struct doc_mark_collect {
     doc_mark_target* targets;
     uint64_t count, capacity;
-    int error, links;
+    int links;
     /* Readers fold each leaf in place. Only edits need stable target IDs. */
     int reading, presence_only, has_text;
     uint32_t common, mixed;
@@ -70,31 +70,42 @@ typedef struct doc_mark_edge {
     uint64_t offset;
 } doc_mark_edge;
 
-static void doc_mark_visit(doc_state* s, doc_node* n, doc_mark_collect* c,
-    doc_mark_edge* left, doc_mark_edge* right)
+typedef struct doc_mark_children {
+    doc_mark_collect* collect;
+    doc_mark_edge *left, *right;
+    uint64_t remaining;
+} doc_mark_children;
+
+static int doc_mark_visit(doc_state* s, doc_node* n, void* user)
 {
-    uint64_t i, start = 0, end;
+    doc_mark_children* siblings = user;
+    doc_mark_collect* c = siblings->collect;
+    /* Only the first and last selected children inherit partial edges. */
+    doc_mark_edge* left = siblings->left;
+    doc_mark_edge* right = --siblings->remaining ? NULL : siblings->right;
+    uint64_t start = 0, end;
+    siblings->left = NULL;
     if (doc_inline_query_kind(n, c->links)) {
-        if ((left && left->offset == doc_seq_size(n->text)) || (right && !right->offset)) return;
+        if ((left && left->offset == doc_seq_size(n->text)) || (right && !right->offset)) return XUI_OK;
         if (c->reading) {
             doc_inline_read(c, s, n, !n->text && n->kind == XUI_DOC_TEXT);
-            return;
+            return c->presence_only && c->has_text ? DOC_VISIT_DONE : XUI_OK;
         }
         if (c->count == c->capacity) {
             uint64_t capacity = c->capacity ? c->capacity * 2 : 16; doc_mark_target* targets;
-            if (capacity < c->capacity || capacity > SIZE_MAX / sizeof(*targets)) { c->error = XUI_DOC_ERROR_LIMIT; return; }
+            if (capacity < c->capacity || capacity > SIZE_MAX / sizeof(*targets)) return XUI_DOC_ERROR_LIMIT;
             targets = doc_realloc(s->allocator, c->targets, (size_t)capacity * sizeof(*targets));
-            if (!targets) { c->error = XUI_ERROR_OUT_OF_MEMORY; return; }
+            if (!targets) return XUI_ERROR_OUT_OF_MEMORY;
             c->targets = targets; c->capacity = capacity;
         }
         c->targets[c->count++] = (doc_mark_target){n->id,
             left ? left->offset : 0, right ? right->offset : doc_seq_size(n->text)};
-        return;
+        return XUI_OK;
     }
     if (c->blocks && (n->kind == XUI_DOC_PARAGRAPH || n->kind == XUI_DOC_HEADING))
         doc_read_block_fields(c->blocks, s, n);
     end = doc_seq_size(n->children);
-    if (!end) return;
+    if (!end) return XUI_OK;
     if (left) {
         if (left->depth) start = doc_child_index(n, left->path[--left->depth]->id);
         else { start = left->offset; left = NULL; }
@@ -103,20 +114,18 @@ static void doc_mark_visit(doc_state* s, doc_node* n, doc_mark_collect* c,
         if (right->depth) end = doc_child_index(n, right->path[--right->depth]->id) + 1;
         else { end = right->offset; right = NULL; }
     }
-    for (i = start; i < end && !c->error && !(c->presence_only && c->has_text); i++) {
-        doc_node* child = doc_index_get(s->index, doc_seq_get_id(n->children, i));
-        doc_mark_visit(s, child, c, i == start ? left : NULL, i + 1 == end ? right : NULL);
-    }
+    doc_mark_children children = {c, left, right, end - start};
+    return doc_visit_children(s, n->children, start, end, doc_mark_visit, &children);
 }
 
-static void doc_collect_marks(doc_state* s, const xui_doc_range_t* range, int order, doc_mark_collect* c)
+static int doc_collect_marks(doc_state* s, const xui_doc_range_t* range, int order, doc_mark_collect* c)
 {
     const xui_doc_position_t* first = order < 0 ? &range->tAnchor : &range->tCaret;
     const xui_doc_position_t* last = order < 0 ? &range->tCaret : &range->tAnchor;
     doc_mark_edge left, right;
     doc_node* a = doc_index_get(s->index, first->iNodeId);
     doc_node* b = doc_index_get(s->index, last->iNodeId);
-    if (first->iKind == XUI_DOC_POSITION_SOURCE) { c->error = XUI_DOC_ERROR_DOMAIN; return; }
+    if (first->iKind == XUI_DOC_POSITION_SOURCE) return XUI_DOC_ERROR_DOMAIN;
     /* A gap span in one container or a range between text leaves visits
      * exactly the selected paragraphs. Other endpoints need block resolution. */
     if (a != b && c->blocks && (!a || !b || a->kind != XUI_DOC_TEXT || b->kind != XUI_DOC_TEXT))
@@ -133,8 +142,10 @@ static void doc_collect_marks(doc_state* s, const xui_doc_range_t* range, int or
             a = left.path[--left.depth]; right.depth--;
         }
     }
-    if (!a) { c->error = XUI_DOC_ERROR_SCHEMA; return; }
-    doc_mark_visit(s, a, c, &left, &right);
+    if (!a) return XUI_DOC_ERROR_SCHEMA;
+    doc_mark_children root = {c, &left, &right, 1};
+    int result = doc_mark_visit(s, a, &root);
+    return result == DOC_VISIT_DONE ? XUI_OK : result;
 }
 int doc_marks_range(xui_document_transaction t, const xui_doc_range_t* range, uint32_t set, uint32_t clear)
 {
@@ -142,8 +153,7 @@ int doc_marks_range(xui_document_transaction t, const xui_doc_range_t* range, ui
     uint64_t i; int order, result;
     result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
     if (result != XUI_OK) return doc_txn_fail(t, result);
-    doc_collect_marks(t->draft, range, order, &c);
-    result = c.error;
+    result = doc_collect_marks(t->draft, range, order, &c);
     part.tAnchor.iKind = part.tCaret.iKind = XUI_DOC_POSITION_TEXT;
     for (i = c.count; i > 0 && result == XUI_OK; i--) {
         doc_mark_target* target = &c.targets[i - 1];
@@ -172,7 +182,7 @@ int doc_link_source_targets(doc_state* state, const xui_doc_range_t* range,
     *out = NULL; *count = 0;
     result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
     if (result != XUI_OK || !order) return XUI_ERROR_NOT_FOUND;
-    c.links = 1; doc_collect_marks(state, range, order, &c); result = c.error;
+    c.links = 1; result = doc_collect_marks(state, range, order, &c);
     if (result != XUI_OK) goto done;
     if (!c.count) { result = XUI_ERROR_NOT_FOUND; goto done; }
     /* Unlinked content requires structural wrapping, so field-only edits are
@@ -214,8 +224,7 @@ static int doc_link_range_apply(xui_document_transaction t, const xui_doc_range_
     result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
     if (result != XUI_OK) return doc_txn_fail(t, result);
     if (!order) return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-    doc_collect_marks(t->draft, range, order, &c);
-    result = c.error;
+    result = doc_collect_marks(t->draft, range, order, &c);
     if (result == XUI_OK && !c.count) result = XUI_ERROR_UNSUPPORTED;
     /* Work right-to-left so splitting a run cannot invalidate the remaining
      * target IDs or offsets. All edits stay in the transaction draft. */
@@ -366,11 +375,10 @@ static int doc_read_range(xui_document_snapshot snapshot, const xui_doc_range_t*
     if (!order) {
         doc_node* n = doc_inline_at_position(snapshot->state, &range->tCaret, c->links);
         if (n && doc_inline_query_kind(n, c->links)) doc_inline_read(c, snapshot->state, n, 0);
-    } else {
-        c->reading = 1;
-        doc_collect_marks(snapshot->state, range, order, c);
+        return XUI_OK;
     }
-    return c->error;
+    c->reading = 1;
+    return doc_collect_marks(snapshot->state, range, order, c);
 }
 int doc_query_marks(xui_document_snapshot snapshot, const xui_doc_range_t* range,
     const int* known_order, uint32_t* common, uint32_t* mixed, int* has_text, doc_block_fields* blocks)
@@ -526,8 +534,7 @@ XUI_API int xuiDocumentTxnSetTextStyle(xui_document_transaction t, const xui_doc
         memcpy(value.sFontFamily, style->sFontFamily, strlen(style->sFontFamily) + 1);
     if (fields & XUI_DOC_TEXT_STYLE_LANGUAGE)
         strcpy(value.sLanguage, style->sLanguage);
-    doc_collect_marks(t->draft, range, order, &c);
-    result = c.error;
+    result = doc_collect_marks(t->draft, range, order, &c);
     if (result == XUI_OK && !c.count) result = XUI_ERROR_UNSUPPORTED;
     for (i = c.count; i && result == XUI_OK; i--) {
         doc_mark_target* target = &c.targets[i - 1];
@@ -583,8 +590,7 @@ XUI_API int xuiDocumentTxnClearFormatting(xui_document_transaction t,
         result = xuiDocumentTxnClearFormatting(&shadow, range);
         return doc_markdown_shadow_end(t, &shadow, result, NULL, NULL);
     }
-    doc_collect_marks(t->draft, range, order, &c);
-    result = c.error;
+    result = doc_collect_marks(t->draft, range, order, &c);
     if (result == XUI_OK && !c.count) result = XUI_ERROR_UNSUPPORTED;
     /* Work backwards: a split at the selected edge must not invalidate a
      * later target ID or offset. All mutations stay in the transaction draft. */

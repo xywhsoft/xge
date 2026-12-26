@@ -417,24 +417,30 @@ static void concurrent_snapshots(void)
 static void mark_range(void)
 {
     xui_document d; xui_document_transaction t; xui_document_snapshot s;
-    xui_doc_range_t range = {0}; xui_doc_node_info_t info = {0}; uint64_t p, a, b, tail;
+    xui_doc_range_t range = {0}; xui_doc_node_info_t info = {0}; uint64_t p, a, b, tail, middle, before, after;
     char* plain; uint64_t bytes;
     CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK); CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
-    p = insert(t, 1, XUI_DOC_PARAGRAPH, NULL); a = insert(t, p, XUI_DOC_TEXT, "first"); b = insert(t, p, XUI_DOC_TEXT, "second");
+    p = insert(t, 1, XUI_DOC_PARAGRAPH, NULL);
+    before = insert(t, p, XUI_DOC_TEXT, "[");
+    a = insert(t, p, XUI_DOC_TEXT, "first"); middle = insert(t, p, XUI_DOC_TEXT, "-");
+    b = insert(t, p, XUI_DOC_TEXT, "second"); after = insert(t, p, XUI_DOC_TEXT, "]");
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
     range.tAnchor.iSize = range.tCaret.iSize = sizeof(range.tAnchor); range.tAnchor.iKind = range.tCaret.iKind = XUI_DOC_POSITION_TEXT;
     range.tAnchor.iDocumentId = range.tCaret.iDocumentId = xuiDocumentGetIdentity(d);
     range.tAnchor.iRevision = range.tCaret.iRevision = xuiDocumentGetRevision(d);
-    range.tAnchor.iNodeId = a; range.tAnchor.iOffset = 2; range.tCaret.iNodeId = b; range.tCaret.iOffset = 3;
+    range.tAnchor.iNodeId = b; range.tAnchor.iOffset = 3; range.tCaret.iNodeId = a; range.tCaret.iOffset = 2;
     CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     CHECK(xuiDocumentTxnSetMarks(t, &range, XUI_DOC_BOLD, 0) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK); info.iSize = sizeof(info);
-    CHECK(xuiDocumentSnapshotGetChild(s, p, 1, &tail) == XUI_OK); expect_text(s, tail, "rst");
+    CHECK(xuiDocumentSnapshotGetNode(s, before, &info) == XUI_OK && !info.tAttributes.iMarks);
+    CHECK(xuiDocumentSnapshotGetNode(s, middle, &info) == XUI_OK && info.tAttributes.iMarks == XUI_DOC_BOLD);
+    CHECK(xuiDocumentSnapshotGetNode(s, after, &info) == XUI_OK && !info.tAttributes.iMarks);
+    CHECK(xuiDocumentSnapshotGetChild(s, p, 2, &tail) == XUI_OK); expect_text(s, tail, "rst");
     CHECK(xuiDocumentSnapshotGetNode(s, tail, &info) == XUI_OK && info.tAttributes.iMarks == XUI_DOC_BOLD);
     expect_text(s, b, "sec");
     CHECK(xuiDocumentSnapshotGetNode(s, b, &info) == XUI_OK && info.tAttributes.iMarks == XUI_DOC_BOLD);
-    CHECK(xuiDocumentSnapshotCopyPlainText(s, &plain, &bytes) == XUI_OK && !strcmp(plain, "firstsecond\n")); xuiDocumentFreeBuffer(plain);
+    CHECK(xuiDocumentSnapshotCopyPlainText(s, &plain, &bytes) == XUI_OK && !strcmp(plain, "[first-second]\n")); xuiDocumentFreeBuffer(plain);
     xuiDocumentSnapshotRelease(s); CHECK(xuiDocumentUndo(d, NULL) == XUI_OK);
     CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK); expect_text(s, a, "first"); expect_text(s, b, "second");
     xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);

@@ -535,6 +535,11 @@ int doc_txn_delete(xui_document_transaction, uint64_t);
 int doc_txn_text(xui_document_transaction, uint64_t, uint64_t, uint64_t, const char*, uint64_t);
 int doc_range_branch_plan_get(doc_state*, const doc_node*, const doc_node*,
     doc_range_branch_plan*);
+/* Visit children in [start, end) in document order. A visitor may replace
+ * the current node but must preserve the sequence. Nonzero stops the walk. */
+enum { DOC_VISIT_DONE = 1 };
+typedef int (*doc_child_visitor)(doc_state*, doc_node*, void*);
+int doc_visit_children(doc_state*, doc_sequence*, uint64_t, uint64_t, doc_child_visitor, void*);
 uint64_t doc_child_index(const doc_node*, uint64_t);
 int doc_markdown_parse(xui_document_transaction);
 int doc_markdown_parse_window(xui_document_transaction, uint64_t, uint64_t, doc_state**);
@@ -600,7 +605,8 @@ int doc_markdown_shadow_end_quote_range(xui_document_transaction, struct xui_doc
 uint64_t doc_markdown_resolve_node(doc_state*, doc_state*, uint64_t);
 xui_doc_position_t doc_markdown_resolve_caret(xui_document_transaction, doc_state*, xui_doc_position_t);
 /* Visits paragraphs and headings in document order. The visitor may replace
- * the current block's style but must preserve IDs and the tree structure. */
+ * the current block's style but must preserve IDs and the tree structure.
+ * Returning DOC_VISIT_DONE ends the visit successfully. */
 typedef int (*doc_block_visitor)(void*, const doc_node*, uint64_t index);
 /* Pass an order only for endpoints already compared against this state. */
 int doc_visit_blocks(doc_state*, const xui_doc_range_t*, const int*, doc_block_visitor, void*);

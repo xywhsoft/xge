@@ -1259,11 +1259,9 @@ XUI_API int xuiDocumentTxnOutdentListRange(xui_document_transaction t, const xui
     return doc_command_list_range(t, range, after, 1);
 }
 typedef struct doc_block_walk {
-    doc_state* state;
     doc_block_visitor visit;
     void* user;
     uint64_t last, count;
-    int done, error;
 } doc_block_walk;
 static doc_node* doc_command_block(doc_state* state, const xui_doc_position_t* at)
 {
@@ -1280,24 +1278,21 @@ static doc_node* doc_command_block(doc_state* state, const xui_doc_position_t* a
     }
     return n;
 }
-static void doc_command_visit_block(doc_block_walk* c, const doc_node* n)
+static int doc_command_visit_child(doc_state* s, doc_node* n, void* user)
 {
-    c->done = n->id == c->last;
-    c->error = c->visit(c->user, n, c->count++);
-}
-static void doc_command_visit_children(doc_block_walk* c, doc_node* parent, uint64_t start, uint64_t end)
-{
-    for (; start < end && !c->error && !c->done; start++) {
-        doc_node* n = doc_index_get(c->state->index, doc_seq_get_id(parent->children, start));
-        if (c->state->profile == XUI_DOCUMENT_MARKDOWN && n->kind == XUI_DOC_TABLE) continue;
-        if (doc_paragraph(n)) doc_command_visit_block(c, n);
-        else doc_command_visit_children(c, n, 0, doc_seq_size(n->children));
+    doc_block_walk* c = user;
+    if (doc_paragraph(n)) {
+        int last = n->id == c->last;
+        int result = c->visit(c->user, n, c->count++);
+        return last && result == XUI_OK ? DOC_VISIT_DONE : result;
     }
+    if (s->profile == XUI_DOCUMENT_MARKDOWN && n->kind == XUI_DOC_TABLE) return XUI_OK;
+    return doc_visit_children(s, n->children, 0, DOC_NONE, doc_command_visit_child, c);
 }
 int doc_visit_blocks(doc_state* state, const xui_doc_range_t* range,
     const int* known_order, doc_block_visitor visit, void* user)
 {
-    doc_block_walk c = {.state = state, .visit = visit, .user = user};
+    doc_block_walk c = {.visit = visit, .user = user};
     uint64_t id, parent_id;
     doc_node *a, *b; int order, result;
     if (!state || !range || !visit) return XUI_ERROR_INVALID_ARGUMENT;
@@ -1312,8 +1307,9 @@ int doc_visit_blocks(doc_state* state, const xui_doc_range_t* range,
         if (!doc_paragraph(container)) {
             uint64_t start = order < 0 ? range->tAnchor.iOffset : range->tCaret.iOffset;
             uint64_t end = order < 0 ? range->tCaret.iOffset : range->tAnchor.iOffset;
-            doc_command_visit_children(&c, container, start, end);
-            return !c.count ? XUI_ERROR_UNSUPPORTED : c.error;
+            result = doc_visit_children(state, container->children, start, end, doc_command_visit_child, &c);
+            if (!c.count) return XUI_ERROR_UNSUPPORTED;
+            return result == DOC_VISIT_DONE ? XUI_OK : result;
         }
     }
     a = doc_command_block(state, order <= 0 ? &range->tAnchor : &range->tCaret);
@@ -1322,15 +1318,15 @@ int doc_visit_blocks(doc_state* state, const xui_doc_range_t* range,
     /* Save the first block's IDs before a style edit can replace it.
      * At each enclosing level, only following siblings can contribute. */
     id = a->id; parent_id = a->parent; c.last = b->id;
-    doc_command_visit_block(&c, a);
-    while (!c.done && !c.error) {
+    result = doc_command_visit_child(state, a, &c);
+    while (result == XUI_OK) {
         doc_node* parent = doc_index_get(state->index, parent_id);
         uint64_t index = parent ? doc_child_index(parent, id) : DOC_NONE;
         if (index == DOC_NONE) return XUI_DOC_ERROR_SCHEMA;
-        doc_command_visit_children(&c, parent, index + 1, doc_seq_size(parent->children));
+        result = doc_visit_children(state, parent->children, index + 1, DOC_NONE, doc_command_visit_child, &c);
         id = parent->id; parent_id = parent->parent;
     }
-    return c.error;
+    return result == DOC_VISIT_DONE ? XUI_OK : result;
 }
 
 typedef struct doc_list_create_plan {
