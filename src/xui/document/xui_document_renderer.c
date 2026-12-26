@@ -2481,6 +2481,36 @@ static size_t doc_render_first_line(const doc_render_block* b, double y)
     }
     return low;
 }
+static const doc_render_block* doc_render_text_lines(xui_document_renderer r, size_t index)
+{
+    const doc_render_block* b = doc_render_block_at_index(r, index);
+    /* Table row bounds can contain many text lines per cell. */
+    return b && b->measured && b->lines_sorted && b->line_count && !b->row_boxes ? b : NULL;
+}
+double doc_render_adjacent_y(xui_document_renderer r, double y, int down)
+{
+    size_t index = doc_render_block_at(r, y), line;
+    const doc_render_block* b = doc_render_text_lines(r, index);
+    double top;
+    if (!b) return -1;
+    top = doc_render_height_before(r, index);
+    line = doc_render_first_line(b, y - top);
+    if (line == b->line_count || y < top + b->lines[line].top) return -1;
+    if (down ? line + 1 < b->line_count : line > 0)
+        line = down ? line + 1 : line - 1;
+    else {
+        if (down && b->partial) return -1;
+        if (down ? index + 1 == r->count : !index) return y;
+        index = down ? index + 1 : index - 1;
+        b = doc_render_text_lines(r, index);
+        if (!b) return -1;
+        top = doc_render_height_before(r, index);
+        line = down ? 0 : b->line_count - 1;
+    }
+    /* Extending a partially shaped paragraph can rewrap its final line. */
+    if (b->partial && line + 1 == b->line_count) return -1;
+    return top + (b->lines[line].top + b->lines[line].bottom) * .5;
+}
 typedef struct doc_box_ranges {
     size_t first[2], end[2];
 } doc_box_ranges;

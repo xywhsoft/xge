@@ -5439,6 +5439,8 @@ static void document_vertical_goal_cases(xui_context context)
         selection.tAnchor.iKind = selection.tCaret.iKind = XUI_DOC_POSITION_TEXT;
         selection.tAnchor.iOffset = selection.tCaret.iOffset = 8;
         CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
+        xui_doc_renderer_stats_t start = {.iSize = sizeof(start)}, end = start;
+        CHECK(xuiDocumentViewGetRenderStats(editor, &start) == XUI_OK);
         key.pTarget = editor; key.iKey = XUI_KEY_DOWN;
         CHECK(xuiDispatchEvent(context, &key) == XUI_OK &&
             xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
@@ -5447,6 +5449,15 @@ static void document_vertical_goal_cases(xui_context context)
             xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
             selection.tCaret.iNodeId == text_ids[2] &&
             selection.tCaret.iOffset >= 5);
+        CHECK(xuiDocumentViewGetRenderStats(editor, &end) == XUI_OK &&
+            end.iHitFragmentsExamined - start.iHitFragmentsExamined < 16);
+        /* At the last line Down must leave the caret alone without probing. */
+        uint64_t offset = selection.tCaret.iOffset;
+        CHECK(xuiDispatchEvent(context, &key) == XUI_OK &&
+            xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
+            selection.tCaret.iNodeId == text_ids[2] && selection.tCaret.iOffset == offset &&
+            xuiDocumentViewGetRenderStats(editor, &start) == XUI_OK &&
+            start.iHitFragmentsExamined == end.iHitFragmentsExamined);
         key.iKey = XUI_KEY_UP;
         CHECK(xuiDispatchEvent(context, &key) == XUI_OK &&
             xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&

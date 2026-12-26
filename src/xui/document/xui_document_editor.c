@@ -3357,57 +3357,42 @@ static int doc_editor_composition(doc_editor_data* e, const xui_event_t* event)
     }
     xuiDocumentPrepareRelease(preview); xuiDocumentSnapshotRelease(snapshot); xuiDocumentRendererRelease(renderer); xuiDocumentTxnRelease(t); return result;
 }
-static int doc_editor_vertical_probe(xui_document_renderer renderer, double x,
-    double y, const xui_doc_rect_t* origin, int down,
-    xui_doc_position_t* position, int* moved)
-{
-    xui_doc_rect_t rect;
-    double overlap, center = origin->y + origin->height * .5;
-    int result = xuiDocumentRendererHitTest(renderer, x, fmax(0, y), position);
-    if (result != XUI_OK) return result;
-    result = xuiDocumentRendererGetCaretRect(renderer, position, &rect);
-    if (result != XUI_OK) return result;
-    overlap = fmin(origin->y + origin->height, rect.y + rect.height) -
-        fmax(origin->y, rect.y);
-    *moved = overlap <= .001 &&
-        (down ? rect.y + rect.height * .5 > center :
-                rect.y + rect.height * .5 < center);
-    return XUI_OK;
-}
-/* Find the first rendered row past the caret. A fixed one-line step can land
- * inside paragraph spacing, while a larger step can skip a short next row. */
 static int doc_editor_vertical_line(xui_document_renderer renderer,
     double x, const xui_doc_rect_t* caret, int down,
-    const xui_doc_position_t* before, xui_doc_position_t* after)
+    xui_doc_position_t* position)
 {
     double center = caret->y + caret->height * .5;
-    double step = fmax(1, caret->height * .5), same = 0;
-    unsigned attempt;
-    *after = *before;
-    for (attempt = 0; attempt < 24; attempt++) {
+    double y = doc_render_adjacent_y(renderer, center, down);
+    double step = fmax(1, caret->height * .5), same = 0, different = 0;
+    unsigned remaining = 24;
+    if (y == center) return XUI_OK;
+    if (y >= 0) return xuiDocumentRendererHitTest(renderer, x, y, position);
+
+    /* Without a text-line index, bracket the next row across padding and
+     * paragraph gaps, then bisect to avoid skipping a short intervening row. */
+    while (remaining--) {
         xui_doc_position_t candidate;
-        double y = down ? center + step : fmax(0, center - step);
-        int moved = 0, result = doc_editor_vertical_probe(renderer,
-            x, y, caret, down, &candidate, &moved);
+        xui_doc_rect_t rect;
+        int result;
+        y = down ? center + step : fmax(0, center - step);
+        result = xuiDocumentRendererHitTest(renderer, x, y, &candidate);
         if (result != XUI_OK) return result;
-        if (moved) {
-            double different = step;
-            unsigned refine = 0;
-            *after = candidate;
-            while (same && different - same > .25 && refine++ < 32) {
-                double middle = same + (different - same) * .5;
-                y = down ? center + middle : fmax(0, center - middle);
-                result = doc_editor_vertical_probe(renderer,
-                    x, y, caret, down, &candidate, &moved);
-                if (result != XUI_OK) return result;
-                if (moved) { different = middle; *after = candidate; }
-                else same = middle;
-            }
-            return XUI_OK;
+        result = xuiDocumentRendererGetCaretRect(renderer, &candidate, &rect);
+        if (result != XUI_OK) return result;
+        double overlap = fmin(caret->y + caret->height, rect.y + rect.height) -
+            fmax(caret->y, rect.y);
+        if (overlap <= .001 && (down ? rect.y + rect.height * .5 > center :
+                                      rect.y + rect.height * .5 < center)) {
+            *position = candidate;
+            if (!same) break;
+            if (!different) remaining = 32;
+            different = step;
+        } else {
+            if (!down && y <= 0) break;
+            same = step;
         }
-        if (!down && y <= 0) break;
-        same = step;
-        step *= 2;
+        if (different && different - same <= .25) break;
+        step = different ? same + (different - same) * .5 : step * 2;
     }
     return XUI_OK;
 }
@@ -3532,13 +3517,12 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
                 e->vertical_goal_active = 1;
             }
             x = e->vertical_goal_x;
-            y += (key == XUI_KEY_UP || key == XUI_KEY_PAGE_UP ? -1 : 1) *
-                (key == XUI_KEY_PAGE_UP || key == XUI_KEY_PAGE_DOWN ?
-                    fmax(1, content.fH) : caret.height);
+            if (key == XUI_KEY_PAGE_UP || key == XUI_KEY_PAGE_DOWN)
+                y += (key == XUI_KEY_PAGE_UP ? -1 : 1) * fmax(1, content.fH);
         }
         if (key == XUI_KEY_UP || key == XUI_KEY_DOWN)
             result = doc_editor_vertical_line(e->view.renderer, x, &caret,
-                key == XUI_KEY_DOWN, &before, &p);
+                key == XUI_KEY_DOWN, &p);
         else result = xuiDocumentRendererHitTest(e->view.renderer,
             x, fmax(0, y), &p);
         if (result != XUI_OK) return result;
