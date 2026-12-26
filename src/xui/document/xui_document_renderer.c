@@ -497,7 +497,8 @@ struct doc_source_row {
     struct doc_source_row *left, *right;
     doc_render_block block;
     uint64_t priority;
-    size_t count, unmeasured, unsettled_height, cache_bytes;
+    size_t count, cache_bytes;
+    bool unmeasured, unsettled_height, uniform_estimate;
     double height, width;
     int64_t shift;
 };
@@ -561,8 +562,12 @@ int doc_render_destroy_prepare(xui_document_renderer renderer,bool* complete)
 static size_t doc_rows_count(doc_source_row* n) { return n ? n->count : 0; }
 static double doc_rows_height(doc_source_row* n) { return n ? n->height : 0; }
 static double doc_rows_width(doc_source_row* n) { return n ? n->width : 0; }
-static size_t doc_rows_unmeasured(doc_source_row* n) { return n ? n->unmeasured : 0; }
-static size_t doc_rows_unsettled_height(doc_source_row* n) { return n ? n->unsettled_height : 0; }
+/* A width change can refresh font metrics. Only skip subtrees whose rows
+ * all still carry the same untouched estimate, including after a splice. */
+static bool doc_rows_estimated_at(const doc_source_row* n, double height)
+{
+    return !n || (n->uniform_estimate && n->block.height == height);
+}
 static size_t doc_rows_cache_bytes(doc_source_row* n) { return n ? n->cache_bytes : 0; }
 static void doc_rows_update(doc_source_row* n)
 {
@@ -570,13 +575,13 @@ static void doc_rows_update(doc_source_row* n)
     n->count = doc_rows_count(n->left) + 1 + doc_rows_count(n->right);
     n->height = doc_rows_height(n->left) + n->block.height + doc_rows_height(n->right);
     n->width = fmax(n->block.width, fmax(doc_rows_width(n->left), doc_rows_width(n->right)));
-    n->unmeasured = doc_rows_unmeasured(n->left) +
-        (!n->block.measured || n->block.line_partial) +
-        doc_rows_unmeasured(n->right);
-    n->unsettled_height = doc_rows_unsettled_height(n->left) +
-        (n->block.height_uncertain && !n->block.ever_measured) +
-        doc_rows_unsettled_height(n->right);
+    n->unmeasured = !n->block.measured || n->block.line_partial ||
+        (n->left && n->left->unmeasured) || (n->right && n->right->unmeasured);
+    n->unsettled_height = (n->block.height_uncertain && !n->block.ever_measured) ||
+        (n->left && n->left->unsettled_height) || (n->right && n->right->unsettled_height);
     n->cache_bytes = doc_rows_cache_bytes(n->left) + n->block.cache_bytes + doc_rows_cache_bytes(n->right);
+    n->uniform_estimate = !n->cache_bytes && !n->block.ever_measured &&
+        doc_rows_estimated_at(n->left, n->block.height) && doc_rows_estimated_at(n->right, n->block.height);
 }
 static uint64_t doc_rows_shift_offset(uint64_t value, int64_t shift)
 {
@@ -708,9 +713,9 @@ static void doc_rows_refresh(doc_source_row* n, size_t index)
 }
 static void doc_rows_unmeasure(xui_document_renderer r,doc_source_row* n, double line_height)
 {
-    if (!n) return;
+    if (doc_rows_estimated_at(n, line_height)) return;
     doc_rows_unmeasure(r,n->left, line_height);
-    doc_render_block_free(r,&n->block);
+    if (n->block.cache_bytes) doc_render_block_free(r,&n->block);
     n->block.height = line_height;
     n->block.ever_measured = 0;
     doc_rows_unmeasure(r,n->right, line_height);
@@ -1050,56 +1055,69 @@ static int doc_render_collect(xui_document_renderer r, uint64_t id, double inden
     if (!xrtMapSet(&r->block_index, xuiXrtBytes(&id, sizeof(id)), &r->count)) return XUI_ERROR_OUT_OF_MEMORY;
     r->count++; return XUI_OK;
 }
+/* Build a new treap in source order. Until the next row fixes its right
+ * child, each open node links back to its parent through right. Close the
+ * remaining path with a NULL row, including on partial construction failure. */
+static doc_source_row* doc_rows_append(doc_source_row* tail, doc_source_row* row)
+{
+    doc_source_row* subtree = NULL;
+    while (tail && (!row || tail->priority > row->priority)) {
+        doc_source_row* parent = tail->right;
+        tail->right = subtree;
+        doc_rows_update(tail);
+        subtree = tail;
+        tail = parent;
+    }
+    if (!row) return subtree;
+    row->left = subtree;
+    row->right = tail;
+    return row;
+}
 static int doc_render_source_line(xui_document_renderer r, uint64_t start,
     uint64_t end, double line_height, int height_uncertain)
 {
-    doc_render_block* b; int result, lazy;
+    doc_source_row* row = NULL;
+    doc_render_block* b;
     if (r->count >= 1000000) return XUI_DOC_ERROR_LIMIT;
-    result = doc_render_plain_ascii_line(doc_render_source(r),
-        start, end, &lazy);
-    if (result != XUI_OK) return result;
-    if (r->desc.bSourceLineHeightMayVary ||
-        doc_index_get(r->snapshot->state->index, DOC_ROOT)->attrs->sLanguage) {
-        /* A content-dependent shaper can make even printable ASCII taller
-         * than font metrics. Prefix layout cannot establish a long row's
-         * height when the decisive glyph is in a later chunk. */
-        height_uncertain = 1;
-        lazy = 0;
-    }
     if (r->mode == XUI_DOC_SOURCE_TEXT) {
-        doc_source_row* row = calloc(1, sizeof(*row));
+        row = calloc(1, sizeof(*row));
         if (!row) return XUI_ERROR_OUT_OF_MEMORY;
         row->priority = doc_rows_priority(++r->source_row_serial);
-        b = &row->block; b->node = DOC_ROOT; b->source_line = 1;
-        b->source_start = start; b->source_end = end; b->height = line_height;
-        b->text_start = start; b->text_end = end; b->line_lazy = lazy;
-        b->height_uncertain = height_uncertain;
-        doc_rows_update(row);
-        r->source_rows = doc_rows_join(r->source_rows, row); r->count++;
-        r->stats.iSourceRowsCreated++;
-        return XUI_OK;
+        b = &row->block;
+    } else {
+        int result = doc_render_reserve((void**)&r->blocks, &r->capacity, r->count + 1, sizeof(*r->blocks));
+        if (result != XUI_OK) return result;
+        b = &r->blocks[r->count];
+        memset(b, 0, sizeof(*b));
     }
-    result = doc_render_reserve((void**)&r->blocks, &r->capacity, r->count + 1, sizeof(*r->blocks));
-    if (result != XUI_OK) return result;
-    b = &r->blocks[r->count++]; memset(b, 0, sizeof(*b)); b->node = DOC_ROOT;
-    b->source_line = 1;
-    b->source_start = start; b->source_end = end; b->height = line_height;
-    b->text_start = start; b->text_end = end; b->line_lazy = lazy;
+    b->node = DOC_ROOT; b->source_line = 1;
+    b->source_start = b->text_start = start;
+    b->source_end = b->text_end = end;
+    b->height = line_height;
     b->height_uncertain = height_uncertain;
-    if (height_uncertain && !r->source_height_hint_valid) {
-        r->source_height_hint = r->count - 1;
+    b->line_lazy = !height_uncertain && end - start > 8192;
+    if (row) {
+        r->source_rows = doc_rows_append(r->source_rows, row);
+        r->stats.iSourceRowsCreated++;
+    } else if (height_uncertain && !r->source_height_hint_valid) {
+        r->source_height_hint = r->count;
         r->source_height_hint_valid = 1;
     }
+    r->count++;
     return XUI_OK;
 }
 static int doc_render_collect_source_range(xui_document_renderer r, uint64_t first, uint64_t size)
 {
     char buffer[4096]; uint64_t offset = first, line = first; int result;
     double line_height;result=doc_render_code_line_height(r,NULL,&line_height);if(result!=XUI_OK)return result;
-    char previous = 0; int height_uncertain = 0;
+    /* Variable metrics rule out prefix shaping even on printable ASCII. */
+    int variable = r->desc.bSourceLineHeightMayVary ||
+        doc_index_get(r->snapshot->state->index, DOC_ROOT)->attrs->sLanguage;
+    char previous = 0; int height_uncertain = variable;
     while (offset < size) {
         uint64_t i, bytes = size - offset < sizeof(buffer) ? size - offset : sizeof(buffer);
-        doc_seq_read(doc_render_source(r), offset, buffer, bytes);
+        result = doc_seq_read(doc_render_source(r), offset, buffer, bytes);
+        if (result != XUI_OK) goto done;
         r->stats.iSourceBytesScanned += bytes;
         for (i = 0; i < bytes; i++) {
             /* Fallback glyphs or control shaping can change the row height;
@@ -1108,10 +1126,10 @@ static int doc_render_collect_source_range(xui_document_renderer r, uint64_t fir
                 if (buffer[i] != '\n' || previous != '\r') {
                     result = doc_render_source_line(r, line, offset + i,
                         line_height, height_uncertain);
-                    if (result != XUI_OK) return result;
+                    if (result != XUI_OK) goto done;
                 }
                 line = offset + i + 1;
-                height_uncertain = 0;
+                height_uncertain = variable;
             } else if ((unsigned char)buffer[i] < 0x20 ||
                 (unsigned char)buffer[i] > 0x7e) height_uncertain = 1;
             previous = buffer[i];
@@ -1120,9 +1138,11 @@ static int doc_render_collect_source_range(xui_document_renderer r, uint64_t fir
     }
     /* Include a terminal empty line only at EOF. At an interior partition it
      * would duplicate the first line of the following rendered container. */
-    return line < size || first == size || size == doc_seq_size(doc_render_source(r)) ?
-        doc_render_source_line(r, line, size, line_height,
-            height_uncertain) : XUI_OK;
+    if (line < size || first == size || size == doc_seq_size(doc_render_source(r)))
+        result = doc_render_source_line(r, line, size, line_height, height_uncertain);
+done:
+    if (r->source_rows) r->source_rows = doc_rows_append(r->source_rows, NULL);
+    return result;
 }
 static double* doc_render_build_heights(const doc_render_block* blocks, size_t count)
 {
@@ -2417,7 +2437,7 @@ static int doc_impl_GetSize(xui_document_renderer r, xui_doc_rect_t* size, int* 
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (r->mode == XUI_DOC_SOURCE_TEXT) {
         *size = (xui_doc_rect_t){0, 0, doc_rows_width(r->source_rows), doc_rows_height(r->source_rows)};
-        *exact = !doc_rows_unmeasured(r->source_rows);
+        *exact = !r->source_rows || !r->source_rows->unmeasured;
         return XUI_OK;
     }
     if (r->size_dirty) {

@@ -1877,6 +1877,12 @@ static void source_callback_cold_height(xui_context context,
     CHECK(xuiDocumentRendererLayout(cold, 600, 0, 0) == XUI_OK);
     CHECK(xuiDocumentRendererGetCaretRect(cold, &p, &a) == XUI_OK);
     CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
+    /* A new estimate must also reach untouched rows before the caret. */
+    switcher.current = alternate;
+    CHECK(xuiDocumentRendererLayout(cold, 500, 0, 0) == XUI_OK);
+    CHECK(xuiDocumentRendererGetCaretRect(cold, &p, &a) == XUI_OK);
+    CHECK(xuiDocumentRendererGetCaretRect(warm, &original, &b) == XUI_OK);
+    CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
     xuiDocumentRendererRelease(live);
     xuiDocumentRendererRelease(fresh);
     xuiDocumentRendererRelease(cold);
