@@ -337,10 +337,14 @@ done:
     return result == XUI_OK ? result : doc_txn_fail(t, result);
 }
 static int doc_read_range(xui_document_snapshot snapshot, const xui_doc_range_t* range,
-    doc_mark_collect* c)
+    const int* known_order, doc_mark_collect* c)
 {
-    int order, result = xuiDocumentSnapshotComparePositions(snapshot, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) return result;
+    int order;
+    if (known_order) order = *known_order;
+    else {
+        int result = xuiDocumentSnapshotComparePositions(snapshot, &range->tAnchor, &range->tCaret, &order);
+        if (result != XUI_OK) return result;
+    }
     if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE) return XUI_DOC_ERROR_DOMAIN;
     c->links = c->link != NULL;
     if (!order) {
@@ -353,10 +357,10 @@ static int doc_read_range(xui_document_snapshot snapshot, const xui_doc_range_t*
     return c->error;
 }
 int doc_query_marks(xui_document_snapshot snapshot, const xui_doc_range_t* range,
-    uint32_t* common, uint32_t* mixed, int* has_text)
+    const int* known_order, uint32_t* common, uint32_t* mixed, int* has_text)
 {
     doc_mark_collect c = {.presence_only = !common};
-    int result = doc_read_range(snapshot, range, &c);
+    int result = doc_read_range(snapshot, range, known_order, &c);
     if (common) { *common = c.common; *mixed = c.mixed; }
     if (has_text) *has_text = c.has_text;
     return result;
@@ -364,7 +368,7 @@ int doc_query_marks(xui_document_snapshot snapshot, const xui_doc_range_t* range
 XUI_API int xuiDocumentSnapshotQueryMarks(xui_document_snapshot snapshot, const xui_doc_range_t* range, uint32_t* common, uint32_t* mixed)
 {
     if (!snapshot || !range || !common || !mixed) return XUI_ERROR_INVALID_ARGUMENT;
-    return doc_query_marks(snapshot, range, common, mixed, NULL);
+    return doc_query_marks(snapshot, range, NULL, common, mixed, NULL);
 }
 XUI_API int xuiDocumentSnapshotQueryLink(xui_document_snapshot snapshot, const xui_doc_range_t* range,
     xui_doc_link_info_t* out)
@@ -372,7 +376,7 @@ XUI_API int xuiDocumentSnapshotQueryLink(xui_document_snapshot snapshot, const x
     doc_mark_collect c = {.link = out};
     if (!snapshot || !range || !out || out->iSize != sizeof(*out)) return XUI_ERROR_INVALID_ARGUMENT;
     memset(out, 0, sizeof(*out)); out->iSize = sizeof(*out);
-    return doc_read_range(snapshot, range, &c);
+    return doc_read_range(snapshot, range, NULL, &c);
 }
 int doc_text_style_valid(uint32_t fields, const xui_doc_text_style_t* style)
 {
@@ -656,7 +660,7 @@ XUI_API int xuiDocumentSnapshotQueryTextStyle(xui_document_snapshot snapshot, co
     doc_mark_collect c = {.style = out};
     if (!snapshot || !range || !out || out->iSize != sizeof(*out)) return XUI_ERROR_INVALID_ARGUMENT;
     memset(out, 0, sizeof(*out)); out->iSize = sizeof(*out); out->tStyle.iSize = sizeof(out->tStyle);
-    return doc_read_range(snapshot, range, &c);
+    return doc_read_range(snapshot, range, NULL, &c);
 }
 typedef struct doc_plain { char* text; uint64_t size, capacity; int error; } doc_plain;
 static void doc_plain_append(doc_plain* b, const char* s, uint64_t size)

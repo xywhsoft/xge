@@ -599,7 +599,9 @@ int doc_markdown_shadow_end_quote_range(xui_document_transaction, struct xui_doc
     uint64_t, const xui_doc_range_t*, xui_doc_range_t*);
 uint64_t doc_markdown_resolve_node(doc_state*, doc_state*, uint64_t);
 xui_doc_position_t doc_markdown_resolve_caret(xui_document_transaction, doc_state*, xui_doc_position_t);
-int doc_block_range_ids(doc_state*, const xui_doc_range_t*, uint64_t**, uint64_t*);
+/* Pass an order only for endpoints already compared against this state. */
+int doc_block_range_ids(doc_state*, const xui_doc_range_t*, const int*, uint64_t**, uint64_t*);
+int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, const int*, uint32_t*, uint32_t*, int*);
 int doc_quote_range_can(doc_state*, const xui_doc_range_t*);
 int doc_move_block_range_can(doc_state*, const xui_doc_range_t*, int down);
 int doc_list_create_range_can(doc_state*, const xui_doc_range_t*, uint32_t, uint64_t);
@@ -611,7 +613,6 @@ int doc_txn_source(xui_document_transaction, uint64_t, uint64_t, const char*, ui
 int doc_txn_source_patch(xui_document_transaction, uint64_t, uint64_t, const char*, uint64_t, int);
 int doc_position_valid(doc_state*, const xui_doc_position_t*);
 int doc_position_compare(doc_state*, const xui_doc_position_t*, const xui_doc_position_t*, int*);
-int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, uint32_t*, uint32_t*, int*);
 int doc_marks_range(xui_document_transaction, const xui_doc_range_t*, uint32_t, uint32_t);
 typedef struct doc_plain_span {
     uint64_t start, length;

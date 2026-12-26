@@ -1301,13 +1301,17 @@ static void doc_command_collect_blocks(doc_block_collect* c, doc_node* parent, u
         else doc_command_collect_blocks(c, n, 0, doc_seq_size(n->children));
     }
 }
-int doc_block_range_ids(doc_state* state, const xui_doc_range_t* range, uint64_t** ids, uint64_t* count)
+int doc_block_range_ids(doc_state* state, const xui_doc_range_t* range,
+    const int* known_order, uint64_t** ids, uint64_t* count)
 {
     doc_block_collect c = {.state = state}; doc_node *a, *b; int order, result;
     if (!state || !range || !ids || !count) return XUI_ERROR_INVALID_ARGUMENT;
     *ids = NULL; *count = 0;
-    result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) return result;
+    if (known_order) order = *known_order;
+    else {
+        result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
+        if (result != XUI_OK) return result;
+    }
     if (order && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP && range->tAnchor.iNodeId == range->tCaret.iNodeId) {
         doc_node* container = doc_index_get(state->index, range->tAnchor.iNodeId);
@@ -1355,7 +1359,7 @@ static int doc_command_list_create_plan(doc_state* s, const xui_doc_range_t* ran
     if (result != XUI_OK) return result;
     if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE ||
         range->tCaret.iKind == XUI_DOC_POSITION_SOURCE) return XUI_DOC_ERROR_DOMAIN;
-    result = doc_block_range_ids(s, range, &plan->blocks, &plan->count);
+    result = doc_block_range_ids(s, range, &order, &plan->blocks, &plan->count);
     if (result == XUI_ERROR_UNSUPPORTED && !order &&
         range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP &&
@@ -2715,7 +2719,7 @@ XUI_API int xuiDocumentTxnSetHeading(xui_document_transaction t, const xui_doc_r
         result = xuiDocumentTxnSetHeading(&shadow, range, level, &target);
         return doc_markdown_shadow_end_range(t, &shadow, result, &target, after);
     }
-    result = doc_block_range_ids(t->draft, range, &ids, &count);
+    result = doc_block_range_ids(t->draft, range, NULL, &ids, &count);
     if (result == XUI_ERROR_UNSUPPORTED && level && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP && range->tAnchor.iNodeId == range->tCaret.iNodeId &&
         range->tAnchor.iOffset == range->tCaret.iOffset) {
@@ -2770,7 +2774,7 @@ XUI_API int xuiDocumentTxnSetBlockStyleRange(xui_document_transaction t, const x
     if (result != XUI_OK) return doc_txn_fail(t, result);
     if (t->draft->profile == XUI_DOCUMENT_MARKDOWN)
         return doc_txn_fail(t, XUI_DOC_ERROR_UNREPRESENTABLE);
-    result = doc_block_range_ids(t->draft, range, &ids, &count);
+    result = doc_block_range_ids(t->draft, range, NULL, &ids, &count);
     if (result == XUI_ERROR_UNSUPPORTED && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP && range->tAnchor.iNodeId == range->tCaret.iNodeId &&
         range->tAnchor.iOffset == range->tCaret.iOffset) {

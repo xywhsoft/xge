@@ -1350,7 +1350,7 @@ static int doc_editor_inline_format_available(doc_editor_data* e, int order)
     }
     {
         int has_text, result = doc_query_marks(e->view.renderer->snapshot,
-            &e->view.selection, NULL, NULL, &has_text);
+            &e->view.selection, e->view.renderer->input ? NULL : &order, NULL, NULL, &has_text);
         return result != XUI_OK ? result : has_text ? XUI_OK : XUI_ERROR_UNSUPPORTED;
     }
 }
@@ -2777,7 +2777,8 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
             uint32_t levels = batch ? batch->headings : 0, alignments = batch ? batch->alignments : 0;
             if (!levels) {
                 uint64_t *blocks = NULL, count = 0, i;
-                result = doc_block_range_ids(s, &e->view.selection, &blocks, &count);
+                result = doc_block_range_ids(s, &e->view.selection,
+                    e->view.renderer->input ? NULL : &order, &blocks, &count);
                 if (result == XUI_ERROR_UNSUPPORTED) {
                     if (!order && (align || heading) && doc_editor_style_insertable(s, &e->view.selection,
                         align ? XUI_DOC_PARAGRAPH : XUI_DOC_HEADING)) {
@@ -2792,7 +2793,7 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                         else if (spacing->bUseDefault != def || (!def && spacing->fValue != n->attrs->fParagraphSpacing))
                             spacing->bMixed = 1;
                     } else {
-                        levels |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
+                        if (!align || batch) levels |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
                         if (align || batch) alignments |= 1u << doc_effective_alignment(s, n);
                     }
                 }
@@ -2814,7 +2815,8 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         if (batch && batch->marks_ready) {
             common = batch->common; mixed = batch->mixed; has_text = batch->has_text;
         } else {
-            result = doc_query_marks(e->view.renderer->snapshot, &e->view.selection, &common, &mixed, &has_text);
+            result = doc_query_marks(e->view.renderer->snapshot, &e->view.selection,
+                e->view.renderer->input ? NULL : &order, &common, &mixed, &has_text);
             if (result != XUI_OK) return result;
             if (batch) {
                 batch->common = common; batch->mixed = mixed;
