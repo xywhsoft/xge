@@ -109,6 +109,7 @@ XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
         const xui_toolbar_item_t* item = xuiToolbarGetItem(toolbar, i);
         const doc_toolbar_command* command;
         xui_doc_command_state_t state = {0};
+        const char* tooltip;
         int checked;
         if (!item || item->iType == XUI_TOOLBAR_ITEM_SEPARATOR) continue;
         command = doc_toolbar_lookup((uint32_t)item->iValue);
@@ -116,11 +117,14 @@ XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
         state.iSize = sizeof(state);
         result = doc_editor_query_item(editor, command->command, &state, &batch);
         if (result != XUI_OK) return result;
-        result = xuiToolbarSetItemTooltip(toolbar, i,
-            xuiTranslate(context, command->text_id));
-        if (result != XUI_OK) return result;
-        checked = command->toggle && (state.bActive || state.bMixed);
+        tooltip = xuiTranslate(context, command->text_id);
         item = xuiToolbarGetItem(toolbar, i);
+        if (!item || !item->sTooltip || strcmp(item->sTooltip, tooltip)) {
+            result = xuiToolbarSetItemTooltip(toolbar, i, tooltip);
+            if (result != XUI_OK) return result;
+            item = xuiToolbarGetItem(toolbar, i);
+        }
+        checked = command->toggle && (state.bActive || state.bMixed);
         if (item && item->iType != XUI_TOOLBAR_ITEM_SEPARATOR &&
             !!(item->iState & XUI_TOOLBAR_ITEM_ENABLED) == state.bEnabled &&
             !!(item->iState & XUI_TOOLBAR_ITEM_CHECKED) == checked) continue;
