@@ -1091,25 +1091,32 @@ static uint64_t doc_child_find(doc_sequence* p, uint64_t id, uint64_t index)
     }
     return DOC_NONE;
 }
+/* Appending or prepending gives ascending or descending IDs. After
+ * moves, only an exact hit proves the rank in either direction. */
+static uint64_t doc_child_rank(doc_sequence* p, uint64_t id, int reverse)
+{
+    uint64_t index = 0;
+    while (p) {
+        if (reverse ? id > p->id : id < p->id) p = p->left;
+        else {
+            index += doc_seq_size(p->left);
+            if (id == p->id) return index;
+            ++index;
+            p = p->right;
+        }
+    }
+    return DOC_NONE;
+}
 uint64_t doc_child_index(const doc_node* parent, uint64_t id)
 {
     doc_sequence* first = parent->children;
     if (!first || first->total == 1) return first && first->id == id ? 0 : DOC_NONE;
     while (first->left) first = first->left;
     if (first->id == id) return 0;
-    /* For long, append-built lists try one path by ID. Moves and inserts
-     * can break the ordering, so only an exact match proves the rank. */
     if (parent->children->total >= 16) {
-        uint64_t index = 0;
-        for (doc_sequence* p = parent->children; p;) {
-            if (id < p->id) p = p->left;
-            else {
-                index += doc_seq_size(p->left);
-                if (id == p->id) return index;
-                ++index;
-                p = p->right;
-            }
-        }
+        uint64_t index = doc_child_rank(parent->children, id, 0);
+        if (index == DOC_NONE && id < first->id) index = doc_child_rank(parent->children, id, 1);
+        if (index != DOC_NONE) return index;
     }
     return doc_child_find(parent->children, id, 0);
 }

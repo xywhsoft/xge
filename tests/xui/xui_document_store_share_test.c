@@ -34,18 +34,17 @@ int main(void)
     unsigned mode;long total_faults=0;fail_allocator f={-1,0};xui_document d;xui_doc_desc_t desc={0};
     desc.iSize=sizeof(desc);desc.iProfile=XUI_DOCUMENT_RICH;desc.onAlloc=failing_alloc;desc.onFree=failing_free;desc.pAllocatorUser=&f;
     CHECK(xuiDocumentCreate(&desc,&d)==XUI_OK);
-    /* Verify ordinal lookup before and after inserting newer IDs ahead
-     * of older ones. Check each rank and a missing ID at every size. */
-    {
+    /* Append or prepend, then break the ordering with interior insertions. */
+    for(mode=0;mode<2;mode++){
         doc_node parent={0};
         uint64_t i,j;
         for(i=1;i<=64;i++){
-            uint64_t at=i<=32?i-1:i/3;
+            uint64_t at=i<=32?(mode?0:i-1):i/3;
             doc_sequence *item=doc_seq_id(d->allocator,i),*out=NULL;
             CHECK(item && doc_seq_replace(d->allocator,parent.children,at,at,item,&out)==XUI_OK);
             doc_seq_release(item);doc_seq_release(parent.children);parent.children=out;
             for(j=0;j<i;j++) CHECK(doc_child_index(&parent,doc_seq_get_id(out,j))==j);
-            CHECK(doc_child_index(&parent,i+1)==DOC_NONE);
+            CHECK(doc_child_index(&parent,0)==DOC_NONE && doc_child_index(&parent,i+1)==DOC_NONE);
         }
         doc_seq_release(parent.children);
     }
