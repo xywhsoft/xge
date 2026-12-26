@@ -2,6 +2,10 @@
 #include "xge_unicode_script.h"
 #include "xui_text_display.h"
 #include "xui_unicode_core.h"
+typedef struct doc_paragraph_span {
+    uint64_t node, start, end;
+    uint32_t kind;
+} doc_paragraph_span;
 static void doc_context_free(doc_shape_context* context)
 {
     if(!context)return;
@@ -82,14 +86,14 @@ static int doc_context_acquire(doc_render_block* block,uint64_t node,const char*
             end=(size_t)spans[span].end;context->text[display]=' ';length=1;
         }else if(span<count && spans[span].start==at && spans[span].kind==XUI_DOC_HARD_BREAK){
             end=(size_t)spans[span].end;memcpy(context->text+display,"\xe2\x80\xa8",3);length=3;
+        }else if((unsigned char)source[at]<128){
+            context->text[display]=source[at];end++;length=1;
         }else{
             cp=xuiInternalUtf8NextScalar(source,bytes,&end);
             if(cp==UINT32_MAX){result=XUI_ERROR_INVALID_ARGUMENT;goto fail;}
             if(cp==0xad)has_shy=1;
-            length=__xuiTextCopyDisplay(source+at,(int)(end-at),NULL);
+            length=__xuiTextCopyDisplay(source+at,(int)(end-at),context->text+display);
             if(length<0){result=length;goto fail;}
-            if((size_t)length==end-at)memcpy(context->text+display,source+at,(size_t)length);
-            else __xuiTextCopyDisplay(source+at,(int)(end-at),context->text+display);
         }
         if(length!=(int)(end-at) && !context->source_map){
             if(bytes+1>SIZE_MAX/sizeof(*context->source_map)){result=XUI_DOC_ERROR_LIMIT;goto fail;}

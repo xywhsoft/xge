@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(e) do { if (!(e)) { fprintf(stderr,"%s:%d: %s\n",__FILE__,__LINE__,#e); exit(1); } } while(0)
-typedef struct doc_paragraph_span {uint64_t node,start,end;uint32_t kind;size_t first_fragment,end_fragment;} doc_paragraph_span;
 static void* live[32];static unsigned live_count,attempts,budget=UINT_MAX;
 static void* failing_malloc(size_t bytes)
 {

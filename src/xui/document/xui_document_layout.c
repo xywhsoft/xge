@@ -14,11 +14,7 @@
 #define DOC_JUSTIFY_CJK UINT32_C(0x00010000)
 /* SOURCE rows use a temporary, nonpersistent node; it never enters a state. */
 static const xui_doc_attributes_t doc_source_line_attrs = { .iMarks = XUI_DOC_CODE };
-typedef struct doc_paragraph_span {
-    uint64_t node, start, end;
-    uint32_t kind;
-    size_t first_fragment, end_fragment;
-} doc_paragraph_span;
+#include "xui_document_shape_context.inl"
 struct doc_paragraph_projection {
     char* text;
     unsigned char* breaks; /* Follows the terminated text in the same allocation. */
@@ -53,7 +49,6 @@ int doc_render_reserve(void** data, size_t* capacity, size_t count, size_t item)
 {
     return doc_layout_reserve(NULL, data, capacity, count, item);
 }
-#include "xui_document_shape_context.inl"
 static int doc_layout_context_acquire(xui_document_renderer r,doc_render_block* block,uint64_t node,
     const char* source,size_t bytes,const doc_paragraph_span* spans,size_t count,doc_shape_context** out)
 {
@@ -582,43 +577,46 @@ static int doc_layout_emergency_cut(const char* text, uint64_t bytes,
         doc_layout_ascii_word((unsigned char)text[previous]) &&
         doc_layout_ascii_word((unsigned char)text[at]);
 }
+static int doc_layout_project_child(doc_state* state, doc_node* child, void* user)
+{
+    doc_paragraph_projection* p = user;
+    uint64_t bytes;
+    (void)state;
+    if (!child) return XUI_DOC_ERROR_SCHEMA;
+    bytes = doc_layout_inline_is_run(child->kind) ? doc_seq_size(child->text) : 3;
+    if (bytes > INT_MAX - p->bytes) return XUI_DOC_ERROR_LIMIT;
+    p->spans[p->count++] = (doc_paragraph_span){child->id, p->bytes, p->bytes + bytes, child->kind};
+    p->bytes += bytes;
+    return XUI_OK;
+}
 /* Build the paragraph's line-break stream before shaping any style run. Each
  * child keeps its source span for future continuation planning. Cuts keep a
  * grapheme intact; paragraph-level Bidi shaping remains separate work. */
 static int doc_layout_projection_build(xui_document_renderer r, doc_node* paragraph,
     doc_paragraph_projection* projection)
 {
-    uint64_t i, bytes = 0, count = doc_seq_size(paragraph->children);
+    uint64_t i, bytes, count = doc_seq_size(paragraph->children);
     int result;
     if (count > SIZE_MAX / sizeof(*projection->spans)) return XUI_DOC_ERROR_LIMIT;
     if (count) {
-        projection->spans = calloc((size_t)count, sizeof(*projection->spans));
+        projection->spans = malloc((size_t)count * sizeof(*projection->spans));
         if (!projection->spans) return XUI_ERROR_OUT_OF_MEMORY;
     }
-    projection->count = count;
-    for (i = 0; i < count; i++) {
-        doc_node* child = doc_index_get(r->snapshot->state->index,
-            doc_seq_get_id(paragraph->children, i));
-        uint64_t length;
-        if (!child) return XUI_DOC_ERROR_SCHEMA;
-        length = doc_layout_inline_is_run(child->kind) ? doc_seq_size(child->text) : 3;
-        if (length > INT_MAX - bytes) return XUI_DOC_ERROR_LIMIT;
-        projection->spans[i] = (doc_paragraph_span){.node = child->id,
-            .start = bytes, .end = bytes + length, .kind=child->kind};
-        bytes += length;
-    }
-    projection->bytes = bytes;
+    result = doc_visit_children(r->snapshot->state, paragraph->children,
+        0, count, doc_layout_project_child, projection);
+    if (result != XUI_OK) return result;
+    bytes = projection->bytes;
     projection->text = calloc((size_t)bytes + 1, 2);
     if (!projection->text) return XUI_ERROR_OUT_OF_MEMORY;
     projection->breaks = (unsigned char*)projection->text + bytes + 1;
     for (i = 0; i < count; i++) {
         doc_paragraph_span* span = &projection->spans[i];
-        doc_node* child = doc_index_get(r->snapshot->state->index, span->node);
-        if (doc_layout_inline_is_run(child->kind)) {
+        if (doc_layout_inline_is_run(span->kind)) {
+            doc_node* child = doc_index_get(r->snapshot->state->index, span->node);
             result = doc_seq_read(child->text, 0,
                 projection->text + span->start, span->end - span->start);
             if (result != XUI_OK) return result;
-        } else memcpy(projection->text + span->start, doc_layout_inline_marker(child->kind), 3);
+        } else memcpy(projection->text + span->start, doc_layout_inline_marker(span->kind), 3);
     }
     projection->text[bytes] = 0;
     if (xuiInternalTextBidiNeedsAnalysis(projection->text, (size_t)bytes)) {
@@ -706,30 +704,6 @@ static int doc_layout_break_flags(doc_render_block* block, doc_fragment* f,
     f->bidi_active = bidi != NULL; f->bidi_level = 0;
     return !!(f->flags & DOC_GRAPHEME_JOIN);
 }
-static int doc_layout_projection_apply(doc_render_block* block,
-    const doc_paragraph_projection* projection, uint32_t alignment)
-{
-    uint64_t i;
-    int previous_join = 0;
-    for (i = 0; i < projection->count; i++) {
-        const doc_paragraph_span* span = &projection->spans[i];
-        size_t j;
-        for (j = span->first_fragment; j < span->end_fragment; j++) {
-            doc_fragment* fragment = &block->fragments[j];
-            uint64_t at = span->start + (fragment->run == UINT32_MAX ? 3 : fragment->end);
-            if (at > span->end) return XUI_DOC_ERROR_SCHEMA;
-            previous_join = doc_layout_break_flags(block, fragment, projection->breaks,
-                span->start + fragment->start, at, projection->bytes, previous_join, projection->bidi);
-            /* Keep terminal whitespace on the last line at its natural advance. */
-            if (alignment == 3 && at < projection->bytes &&
-                (fragment->kind == XUI_DOC_SOFT_BREAK ||
-                 (fragment->run != UINT32_MAX && fragment->end == fragment->start + 1 &&
-                  !(fragment->flags & DOC_GRAPHEME_MEMBER) && projection->text[at - 1] == ' ')))
-                fragment->flags |= DOC_JUSTIFY_SPACE;
-        }
-    }
-    return XUI_OK;
-}
 /* L1 is line-specific. Query it before shaping a candidate, so trailing
  * whitespace uses the same direction in measurement, painting and geometry.
  * A grapheme spanning source styles always takes its head's direction. */
@@ -772,22 +746,22 @@ static int doc_layout_bidi_levels(const doc_render_block* block, size_t first, s
  * metrics cannot change the geometry of an already committed segment. */
 static int doc_layout_paragraph_inlines(xui_document_renderer r,
     doc_render_block* block, doc_node* paragraph,
-    doc_paragraph_projection* projection, uint64_t start,
-    uint64_t cutoff, double width)
+    const doc_paragraph_projection* projection, uint64_t start,
+    uint64_t cutoff, double width, uint32_t alignment)
 {
+    int previous_join = 0;
     uint64_t i;
     size_t cut_index = 0;
     uint32_t heading = paragraph->kind == XUI_DOC_HEADING ?
         paragraph->attrs->iHeadingLevel : 0;
     for (i = 0; i < projection->count; i++) {
-        doc_paragraph_span* span = &projection->spans[i];
+        const doc_paragraph_span* span = &projection->spans[i];
         doc_node* child; int result;
-        span->first_fragment = span->end_fragment = 0;
         if (span->end <= start && span->start < start) continue;
         if (cutoff < projection->bytes && span->start >= cutoff) break;
         child = doc_index_get(r->snapshot->state->index, span->node);
         if (!child) return XUI_DOC_ERROR_SCHEMA;
-        span->first_fragment = block->fragment_count;
+        size_t first = block->fragment_count;
         if (doc_layout_inline_is_run(child->kind)) {
             uint64_t at = span->start > start ? span->start : start;
             uint64_t end = span->end < cutoff ? span->end : cutoff;
@@ -806,7 +780,19 @@ static int doc_layout_paragraph_inlines(xui_document_renderer r,
             result = doc_layout_inline(r, block, child, heading, width);
         else result = XUI_DOC_ERROR_SCHEMA;
         if (result != XUI_OK) return result;
-        span->end_fragment = block->fragment_count;
+        for (size_t j = first; j < block->fragment_count; j++) {
+            doc_fragment* fragment = &block->fragments[j];
+            uint64_t at = span->start + (fragment->run == UINT32_MAX ? 3 : fragment->end);
+            if (at > span->end) return XUI_DOC_ERROR_SCHEMA;
+            previous_join = doc_layout_break_flags(block, fragment, projection->breaks,
+                span->start + fragment->start, at, projection->bytes, previous_join, projection->bidi);
+            /* Keep terminal whitespace on the last line at its natural advance. */
+            if (alignment == 3 && at < projection->bytes &&
+                (fragment->kind == XUI_DOC_SOFT_BREAK ||
+                 (fragment->run != UINT32_MAX && fragment->end == fragment->start + 1 &&
+                  !(fragment->flags & DOC_GRAPHEME_MEMBER) && projection->text[at - 1] == ' ')))
+                fragment->flags |= DOC_JUSTIFY_SPACE;
+        }
     }
     return XUI_OK;
 }
@@ -2209,13 +2195,11 @@ static int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
     b->layout_context=projection.shaping;
     b->layout_bidi = projection.bidi;
     b->lines_sorted = 1; b->width = 0; b->run_cursor = 0;
+    uint32_t alignment = doc_effective_alignment(r->snapshot->state, paragraph);
     result = doc_layout_paragraph_inlines(r, b, paragraph,
-        &projection, 0, cutoff, inner_width);
+        &projection, 0, cutoff, inner_width, alignment);
     if (result != XUI_OK) goto done;
     if (reuse && b->run_cursor != b->run_count) { result = XUI_DOC_ERROR_STALE; goto done; }
-    uint32_t alignment = doc_effective_alignment(r->snapshot->state, paragraph);
-    result = doc_layout_projection_apply(b, &projection, alignment);
-    if (result != XUI_OK) goto done;
     result = doc_layout_paint_group(r, b, 0, b->fragment_count, inner_width);
     if (result != XUI_OK) goto done;
     shaped_height = doc_layout_lines(r, b, 0, 0, b->indent, 0, inner_width, alignment, 1);
@@ -2318,11 +2302,9 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
             projection->cuts[chosen] < target) chosen++;
         cutoff = projection->cuts[chosen];
         b->run_cursor = b->run_count;
-        result = doc_layout_paragraph_inlines(r, b, paragraph, projection,
-            current, cutoff, inner_width);
-        if (result != XUI_OK) goto rollback;
         uint32_t alignment = doc_effective_alignment(r->snapshot->state, paragraph);
-        result = doc_layout_projection_apply(b, projection, alignment);
+        result = doc_layout_paragraph_inlines(r, b, paragraph, projection,
+            current, cutoff, inner_width, alignment);
         if (result != XUI_OK) goto rollback;
         /* The old tail stays alive for rollback. Only the replacement
          * groups starting at keep may receive the new line's spacing. */
@@ -2682,8 +2664,9 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
             projection.spans,(size_t)projection.count,&projection.shaping);
         if (result != XUI_OK) { doc_layout_projection_free(&projection); return result; }
         b->layout_context=projection.shaping;
+        uint32_t alignment = doc_effective_alignment(r->snapshot->state, n);
         result = doc_layout_paragraph_inlines(r, b, n, &projection,
-            0, projection.bytes, width);
+            0, projection.bytes, width, alignment);
         if (result != XUI_OK) { doc_layout_projection_free(&projection); return result; }
         if (first == b->fragment_count) {
             doc_fragment empty = {0}; empty.node = id; empty.kind = n->kind; empty.run = UINT32_MAX;
@@ -2692,9 +2675,7 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
             if (result != XUI_OK) { doc_layout_projection_free(&projection); return result; }
         }
         b->layout_bidi = projection.bidi;
-        uint32_t alignment = doc_effective_alignment(r->snapshot->state, n);
-        result = doc_layout_projection_apply(b, &projection, alignment);
-        if (result == XUI_OK) result = doc_layout_paint_group(r, b, first, b->fragment_count, width);
+        result = doc_layout_paint_group(r, b, first, b->fragment_count, width);
         if (result == XUI_OK) result = doc_layout_trailing_line(r, b, first);
         if (result == XUI_OK) {
             h = doc_layout_lines(r, b, first, paint_at, x, y, width, alignment, 1);
