@@ -418,11 +418,17 @@ static int doc_editor_sync(doc_editor_data* e)
     if (result == XUI_OK) doc_editor_retire_inputs(e);
     return result;
 }
-static void doc_editor_reveal(doc_editor_data* e)
+static void doc_editor_reveal(doc_editor_data* e, int layout_ready)
 {
     xui_doc_rect_t caret, size; int exact; xui_rect_t content = xuiWidgetGetContentRect(e->view.widget);
     if (content.fW <= 0 || content.fH <= 0) return;
-    if (doc_view_layout(&e->view) != XUI_OK || doc_render_prepare_caret_viewport(e->view.renderer, &e->view.selection.tCaret, content.fH, &caret) != XUI_OK) return;
+    /* A navigation key may have laid out this viewport already. Live mode
+     * can change the active block when the selection moves. */
+    if (!layout_ready || e->view.renderer->mode == XUI_DOC_LIVE_MARKDOWN ||
+        e->view.renderer->cache_bytes > e->view.renderer->desc.iLayoutCacheBudgetBytes) {
+        if (doc_view_layout(&e->view) != XUI_OK) return;
+    }
+    if (doc_render_prepare_caret_viewport(e->view.renderer, &e->view.selection.tCaret, content.fH, &caret) != XUI_OK) return;
     if (caret.y < e->view.scroll_y) e->view.scroll_y = caret.y;
     else if (caret.y + caret.height > e->view.scroll_y + content.fH) e->view.scroll_y = fmax(0, caret.y + caret.height - content.fH);
     if (caret.x < e->view.scroll_x) e->view.scroll_x = caret.x;
@@ -454,7 +460,7 @@ static int doc_editor_commit_ex(doc_editor_data* e, xui_document_transaction t, 
     e->committing = e->publishing = 0;
     if (result != XUI_OK) { e->bookmarks = b->next; free(b); return result; }
     doc_editor_keep_bookmark(e, b);
-    if (flags & DOC_EDITOR_COMMIT_REVEAL) doc_editor_reveal(e);
+    if (flags & DOC_EDITOR_COMMIT_REVEAL) doc_editor_reveal(e, 0);
     return XUI_OK;
 }
 static int doc_editor_commit(doc_editor_data* e, xui_document_transaction t, const xui_doc_range_t* after)
@@ -533,7 +539,7 @@ static int doc_editor_prepare_replace(doc_editor_data* e, const xui_doc_range_t*
     doc_editor_accept_input(e, job);
     xuiDocumentPrepareSourcePosition(job->prepare, patch.iStart + bytes, XUI_DOC_AFTER, &e->view.selection.tCaret);
     e->view.selection.tAnchor = e->view.selection.tCaret; e->input_end = e->view.selection;
-    doc_editor_reveal(e); return XUI_OK;
+    doc_editor_reveal(e, 0); return XUI_OK;
 }
 static int doc_editor_prepare_visual_text(doc_editor_data* e, const xui_doc_range_t* range,
     const char* text, uint64_t bytes, uint64_t group)
@@ -692,7 +698,7 @@ XUI_API int xuiDocumentEditorAppendStreamSource(xui_widget w,
         if (!e->events && e->view.document->input_barrier == e->origin)
             e->view.document->input_barrier = 0;
     }
-    if (result == XUI_OK) doc_editor_reveal(e);
+    if (result == XUI_OK) doc_editor_reveal(e, 0);
     return result;
 }
 static int doc_editor_flush_input(doc_editor_data* e)
@@ -788,7 +794,7 @@ static int doc_editor_flush_input(doc_editor_data* e)
             }
         }
         doc_editor_forget_input(e); result = doc_editor_sync(e);
-        if (result == XUI_OK) doc_editor_reveal(e);
+        if (result == XUI_OK) doc_editor_reveal(e, 0);
     }
     xuiDocumentChangeSetRelease(change); return result;
 }
@@ -3023,7 +3029,7 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, const xui_ev
         e->has_pending_marks = e->pending_clear_format = 0;
         e->pending_set = e->pending_clear = e->pending_style_fields = 0;
         result = doc_view_set_selection(&e->view, &range);
-        if (result == XUI_OK) doc_editor_reveal(e);
+        if (result == XUI_OK) doc_editor_reveal(e, 0);
         return result;
     }
     if (e->desc.bReadOnly) return XUI_ERROR_INVALID_STATE;
@@ -3071,7 +3077,7 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, const xui_ev
         if (!xuiInternalWidgetIsValid(w)) return XUI_OK;
         e->committing = 1;
         result = command == XUI_DOC_EDIT_UNDO ? xuiDocumentUndo(e->view.document, NULL) : xuiDocumentRedo(e->view.document, NULL);
-        if (xuiInternalWidgetIsValid(w)) { e->committing = 0; doc_editor_reveal(e); }
+        if (xuiInternalWidgetIsValid(w)) { e->committing = 0; doc_editor_reveal(e, 0); }
         return result;
     }
     switch (command) {
@@ -3452,6 +3458,7 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
         result = doc_view_extend_table_selection(&e->view, key);
         if (result != XUI_ERROR_NOT_FOUND) return result;
     }
+    int layout_ready = 1;
     p = e->view.selection.tCaret;
     if (key == XUI_KEY_LEFT || key == XUI_KEY_RIGHT) {
         result = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor, &p, &order);
@@ -3470,7 +3477,7 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
                 doc_render_position_may_bidi(e->view.renderer, &p));
             if (visual || e->view.renderer->mode == XUI_DOC_LIVE_MARKDOWN) {
                 result = doc_view_layout(&e->view); if (result != XUI_OK) return result;
-            }
+            } else layout_ready = 0;
             result = visual ? doc_render_visual_move(e->view.renderer, &p, logical_right, &p, &logical_right) : XUI_ERROR_NOT_FOUND;
             if (result == XUI_ERROR_NOT_FOUND) {
                 result = doc_editor_horizontal(e, p, logical_right, ctrl, &p);
@@ -3534,7 +3541,7 @@ select:
     e->view.pending_edit_events |= 2;
     e->has_pending_marks = e->pending_clear_format = 0;
     e->pending_set = e->pending_clear = 0;
-    e->pending_style_fields = 0; doc_editor_reveal(e); return XUI_OK;
+    e->pending_style_fields = 0; doc_editor_reveal(e, layout_ready); return XUI_OK;
 }
 typedef struct doc_editor_menu_command {
     int text_id;
