@@ -2473,11 +2473,12 @@ static uint64_t doc_editor_table_neighbor(doc_state* s, const xui_doc_position_t
     if (!cell || !(row = doc_index_get(s->index, cell->parent)) || row->kind != XUI_DOC_ROW ||
         !(table = doc_index_get(s->index, row->parent)) || table->kind != XUI_DOC_TABLE) return 0;
     cell_index = doc_child_index(row, cell->id);
-    row_index = doc_child_index(table, row->id);
-    if (cell_index == DOC_NONE || row_index == DOC_NONE) return 0;
+    if (cell_index == DOC_NONE) return 0;
     if (forward && cell_index + 1 < doc_seq_size(row->children))
         return doc_seq_get_id(row->children, cell_index + 1);
     if (!forward && cell_index) return doc_seq_get_id(row->children, cell_index - 1);
+    row_index = doc_child_index(table, row->id);
+    if (row_index == DOC_NONE) return 0;
     rows = doc_seq_size(table->children);
     while (forward ? ++row_index < rows : row_index-- > 0) {
         row = doc_index_get(s->index, doc_seq_get_id(table->children, row_index));
@@ -2603,17 +2604,24 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         if (!order) state->bActive = e->pending_clear_format;
     }
     else if (command >= XUI_DOC_EDIT_TABLE_NEXT_CELL && command <= XUI_DOC_EDIT_TABLE_COLUMN_AUTO) {
+        doc_state* s = e->view.renderer->snapshot->state;
         doc_table_cell_slot slot, anchor;
-        uint64_t neighbor = 0;
         if (e->view.renderer->mode != XUI_DOC_VISUAL || e->view.desc.bDisableSelection)
             state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
-        else if (doc_editor_table_context(e->view.renderer->snapshot->state,
-            &e->view.selection.tCaret, &slot) != XUI_OK) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
+        else if (command == XUI_DOC_EDIT_TABLE_NEXT_CELL || command == XUI_DOC_EDIT_TABLE_PREVIOUS_CELL) {
+            int forward = command == XUI_DOC_EDIT_TABLE_NEXT_CELL;
+            /* Only appending at the last cell needs grid coordinates. */
+            if (!doc_editor_table_neighbor(s, &e->view.selection.tCaret, forward) &&
+                (!forward || e->desc.bReadOnly || order ||
+                 doc_editor_table_context(s, &e->view.selection.tCaret, &slot) != XUI_OK ||
+                 slot.rows == UINT32_MAX)) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
+        } else if (doc_editor_table_context(s, &e->view.selection.tCaret, &slot) != XUI_OK)
+            state->iDisabledReason = XUI_ERROR_INVALID_STATE;
         else if (command >= XUI_DOC_EDIT_TABLE_COLUMN_NARROWER) {
-            doc_node* table = doc_index_get(e->view.renderer->snapshot->state->index, slot.table);
+            doc_node* table = doc_index_get(s->index, slot.table);
             uint32_t column = slot.column + slot.column_span - 1;
             float preferred = doc_table_column_width(table, column), displayed = 0;
-            if (e->view.renderer->snapshot->state->profile != XUI_DOCUMENT_RICH)
+            if (s->profile != XUI_DOCUMENT_RICH)
                 state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
             else if (order || e->view.table_selection.iTableId)
                 state->iDisabledReason = XUI_ERROR_INVALID_STATE;
@@ -2621,33 +2629,24 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                 state->bActive = preferred == 0;
                 if (state->bActive) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
             } else {
-                result = doc_editor_display_column_width(e,
-                    e->view.renderer->snapshot->state, slot.table, column, &displayed);
+                result = doc_editor_display_column_width(e, s, slot.table, column, &displayed);
                 if (result != XUI_OK) state->iDisabledReason = result;
                 else if ((command == XUI_DOC_EDIT_TABLE_COLUMN_NARROWER && displayed <= 24) ||
                     (command == XUI_DOC_EDIT_TABLE_COLUMN_WIDER && displayed >= 1000000))
                     state->iDisabledReason = XUI_ERROR_INVALID_STATE;
             }
-        }
-        else if (command == XUI_DOC_EDIT_TABLE_NEXT_CELL || command == XUI_DOC_EDIT_TABLE_PREVIOUS_CELL) {
-            neighbor = doc_editor_table_neighbor(e->view.renderer->snapshot->state,
-                &e->view.selection.tCaret, command == XUI_DOC_EDIT_TABLE_NEXT_CELL);
-            if (!neighbor && (command != XUI_DOC_EDIT_TABLE_NEXT_CELL || e->desc.bReadOnly || order ||
-                slot.rows == UINT32_MAX)) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
         } else if (command == XUI_DOC_EDIT_TABLE_MERGE_CELLS) {
-            if (e->view.renderer->snapshot->state->profile != XUI_DOCUMENT_RICH)
+            if (s->profile != XUI_DOCUMENT_RICH)
                 state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
             else if (e->view.table_selection.iTableId) {
                 const xui_doc_table_selection_t* selected = &e->view.table_selection;
                 if (selected->iTableId != slot.table || !selected->iRows ||
                     !selected->iColumns)
                     state->iDisabledReason = XUI_ERROR_INVALID_STATE;
-                else state->iDisabledReason = doc_table_can_merge(
-                    e->view.renderer->snapshot->state, selected->iTableId,
-                    selected->iRow, selected->iColumn, selected->iRows,
-                    selected->iColumns);
+                else state->iDisabledReason = doc_table_can_merge(s, selected->iTableId,
+                    selected->iRow, selected->iColumn, selected->iRows, selected->iColumns);
             }
-            else if (!order || doc_editor_table_context(e->view.renderer->snapshot->state,
+            else if (!order || doc_editor_table_context(s,
                 &e->view.selection.tAnchor, &anchor) != XUI_OK ||
                 anchor.table != slot.table || anchor.cell == slot.cell)
                 state->iDisabledReason = XUI_ERROR_INVALID_STATE;
@@ -2659,13 +2658,11 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                 if (slot.row + slot.row_span > last_row) last_row = slot.row + slot.row_span;
                 if (slot.column + slot.column_span > last_column)
                     last_column = slot.column + slot.column_span;
-                state->iDisabledReason = doc_table_can_merge(e->view.renderer->snapshot->state,
-                    slot.table, first_row, first_column,
+                state->iDisabledReason = doc_table_can_merge(s, slot.table, first_row, first_column,
                     last_row - first_row, last_column - first_column);
             }
         } else if (order) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
-        else if (command == XUI_DOC_EDIT_TABLE_SPLIT_CELL &&
-            e->view.renderer->snapshot->state->profile != XUI_DOCUMENT_RICH)
+        else if (command == XUI_DOC_EDIT_TABLE_SPLIT_CELL && s->profile != XUI_DOCUMENT_RICH)
             state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
         else if (command == XUI_DOC_EDIT_TABLE_SPLIT_CELL &&
             slot.row_span == 1 && slot.column_span == 1)
