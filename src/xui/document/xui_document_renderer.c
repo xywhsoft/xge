@@ -3757,6 +3757,32 @@ int doc_render_position_may_bidi(xui_document_renderer r, const xui_doc_position
      * merely to collapse a selection towards the visible start. */
     return !block->measured && !block->line_lazy && !block->virtual_gap;
 }
+int doc_render_visual_order(xui_document_renderer r, const xui_doc_position_t* anchor,
+    const xui_doc_position_t* caret, int* order)
+{
+    xui_doc_rect_t a, b;
+    int result, visual;
+    if (!doc_render_position_may_bidi(r, anchor) && !doc_render_position_may_bidi(r, caret))
+        return XUI_OK;
+    result = xuiDocumentRendererGetCaretRect(r, anchor, &a);
+    if (result == XUI_OK) result = xuiDocumentRendererGetCaretRect(r, caret, &b);
+    if (result != XUI_OK) return result;
+    visual = (a.x > b.x) - (a.x < b.x);
+    if (visual == *order) return XUI_OK;
+    /* Script shifts and mixed font sizes can give one row disjoint caret
+     * rectangles. Across rows or blocks keep the logical selection order. */
+    if (fabs(a.y - b.y) >= .001) {
+        size_t index = doc_render_block_at(r, a.y + a.height * .5), first, end_a, end_b;
+        doc_render_block* block;
+        if (index != doc_render_block_at(r, b.y + b.height * .5)) return XUI_OK;
+        block = doc_render_block_at_index(r, index);
+        if (!block || doc_render_caret_row(r, block, anchor, &first, &end_a) != XUI_OK ||
+            doc_render_caret_row(r, block, caret, &first, &end_b) != XUI_OK || end_a != end_b)
+            return XUI_OK;
+    }
+    *order = visual;
+    return XUI_OK;
+}
 /* A logical selection is contiguous before bidi reordering. Keep the
  * entire boundary row when its visual order may differ, and the entire
  * boundary grapheme otherwise. LIVE positions can cover several glyphs. */

@@ -3457,20 +3457,11 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
         result = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor, &p, &order);
         if (result != XUI_OK) return result;
         if (!shift && order) {
-            xui_doc_rect_t anchor, caret;
-            result = doc_view_layout(&e->view); if (result != XUI_OK) return result;
-            if (!doc_render_position_may_bidi(e->view.renderer, &e->view.selection.tAnchor) &&
-                !doc_render_position_may_bidi(e->view.renderer, &p)) {
-                if ((key == XUI_KEY_LEFT) == (order < 0)) p = e->view.selection.tAnchor;
-            } else {
-                result = xuiDocumentRendererGetCaretRect(e->view.renderer, &e->view.selection.tAnchor, &anchor);
-                if (result == XUI_OK) result = xuiDocumentRendererGetCaretRect(e->view.renderer, &p, &caret);
-                if (result != XUI_OK) return result;
-                if (fabs(anchor.y - caret.y) < .001) {
-                    if ((key == XUI_KEY_LEFT && anchor.x < caret.x) ||
-                        (key == XUI_KEY_RIGHT && anchor.x > caret.x)) p = e->view.selection.tAnchor;
-                } else if ((key == XUI_KEY_LEFT) == (order < 0)) p = e->view.selection.tAnchor;
-            }
+            result = doc_view_layout(&e->view);
+            if (result == XUI_OK) result = doc_render_visual_order(e->view.renderer,
+                &e->view.selection.tAnchor, &p, &order);
+            if (result != XUI_OK) return result;
+            if (key == XUI_KEY_LEFT ? order < 0 : order > 0) p = e->view.selection.tAnchor;
         } else {
             int logical_right = key == XUI_KEY_RIGHT;
             /* Logical movement only needs the layout at the destination. */

@@ -382,4 +382,7 @@ double doc_render_adjacent_y(xui_document_renderer, double y, int down);
 int doc_render_visual_move(xui_document_renderer, const xui_doc_position_t*, int,
     xui_doc_position_t*, int*);
 int doc_render_position_may_bidi(xui_document_renderer, const xui_doc_position_t*);
+/* Refine an existing logical order for horizontal selection collapse. */
+int doc_render_visual_order(xui_document_renderer, const xui_doc_position_t*,
+    const xui_doc_position_t*, int* order);
 #endif

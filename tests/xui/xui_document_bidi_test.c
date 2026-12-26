@@ -371,6 +371,28 @@ static int frame(void* user)
         selected.tAnchor=selected.tCaret=pos(d[0],ids[0][0],2);
         CHECK(xuiDocumentViewSetSelection(editor,&selected)==XUI_OK && xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_DELETE)==XUI_OK);
         plain(d[0],ALEPH GIMEL "\n");CHECK(xuiDocumentEditorExecute(editor,XUI_DOC_EDIT_UNDO)==XUI_OK);plain(d[0],HEB "\n");
+        /* Superscripts and subscripts have different tops on the same RTL row.
+         * Collapsing in either selection direction follows the visual edge. */
+        {
+            xui_document_transaction txn;
+            xui_doc_attributes_t raised={.iMarks=XUI_DOC_SUPERSCRIPT}, lowered={.iMarks=XUI_DOC_SUBSCRIPT};
+            CHECK(xuiDocumentBeginTransaction(d[1],NULL,&txn)==XUI_OK &&
+                xuiDocumentTxnSetAttributes(txn,ids[1][0],&raised)==XUI_OK &&
+                xuiDocumentTxnSetAttributes(txn,ids[1][2],&lowered)==XUI_OK &&
+                xuiDocumentTxnCommit(txn,NULL)==XUI_OK);
+            xuiDocumentTxnRelease(txn);
+            CHECK(xuiDocumentViewSetDocument(editor,d[1])==XUI_OK && xuiLayout(ctx)==XUI_OK);
+            xui_doc_position_t edges[]={pos(d[1],ids[1][2],2),pos(d[1],ids[1][0],0)};
+            for(k=0;k<4;k++){
+                xui_doc_position_t target=edges[k%2];
+                selected.tAnchor=edges[k/2]; selected.tCaret=edges[1-k/2];
+                CHECK(xuiDocumentViewSetSelection(editor,&selected)==XUI_OK &&
+                    xuiInputKeyDown(ctx,k&1?XUI_KEY_RIGHT:XUI_KEY_LEFT,0)==XUI_OK &&
+                    xuiDocumentViewGetSelection(editor,&selected)==XUI_OK &&
+                    selected.tCaret.iNodeId==target.iNodeId && selected.tCaret.iOffset==target.iOffset &&
+                    selected.tAnchor.iNodeId==selected.tCaret.iNodeId && selected.tAnchor.iOffset==target.iOffset);
+            }
+        }
         xuiWidgetDestroy(editor);
     }
     mixed(ctx, font, &desc, surface[0], surface[1], size);
