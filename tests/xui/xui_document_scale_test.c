@@ -1378,6 +1378,14 @@ static void unbroken_code_line(xui_context context, xui_surface target,
             !exact);
     }
     p = position(document, code, 32768);
+    /* Roll back a partially extended row. Retried fragments must still
+     * reference their own text runs when painted beyond the old prefix. */
+    scale_base_shape = proxy->hooks.textShape;
+    proxy->hooks.textShape = scale_late_tall_shape;
+    scale_fail_shape_after = 2;
+    CHECK(xuiDocumentRendererGetCaretRect(sparse, &p, &a) == XUI_ERROR_OUT_OF_MEMORY);
+    scale_fail_shape_after = 0;
+    proxy->hooks.textShape = scale_base_shape;
     CHECK(xuiDocumentRendererGetCaretRect(sparse, &p, &a) == XUI_OK);
     CHECK(xuiDocumentRendererGetCaretRect(full, &p, &b) == XUI_OK);
     CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);

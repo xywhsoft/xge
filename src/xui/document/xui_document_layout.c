@@ -2548,7 +2548,7 @@ rollback:
         memset(run, 0, sizeof(*run));
     }
     b->fragment_count = old_fragments;
-    b->run_cursor = 0;
+    b->run_cursor = old_runs;
     b->width = old_width;
     b->cache_bytes = doc_render_block_cache_bytes(b);
     return result;
