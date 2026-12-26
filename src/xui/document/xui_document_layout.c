@@ -283,13 +283,14 @@ int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
     xuiInternalCleanupAdd(&receipt,doc_layout_variants_free(r,b->variants));b->variants=NULL;
     b->paint_groups = NULL;
     b->paint_group_count = b->paint_group_capacity = 0;
-    free(b->fragments); free(b->lines); free(b->boxes);
+    free(b->lines);
     free(b->visual_fragments);
     b->visual_fragments = NULL; b->visual_capacity = 0;
     b->layout_bidi = NULL; b->layout_context = NULL; b->layout_error = XUI_OK;
-    b->fragments = NULL; b->lines = NULL; b->row_boxes = NULL; b->boxes = NULL;
-    b->fragment_count = b->fragment_capacity = b->line_count = b->line_capacity =
-        b->box_count = b->box_capacity = 0;
+    b->lines = NULL; b->row_boxes = NULL;
+    /* Reflow rewrites the same text and object slots. Keep their storage
+     * with the retained runs until the block is evicted or invalidated. */
+    b->fragment_count = b->line_count = b->line_capacity = b->box_count = 0;
     b->lines_sorted = 0;
     b->run_cursor = 0;
     b->measured = 0;
