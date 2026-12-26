@@ -160,15 +160,25 @@ static void many_paragraphs(xui_context context, xui_surface target)
     CHECK(narrow.iLayoutPasses > warm.iLayoutPasses &&
         narrow.iLayoutPasses - warm.iLayoutPasses < 200);
 
-    /* Querying a quote over a reversed range needs no temporary list of IDs. */
+    /* Read-only commands and inline format queries need no temporary IDs. */
+    xui_doc_text_style_query_t style = {.iSize = sizeof(style)};
+    xui_doc_link_info_t link = {.iSize = sizeof(link)};
     selection.tAnchor = position(document, bodies[PARAGRAPHS - 1], 1);
     selection.tCaret = position(document, bodies[0], COLUMNS - 1);
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
     stats_before.iSize = stats_after.iSize = sizeof(stats_before);
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
     CHECK(xuiDocumentGetStats(document, &stats_before) == XUI_OK &&
         xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_BLOCK_QUOTE) &&
+        xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_BOLD) &&
+        xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_CLEAR_FORMATTING) &&
+        xuiDocumentSnapshotQueryTextStyle(snapshot, &selection, &style) == XUI_OK &&
+        style.bHasText && !style.iMixedFields &&
+        xuiDocumentSnapshotQueryLink(snapshot, &selection, &link) == XUI_OK &&
+        !link.bLinked && !link.bMixed &&
         xuiDocumentGetStats(document, &stats_after) == XUI_OK &&
         stats_before.iAllocations == stats_after.iAllocations);
+    xuiDocumentSnapshotRelease(snapshot);
     CHECK(xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_BULLET_LIST));
 
     selection.tAnchor = selection.tCaret = position(document, bodies[PARAGRAPHS / 2], COLUMNS / 2);

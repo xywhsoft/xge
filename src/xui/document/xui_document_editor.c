@@ -1349,10 +1349,9 @@ static int doc_editor_inline_format_available(doc_editor_data* e, int order)
              doc_schema_child(node->kind, XUI_DOC_PARAGRAPH)) ? XUI_OK : XUI_ERROR_UNSUPPORTED;
     }
     {
-        xui_doc_text_style_query_t style = {0}; int result;
-        style.iSize = sizeof(style);
-        result = xuiDocumentSnapshotQueryTextStyle(e->view.renderer->snapshot, &e->view.selection, &style);
-        return result != XUI_OK ? result : style.bHasText ? XUI_OK : XUI_ERROR_UNSUPPORTED;
+        int has_text, result = doc_query_marks(e->view.renderer->snapshot,
+            &e->view.selection, NULL, NULL, &has_text);
+        return result != XUI_OK ? result : has_text ? XUI_OK : XUI_ERROR_UNSUPPORTED;
     }
 }
 static int doc_editor_set_marks(doc_editor_data* e, uint32_t set, uint32_t clear)
@@ -2594,15 +2593,12 @@ static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_do
             &e->view.selection.tCaret, command == XUI_DOC_EDIT_DELETE))
         state->iDisabledReason = XUI_ERROR_INVALID_STATE;
     else if (command == XUI_DOC_EDIT_CLEAR_FORMATTING) {
-        xui_doc_text_style_query_t style = {0};
-        style.iSize = sizeof(style);
         if (e->view.renderer->mode != XUI_DOC_VISUAL || e->view.table_selection.iTableId)
             state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
         else if (order) {
-            result = xuiDocumentSnapshotQueryTextStyle(e->view.renderer->snapshot,
-                &e->view.selection, &style);
-            if (result != XUI_OK) return result;
-            if (!style.bHasText) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
+            result = doc_editor_inline_format_available(e, order);
+            if (result == XUI_ERROR_UNSUPPORTED) state->iDisabledReason = result;
+            else if (result != XUI_OK) return result;
         }
         if (!order) state->bActive = e->pending_clear_format;
     }
@@ -2812,14 +2808,16 @@ static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_do
             doc_free(blocks);
         }
     }
-    if (mark && !state->iDisabledReason) {
+    if (mark && !order && !state->iDisabledReason) {
         result = doc_editor_inline_format_available(e, order);
         if (result == XUI_ERROR_UNSUPPORTED) state->iDisabledReason = result;
         else if (result != XUI_OK) return result;
     }
     if (mark && e->view.selection.tAnchor.iKind != XUI_DOC_POSITION_SOURCE) {
-        result = xuiDocumentSnapshotQueryMarks(e->view.renderer->snapshot, &e->view.selection, &common, &mixed);
+        int has_text;
+        result = doc_query_marks(e->view.renderer->snapshot, &e->view.selection, &common, &mixed, &has_text);
         if (result != XUI_OK) return result;
+        if (order && !has_text && !state->iDisabledReason) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
         if (!order && e->pending_clear_format) common = mixed = 0;
         if (!order && e->has_pending_marks) common = (common | e->pending_set) & ~e->pending_clear;
         state->bActive = !!(common & mark); state->bMixed = !!(mixed & mark);

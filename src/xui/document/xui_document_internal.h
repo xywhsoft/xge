@@ -611,6 +611,7 @@ int doc_txn_source(xui_document_transaction, uint64_t, uint64_t, const char*, ui
 int doc_txn_source_patch(xui_document_transaction, uint64_t, uint64_t, const char*, uint64_t, int);
 int doc_position_valid(doc_state*, const xui_doc_position_t*);
 int doc_position_compare(doc_state*, const xui_doc_position_t*, const xui_doc_position_t*, int*);
+int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, uint32_t*, uint32_t*, int*);
 int doc_marks_range(xui_document_transaction, const xui_doc_range_t*, uint32_t, uint32_t);
 typedef struct doc_plain_span {
     uint64_t start, length;
