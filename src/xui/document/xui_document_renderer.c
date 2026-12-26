@@ -510,7 +510,8 @@ static bool doc_rows_trace_ownership(const doc_source_row* row,xrtownershipvisit
 }
 static int doc_rows_paint_ready(const doc_source_row* row,bool managed)
 {
-    if(!row)return XUI_OK;
+    /* Uncached source subtrees own no shaped text to check before a splice. */
+    if (!row || !row->cache_bytes) return XUI_OK;
     int status=doc_rows_paint_ready(row->left,managed);if(status!=XUI_OK)return status;
     status=doc_render_block_ready(&row->block,managed);return status!=XUI_OK ? status:doc_rows_paint_ready(row->right,managed);
 }

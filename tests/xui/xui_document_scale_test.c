@@ -2,6 +2,7 @@
 #include "xui_test_recorder.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 #include <math.h>
 #include <windows.h>
@@ -1651,9 +1652,17 @@ static void unbroken_source_line(xui_context context, xui_surface target,
     free(source);
     puts("Unbroken SOURCE/LIVE line horizontal prefix, range, caret and hit passed");
 }
+/* A distant cached line can still veto a splice when its paint is busy. */
+static _Thread_local int busy_long_line;
+int __real_xuiInternalTextShapeReady(const xui_text_shape_t*, bool);
+int __wrap_xuiInternalTextShapeReady(const xui_text_shape_t* shape, bool managed)
+{
+    if (busy_long_line && shape->iClusterCount > 1024) return XUI_ERROR_BUSY;
+    return __real_xuiInternalTextShapeReady(shape, managed);
+}
 static void shifted_source_line_prefix(xui_context context)
 {
-    static const char head[] = "one\ntwo\nthree\n";
+    static const char head[] = "one\ntwo\nthree\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n";
     const size_t bytes = 48 * 1024, start = sizeof(head) - 1;
     char* source = malloc(start + bytes + 1);
     xui_doc_desc_t desc = {0};
@@ -1692,6 +1701,9 @@ static void shifted_source_line_prefix(xui_context context)
         &prepare) == XUI_OK);
     before.iSize = after.iSize = sizeof(before);
     CHECK(xuiDocumentRendererGetStats(reused, &before) == XUI_OK);
+    busy_long_line = 1;
+    CHECK(xuiDocumentRendererSetSourceInput(reused, prepare) == XUI_ERROR_BUSY);
+    busy_long_line = 0;
     CHECK(xuiDocumentRendererSetSourceInput(reused, prepare) == XUI_OK);
     CHECK(xuiDocumentRendererSetSourceInput(fresh, prepare) == XUI_OK);
     CHECK(xuiDocumentPrepareSourcePosition(prepare, start + 16001,
