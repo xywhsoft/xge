@@ -1509,14 +1509,18 @@ size_t doc_render_block_at(xui_document_renderer r, double y)
     }
     return index < r->count ? index : r->count ? r->count - 1 : 0;
 }
-static int doc_render_materialize_block(xui_document_renderer r, size_t index, doc_render_block* b)
+static int doc_render_materialize_block(xui_document_renderer r, size_t index,
+    doc_render_block* b, double required_bottom)
 {
     double previous; size_t previous_bytes; int result;
     if (b->measured && !b->partial && !b->line_partial) return XUI_OK;
     previous = b->height;
     previous_bytes = b->cache_bytes;
-    if(b->partial || b->line_partial || b->retirement_pending){result=doc_render_block_free(r,b);if(result!=XUI_OK)return result==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:result;}
-    result = doc_layout_block(r, b, r->width);
+    result = doc_layout_block(r, b, r->width, required_bottom);
+    if (result == XUI_OK && b->partial && (!r->partial_hint_valid || index < r->partial_hint)) {
+        r->partial_hint = index;
+        r->partial_hint_valid = 1;
+    }
     r->cache_bytes = r->cache_bytes - previous_bytes + b->cache_bytes;
     r->size_dirty = 1;
     if (result != XUI_OK) b->height = previous;
@@ -1541,37 +1545,13 @@ static int doc_render_extend_partial(xui_document_renderer r, size_t index,
 static int doc_render_materialize_visible(xui_document_renderer r, size_t index,
     doc_render_block* b, double required_bottom)
 {
-    double previous; size_t previous_bytes; int result;
     if (b->measured) {
         if (!b->partial || required_bottom < b->partial_bottom) return XUI_OK;
-        result = doc_render_extend_partial(r, index, b, required_bottom);
+        int result = doc_render_extend_partial(r, index, b, required_bottom);
         if (result != XUI_ERROR_NOT_FOUND) return result;
-        return doc_render_materialize_block(r, index, b);
+        required_bottom = 0;
     }
-    previous = b->height; previous_bytes = b->cache_bytes;
-    if (b->line_lazy && required_bottom > 0 && !b->reflow) {
-        result = doc_layout_line_prefix(r, b, r->width);
-        if (result == XUI_OK) {
-            r->cache_bytes = r->cache_bytes - previous_bytes + b->cache_bytes;
-            r->size_dirty = 1;
-            doc_render_set_height(r, index, b->height - previous);
-            return XUI_OK;
-        }
-        if (result != XUI_ERROR_NOT_FOUND) return result;
-    }
-    if (r->mode == XUI_DOC_VISUAL && required_bottom > 0) {
-        result = doc_layout_block_prefix(r, b, r->width, required_bottom);
-        if (result == XUI_OK) {
-            r->cache_bytes = r->cache_bytes - previous_bytes + b->cache_bytes;
-            r->size_dirty = 1;
-            doc_render_set_height(r, index, b->height - previous);
-            if (!r->partial_hint_valid || index < r->partial_hint) r->partial_hint = index;
-            r->partial_hint_valid = 1;
-            return XUI_OK;
-        }
-        if (result != XUI_ERROR_NOT_FOUND) return result;
-    }
-    return doc_render_materialize_block(r, index, b);
+    return doc_render_materialize_block(r, index, b, required_bottom);
 }
 static int doc_render_cover_line(xui_document_renderer r, size_t index,
     doc_render_block* b, double required_x, uint64_t required_offset)
@@ -1617,7 +1597,7 @@ int doc_render_cover_x(xui_document_renderer r, double x,
 int doc_render_materialize(xui_document_renderer r, size_t index)
 {
     doc_render_block* b = doc_render_block_at_index(r, index);
-    return b ? doc_render_materialize_block(r, index, b) : XUI_ERROR_NOT_FOUND;
+    return b ? doc_render_materialize_block(r, index, b, 0) : XUI_ERROR_NOT_FOUND;
 }
 /* Partial visual blocks and source rows with variable glyph metrics can move
  * every later block. Settle only uncertain predecessors before using their
@@ -1663,7 +1643,7 @@ static int doc_render_resolve_partial_before_index(xui_document_renderer r,
     if (index > r->count) index = r->count;
     for (i = r->partial_hint; i < index; i++) {
         if (!r->blocks[i].partial) continue;
-        result = doc_render_materialize_block(r, i, &r->blocks[i]);
+        result = doc_render_materialize_block(r, i, &r->blocks[i], 0);
         if (result != XUI_OK) return result;
         did_change = 1;
     }

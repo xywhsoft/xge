@@ -342,15 +342,13 @@ int doc_render_block_reflow(xui_document_renderer,doc_render_block*);
 size_t doc_render_block_cache_bytes(const doc_render_block*);
 int doc_render_image_measure(xui_document_renderer, doc_node*, double, xui_vec2_t*);
 int doc_render_image_draw(xui_document_renderer, doc_node*, xui_draw_context, xui_rect_t);
-int doc_layout_block(xui_document_renderer, doc_render_block*, double);
+/* A positive required bottom permits a viewport prefix. Zero forces full layout. */
+int doc_layout_block(xui_document_renderer, doc_render_block*, double width, double required_bottom);
 /* Empty styled text is drawable text; standalone mandatory controls and objects
  * are layout boundaries and never enter a text paint string. */
 int doc_render_fragment_text(const doc_render_block*, const doc_fragment*);
-int doc_layout_block_prefix(xui_document_renderer, doc_render_block*, double,
-    double); /* NOT_FOUND when a bounded prefix cannot cover the requested Y. */
 int doc_layout_block_extend(xui_document_renderer, doc_render_block*, double,
     double); /* NOT_FOUND when the remaining suffix needs complete layout. */
-int doc_layout_line_prefix(xui_document_renderer, doc_render_block*, double);
 int doc_layout_line_extend(xui_document_renderer, doc_render_block*, double,
     double, uint64_t); /* Cover a document X or code-byte offset. */
 int doc_render_cover_x(xui_document_renderer, double, double, double);

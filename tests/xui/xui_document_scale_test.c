@@ -10,8 +10,14 @@
 #define PARAGRAPHS 10000
 #define COLUMNS 96
 
-/* Bound selection work independently of machine speed and font metrics. */
-static _Thread_local uint64_t position_compares;
+/* Bound layout and selection work independently of machine speed. */
+static _Thread_local uint64_t position_compares, break_maps;
+int __real_xuiInternalTextBreakMap(const char*, int, unsigned char*);
+int __wrap_xuiInternalTextBreakMap(const char* text, int bytes, unsigned char* boundaries)
+{
+    break_maps++;
+    return __real_xuiInternalTextBreakMap(text, bytes, boundaries);
+}
 int __real_xuiDocumentSnapshotComparePositions(xui_document_snapshot s,
     const xui_doc_position_t* a, const xui_doc_position_t* b, int* order);
 int __wrap_xuiDocumentSnapshotComparePositions(xui_document_snapshot s,
@@ -140,8 +146,10 @@ static void many_paragraphs(xui_context context, xui_surface target)
     CHECK(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK &&
         xuiSetRootWidget(context, editor) == XUI_OK);
     CHECK(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 936, 616}) == XUI_OK);
+    break_maps = 0;
     start = now_ms(); frame(context, target); first_ms = now_ms() - start;
     first = render_stats(editor);
+    CHECK(break_maps == first.iMeasuredBlocks);
     CHECK(first.iBlocks == PARAGRAPHS && first.iMeasuredBlocks > 0 &&
         first.iMeasuredBlocks < 150 && first.iShapedBytes < PARAGRAPHS * COLUMNS / 4);
     CHECK(xuiDocumentViewGetContentSize(editor, &size, &exact) == XUI_OK && size.height > 616);
@@ -488,7 +496,9 @@ static void paragraph_prefix_geometry(xui_context context, const char* pattern,
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
     CHECK(xuiDocumentRendererCreate(context, NULL, &renderer) == XUI_OK);
     CHECK(xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK);
+    break_maps = 0;
     CHECK(xuiDocumentRendererLayout(renderer, 936, 0, 616) == XUI_OK);
+    CHECK(break_maps == 1);
     stats.iSize = sizeof(stats);
     CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
     printf("Paragraph prefix case: unit=%llu bytes=%llu initial_shaped=%llu run_input=%llu expect=%d\n",

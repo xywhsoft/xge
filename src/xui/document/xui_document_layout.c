@@ -21,7 +21,7 @@ typedef struct doc_paragraph_span {
 } doc_paragraph_span;
 struct doc_paragraph_projection {
     char* text;
-    unsigned char* breaks;
+    unsigned char* breaks; /* Follows the terminated text in the same allocation. */
     doc_paragraph_span* spans;
     uint64_t* cuts;
     size_t cut_count, cut_capacity;
@@ -31,7 +31,7 @@ struct doc_paragraph_projection {
 };
 static void doc_layout_projection_free(doc_paragraph_projection* projection)
 {
-    free(projection->text); free(projection->breaks);
+    free(projection->text);
     free(projection->spans); free(projection->cuts);
     xuiInternalTextBidiFree(projection->bidi);
     memset(projection, 0, sizeof(*projection));
@@ -603,9 +603,9 @@ static int doc_layout_projection_build(xui_document_renderer r, doc_node* paragr
         bytes += length;
     }
     projection->bytes = bytes;
-    projection->text = malloc((size_t)bytes + 1);
-    projection->breaks = calloc((size_t)bytes + 1, 1);
-    if (!projection->text || !projection->breaks) return XUI_ERROR_OUT_OF_MEMORY;
+    projection->text = calloc((size_t)bytes + 1, 2);
+    if (!projection->text) return XUI_ERROR_OUT_OF_MEMORY;
+    projection->breaks = (unsigned char*)projection->text + bytes + 1;
     for (i = 0; i < count; i++) {
         doc_paragraph_span* span = &projection->spans[i];
         doc_node* child = doc_index_get(r->snapshot->state->index, span->node);
@@ -2204,10 +2204,9 @@ static double doc_layout_committed_width(const doc_render_block* b,
  * viewport. The final shaped line is deliberately uncommitted: subsequent
  * text may still join it. Prefix and full layouts shape identical Unicode
  * segments, including their run-wide vertical metrics. */
-int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
-    double width, double required_bottom)
+static int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
+    double width, double required_bottom, doc_paragraph_projection* ready)
 {
-    if(b->retirement_pending){int cleanup=doc_render_block_free(r,b);if(cleanup!=XUI_OK)return cleanup==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:cleanup;}
     doc_node* paragraph = doc_index_get(r->snapshot->state->index, b->node);
     doc_paragraph_projection projection = {0};
     doc_paragraph_projection* saved;
@@ -2216,8 +2215,7 @@ int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
     double previous_height = b->height;
     int result, reuse = b->reflow;
     if (!paragraph || (paragraph->kind != XUI_DOC_PARAGRAPH &&
-        paragraph->kind != XUI_DOC_HEADING) ||
-        (reuse && (!b->partial || !b->continuation)))
+        paragraph->kind != XUI_DOC_HEADING))
         return XUI_ERROR_NOT_FOUND;
     if (reuse) {
         projection = *b->continuation;
@@ -2226,14 +2224,13 @@ int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
     } else {
         result = doc_layout_projection_build(r, paragraph, &projection);
         if (result != XUI_OK) goto done;
-        cutoff = projection.cut_count ? projection.cuts[0] : 0;
-    }
-    if (!projection.cut_count) { result = XUI_ERROR_NOT_FOUND; goto done; }
-    /* A later discretionary insertion can change an already committed glyph
-     * through arbitrary OpenType lookahead. Joint-result backends must settle
-     * the complete marker pattern before publishing any paragraph prefix. */
-    if(strstr(projection.text,"\xc2\xad")){
-        result=XUI_ERROR_NOT_FOUND;goto done;
+        /* Keep the analysis when there is no safe prefix. Discretionary
+         * hyphens can affect earlier glyphs through OpenType lookahead. */
+        if (!projection.cut_count || strstr(projection.text, "\xc2\xad")) {
+            *ready = projection;
+            return XUI_ERROR_NOT_FOUND;
+        }
+        cutoff = projection.cuts[0];
     }
     inner_width = fmax(1, width - b->indent);
     spacing = ((paragraph->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) ||
@@ -2293,7 +2290,7 @@ done:
     }
     doc_layout_projection_free(&projection);
     if (result == XUI_DOC_ERROR_STALE && reuse)
-        return doc_layout_block_prefix(r, b, width, required_bottom);
+        return doc_layout_block(r, b, width, required_bottom);
     return result;
 }
 /* Advance a visible paragraph without reshaping or laying out committed
@@ -2463,16 +2460,14 @@ static void doc_layout_line_size(xui_document_renderer r, doc_render_block* b,
 /* A long, printable ASCII code or source line has one visual row. Shape only
  * its first chunk on the initial frame; X/offset queries append more chunks
  * to that same row. Other scripts keep whole-line shaping for correctness. */
-int doc_layout_line_prefix(xui_document_renderer r, doc_render_block* b,
+static int doc_layout_line_prefix(xui_document_renderer r, doc_render_block* b,
     double width)
 {
-    if(b->retirement_pending){int cleanup=doc_render_block_free(r,b);if(cleanup!=XUI_OK)return cleanup==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:cleanup;}
     doc_node source_node = {0};
     doc_node* node;
     double inner_width, line_height, old_height;
     uint64_t cutoff;
     int result;
-    if (!b->line_lazy || b->reflow) return XUI_ERROR_NOT_FOUND;
     if (b->source_line) {
         source_node.id = DOC_ROOT;
         source_node.kind = XUI_DOC_TEXT;
@@ -2583,7 +2578,8 @@ rollback:
     b->cache_bytes = doc_render_block_cache_bytes(b);
     return result;
 }
-static int doc_layout_node(xui_document_renderer, doc_render_block*, uint64_t, double, double, double, double*);
+static int doc_layout_node(xui_document_renderer, doc_render_block*, uint64_t,
+    double, double, double, double*, doc_paragraph_projection*);
 typedef struct doc_cell_layout {
     doc_node* node; size_t fragment_start, fragment_end, box_start, box_end;
     uint64_t row; unsigned column; double height;
@@ -2644,7 +2640,7 @@ static int doc_layout_table(xui_document_renderer r, doc_render_block* b, doc_no
         for (child = 0; child < doc_seq_size(c->node->children); child++) {
             double h;
             result = doc_layout_node(r, b, doc_seq_get_id(c->node->children, child), x + positions[c->column] + padding, cy,
-                fmax(1, positions[c->column + c->node->attrs->iColumnSpan] - positions[c->column] - padding * 2), &h);
+                fmax(1, positions[c->column + c->node->attrs->iColumnSpan] - positions[c->column] - padding * 2), &h, NULL);
             if (result != XUI_OK) goto done;
             cy += h;
         }
@@ -2696,7 +2692,8 @@ static int doc_layout_table(xui_document_renderer r, doc_render_block* b, doc_no
 done:
     free(cells); free(heights); free(tops); return result;
 }
-static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_t id, double x, double y, double width, double* height)
+static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_t id,
+    double x, double y, double width, double* height, doc_paragraph_projection* ready)
 {
     doc_node* n = doc_index_get(r->snapshot->state->index, id); uint64_t i; int result = XUI_OK;
     size_t first = b->fragment_count; double h = 0;
@@ -2706,7 +2703,8 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
     if (n->kind == XUI_DOC_PARAGRAPH || n->kind == XUI_DOC_HEADING) {
         doc_paragraph_projection projection = {0};
         size_t first_paint_group = b->paint_group_count, paint_at;
-        result = doc_layout_projection_build(r, n, &projection);
+        if (ready) { projection = *ready; memset(ready, 0, sizeof(*ready)); }
+        else result = doc_layout_projection_build(r, n, &projection);
         if (result == XUI_OK) result=doc_layout_context_acquire(r,b,n->id,projection.text,(size_t)projection.bytes,
             projection.spans,(size_t)projection.count,&projection.shaping);
         if (result != XUI_OK) { doc_layout_projection_free(&projection); return result; }
@@ -2758,7 +2756,7 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
         double indent = n->kind == XUI_DOC_QUOTE || n->kind == XUI_DOC_LIST_ITEM ? r->desc.fIndent * r->desc.fZoom : 0;
         for (i = 0; i < doc_seq_size(n->children); i++) {
             double child_height;
-            result = doc_layout_node(r, b, doc_seq_get_id(n->children, i), x + indent, y + h, fmax(1, width - indent), &child_height);
+            result = doc_layout_node(r, b, doc_seq_get_id(n->children, i), x + indent, y + h, fmax(1, width - indent), &child_height, NULL);
             if (result != XUI_OK) return result;
             h += child_height;
         }
@@ -2768,13 +2766,32 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
         n->attrs->fParagraphSpacing : r->desc.fParagraphGap) * r->desc.fZoom;
     return result;
 }
-int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width)
+int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width, double required_bottom)
 {
-    if(b->retirement_pending){int cleanup=doc_render_block_free(r,b);if(cleanup!=XUI_OK)return cleanup==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:cleanup;}
     int result, previous_object_dependent = b->object_dependent;
     xui_text_bidi row_bidi = NULL;
-    if (b->reflow) { b->run_cursor = 0; b->context_cursor = 0; }
-    else {int cleanup=doc_render_block_free(r,b);if(cleanup!=XUI_OK)return cleanup==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:cleanup;}
+    doc_paragraph_projection ready = {0};
+    if (b->retirement_pending) {
+        result = doc_render_block_free(r, b);
+        if (result != XUI_OK) return result == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : result;
+    }
+    if (required_bottom > 0 && b->line_lazy && !b->reflow) {
+        result = doc_layout_line_prefix(r, b, width);
+        if (result != XUI_ERROR_NOT_FOUND) return result;
+    }
+    if (required_bottom > 0 && r->mode == XUI_DOC_VISUAL &&
+        (!b->reflow || (b->partial && b->continuation))) {
+        result = doc_layout_block_prefix(r, b, width, required_bottom, &ready);
+        if (result != XUI_ERROR_NOT_FOUND) return result;
+    }
+    if (b->reflow && !b->partial && !b->line_partial) { b->run_cursor = 0; b->context_cursor = 0; }
+    else {
+        result = doc_render_block_free(r, b);
+        if (result != XUI_OK) {
+            doc_layout_projection_free(&ready);
+            return result == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : result;
+        }
+    }
     b->lines_sorted = 1;
     b->object_dependent = 0;
     b->width = 0;
@@ -2830,14 +2847,15 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width)
         if (result == XUI_OK) {
             b->height = doc_layout_lines(r, b, 0, 0, 0, width, 0, 0);
         }
-    } else result = doc_layout_node(r, b, b->node, b->indent, 0, fmax(1, width - b->indent), &b->height);
+    } else result = doc_layout_node(r, b, b->node, b->indent, 0,
+        fmax(1, width - b->indent), &b->height, ready.text ? &ready : NULL);
     b->layout_bidi = NULL; b->layout_context = NULL; xuiInternalTextBidiFree(row_bidi);
     if (result == XUI_OK) result = b->layout_error;
     if (result == XUI_OK && b->reflow && (b->run_cursor != b->run_count ||
         b->context_cursor != b->context_count)) result = XUI_DOC_ERROR_STALE;
     if (result == XUI_DOC_ERROR_STALE && b->reflow) {
         doc_render_block_free(r,b);
-        return doc_layout_block(r, b, width);
+        return doc_layout_block(r, b, width, 0);
     }
     if (result != XUI_OK) {
         doc_render_block_free(r,b);
