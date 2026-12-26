@@ -1177,6 +1177,37 @@ static void justified_rows(int retained)
         }
         xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
     }
+    /* At a continuation boundary the old last row is kept for rollback.
+     * Its replacement must paint the same word gaps as a full layout. */
+    {
+        char text[32769]; xui_document d; xui_document_transaction t;
+        xui_document_snapshot s; xui_document_renderer r;
+        xui_doc_attributes_t attrs = {.iAlignment = 3};
+        for (size_t i = 0; i < sizeof(text) - 1; i++) text[i] = "aaa bbb "[i % 8];
+        text[sizeof(text) - 1] = 0;
+        CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+        uint64_t p = add(t, 1, XUI_DOC_PARAGRAPH, NULL);
+        CHECK(xuiDocumentTxnSetAttributes(t, p, &attrs) == XUI_OK);
+        uint64_t id = add(t, p, XUI_DOC_TEXT, text);
+        CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
+        CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK && xuiDocumentRendererCreate(context, NULL, &r) == XUI_OK);
+        CHECK(xuiDocumentRendererSetSnapshot(r, s, NULL) == XUI_OK);
+        for (int full = 0; full < 2; full++) {
+            CHECK(xuiDocumentRendererLayout(r, 61, 0, full ? 1000000 : 120) == XUI_OK);
+            for (int cut = 8192; cut <= 16384; cut *= 2) {
+                xui_doc_position_t pos = position(d, id, cut - 4);
+                xui_doc_rect_t caret, size; int exact;
+                CHECK(xuiDocumentRendererGetCaretRect(r, &pos, &caret) == XUI_OK && caret.x == 40);
+                CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact == full);
+                CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
+                CHECK(xuiDocumentRendererDraw(r, draw, 0, -caret.y, (xui_rect_t){0, 0, 160, 10}, NULL, 0) == XUI_OK);
+                CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
+                xui_rect_t ink = xuiTestSurfaceGetLastTextRect(target);
+                CHECK(ink.fX == caret.x && ink.fX + ink.fW == 61);
+            }
+        }
+        xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
+    }
     xuiDestroy(context); proxy.hooks.surfaceDestroy(&proxy.hooks, target);
     proxy.hooks.fontDestroy(&proxy.hooks, font);
     if (retained) CHECK(proxy.iTextShapeRangeDrawCount > 0 &&

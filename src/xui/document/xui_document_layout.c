@@ -2045,17 +2045,12 @@ static void doc_layout_justify(doc_render_block* b, size_t first, size_t end,
         f->flags |= DOC_JUSTIFY_CUT;
     }
 }
-static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, size_t start, double x, double y, double width, uint32_t alignment, int wrap)
+static double doc_layout_lines(xui_document_renderer r, doc_render_block* b,
+    size_t start, size_t paint_at, double x, double y, double width, uint32_t alignment, int wrap)
 {
     size_t end = b->fragment_count, first = start, scan;
-    size_t paint_at = 0, paint_end = b->paint_group_count;
     double top = y;
     int planned = wrap && first < end && (b->fragments[first].flags & DOC_CONTEXT_LAYOUT);
-    while (paint_at < paint_end) {
-        size_t middle = paint_at + (paint_end - paint_at) / 2;
-        if (b->paint_groups[middle].end_fragment <= start) paint_at = middle + 1;
-        else paint_end = middle;
-    }
     if (b->layout_bidi && end > b->visual_capacity) {
         size_t old = b->visual_capacity;
         int result = doc_render_reserve((void**)&b->visual_fragments, &b->visual_capacity,
@@ -2229,7 +2224,7 @@ static int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
     if (result != XUI_OK) goto done;
     result = doc_layout_paint_group(r, b, 0, b->fragment_count, inner_width);
     if (result != XUI_OK) goto done;
-    shaped_height = doc_layout_lines(r, b, 0, b->indent, 0, inner_width, alignment, 1);
+    shaped_height = doc_layout_lines(r, b, 0, 0, b->indent, 0, inner_width, alignment, 1);
     if (b->layout_error != XUI_OK) { result = b->layout_error; goto done; }
     committed = b->lines_sorted && b->line_count > 1 ?
         b->lines[b->line_count - 1].top : 0;
@@ -2336,20 +2331,18 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         uint32_t alignment = doc_effective_alignment(r->snapshot->state, paragraph);
         result = doc_layout_projection_apply(b, projection, alignment);
         if (result != XUI_OK) goto rollback;
-        {
-            size_t previous = b->paint_group_count, keep = previous;
-            /* Keep the original tail until the entire extension succeeds so
-             * a later shaping error can restore its old geometry and strings. */
-            while (keep > old_paint_count &&
-                b->paint_groups[keep - 1].end_fragment > resume_first) keep--;
-            result = doc_layout_paint_group(r, b, resume_first, b->fragment_count, inner_width);
-            if (result != XUI_OK) goto rollback;
-            doc_layout_replace_paint_tail(b, keep, previous);
-        }
+        /* The old tail stays alive for rollback. Only the replacement
+         * groups starting at keep may receive the new line's spacing. */
+        size_t previous = b->paint_group_count, keep = previous;
+        while (keep > old_paint_count &&
+            b->paint_groups[keep - 1].end_fragment > resume_first) keep--;
+        result = doc_layout_paint_group(r, b, resume_first, b->fragment_count, inner_width);
+        if (result != XUI_OK) goto rollback;
+        doc_layout_replace_paint_tail(b, keep, previous);
         b->run_cursor = 0; b->line_count--;
         b->width = committed_width;
         shaped_height = resume_top + doc_layout_lines(r, b,
-            resume_first, b->indent, resume_top, inner_width, alignment, 1);
+            resume_first, keep, b->indent, resume_top, inner_width, alignment, 1);
         if (b->layout_error != XUI_OK) { result = b->layout_error; goto rollback; }
         if (!b->lines_sorted) goto abandoned;
         committed = b->lines_sorted && b->line_count > 1 ?
@@ -2461,7 +2454,7 @@ static int doc_layout_line_prefix(xui_document_renderer r, doc_render_block* b,
     b->width = 0;
     result = doc_layout_run(r, b, node, 0, NULL, cutoff - b->text_start, b->text_start, NULL);
     if (result != XUI_OK) goto fail;
-    line_height = doc_layout_lines(r, b, 0,
+    line_height = doc_layout_lines(r, b, 0, 0,
         b->source_line ? 0 : b->indent + 8, 0,
         inner_width, 0, 0);
     if (!b->source_line) {
@@ -2545,7 +2538,7 @@ int doc_layout_line_extend(xui_document_renderer r, doc_render_block* b,
         b->line_count = 0;
         b->lines_sorted = 1;
         b->width = 0;
-        line_height = doc_layout_lines(r, b, 0,
+        line_height = doc_layout_lines(r, b, 0, 0,
             b->source_line ? 0 : b->indent + 8, 0, inner_width, 0, 0);
     }
     b->line_cutoff = cutoff;
@@ -2686,13 +2679,12 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
     double x, double y, double width, double* height, doc_paragraph_projection* ready)
 {
     doc_node* n = doc_index_get(r->snapshot->state->index, id); uint64_t i; int result = XUI_OK;
-    size_t first = b->fragment_count; double h = 0;
+    size_t first = b->fragment_count, paint_at = b->paint_group_count; double h = 0;
     if (!n) return XUI_ERROR_NOT_FOUND;
     if (n->kind == XUI_DOC_TABLE) return doc_layout_table(r, b, n, x, y, width, height);
     if (n->kind == XUI_DOC_RULE) { *height = 16 * r->desc.fZoom; return doc_layout_box(b, id, n->kind, r->desc.iBorderColor, x, y + *height / 2, width, 1); }
     if (n->kind == XUI_DOC_PARAGRAPH || n->kind == XUI_DOC_HEADING) {
         doc_paragraph_projection projection = {0};
-        size_t first_paint_group = b->paint_group_count, paint_at;
         if (ready) { projection = *ready; memset(ready, 0, sizeof(*ready)); }
         else result = doc_layout_projection_build(r, n, &projection);
         if (result == XUI_OK) result=doc_layout_context_acquire(r,b,n->id,projection.text,(size_t)projection.bytes,
@@ -2714,14 +2706,13 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
         if (result == XUI_OK) result = doc_layout_paint_group(r, b, first, b->fragment_count, width);
         if (result == XUI_OK) result = doc_layout_trailing_line(r, b, first);
         if (result == XUI_OK) {
-            h = doc_layout_lines(r, b, first, x, y, width, alignment, 1);
+            h = doc_layout_lines(r, b, first, paint_at, x, y, width, alignment, 1);
             result = b->layout_error;
         }
         b->layout_bidi = NULL; b->layout_context = NULL;
         doc_layout_projection_free(&projection);
         if (result != XUI_OK) return result;
-        for (paint_at = first_paint_group; paint_at < b->paint_group_count;
-            paint_at++) {
+        for (; paint_at < b->paint_group_count; paint_at++) {
             const doc_render_paint_group* group = &b->paint_groups[paint_at];
             b->width = fmax(b->width, doc_render_group_x(b, group) + group->paint_width);
         }
@@ -2736,7 +2727,8 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
             b->fragment_count, n->kind == XUI_DOC_CODE_BLOCK ? DBL_MAX : width);
         if (result == XUI_OK) result = doc_layout_trailing_line(r, b, first);
         if (result == XUI_OK) {
-            h = doc_layout_lines(r, b, first, x + (n->kind == XUI_DOC_CODE_BLOCK ? 8 : 0), y, width, 0, n->kind != XUI_DOC_CODE_BLOCK);
+            h = doc_layout_lines(r, b, first, paint_at, x + (n->kind == XUI_DOC_CODE_BLOCK ? 8 : 0),
+                y, width, 0, n->kind != XUI_DOC_CODE_BLOCK);
             result = b->layout_error;
         }
         b->layout_bidi = NULL; b->layout_context = NULL; xuiInternalTextBidiFree(bidi);
@@ -2957,7 +2949,7 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width,
         if (result == XUI_OK && (row_bidi || (b->layout_context && b->layout_context->scripts))) result = doc_layout_paint_group(r, b, 0, b->fragment_count, DBL_MAX);
         if (result == XUI_OK && b->slice_last) result = doc_layout_trailing_line(r, b, 0);
         if (result == XUI_OK) {
-            h = doc_layout_lines(r, b, 0, b->indent + 8, 0, inner_width, 0, 0);
+            h = doc_layout_lines(r, b, 0, 0, b->indent + 8, 0, inner_width, 0, 0);
             line_gap = b->slice_last ? 0 : r->desc.fLineGap * r->desc.fZoom;
             result = doc_layout_box(b, node->id, node->kind, r->desc.iCodeBackground,
                 b->indent, 0, inner_width, h + line_gap);
@@ -2974,7 +2966,7 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width,
         if (result == XUI_OK && (row_bidi || (b->layout_context && b->layout_context->scripts))) result = doc_layout_paint_group(r, b, 0, b->fragment_count, DBL_MAX);
         if (result == XUI_OK) result = doc_layout_trailing_line(r, b, 0);
         if (result == XUI_OK) {
-            b->height = doc_layout_lines(r, b, 0, 0, 0, width, 0, 0);
+            b->height = doc_layout_lines(r, b, 0, 0, 0, 0, width, 0, 0);
         }
     } else result = doc_layout_node(r, b, b->node, b->indent, 0,
         fmax(1, width - b->indent), &b->height, ready.text ? &ready : NULL);
