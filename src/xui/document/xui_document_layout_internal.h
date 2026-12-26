@@ -148,7 +148,7 @@ typedef struct doc_render_block {
     int retirement_pending; /* outgoing payload not yet fully consumed */
     int line_lazy, line_partial; /* A printable ASCII code line has exact height and a horizontal prefix. */
     int height_uncertain; /* SOURCE text needing shaping to settle its row height. */
-    uint64_t line_cutoff;
+    union { uint64_t line_cutoff, table_edit; }; /* Lazy code line or pending table text node. */
     double line_exact_width;
     int partial; /* Visible prefix is exact; the rest of height is estimated. */
     double partial_bottom; /* Exclusive bottom of committed complete lines. */

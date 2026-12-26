@@ -36,15 +36,22 @@ static void doc_layout_projection_free(doc_paragraph_projection* projection)
     xuiInternalTextBidiFree(projection->bidi);
     memset(projection, 0, sizeof(*projection));
 }
-int doc_render_reserve(void** data, size_t* capacity, size_t count, size_t item)
+static int doc_layout_reserve(const doc_render_block* block, void** data, size_t* capacity, size_t count, size_t item)
 {
     size_t n; void* p;
     if (count <= *capacity) return XUI_OK;
     n = *capacity ? *capacity : 16;
+    /* A measured table only appends a temporary paragraph during an edit.
+     * Avoid doubling large arrays just to stage a handful of entries. */
+    if (block && block->row_boxes && n >= 512 && n <= SIZE_MAX / 2) n += n / 32;
     while (n < count) { if (n > SIZE_MAX / 2) { n = count; break; } n *= 2; }
     if (n > SIZE_MAX / item) return XUI_DOC_ERROR_LIMIT;
     p = realloc(*data, n * item); if (!p) return XUI_ERROR_OUT_OF_MEMORY;
     *data = p; *capacity = n; return XUI_OK;
+}
+int doc_render_reserve(void** data, size_t* capacity, size_t count, size_t item)
+{
+    return doc_layout_reserve(NULL, data, capacity, count, item);
 }
 #include "xui_document_shape_context.inl"
 static int doc_layout_context_acquire(xui_document_renderer r,doc_render_block* block,uint64_t node,
@@ -118,6 +125,7 @@ static int doc_layout_block_prepare(xui_document_renderer renderer,doc_render_bl
 {
     if(!complete || !renderer || !block)return XUI_ERROR_INVALID_ARGUMENT;
     *complete=false;bool waiting=false;
+    if (block->row_boxes) block->table_edit = 0;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     if(full){
         for(size_t i=0;i<block->run_count;++i)doc_layout_prepare_shape(renderer,&block->runs[i].shape,&receipt,&waiting);
@@ -327,7 +335,7 @@ int doc_layout_text_font(xui_document_renderer r,const xui_doc_attributes_t* a,u
 
 static int doc_layout_fragment(doc_render_block* b, const doc_fragment* f)
 {
-    int result = doc_render_reserve((void**)&b->fragments, &b->fragment_capacity, b->fragment_count + 1, sizeof(*b->fragments));
+    int result = doc_layout_reserve(b, (void**)&b->fragments, &b->fragment_capacity, b->fragment_count + 1, sizeof(*b->fragments));
     if (result == XUI_OK) {
         b->fragments[b->fragment_count] = *f;
         /* Standalone objects and empty cells own a row even when they never
@@ -339,7 +347,7 @@ static int doc_layout_fragment(doc_render_block* b, const doc_fragment* f)
 }
 static int doc_layout_box(doc_render_block* b, uint64_t node, uint32_t kind, uint32_t color, double x, double y, double w, double h)
 {
-    int result = doc_render_reserve((void**)&b->boxes, &b->box_capacity, b->box_count + 1, sizeof(*b->boxes));
+    int result = doc_layout_reserve(b, (void**)&b->boxes, &b->box_capacity, b->box_count + 1, sizeof(*b->boxes));
     if (result == XUI_OK) b->boxes[b->box_count++] = (doc_box){.node = node, .kind = kind,
         .color = color, .x = x, .y = y, .width = w, .height = h};
     return result;
@@ -433,7 +441,7 @@ static int doc_layout_run(xui_document_renderer r, doc_render_block* b, doc_node
         if (font != run->font || !doc_language_equal(attrs.sLanguage, run->attrs.sLanguage)) return XUI_DOC_ERROR_STALE;
         run->attrs = attrs;
     } else {
-        result = doc_render_reserve((void**)&b->runs, &b->run_capacity, b->run_count + 1, sizeof(*b->runs));
+        result = doc_layout_reserve(b, (void**)&b->runs, &b->run_capacity, b->run_count + 1, sizeof(*b->runs));
         if (result != XUI_OK) return result;
         run = &b->runs[b->run_count]; memset(run, 0, sizeof(*run));
         run->node = n->id; run->attrs = doc_effective_text_attrs(r->snapshot->state, n);
@@ -1493,7 +1501,7 @@ static int doc_layout_publish_lines(doc_render_block* block, size_t first,
 {
     size_t line, i; int result;
     if (group_count > SIZE_MAX - block->paint_group_count) return XUI_DOC_ERROR_LIMIT;
-    result = doc_render_reserve((void**)&block->paint_groups, &block->paint_group_capacity,
+    result = doc_layout_reserve(block, (void**)&block->paint_groups, &block->paint_group_capacity,
         block->paint_group_count + group_count, sizeof(*block->paint_groups));
     if (result != XUI_OK) return result;
     for (line = 0; line < group_count; line++) {
@@ -1828,7 +1836,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
                 for(at=i;at<span_end;at++)offsets[at-i+1]=offsets[at-i]+
                     (uint32_t)doc_layout_display_bytes(block,&block->fragments[at]);
             }
-            result = doc_render_reserve((void**)&block->paint_seeds, &block->paint_seed_capacity,
+            result = doc_layout_reserve(block, (void**)&block->paint_seeds, &block->paint_seed_capacity,
                 block->paint_seed_count + 1, sizeof(*block->paint_seeds));
             if (result != XUI_OK) { free(saved);free(offsets);result=doc_render_work_shape_end(r,captured,result);captured=NULL;goto done; }
             memcpy(saved, widths + i - first, (span_end - i) * sizeof(*saved));
@@ -2757,14 +2765,153 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
         n->attrs->fParagraphSpacing : r->desc.fParagraphGap) * r->desc.fZoom;
     return result;
 }
+/* Move the appended paragraph over its predecessor. The old payload has
+ * already been retired, and the suffix keeps its relative order. */
+static void doc_layout_splice(void* records, size_t stride, size_t first, size_t end,
+    size_t previous, size_t* count, void* scratch)
+{
+    unsigned char* data = records;
+    size_t added = *count - previous;
+    if (first == end && !added) return;
+    if (added) memcpy(scratch, data + previous * stride, added * stride);
+    memmove(data + (first + added) * stride, data + end * stride, (previous - end) * stride);
+    if (added) memcpy(data + first * stride, scratch, added * stride);
+    *count = previous - (end - first) + added;
+}
+/* Append the replacement to the real owner so an interrupted shape or
+ * deferred Drop follows normal block cleanup. If geometry changes, rebuild
+ * the table with its ordinary spanning-row height and relocation pass. */
+static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, size_t* reused)
+{
+    doc_state* state = r->snapshot->state;
+    doc_node* text = doc_index_get(state->index, b->table_edit);
+    doc_node* p = text ? doc_index_get(state->index, text->parent) : NULL;
+    size_t run = 0, box = 0, context = 0;
+    size_t group_first = 0, group_end, seed_first, seed_end;
+    size_t runs = b->run_count, groups = b->paint_group_count, seeds = b->paint_seed_count;
+    size_t previous = b->fragment_count;
+    double height;
+    b->table_edit = 0;
+    if (!p || text->kind != XUI_DOC_TEXT || doc_seq_size(text->text) >= 32768 ||
+        (p->kind != XUI_DOC_PARAGRAPH && p->kind != XUI_DOC_HEADING)) return XUI_DOC_ERROR_STALE;
+    /* Replacing one text node reshapes its entire paragraph. Require one
+     * run per child, without objects, explicit breaks or long-text slices. */
+    uint64_t head = doc_seq_get_id(p->children, 0);
+    size_t count = (size_t)doc_seq_size(p->children);
+    while (run < runs && b->runs[run].node != head) run++;
+    while (box < b->box_count && b->boxes[box].node != p->id) box++;
+    while (context < b->context_count && b->contexts[context]->node != p->id) context++;
+    if (box == b->box_count || context == b->context_count || !count || count > runs - run)
+        return XUI_DOC_ERROR_STALE;
+    for (size_t i = 0; i < count; i++) {
+        doc_render_run* part = &b->runs[run + i];
+        if (part->node != doc_seq_get_id(p->children, i) ||
+            b->fragments[part->first_fragment].kind != XUI_DOC_TEXT) return XUI_DOC_ERROR_STALE;
+    }
+    if (run + count < runs && b->runs[run + count - 1].node == b->runs[run + count].node)
+        return XUI_DOC_ERROR_STALE;
+    size_t first = b->runs[run].first_fragment, end = b->runs[run + count - 1].end_fragment;
+    /* An explicit-width table may have been widened by the edited text.
+     * Only preserve its extent if an outer cell still reaches that edge. */
+    if (doc_index_get(state->index, b->node)->column_widths) {
+        size_t i = b->box_count;
+        while (i && b->boxes[i - 1].table == b->node &&
+            b->boxes[i - 1].x + b->boxes[i - 1].width < b->width) i--;
+        if (!i || b->boxes[i - 1].table != b->node) return XUI_DOC_ERROR_STALE;
+    }
+    doc_box bounds = b->boxes[box];
+    seed_first = doc_layout_seed_start(b, first); seed_end = doc_layout_seed_start(b, end);
+    while (group_first < groups && b->paint_groups[group_first].end_fragment <= first) group_first++;
+    group_end = group_first;
+    while (group_end < groups && b->paint_groups[group_end].first_fragment < end) group_end++;
+
+    b->run_cursor = runs;
+    b->lines_sorted = 0;
+    int result = doc_layout_node(r, b, p->id, bounds.x, bounds.y, bounds.width, &height, NULL);
+    if (result != XUI_OK) return result;
+    if (b->run_count != runs + count || b->variants || b->visual_fragments ||
+        b->boxes[b->box_count - 1].height != bounds.height || b->width > r->width)
+        return XUI_DOC_ERROR_STALE;
+
+    size_t bytes = (b->fragment_count - previous) * sizeof(*b->fragments);
+    size_t other = (b->paint_seed_count - seeds) * sizeof(*b->paint_seeds);
+    if (bytes < other) bytes = other;
+    other = (b->paint_group_count - groups) * sizeof(*b->paint_groups);
+    if (bytes < other) bytes = other;
+    void* tmp = malloc(bytes);
+    if (!tmp) return XUI_DOC_ERROR_STALE;
+    doc_render_block retired = {.runs = &b->runs[run], .run_count = count,
+        .paint_groups = groups ? b->paint_groups + group_first : NULL, .paint_group_count = group_end - group_first,
+        .paint_seeds = seeds ? b->paint_seeds + seed_first : NULL, .paint_seed_count = seed_end - seed_first};
+    bool done;
+    result = doc_render_block_prepare(r, &retired, &done);
+    if (!done || result != XUI_OK) { free(tmp); return result == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : result; }
+    doc_layout_text_buffers(&retired);
+    doc_context_free(b->contexts[context]);
+    b->contexts[context] = b->contexts[--b->context_count];
+    b->context_cursor = b->context_count;
+    b->box_count--;
+    b->run_count = runs;
+    for (size_t i = 0; i < count; i++) {
+        doc_render_run* part = &b->runs[run + i];
+        *part = b->runs[runs + i];
+        part->first_fragment -= previous - first; part->end_fragment -= previous - first;
+    }
+
+    /* Unsigned offsets also move the suffix left after deletion. */
+    size_t added = b->fragment_count - previous, delta = added - (end - first);
+    size_t seed_delta = b->paint_seed_count - seeds - (seed_end - seed_first);
+    doc_layout_splice(b->fragments, sizeof(*b->fragments), first, end, previous, &b->fragment_count, tmp);
+    doc_layout_splice(b->paint_groups, sizeof(*b->paint_groups), group_first, group_end, groups, &b->paint_group_count, tmp);
+    doc_layout_splice(b->paint_seeds, sizeof(*b->paint_seeds), seed_first, seed_end, seeds, &b->paint_seed_count, tmp);
+    free(tmp);
+    for (size_t i = first; i < first + added; i++) {
+        b->fragments[i].run -= (uint32_t)(runs - run);
+        b->fragments[i].line_end -= previous - first;
+    }
+    if (delta) {
+        for (size_t i = first + added; i < b->fragment_count; i++) b->fragments[i].line_end += delta;
+        for (size_t i = run + count; i < runs; i++) {
+            b->runs[i].first_fragment += delta; b->runs[i].end_fragment += delta;
+        }
+        for (size_t i = 0; i < b->line_count; i++) {
+            if (b->lines[i].first >= end) b->lines[i].first += delta;
+            if (b->lines[i].end >= end) b->lines[i].end += delta;
+        }
+    }
+    /* New records still refer to the appended tail. Other records after
+     * the edit shift with the original paragraph's suffix. */
+    for (size_t i = seed_first; i < b->paint_seed_count; i++) {
+        doc_render_paint_seed* seed = &b->paint_seeds[i];
+        int fresh = seed->first_fragment >= previous;
+        size_t shift = fresh ? first - previous : delta;
+        seed->first_fragment += shift; seed->end_fragment += shift;
+        if (fresh && seed->source_run) seed->source_run -= (uint32_t)(runs - run);
+    }
+    for (size_t i = group_first; i < b->paint_group_count; i++) {
+        doc_render_paint_group* group = &b->paint_groups[i];
+        int fresh = group->first_fragment >= previous;
+        size_t shift = fresh ? first - previous : delta;
+        group->first_fragment += shift; group->end_fragment += shift; group->origin_fragment += shift;
+        if (group->shared_seed) group->shared_seed += fresh ? seed_first - seeds : seed_delta;
+    }
+    b->lines_sorted = 1;
+    *reused = previous - (end - first);
+    return XUI_OK;
+}
 int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width, double required_bottom)
 {
     int result, previous_object_dependent = b->object_dependent;
+    size_t reused = 0;
     xui_text_bidi row_bidi = NULL;
     doc_paragraph_projection ready = {0};
     if (b->retirement_pending) {
         result = doc_render_block_free(r, b);
         if (result != XUI_OK) return result == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : result;
+    }
+    if (b->row_boxes && b->table_edit) {
+        result = doc_layout_table_edit(r, b, &reused);
+        if (result != XUI_DOC_ERROR_STALE) goto finish;
     }
     if (required_bottom > 0 && b->line_lazy && !b->reflow) {
         result = doc_layout_line_prefix(r, b, width);
@@ -2840,6 +2987,7 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width,
         }
     } else result = doc_layout_node(r, b, b->node, b->indent, 0,
         fmax(1, width - b->indent), &b->height, ready.text ? &ready : NULL);
+finish:
     b->layout_bidi = NULL; b->layout_context = NULL; xuiInternalTextBidiFree(row_bidi);
     if (result == XUI_OK) result = b->layout_error;
     if (result == XUI_OK && b->reflow && (b->run_cursor != b->run_count ||
@@ -2859,7 +3007,7 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width,
     b->shaped_revision = r->snapshot->revision;
     b->measured = b->ever_measured = 1; r->stats.iMeasuredBlocks++; r->stats.iLayoutPasses++;
     b->cache_bytes = doc_render_block_cache_bytes(b);
-    r->stats.iFragments += b->fragment_count; return XUI_OK;
+    r->stats.iFragments += b->fragment_count - reused; return XUI_OK;
 }
 
 #endif

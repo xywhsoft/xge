@@ -1962,8 +1962,21 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
         r->stats.iSourceRowsCreated += next.stats.iSourceRowsCreated;
     } else if (!promote && !paint_only) {
         for (i = 0; i < changes->count; i++) {
-            size_t index = doc_render_find(r, changes->ops[i].iNodeId);
-            if (index != SIZE_MAX) doc_render_release_block(r, &r->blocks[index]);
+            const xui_doc_operation_t* op = &changes->ops[i];
+            size_t index = doc_render_find(r, op->iNodeId);
+            if (index == SIZE_MAX) continue;
+            doc_render_block* block = &r->blocks[index];
+            /* Try one short edit per measured table. Large pastes often
+             * change row height and would shape the paragraph twice. */
+            if (block->row_boxes && block->measured && block->run_count >= 16 &&
+                r->mode == XUI_DOC_VISUAL && changes->count == 1 &&
+                changes->flags == XUI_DOC_CHANGE_TEXT && op->iKind == XUI_DOC_OP_TEXT &&
+                op->iNewLength <= 16 && op->iOldLength <= 16 && !block->visual_fragments &&
+                !block->variants && !block->paint_seeds_unsorted && block->width == r->width) {
+                block->table_edit = op->iNodeId;
+                block->measured = 0;
+                r->size_dirty = 1;
+            } else doc_render_release_block(r, block);
         }
     }
     xuiDocumentSnapshotRetain(s); xuiDocumentSnapshotRelease(r->snapshot); r->snapshot = s;

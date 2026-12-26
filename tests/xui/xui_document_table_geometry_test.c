@@ -51,7 +51,7 @@ static void table_text_after_row_relocation(xui_context context,
     xui_doc_cell_hit_t bounds = {.iSize = sizeof(bounds)}, merged = {.iSize = sizeof(merged)};
     xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)}; xui_draw_context draw;
     uint64_t table, row, cell = 0, paragraph, text_id = 0, merged_text = 0;
-    uint64_t first_paragraph = 0, inserted = 0; int i;
+    uint64_t first_paragraph = 0, inserted = 0, first_text = 0; int i;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
@@ -65,6 +65,7 @@ static void table_text_after_row_relocation(xui_context context,
             paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
             CHECK(xuiDocumentTxnInsertNode(txn, paragraph, XUI_DOCUMENT_APPEND,
                 &text, &merged_text) == XUI_OK);
+            if (!i) first_text = merged_text;
         }
         cell = insert(txn, row, XUI_DOC_CELL, 1, 1, 0);
         paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, i == 127 ? 0x776622ff : 0);
@@ -113,6 +114,55 @@ static void table_text_after_row_relocation(xui_context context,
     /* Three hits should skip neighbouring text runs, even across a span. */
     CHECK(stats.iHitFragmentsExamined > 0 && stats.iHitFragmentsExamined < 40);
     CHECK(stats.iDrawFragmentsExamined > 0 && stats.iDrawFragmentsExamined < 100);
+    /* Edit the first spanning cell. Changing script and length shifts runs,
+     * paint spans and the last row. A taller cell must also move later rows. */
+    const char* edits[] = {"甲X乙", "a", "a\nb\nc\nd\ne\nf", "abcdefgh ijklmn opqrstuv wxyz abc "};
+    size_t bytes = strlen("sample");
+    for (i = 0; i < 4; i++) {
+        xui_document_change_set changes; xui_document_renderer fresh;
+        uint64_t shaped = stats.iShapedBytes, fragments = stats.iFragments;
+        xui_doc_rect_t reference;
+        CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
+            xuiDocumentTxnReplaceText(txn, first_text, 0, bytes, edits[i], strlen(edits[i])) == XUI_OK &&
+            xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
+        xuiDocumentTxnRelease(txn);
+        bytes = strlen(edits[i]);
+        CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
+            xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK &&
+            xuiDocumentRendererCreate(context, NULL, &fresh) == XUI_OK &&
+            xuiDocumentRendererSetSnapshot(fresh, snapshot, NULL) == XUI_OK);
+        xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
+        caret.iRevision = xuiDocumentGetRevision(document);
+        CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK &&
+            xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
+        if (i < 2) CHECK(stats.iShapedBytes > shaped && stats.iShapedBytes - shaped < 64 &&
+            stats.iFragments > fragments && stats.iFragments - fragments < 8);
+        for (int pass = 0; pass < 2; pass++) {
+            double width = pass ? 168.5 : 160;
+            CHECK(xuiDocumentRendererLayout(renderer, width, 0, 160) == XUI_OK &&
+                xuiDocumentRendererLayout(fresh, width, 0, 160) == XUI_OK);
+            if (i == 3 && !pass) {
+                xui_doc_renderer_stats_t cold = {.iSize = sizeof(cold)};
+                CHECK(xuiDocumentRendererGetStats(fresh, &cold) == XUI_OK &&
+                    stats.iShapedBytes - shaped <= cold.iShapedBytes);
+            }
+            CHECK(xuiDocumentRendererGetNodeRect(renderer, first_text, &rect) == XUI_OK &&
+                xuiDocumentRendererGetNodeRect(fresh, first_text, &reference) == XUI_OK &&
+                near(rect.width, reference.width) && near(rect.height, reference.height));
+            CHECK(xuiDocumentRendererGetCaretRect(renderer, &caret, &rect) == XUI_OK &&
+                xuiDocumentRendererGetCaretRect(fresh, &caret, &reference) == XUI_OK &&
+                near(rect.x, reference.x) && near(rect.y, reference.y));
+            CHECK(xuiDocumentRendererHitTest(renderer, rect.x, rect.y + rect.height / 2, &hit) == XUI_OK &&
+                hit.iNodeId == text_id);
+        }
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
+        CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,
+            (xui_rect_t){0, 0, 160, 160}, NULL, 0) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+        xuiDocumentRendererRelease(fresh);
+        CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK &&
+            xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
+    }
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Table row index bounds drawing and text hits across merged rows");
 }
