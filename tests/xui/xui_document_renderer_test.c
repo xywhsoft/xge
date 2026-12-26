@@ -1095,12 +1095,19 @@ static void native_cross_node_emoji(void)
     puts("Native XGE emoji pack: one merged ZWJ cluster retains cross-node geometry and reflow");
 }
 #endif
+static int leading_overhang(xui_test_hooks hooks, const xui_text_item_t* item, xui_text_shape_t* shape)
+{
+    int result = paragraph_base_shape(hooks, item, shape);
+    if (result == XUI_OK && item->iTextSize && item->sText[0] == 'X') shape->fWidth += 13;
+    return result;
+}
 static void justified_rows(int retained)
 {
     xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_surface target; xui_draw_context draw;
     xuiTestRecorderInit(&proxy);
     if (retained) xuiTestRecorderEnableRetainedText(&proxy);
+    else { paragraph_base_shape = proxy.hooks.textShape; proxy.hooks.textShape = leading_overhang; }
     CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK &&
@@ -1184,7 +1191,9 @@ static void justified_rows(int retained)
         xui_document_snapshot s; xui_document_renderer r;
         xui_doc_attributes_t attrs = {.iAlignment = 3};
         for (size_t i = 0; i < sizeof(text) - 1; i++) text[i] = "aaa bbb "[i % 8];
-        text[sizeof(text) - 1] = 0;
+        /* The first line has 13px of extra ink in the non-retained path.
+         * It must still contribute to the scroll extent after each extension. */
+        text[0] = 'X'; text[sizeof(text) - 1] = 0;
         CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
         uint64_t p = add(t, 1, XUI_DOC_PARAGRAPH, NULL);
         CHECK(xuiDocumentTxnSetAttributes(t, p, &attrs) == XUI_OK);
@@ -1199,6 +1208,7 @@ static void justified_rows(int retained)
                 xui_doc_rect_t caret, size; int exact;
                 CHECK(xuiDocumentRendererGetCaretRect(r, &pos, &caret) == XUI_OK && caret.x == 40);
                 CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact == full);
+                CHECK(size.width == (retained ? 61 : 74));
                 CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
                 CHECK(xuiDocumentRendererDraw(r, draw, 0, -caret.y, (xui_rect_t){0, 0, 160, 10}, NULL, 0) == XUI_OK);
                 CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);

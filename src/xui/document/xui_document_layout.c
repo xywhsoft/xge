@@ -2132,18 +2132,22 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b,
             doc_fragment* f = &b->fragments[i];
             f->x = advance; f->y = top + ascent - f->baseline; advance += f->width;
         }
+        /* A continuation replaces the last line, including its ink extents. */
+        if (stop == end) b->partial_committed_width = b->width;
         if (advance > b->width) b->width = advance;
         /* A complete cached LTR run needs no second shape, but its ink can
          * overhang the logical advance after GPOS. Keep carets/wrapping at
          * the advance while retaining that ink in the scroll extent. */
-        while (paint_at < b->paint_group_count &&
-            b->paint_groups[paint_at].end_fragment <= first) paint_at++;
         if (!b->layout_bidi && b->fragments[first].run != UINT32_MAX &&
             (paint_at == b->paint_group_count || b->paint_groups[paint_at].first_fragment >= stop)) {
             const doc_render_run* run = &b->runs[b->fragments[first].run];
             if (run->first_fragment == first && run->end_fragment == stop &&
                 !(b->fragments[stop - 1].flags & DOC_HYPHEN_USED))
                 b->width = fmax(b->width, b->fragments[first].x + run->shape.fWidth);
+        }
+        while (paint_at < b->paint_group_count && b->paint_groups[paint_at].first_fragment < stop) {
+            const doc_render_paint_group* group = &b->paint_groups[paint_at++];
+            b->width = fmax(b->width, doc_render_group_x(b, group) + group->paint_width);
         }
         if (b->lines_sorted) {
             double line_top = top + ascent - above, line_bottom = top + ascent + below;
@@ -2159,16 +2163,6 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b,
     }
     if (start == end) top += 20 * r->desc.fZoom;
     return top - y;
-}
-static double doc_layout_committed_width(const doc_render_block* b,
-    size_t start, double previous)
-{
-    size_t i, end = b->lines[b->line_count - 1].first;
-    for (i = start; i < end; i++) {
-        const doc_fragment* fragment = &b->fragments[i];
-        previous = fmax(previous, fragment->x + fragment->width);
-    }
-    return previous;
 }
 /* Lay out a long paragraph only through enough complete lines to cover the
  * viewport. The final shaped line is deliberately uncommitted: subsequent
@@ -2238,7 +2232,6 @@ static int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
     *saved = projection; memset(&projection, 0, sizeof(projection));
     b->continuation = saved;
     b->partial = 1; b->partial_bottom = committed;
-    b->partial_committed_width = doc_layout_committed_width(b, 0, 0);
     b->partial_cutoff = cutoff;
     b->height = fmax(shaped_height,
         shaped_height * (double)saved->bytes / (double)cutoff) + spacing;
@@ -2274,7 +2267,7 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
     doc_paragraph_projection* projection = b->continuation;
     size_t old_runs = b->run_count, old_fragments = b->fragment_count;
     size_t old_line_count = b->line_count, old_last_first;
-    size_t old_paint_count = b->paint_group_count, old_paint_keep = 0;
+    size_t old_paint_count = b->paint_group_count, old_paint_keep = old_paint_count;
     size_t old_seed_count = b->paint_seed_count;
     doc_render_paint_variant* old_variants=b->variants;
     doc_fragment* old_tail = NULL;
@@ -2284,7 +2277,7 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
     uint64_t current = b->partial_cutoff;
     double old_height = b->height, old_bottom = b->partial_bottom;
     double old_width = b->width, inner_width, spacing;
-    double committed_width = b->partial_committed_width;
+    double old_committed_width = b->partial_committed_width;
     int old_object_dependent = b->object_dependent;
     int result = XUI_ERROR_NOT_FOUND;
     if (!b->partial || !projection || !paragraph || !b->lines_sorted ||
@@ -2306,8 +2299,8 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
     b->layout_context=projection->shaping;
     b->layout_bidi = projection->bidi;
     b->layout_error = XUI_OK;
-    while (old_paint_keep < old_paint_count &&
-        b->paint_groups[old_paint_keep].end_fragment <= old_last_first) old_paint_keep++;
+    while (old_paint_keep &&
+        b->paint_groups[old_paint_keep - 1].end_fragment > old_last_first) old_paint_keep--;
     inner_width = fmax(1, width - b->indent);
     spacing = ((paragraph->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) ||
         paragraph->attrs->fParagraphSpacing > 0 ? paragraph->attrs->fParagraphSpacing :
@@ -2340,21 +2333,18 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         if (result != XUI_OK) goto rollback;
         doc_layout_replace_paint_tail(b, keep, previous);
         b->run_cursor = 0; b->line_count--;
-        b->width = committed_width;
+        b->width = b->partial_committed_width;
         shaped_height = resume_top + doc_layout_lines(r, b,
             resume_first, keep, b->indent, resume_top, inner_width, alignment, 1);
         if (b->layout_error != XUI_OK) { result = b->layout_error; goto rollback; }
         if (!b->lines_sorted) goto abandoned;
         committed = b->lines_sorted && b->line_count > 1 ?
             b->lines[b->line_count - 1].top : 0;
-        committed_width = doc_layout_committed_width(b,
-            resume_first, committed_width);
         if (committed > required_bottom) {
             doc_layout_replace_paint_tail(b, old_paint_keep, old_paint_count);
             if (b->box_count)
                 b->boxes[b->box_count - 1].height = committed;
             b->partial_bottom = committed;
-            b->partial_committed_width = committed_width;
             b->partial_cutoff = cutoff;
             b->height = fmax(shaped_height,
                 shaped_height * (double)projection->bytes / (double)cutoff) + spacing;
@@ -2397,6 +2387,7 @@ rollback:
     b->lines[old_line_count - 1] = old_last_line;
     b->layout_bidi = NULL; b->layout_context = NULL; b->layout_error = XUI_OK;
     b->height = old_height; b->partial_bottom = old_bottom;
+    b->partial_committed_width = old_committed_width;
     b->width = old_width;
     b->object_dependent = old_object_dependent;
     b->cache_bytes = doc_render_block_cache_bytes(b);
@@ -2712,10 +2703,6 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
         b->layout_bidi = NULL; b->layout_context = NULL;
         doc_layout_projection_free(&projection);
         if (result != XUI_OK) return result;
-        for (; paint_at < b->paint_group_count; paint_at++) {
-            const doc_render_paint_group* group = &b->paint_groups[paint_at];
-            b->width = fmax(b->width, doc_render_group_x(b, group) + group->paint_width);
-        }
         result = doc_layout_box(b, id, n->kind,
             n->attrs->iBackgroundColor, x, y, width, h);
     } else if (doc_text_kind(n->kind)) {
