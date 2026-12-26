@@ -2518,22 +2518,32 @@ static void doc_render_hit_fragments(const doc_render_block* b,
         y - b->lines[line - 1].bottom < b->lines[line].top - y) line--;
     *first = b->lines[line].first; *end = b->lines[line].end;
 }
-static void doc_render_line_fragments_at_x(const doc_render_block* b,
-    double left, double right, size_t* first, size_t* end)
+/* LTR advances are contiguous. At a shared edge keep the earlier fragment,
+ * including when a line ends in one or more zero-width controls. */
+static size_t doc_render_first_at_x(const doc_render_block* b,
+    size_t low, size_t end, double x, uint64_t* visits)
 {
-    size_t low, high, stop;
-    if (!b->line_lazy || b->line_count != 1 || *first >= *end)
-        return;
-    stop = *end;
-    low = *first; high = stop;
+    size_t high = end - 1, probes = 1;
+    const doc_fragment* last = &b->fragments[high];
+    if (x > last->x + last->width) x = last->x + last->width;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
         const doc_fragment* f = &b->fragments[middle];
-        if (f->x + f->width < left) low = middle + 1;
+        probes++;
+        if (f->x + f->width < x) low = middle + 1;
         else high = middle;
     }
-    *first = low < stop ? low : stop - 1;
-    low = *first; high = stop;
+    if (visits) *visits += probes;
+    return low;
+}
+static void doc_render_line_fragments_at_x(const doc_render_block* b,
+    double left, double right, size_t* first, size_t* end)
+{
+    size_t low, high;
+    if (!b->line_lazy || b->line_count != 1 || *first >= *end)
+        return;
+    low = *first = doc_render_first_at_x(b, *first, *end, left, NULL);
+    high = *end;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
         if (b->fragments[middle].x <= right) low = middle + 1;
@@ -2730,8 +2740,13 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
     /* Outside a table, preserve nearest-text hits across padded rows. */
     else if (b->box_count && b->boxes[b->box_count - 1].table) {
         first = 0; end = b->fragment_count;
-    } else doc_render_hit_fragments(b, y - top, &first, &end);
-    doc_render_line_fragments_at_x(b, x, x, &first, &end);
+    } else {
+        doc_render_hit_fragments(b, y - top, &first, &end);
+        if (b->lines_sorted && b->line_count && !b->visual_fragments && first < end) {
+            best = doc_render_first_at_x(b, first, end, x, &r->stats.iHitFragmentsExamined);
+            goto resolved;
+        }
+    }
     for (i = first; i < end; i++) {
         doc_fragment* f = &b->fragments[i];
         r->stats.iHitFragmentsExamined++;
@@ -2767,6 +2782,7 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
             }
         }
     }
+resolved:
     if (best == SIZE_MAX) doc_render_position(r, cell ? cell : b->node, b->source_line ? b->source_start : 0, out);
     else {
         size_t cluster_first, cluster_end;

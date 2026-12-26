@@ -255,7 +255,7 @@ static void single_large_paragraph(xui_context context, xui_surface target,
     CHECK(warm.iDrawFragmentsExamined - first.iDrawFragmentsExamined < 20000);
     CHECK(xuiDocumentViewHitTest(view, 100, 100, &hit) == XUI_OK && hit.iNodeId == text_id);
     after_hit = render_stats(view);
-    CHECK(after_hit.iHitFragmentsExamined - warm.iHitFragmentsExamined < 1000 &&
+    CHECK(after_hit.iHitFragmentsExamined - warm.iHitFragmentsExamined < 16 &&
         after_hit.iShapedBytes == warm.iShapedBytes);
     CHECK(xuiDocumentViewSetFindQuery(view, "styled", 6) == XUI_OK);
     position_compares = 0;
@@ -1315,7 +1315,8 @@ static void unbroken_code_line(xui_context context, xui_surface target,
         xui_doc_renderer_stats_t after = {0};
         after.iSize = sizeof(after);
         CHECK(xuiDocumentRendererGetStats(sparse, &after) == XUI_OK &&
-            after.iHitFragmentsExamined - stats.iHitFragmentsExamined < 10);
+            /* Include every binary search probe into the 32K+ fragment prefix. */
+            after.iHitFragmentsExamined - stats.iHitFragmentsExamined < 24);
     }
     {
         xui_draw_context draw = NULL;
