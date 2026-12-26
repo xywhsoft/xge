@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_DOCUMENT_EDITOR
-#include "xui_document_ui.h"
+#include "xui_document_view_internal.h"
 #include <string.h>
 
 typedef struct doc_toolbar_command {
@@ -93,6 +93,7 @@ XUI_API int xuiDocumentEditorSetupToolbar(xui_widget editor, xui_widget toolbar,
 XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
 {
     xui_context context;
+    doc_command_batch batch = {0};
     int i, count, result;
     if (!doc_toolbar_valid(editor, toolbar)) return XUI_ERROR_INVALID_ARGUMENT;
     context = xuiWidgetGetContext(editor);
@@ -105,7 +106,7 @@ XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
         command = doc_toolbar_lookup((uint32_t)item->iValue);
         if (!command) continue;
         state.iSize = sizeof(state);
-        result = xuiDocumentEditorQueryCommand(editor, command->command, &state);
+        result = doc_editor_query_item(editor, command->command, &state, &batch);
         if (result != XUI_OK) return result;
         result = xuiToolbarSetItemTooltip(toolbar, i,
             xuiTranslate(context, command->text_id));

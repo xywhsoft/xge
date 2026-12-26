@@ -2563,15 +2563,22 @@ static int doc_editor_has_horizontal_neighbor(doc_state* s,
     }
     return 0;
 }
-static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_doc_command_state_t* state)
+static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
+    xui_doc_command_state_t* state, doc_command_batch* batch, xui_doc_paragraph_spacing_state_t* spacing)
 {
     uint32_t mark = doc_editor_command_mark(command), heading = doc_editor_heading_level(command);
     uint32_t alignment = doc_editor_alignment(command), common = 0, mixed = 0;
     int order, result;
     memset(state, 0, sizeof(*state)); state->iSize = sizeof(*state);
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
-    result = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor, &e->view.selection.tCaret, &order);
-    if (result != XUI_OK) return result;
+    if (batch && !e->input && e->view.renderer->mode == XUI_DOC_VISUAL &&
+        !memcmp(&batch->selection, &e->view.selection, sizeof(batch->selection))) {
+        order = batch->order;
+    } else {
+        result = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor, &e->view.selection.tCaret, &order);
+        if (result != XUI_OK) return result;
+        if (batch) *batch = (doc_command_batch){.selection = e->view.selection, .order = order};
+    }
     state->bEnabled = 1;
     if (doc_editor_blocked(e) && command != XUI_DOC_EDIT_COPY && command != XUI_DOC_EDIT_SELECT_ALL) state->iDisabledReason = XUI_DOC_ERROR_BUSY;
     else if (command < XUI_DOC_EDIT_UNDO || command > XUI_DOC_EDIT_TOGGLE_TASK) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
@@ -2761,51 +2768,40 @@ static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_do
             state->iDisabledReason = result;
         }
     }
-    else if (heading != UINT32_MAX) {
-        uint64_t *blocks = NULL, count = 0, matches = 0, i;
-        int insertion = 0;
-        if (e->view.renderer->mode != XUI_DOC_VISUAL) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
-        else {
-            result = doc_block_range_ids(e->view.renderer->snapshot->state, &e->view.selection, &blocks, &count);
-            if (result == XUI_ERROR_UNSUPPORTED && heading && !order &&
-                doc_editor_style_insertable(e->view.renderer->snapshot->state, &e->view.selection, XUI_DOC_HEADING))
-                { result = XUI_OK; insertion = 1; }
-            if (result == XUI_ERROR_UNSUPPORTED) state->iDisabledReason = result;
-            else if (result != XUI_OK) return result;
-            else if (!insertion) {
-                for (i = 0; i < count; i++) {
-                    doc_node* n = doc_index_get(e->view.renderer->snapshot->state->index, blocks[i]);
-                    if (heading ? n->kind == XUI_DOC_HEADING && n->attrs->iHeadingLevel == heading :
-                        n->kind == XUI_DOC_PARAGRAPH) matches++;
-                }
-                state->bActive = matches == count;
-                state->bMixed = matches && matches < count;
-            }
-            doc_free(blocks);
-        }
-    }
-    else if (alignment != UINT32_MAX) {
-        uint64_t *blocks = NULL, count = 0, matches = 0, i;
-        int insertion = 0;
+    else if (heading != UINT32_MAX || alignment != UINT32_MAX) {
         doc_state* s = e->view.renderer->snapshot->state;
-        if (e->view.renderer->mode != XUI_DOC_VISUAL || s->profile != XUI_DOCUMENT_RICH)
-            state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
+        int align = alignment != UINT32_MAX;
+        if (e->view.renderer->mode != XUI_DOC_VISUAL || (align && s->profile != XUI_DOCUMENT_RICH))
+            state->iDisabledReason = align ? XUI_DOC_ERROR_UNREPRESENTABLE : XUI_ERROR_UNSUPPORTED;
         else {
-            result = doc_block_range_ids(s, &e->view.selection, &blocks, &count);
-            if (result == XUI_ERROR_UNSUPPORTED && !order &&
-                doc_editor_style_insertable(s, &e->view.selection, XUI_DOC_PARAGRAPH))
-                { result = XUI_OK; insertion = 1; }
-            if (result == XUI_ERROR_UNSUPPORTED) state->iDisabledReason = result;
-            else if (result != XUI_OK) return result;
-            else if (!insertion) {
+            uint32_t levels = batch ? batch->headings : 0, alignments = batch ? batch->alignments : 0;
+            if (!levels) {
+                uint64_t *blocks = NULL, count = 0, i;
+                result = doc_block_range_ids(s, &e->view.selection, &blocks, &count);
+                if (result == XUI_ERROR_UNSUPPORTED) {
+                    if (!order && (align || heading) && doc_editor_style_insertable(s, &e->view.selection,
+                        align ? XUI_DOC_PARAGRAPH : XUI_DOC_HEADING)) {
+                        if (spacing) spacing->bUseDefault = 1;
+                    } else state->iDisabledReason = result;
+                } else if (result != XUI_OK) return result;
                 for (i = 0; i < count; i++) {
                     doc_node* n = doc_index_get(s->index, blocks[i]);
-                    if (doc_effective_alignment(s, n) == alignment) matches++;
+                    if (spacing) {
+                        int def = !(n->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) && n->attrs->fParagraphSpacing == 0;
+                        if (!i) { spacing->bUseDefault = def; spacing->fValue = n->attrs->fParagraphSpacing; }
+                        else if (spacing->bUseDefault != def || (!def && spacing->fValue != n->attrs->fParagraphSpacing))
+                            spacing->bMixed = 1;
+                    } else {
+                        levels |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
+                        if (align || batch) alignments |= 1u << doc_effective_alignment(s, n);
+                    }
                 }
-                state->bActive = matches == count;
-                state->bMixed = matches && matches < count;
+                doc_free(blocks);
+                if (batch) { batch->headings = levels; batch->alignments = alignments; }
             }
-            doc_free(blocks);
+            uint32_t values = align ? alignments : levels, bit = 1u << (align ? alignment : heading);
+            state->bActive = values == bit;
+            state->bMixed = !state->bActive && (values & bit);
         }
     }
     if (mark && !order && !state->iDisabledReason) {
@@ -2815,8 +2811,16 @@ static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_do
     }
     if (mark && e->view.selection.tAnchor.iKind != XUI_DOC_POSITION_SOURCE) {
         int has_text;
-        result = doc_query_marks(e->view.renderer->snapshot, &e->view.selection, &common, &mixed, &has_text);
-        if (result != XUI_OK) return result;
+        if (batch && batch->marks_ready) {
+            common = batch->common; mixed = batch->mixed; has_text = batch->has_text;
+        } else {
+            result = doc_query_marks(e->view.renderer->snapshot, &e->view.selection, &common, &mixed, &has_text);
+            if (result != XUI_OK) return result;
+            if (batch) {
+                batch->common = common; batch->mixed = mixed;
+                batch->has_text = has_text; batch->marks_ready = 1;
+            }
+        }
         if (order && !has_text && !state->iDisabledReason) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
         if (!order && e->pending_clear_format) common = mixed = 0;
         if (!order && e->has_pending_marks) common = (common | e->pending_set) & ~e->pending_clear;
@@ -2824,14 +2828,23 @@ static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_do
     }
     state->bEnabled = !state->iDisabledReason; return XUI_OK;
 }
-XUI_API int xuiDocumentEditorQueryCommand(xui_widget w, uint32_t command, xui_doc_command_state_t* state)
+static int doc_editor_query_command(doc_editor_data* e, uint32_t command, xui_doc_command_state_t* state)
+{
+    return doc_editor_command_state(e, command, state, NULL, NULL);
+}
+int doc_editor_query_item(xui_widget w, uint32_t command, xui_doc_command_state_t* state,
+    doc_command_batch* batch)
 {
     doc_editor_data* e = doc_editor_get(w);
     if (!e || !state || state->iSize != sizeof(*state)) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_editor_api_busy(e)) {
         memset(state, 0, sizeof(*state)); state->iSize = sizeof(*state); state->iDisabledReason = XUI_DOC_ERROR_BUSY; return XUI_OK;
     }
-    return doc_editor_query_command(e, command, state);
+    return doc_editor_command_state(e, command, state, batch, NULL);
+}
+XUI_API int xuiDocumentEditorQueryCommand(xui_widget w, uint32_t command, xui_doc_command_state_t* state)
+{
+    return doc_editor_query_item(w, command, state, NULL);
 }
 XUI_API int xuiDocumentEditorCanExecute(xui_widget w, uint32_t command)
 {
@@ -2841,30 +2854,14 @@ XUI_API int xuiDocumentEditorCanExecute(xui_widget w, uint32_t command)
 XUI_API int xuiDocumentEditorQueryParagraphSpacing(xui_widget w, xui_doc_paragraph_spacing_state_t* state)
 {
     doc_editor_data* e = doc_editor_get(w); xui_doc_command_state_t command = {0};
-    uint64_t *blocks = NULL, count = 0, i; int result;
-    doc_state* s;
+    int result;
     if (!e || !state || state->iSize != sizeof(*state)) return XUI_ERROR_INVALID_ARGUMENT;
     memset(state, 0, sizeof(*state)); state->iSize = sizeof(*state);
     if (doc_editor_api_busy(e)) { state->iDisabledReason = XUI_DOC_ERROR_BUSY; return XUI_OK; }
-    result = doc_editor_query_command(e, XUI_DOC_EDIT_ALIGN_LEFT, &command);
+    result = doc_editor_command_state(e, XUI_DOC_EDIT_ALIGN_LEFT, &command, NULL, state);
     if (result != XUI_OK) return result;
     state->bEnabled = command.bEnabled; state->iDisabledReason = command.iDisabledReason;
-    if (!state->bEnabled) return XUI_OK;
-    s = e->view.renderer->snapshot->state;
-    result = doc_block_range_ids(s, &e->view.selection, &blocks, &count);
-    if (result == XUI_ERROR_UNSUPPORTED &&
-        doc_editor_style_insertable(s, &e->view.selection, XUI_DOC_PARAGRAPH)) {
-        state->bUseDefault = 1; return XUI_OK;
-    }
-    if (result != XUI_OK) return result;
-    for (i = 0; i < count; i++) {
-        doc_node* n = doc_index_get(s->index, blocks[i]);
-        int use_default = !(n->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) && n->attrs->fParagraphSpacing == 0;
-        if (!i) { state->bUseDefault = use_default; state->fValue = n->attrs->fParagraphSpacing; }
-        else if (state->bUseDefault != use_default || (!use_default && state->fValue != n->attrs->fParagraphSpacing))
-            state->bMixed = 1;
-    }
-    doc_free(blocks); return XUI_OK;
+    return XUI_OK;
 }
 XUI_API int xuiDocumentEditorSetParagraphSpacing(xui_widget w, float spacing, int use_default)
 {

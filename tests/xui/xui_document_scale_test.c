@@ -180,6 +180,15 @@ static void many_paragraphs(xui_context context, xui_surface target)
         stats_before.iAllocations == stats_after.iAllocations);
     xuiDocumentSnapshotRelease(snapshot);
     CHECK(xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_BULLET_LIST));
+    {
+        xui_widget toolbar;
+        xui_toolbar_desc_t desc = {.iSize = sizeof(desc)};
+        CHECK(xuiToolbarCreate(context, &toolbar, &desc) == XUI_OK);
+        position_compares = 0;
+        CHECK(xuiDocumentEditorSetupToolbar(editor, toolbar, 0) == XUI_OK);
+        CHECK(position_compares <= 3);
+        xuiWidgetDestroy(toolbar);
+    }
 
     selection.tAnchor = selection.tCaret = position(document, bodies[PARAGRAPHS / 2], COLUMNS / 2);
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
