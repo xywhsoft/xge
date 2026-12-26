@@ -517,21 +517,18 @@ static int doc_rows_paint_ready(const doc_source_row* row,bool managed)
     status=doc_render_block_ready(&row->block,managed);return status!=XUI_OK ? status:doc_rows_paint_ready(row->right,managed);
 }
 
-static int doc_rows_paint_prepare(xui_document_renderer renderer,doc_source_row* row,bool* complete)
+static int doc_rows_range_prepare(xui_document_renderer renderer,doc_source_row* row,size_t first,size_t end,bool* complete)
 {
-    *complete=true;if(!row)return XUI_OK;
-    bool left=true,own=true,right=true;
-    xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
-    int status=doc_rows_paint_prepare(renderer,row->left,&left);
-    if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);
-    status=doc_render_block_prepare(renderer,&row->block,&own);
-    if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);
-    status=doc_rows_paint_prepare(renderer,row->right,&right);
-    if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);
-    doc_rows_update(row);
-    *complete=left && own && right;status=xuiInternalCleanupEnd(NULL,&receipt);
+    *complete=true;if(!row || !row->cache_bytes || first>=end)return XUI_OK;
+    size_t left=row->left ? row->left->count:0;
+    bool a=true,b=true,c=true;xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);int status;
+    if(first<left){status=doc_rows_range_prepare(renderer,row->left,first,end<left ? end:left,&a);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
+    if(first<=left && end>left){status=doc_render_block_prepare(renderer,&row->block,&b);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
+    if(end>left+1){status=doc_rows_range_prepare(renderer,row->right,first>left+1 ? first-left-1:0,end-left-1,&c);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
+    doc_rows_update(row);*complete=a&&b&&c;status=xuiInternalCleanupEnd(NULL,&receipt);
     return status!=XUI_OK ? status:*complete ? XUI_OK:XUI_STATUS_DEFERRED;
 }
+
 static int doc_renderer_paint_prepare(xui_document_renderer renderer,bool* complete)
 {
     *complete=true;xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
@@ -543,7 +540,7 @@ static int doc_renderer_paint_prepare(xui_document_renderer renderer,bool* compl
         if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);
         if(!done)*complete=false;
     }
-    bool rows=true;int status=doc_rows_paint_prepare(renderer,renderer->source_rows,&rows);
+    bool rows=true;int status=doc_rows_range_prepare(renderer,renderer->source_rows,0,renderer->count,&rows);
     if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);
     if(!rows)*complete=false;
     status=xuiInternalCleanupEnd(NULL,&receipt);
@@ -721,33 +718,24 @@ static void doc_rows_unmeasure(xui_document_renderer r,doc_source_row* n, double
     doc_rows_unmeasure(r,n->right, line_height);
     doc_rows_update(n);
 }
-static int doc_rows_dispose_structure(xui_document_renderer renderer,doc_source_row* row)
+/* Splices and directory teardown prepare all paint owners before unlinking
+ * the rows. A failed build only contains fresh rows without layout storage. */
+static void doc_rows_dispose_structure(xui_document_renderer renderer,
+    doc_source_row* row, xui_cleanup_receipt_t* receipt)
 {
-    if(!row)return XUI_OK;
-    xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
-    xuiInternalCleanupAdd(&receipt,doc_rows_dispose_structure(renderer,row->left));
-    xuiInternalCleanupAdd(&receipt,doc_rows_dispose_structure(renderer,row->right));
-    xuiInternalCleanupAdd(&receipt,doc_render_block_free(renderer,&row->block));free(row);
-    return xuiInternalCleanupEnd(NULL,&receipt);
+    if (!row) return;
+    doc_rows_dispose_structure(renderer, row->left, receipt);
+    doc_rows_dispose_structure(renderer, row->right, receipt);
+    if (row->block.cache_bytes)
+        xuiInternalCleanupAdd(receipt, doc_render_block_free(renderer, &row->block));
+    free(row);
 }
 static int doc_rows_free(xui_document_renderer renderer,doc_source_row* row)
 {
-    bool complete=false;int prepared=doc_rows_paint_prepare(renderer,row,&complete);if(!complete)return prepared;
-    xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
-    xuiInternalCleanupAdd(&receipt,doc_rows_dispose_structure(renderer,row));return xuiInternalCleanupEnd(NULL,&receipt);
+    xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
+    doc_rows_dispose_structure(renderer,row,&receipt);
+    return xuiInternalCleanupEnd(NULL,&receipt);
 }
-static int doc_rows_range_prepare(xui_document_renderer renderer,doc_source_row* row,size_t first,size_t end,bool* complete)
-{
-    *complete=true;if(!row || first>=end)return XUI_OK;
-    size_t left=row->left ? row->left->count:0;
-    bool a=true,b=true,c=true;xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);int status;
-    if(first<left){status=doc_rows_range_prepare(renderer,row->left,first,end<left ? end:left,&a);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
-    if(first<=left && end>left){status=doc_render_block_prepare(renderer,&row->block,&b);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
-    if(end>left+1){status=doc_rows_range_prepare(renderer,row->right,first>left+1 ? first-left-1:0,end-left-1,&c);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
-    doc_rows_update(row);*complete=a&&b&&c;status=xuiInternalCleanupEnd(NULL,&receipt);
-    return status!=XUI_OK ? status:*complete ? XUI_OK:XUI_STATUS_DEFERRED;
-}
-
 static void doc_render_release_block(xui_document_renderer r, doc_render_block* b)
 {
     size_t bytes = b->cache_bytes;

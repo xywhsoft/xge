@@ -1660,6 +1660,15 @@ int __wrap_xuiInternalTextShapeReady(const xui_text_shape_t* shape, bool managed
     if (busy_long_line && shape->iClusterCount > 1024) return XUI_ERROR_BUSY;
     return __real_xuiInternalTextShapeReady(shape, managed);
 }
+int __real_xuiInternalTextShapeFreeOutcome(xui_text_shape_t*, bool*, bool*);
+int __wrap_xuiInternalTextShapeFreeOutcome(xui_text_shape_t* shape, bool* consumed, bool* called)
+{
+    if (busy_long_line && shape->iClusterCount > 1024) {
+        *consumed = *called = false;
+        return XUI_ERROR_BUSY;
+    }
+    return __real_xuiInternalTextShapeFreeOutcome(shape, consumed, called);
+}
 static void shifted_source_line_prefix(xui_context context)
 {
     static const char head[] = "one\ntwo\nthree\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n";
@@ -1725,7 +1734,11 @@ static void shifted_source_line_prefix(xui_context context)
         hit.iOffset == p.iOffset);
     CHECK(xuiDocumentRendererGetSize(reused, &size, &exact) == XUI_OK &&
         !exact);
-    xuiDocumentRendererRelease(reused);
+    bool consumed = true;
+    busy_long_line = 1;
+    CHECK(xuiDocumentRendererReleaseOwnerChecked(reused, &consumed) == XUI_STATUS_DEFERRED && !consumed);
+    busy_long_line = 0;
+    CHECK(xuiDocumentRendererReleaseOwnerChecked(reused, &consumed) == XUI_OK && consumed);
     xuiDocumentRendererRelease(fresh);
     CHECK(xuiDocumentCancelPrepare(document) == XUI_OK);
     xuiDocumentPrepareRelease(prepare);
