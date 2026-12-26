@@ -63,12 +63,11 @@ typedef struct doc_mark_edge {
 static void doc_mark_visit(doc_state* s, doc_node* n, doc_mark_collect* c,
     doc_mark_edge* left, doc_mark_edge* right)
 {
-    uint64_t i, start = 0, end = doc_seq_size(n->children);
+    uint64_t i, start = 0, end;
     if (doc_inline_query_kind(n, c->links)) {
-        uint64_t length = doc_seq_size(n->text);
-        if ((left && left->offset == length) || (right && !right->offset)) return;
+        if ((left && left->offset == doc_seq_size(n->text)) || (right && !right->offset)) return;
         if (c->reading) {
-            doc_inline_read(c, s, n, !length && n->kind == XUI_DOC_TEXT);
+            doc_inline_read(c, s, n, !n->text && n->kind == XUI_DOC_TEXT);
             return;
         }
         if (c->count == c->capacity) {
@@ -79,9 +78,10 @@ static void doc_mark_visit(doc_state* s, doc_node* n, doc_mark_collect* c,
             c->targets = targets; c->capacity = capacity;
         }
         c->targets[c->count++] = (doc_mark_target){n->id,
-            left ? left->offset : 0, right ? right->offset : length};
+            left ? left->offset : 0, right ? right->offset : doc_seq_size(n->text)};
         return;
     }
+    end = doc_seq_size(n->children);
     if (!end) return;
     if (left) {
         if (left->depth) start = doc_child_index(n, left->path[--left->depth]->id);
