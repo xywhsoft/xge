@@ -11,11 +11,21 @@ typedef struct doc_mark_collect {
     /* Readers fold each leaf in place. Only edits need stable target IDs. */
     int reading, presence_only, has_text;
     uint32_t common, mixed;
+    doc_block_fields* blocks;
     xui_doc_text_style_query_t* style;
     xui_doc_link_info_t* link;
 } doc_mark_collect;
 
-static void doc_inline_read(doc_mark_collect*, doc_state*, doc_node*, int empty);
+static void doc_inline_read_style_or_link(doc_mark_collect*, doc_state*, doc_node*, int empty);
+static inline void doc_inline_read(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
+{
+    if (c->style || c->link) { doc_inline_read_style_or_link(c, state, n, empty); return; }
+    uint32_t marks = n->attrs->iMarks;
+    if (!c->count++) c->common = marks;
+    c->mixed |= c->common ^ marks;
+    c->common &= marks;
+    c->has_text |= !empty;
+}
 
 static int doc_inline_query_kind(const doc_node* node, int links)
 {
@@ -81,6 +91,8 @@ static void doc_mark_visit(doc_state* s, doc_node* n, doc_mark_collect* c,
             left ? left->offset : 0, right ? right->offset : doc_seq_size(n->text)};
         return;
     }
+    if (c->blocks && (n->kind == XUI_DOC_PARAGRAPH || n->kind == XUI_DOC_HEADING))
+        doc_read_block_fields(c->blocks, s, n);
     end = doc_seq_size(n->children);
     if (!end) return;
     if (left) {
@@ -105,6 +117,10 @@ static void doc_collect_marks(doc_state* s, const xui_doc_range_t* range, int or
     doc_node* a = doc_index_get(s->index, first->iNodeId);
     doc_node* b = doc_index_get(s->index, last->iNodeId);
     if (first->iKind == XUI_DOC_POSITION_SOURCE) { c->error = XUI_DOC_ERROR_DOMAIN; return; }
+    /* A gap span in one container or a range between text leaves visits
+     * exactly the selected paragraphs. Other endpoints need block resolution. */
+    if (a != b && c->blocks && (!a || !b || a->kind != XUI_DOC_TEXT || b->kind != XUI_DOC_TEXT))
+        c->blocks = NULL;
     left.offset = first->iOffset; right.offset = last->iOffset;
     left.depth = right.depth = 0;
     if (a != b) {
@@ -357,9 +373,10 @@ static int doc_read_range(xui_document_snapshot snapshot, const xui_doc_range_t*
     return c->error;
 }
 int doc_query_marks(xui_document_snapshot snapshot, const xui_doc_range_t* range,
-    const int* known_order, uint32_t* common, uint32_t* mixed, int* has_text)
+    const int* known_order, uint32_t* common, uint32_t* mixed, int* has_text, doc_block_fields* blocks)
 {
     doc_mark_collect c = {.presence_only = !common};
+    if (blocks && snapshot->state->profile == XUI_DOCUMENT_RICH) c.blocks = blocks;
     int result = doc_read_range(snapshot, range, known_order, &c);
     if (common) { *common = c.common; *mixed = c.mixed; }
     if (has_text) *has_text = c.has_text;
@@ -368,7 +385,7 @@ int doc_query_marks(xui_document_snapshot snapshot, const xui_doc_range_t* range
 XUI_API int xuiDocumentSnapshotQueryMarks(xui_document_snapshot snapshot, const xui_doc_range_t* range, uint32_t* common, uint32_t* mixed)
 {
     if (!snapshot || !range || !common || !mixed) return XUI_ERROR_INVALID_ARGUMENT;
-    return doc_query_marks(snapshot, range, NULL, common, mixed, NULL);
+    return doc_query_marks(snapshot, range, NULL, common, mixed, NULL, NULL);
 }
 XUI_API int xuiDocumentSnapshotQueryLink(xui_document_snapshot snapshot, const xui_doc_range_t* range,
     xui_doc_link_info_t* out)
@@ -618,13 +635,13 @@ XUI_API int xuiDocumentTxnClearFormatting(xui_document_transaction t,
     doc_free(c.targets);
     return result == XUI_OK ? result : doc_txn_fail(t, result);
 }
-static void doc_inline_read(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
+static void doc_inline_read_style_or_link(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
 {
     /* Interior empty text contributes marks, but no text style or link.
      * A collapsed caret still inherits all three from its adjacent run. */
+    if (empty) return;
     if (c->style) {
         xui_doc_text_style_t current;
-        if (empty) return;
         if (!c->style->bHasText) {
             doc_text_style_read(&c->style->tStyle, state, n);
             c->style->bHasText = 1;
@@ -632,10 +649,10 @@ static void doc_inline_read(doc_mark_collect* c, doc_state* state, doc_node* n, 
             doc_text_style_read(&current, state, n);
             c->style->iMixedFields |= doc_text_style_differences(&c->style->tStyle, &current);
         }
-    } else if (c->link) {
+    } else {
         xui_doc_link_info_t* out = c->link;
         int linked = !!(n->attrs->iMarks & XUI_DOC_LINK);
-        if (empty || (out->bMixed && !out->bLinked)) return;
+        if (out->bMixed && !out->bLinked) return;
         const char* uri = doc_string(n->kind == XUI_DOC_IMAGE ? n->link_target : n->resource);
         const char* title = doc_string(n->kind == XUI_DOC_IMAGE ? n->link_title : n->title);
         if (!c->count++) {
@@ -646,12 +663,6 @@ static void doc_inline_read(doc_mark_collect* c, doc_state* state, doc_node* n, 
             out->bMixed = 1; out->bLinked &= linked;
             out->sUri = out->sTitle = NULL;
         }
-    } else {
-        uint32_t marks = n->attrs->iMarks;
-        if (!c->count++) c->common = marks;
-        c->mixed |= c->common ^ marks;
-        c->common &= marks;
-        c->has_text |= !empty;
     }
 }
 XUI_API int xuiDocumentSnapshotQueryTextStyle(xui_document_snapshot snapshot, const xui_doc_range_t* range,

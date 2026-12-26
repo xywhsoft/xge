@@ -8,8 +8,9 @@ typedef struct doc_accessible_cache doc_accessible_cache;
  * resolve their own availability, pending formatting and read-only state. */
 typedef struct doc_command_batch {
     xui_doc_range_t selection;
-    int order, marks_ready, has_text, can_create_list;
-    uint32_t common, mixed, headings, alignments;
+    int order, marks_ready, has_text, can_create_list, want_blocks;
+    uint32_t common, mixed;
+    doc_block_fields blocks;
 } doc_command_batch;
 int doc_editor_query_item(xui_widget, uint32_t, xui_doc_command_state_t*, doc_command_batch*);
 typedef struct doc_view_data {

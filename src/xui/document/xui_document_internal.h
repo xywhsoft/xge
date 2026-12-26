@@ -604,7 +604,15 @@ xui_doc_position_t doc_markdown_resolve_caret(xui_document_transaction, doc_stat
 typedef int (*doc_block_visitor)(void*, const doc_node*, uint64_t index);
 /* Pass an order only for endpoints already compared against this state. */
 int doc_visit_blocks(doc_state*, const xui_doc_range_t*, const int*, doc_block_visitor, void*);
-int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, const int*, uint32_t*, uint32_t*, int*);
+typedef struct doc_block_fields { uint32_t headings, alignments; } doc_block_fields;
+/* Heading-only queries omit the state to skip inherited alignment. */
+static inline void doc_read_block_fields(doc_block_fields* fields, const doc_state* s, const doc_node* n)
+{
+    fields->headings |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
+    if (s) fields->alignments |= 1u << doc_effective_alignment(s, n);
+}
+int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, const int*,
+    uint32_t*, uint32_t*, int*, doc_block_fields*);
 int doc_quote_range_can(doc_state*, const xui_doc_range_t*);
 int doc_move_block_range_can(doc_state*, const xui_doc_range_t*, int down);
 int doc_list_create_range_can(doc_state*, const xui_doc_range_t*, uint32_t, uint64_t);

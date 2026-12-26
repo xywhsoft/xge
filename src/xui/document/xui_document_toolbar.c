@@ -98,10 +98,18 @@ XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
     if (!doc_toolbar_valid(editor, toolbar)) return XUI_ERROR_INVALID_ARGUMENT;
     context = xuiWidgetGetContext(editor);
     count = xuiToolbarGetItemCount(toolbar);
+    for (i = count - 1; i >= 0; i--) {
+        const xui_toolbar_item_t* item = xuiToolbarGetItem(toolbar, i);
+        if (item && item->iType != XUI_TOOLBAR_ITEM_SEPARATOR &&
+            item->iValue >= XUI_DOC_EDIT_PARAGRAPH && item->iValue <= XUI_DOC_EDIT_ALIGN_JUSTIFY) {
+            batch.want_blocks = 1; break;
+        }
+    }
     for (i = 0; i < count; i++) {
         const xui_toolbar_item_t* item = xuiToolbarGetItem(toolbar, i);
         const doc_toolbar_command* command;
         xui_doc_command_state_t state = {0};
+        int checked;
         if (!item || item->iType == XUI_TOOLBAR_ITEM_SEPARATOR) continue;
         command = doc_toolbar_lookup((uint32_t)item->iValue);
         if (!command) continue;
@@ -110,9 +118,14 @@ XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
         if (result != XUI_OK) return result;
         result = xuiToolbarSetItemTooltip(toolbar, i,
             xuiTranslate(context, command->text_id));
-        if (result == XUI_OK) result = xuiToolbarSetItemEnabled(toolbar, i, state.bEnabled);
-        if (result == XUI_OK) result = xuiToolbarSetItemChecked(toolbar, i,
-            command->toggle && (state.bActive || state.bMixed));
+        if (result != XUI_OK) return result;
+        checked = command->toggle && (state.bActive || state.bMixed);
+        item = xuiToolbarGetItem(toolbar, i);
+        if (item && item->iType != XUI_TOOLBAR_ITEM_SEPARATOR &&
+            !!(item->iState & XUI_TOOLBAR_ITEM_ENABLED) == state.bEnabled &&
+            !!(item->iState & XUI_TOOLBAR_ITEM_CHECKED) == checked) continue;
+        result = xuiToolbarSetItemEnabled(toolbar, i, state.bEnabled);
+        if (result == XUI_OK) result = xuiToolbarSetItemChecked(toolbar, i, checked);
         if (result != XUI_OK) return result;
     }
     return XUI_OK;

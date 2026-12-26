@@ -1352,7 +1352,7 @@ static int doc_editor_inline_format_available(doc_editor_data* e, int order)
     }
     {
         int has_text, result = doc_query_marks(e->view.renderer->snapshot,
-            &e->view.selection, e->view.renderer->input ? NULL : &order, NULL, NULL, &has_text);
+            &e->view.selection, e->view.renderer->input ? NULL : &order, NULL, NULL, &has_text, NULL);
         return result != XUI_OK ? result : has_text ? XUI_OK : XUI_ERROR_UNSUPPORTED;
     }
 }
@@ -2563,7 +2563,7 @@ static int doc_editor_has_horizontal_neighbor(doc_state* s,
 }
 typedef struct doc_editor_block_query {
     doc_state* state;
-    uint32_t *headings, *alignments;
+    doc_block_fields fields;
     xui_doc_paragraph_spacing_state_t* spacing;
 } doc_editor_block_query;
 static int doc_editor_read_block(void* user, const doc_node* n, uint64_t index)
@@ -2575,10 +2575,7 @@ static int doc_editor_read_block(void* user, const doc_node* n, uint64_t index)
         if (!index) { spacing->bUseDefault = def; spacing->fValue = n->attrs->fParagraphSpacing; }
         else if (spacing->bUseDefault != def || (!def && spacing->fValue != n->attrs->fParagraphSpacing))
             spacing->bMixed = 1;
-    } else {
-        if (q->headings) *q->headings |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
-        if (q->alignments) *q->alignments |= 1u << doc_effective_alignment(q->state, n);
-    }
+    } else doc_read_block_fields(&q->fields, q->state, n);
     return XUI_OK;
 }
 static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
@@ -2595,7 +2592,8 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
     } else {
         result = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor, &e->view.selection.tCaret, &order);
         if (result != XUI_OK) return result;
-        if (batch) *batch = (doc_command_batch){.selection = e->view.selection, .order = order};
+        if (batch) *batch = (doc_command_batch){.selection = e->view.selection,
+            .order = order, .want_blocks = batch->want_blocks};
     }
     state->bEnabled = 1;
     if (doc_editor_blocked(e) && command != XUI_DOC_EDIT_COPY && command != XUI_DOC_EDIT_SELECT_ALL) state->iDisabledReason = XUI_DOC_ERROR_BUSY;
@@ -2781,10 +2779,9 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         if (e->view.renderer->mode != XUI_DOC_VISUAL || (align && s->profile != XUI_DOCUMENT_RICH))
             state->iDisabledReason = align ? XUI_DOC_ERROR_UNREPRESENTABLE : XUI_ERROR_UNSUPPORTED;
         else {
-            uint32_t levels = batch ? batch->headings : 0, alignments = batch ? batch->alignments : 0;
-            if (!levels) {
-                doc_editor_block_query q = {s, !align || batch ? &levels : NULL,
-                    align || batch ? &alignments : NULL, spacing};
+            doc_editor_block_query q = {.state = align || batch ? s : NULL, .spacing = spacing};
+            if (batch && batch->blocks.headings) q.fields = batch->blocks;
+            else {
                 result = doc_visit_blocks(s, &e->view.selection,
                     e->view.renderer->input ? NULL : &order, doc_editor_read_block, &q);
                 if (result == XUI_ERROR_UNSUPPORTED) {
@@ -2793,9 +2790,10 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                         if (spacing) spacing->bUseDefault = 1;
                     } else state->iDisabledReason = result;
                 } else if (result != XUI_OK) return result;
-                if (batch) { batch->headings = levels; batch->alignments = alignments; }
+                if (batch) batch->blocks = q.fields;
             }
-            uint32_t values = align ? alignments : levels, bit = 1u << (align ? alignment : heading);
+            uint32_t values = align ? q.fields.alignments : q.fields.headings;
+            uint32_t bit = 1u << (align ? alignment : heading);
             state->bActive = values == bit;
             state->bMixed = !state->bActive && (values & bit);
         }
@@ -2811,7 +2809,9 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
             common = batch->common; mixed = batch->mixed; has_text = batch->has_text;
         } else {
             result = doc_query_marks(e->view.renderer->snapshot, &e->view.selection,
-                e->view.renderer->input ? NULL : &order, &common, &mixed, &has_text);
+                e->view.renderer->input ? NULL : &order, &common, &mixed, &has_text,
+                batch && batch->want_blocks && !batch->blocks.headings &&
+                    !state->iDisabledReason && !e->view.renderer->input ? &batch->blocks : NULL);
             if (result != XUI_OK) return result;
             if (batch) {
                 batch->common = common; batch->mixed = mixed;

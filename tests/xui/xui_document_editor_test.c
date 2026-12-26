@@ -4419,7 +4419,7 @@ static void document_toolbar_cases(xui_context context)
     xui_rect_t item_rect, world;
     xui_widget root = NULL, editor = NULL, toolbar = NULL;
     xui_language custom_language = NULL;
-    uint64_t paragraph, leaf, list, count = 0;
+    uint64_t paragraph, leaf, heading, list, count = 0;
     uint32_t common = 0, mixed = 0;
     int bold, undo, center, separator, bullet, number, task, indent, click_x, click_y;
     char english[128];
@@ -4434,6 +4434,9 @@ static void document_toolbar_cases(xui_context context)
     node.iKind = XUI_DOC_TEXT; node.sText = "alpha"; node.iTextBytes = 5;
     CHECK(xuiDocumentTxnInsertNode(transaction, paragraph, XUI_DOCUMENT_APPEND,
         &node, &leaf) == XUI_OK);
+    node = (xui_doc_node_desc_t){.iSize = sizeof(node), .iKind = XUI_DOC_HEADING,
+        .tAttributes = {.iHeadingLevel = 2, .iAlignment = 1}};
+    CHECK(xuiDocumentTxnInsertNode(transaction, 1, XUI_DOCUMENT_APPEND, &node, &heading) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(transaction, NULL) == XUI_OK);
     xuiDocumentTxnRelease(transaction); transaction = NULL;
     CHECK(xuiWidgetCreate(context, &root) == XUI_OK &&
@@ -4470,6 +4473,15 @@ static void document_toolbar_cases(xui_context context)
         xuiToolbarIsItemEnabled(toolbar, undo) &&
         xuiToolbarIsItemEnabled(toolbar, bold) &&
         !xuiToolbarGetItemChecked(toolbar, bold));
+    /* An empty heading contributes block styles even without a marked leaf. */
+    CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_SELECT_ALL) == XUI_OK &&
+        xuiDocumentEditorSyncToolbar(editor, toolbar) == XUI_OK &&
+        xuiToolbarGetItemChecked(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_HEADING_2)) &&
+        xuiToolbarGetItemChecked(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_PARAGRAPH)) &&
+        xuiToolbarGetItemChecked(toolbar, center) &&
+        xuiToolbarGetItemChecked(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_ALIGN_LEFT)));
+    CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK &&
+        xuiDocumentEditorSyncToolbar(editor, toolbar) == XUI_OK && !xuiToolbarGetItemChecked(toolbar, center));
     separator = bold - 1;
     CHECK(separator >= 0 && xuiToolbarGetItem(toolbar, separator)->iType ==
         XUI_TOOLBAR_ITEM_SEPARATOR &&
