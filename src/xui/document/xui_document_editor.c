@@ -2410,12 +2410,8 @@ static int doc_editor_quote_range_can(doc_state* s, const xui_doc_range_t* range
 }
 static doc_node* doc_editor_cell_ancestor(doc_state* s, const xui_doc_position_t* position)
 {
-    doc_node* cell;
-    if (position->iKind == XUI_DOC_POSITION_SOURCE) return NULL;
-    cell = doc_index_get(s->index, position->iNodeId);
-    while (cell && cell->kind != XUI_DOC_CELL)
-        cell = cell->parent ? doc_index_get(s->index, cell->parent) : NULL;
-    return cell;
+    return position->iKind == XUI_DOC_POSITION_SOURCE ? NULL :
+        doc_render_cell_ancestor(s, position->iNodeId);
 }
 static int doc_editor_table_context(doc_state* s, const xui_doc_position_t* position,
     doc_table_cell_slot* slot)
@@ -2473,10 +2469,7 @@ static uint64_t doc_editor_table_neighbor(doc_state* s, const xui_doc_position_t
 {
     doc_node *cell, *row, *table;
     uint64_t cell_index, row_index, rows;
-    if (position->iKind == XUI_DOC_POSITION_SOURCE) return 0;
-    cell = doc_index_get(s->index, position->iNodeId);
-    while (cell && cell->kind != XUI_DOC_CELL)
-        cell = cell->parent ? doc_index_get(s->index, cell->parent) : NULL;
+    cell = doc_editor_cell_ancestor(s, position);
     if (!cell || !(row = doc_index_get(s->index, cell->parent)) || row->kind != XUI_DOC_ROW ||
         !(table = doc_index_get(s->index, row->parent)) || table->kind != XUI_DOC_TABLE) return 0;
     cell_index = doc_child_index(row, cell->id);
@@ -3361,15 +3354,14 @@ static int doc_editor_composition(doc_editor_data* e, const xui_event_t* event)
     xuiDocumentPrepareRelease(preview); xuiDocumentSnapshotRelease(snapshot); xuiDocumentRendererRelease(renderer); xuiDocumentTxnRelease(t); return result;
 }
 static int doc_editor_vertical_line(xui_document_renderer renderer,
-    double x, const xui_doc_rect_t* caret, int down,
+    double x, const xui_doc_rect_t* caret, int down, int ctrl,
     xui_doc_position_t* position)
 {
     double center = caret->y + caret->height * .5;
-    double y = doc_render_adjacent_y(renderer, center, down);
-    double step = fmax(1, caret->height * .5), same = 0, different = 0;
+    double y, step = fmax(1, caret->height * .5), same = 0, different = 0;
     unsigned remaining = 24;
-    if (y == center) return XUI_OK;
-    if (y >= 0) return xuiDocumentRendererHitTest(renderer, x, y, position);
+    int indexed = doc_render_vertical_move(renderer, x, center, down, position);
+    if (indexed != XUI_ERROR_NOT_FOUND) return indexed;
 
     /* Without a text-line index, bracket the next row across padding and
      * paragraph gaps, then bisect to avoid skipping a short intervening row. */
@@ -3387,7 +3379,7 @@ static int doc_editor_vertical_line(xui_document_renderer renderer,
         if (overlap <= .001 && (down ? rect.y + rect.height * .5 > center :
                                       rect.y + rect.height * .5 < center)) {
             *position = candidate;
-            if (!same) break;
+            if (!same) return XUI_OK;
             if (!different) remaining = 32;
             different = step;
         } else {
@@ -3397,6 +3389,8 @@ static int doc_editor_vertical_line(xui_document_renderer renderer,
         if (different && different - same <= .25) break;
         step = different ? same + (different - same) * .5 : step * 2;
     }
+    if (!different && !ctrl && renderer->mode == XUI_DOC_VISUAL)
+        doc_editor_table_vertical(renderer->snapshot->state, position, down, position);
     return XUI_OK;
 }
 static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
@@ -3483,7 +3477,6 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
             if (result != XUI_OK) return result;
         }
     } else if (key == XUI_KEY_UP || key == XUI_KEY_DOWN || key == XUI_KEY_HOME || key == XUI_KEY_END || key == XUI_KEY_PAGE_UP || key == XUI_KEY_PAGE_DOWN) {
-        xui_doc_position_t before = p;
         xui_doc_rect_t caret; xui_rect_t content = xuiWidgetGetContentRect(w); double x, y;
         result = doc_view_layout(&e->view); if (result != XUI_OK) return result;
         result = xuiDocumentRendererGetCaretRect(e->view.renderer, &p, &caret); if (result != XUI_OK) return result;
@@ -3519,15 +3512,10 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
         }
         if (key == XUI_KEY_UP || key == XUI_KEY_DOWN)
             result = doc_editor_vertical_line(e->view.renderer, x, &caret,
-                key == XUI_KEY_DOWN, &p);
+                key == XUI_KEY_DOWN, ctrl, &p);
         else result = xuiDocumentRendererHitTest(e->view.renderer,
             x, fmax(0, y), &p);
         if (result != XUI_OK) return result;
-        if ((key == XUI_KEY_UP || key == XUI_KEY_DOWN) && !ctrl &&
-            e->view.renderer->mode == XUI_DOC_VISUAL &&
-            p.iKind == before.iKind && p.iNodeId == before.iNodeId && p.iOffset == before.iOffset)
-            doc_editor_table_vertical(e->view.renderer->snapshot->state, &before,
-                key == XUI_KEY_DOWN, &p);
     } else return XUI_ERROR_NOT_FOUND;
 select:
     doc_editor_break_group(e);

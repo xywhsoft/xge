@@ -371,9 +371,15 @@ int doc_render_live_input_to_base(xui_document_renderer, uint64_t, uint64_t*);
 int doc_render_live_position_source(xui_document_renderer, const xui_doc_position_t*, uint64_t*);
 int doc_render_compare(xui_document_renderer, const xui_doc_position_t*, const xui_doc_position_t*, int*);
 int doc_render_copy_range(xui_document_renderer, const xui_doc_range_t*, char**, uint64_t*);
-/* Center of the adjacent indexed row, unchanged y at a document edge,
- * or a negative value when geometry probing is required. */
-double doc_render_adjacent_y(xui_document_renderer, double y, int down);
+static inline doc_node* doc_render_cell_ancestor(doc_state* state, uint64_t id)
+{
+    doc_node* node = doc_index_get(state->index, id);
+    while (node && node->kind != XUI_DOC_CELL)
+        node = node->parent ? doc_index_get(state->index, node->parent) : NULL;
+    return node;
+}
+/* NOT_FOUND requests geometry probing for unindexed or nested content. */
+int doc_render_vertical_move(xui_document_renderer, double, double, int, xui_doc_position_t*);
 /* Visual arrows consume intact rendered graphemes. Logical deletion/word
  * navigation keep the original edit projection. NOT_FOUND selects that path;
  * logical_right reflects paragraph direction at a visual row boundary. */

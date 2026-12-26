@@ -1690,9 +1690,7 @@ static int doc_view_table_position_slot(doc_state* state,
 {
     doc_node* node;
     if (position->iKind == XUI_DOC_POSITION_SOURCE) return XUI_ERROR_NOT_FOUND;
-    node = doc_index_get(state->index, position->iNodeId);
-    while (node && node->kind != XUI_DOC_CELL)
-        node = node->parent ? doc_index_get(state->index, node->parent) : NULL;
+    node = doc_render_cell_ancestor(state, position->iNodeId);
     return node ? doc_table_locate_cell(state, node->id, slot) : XUI_ERROR_NOT_FOUND;
 }
 int doc_view_extend_table_selection(doc_view_data* v, int key)

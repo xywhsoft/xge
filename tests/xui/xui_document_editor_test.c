@@ -1985,7 +1985,40 @@ static void table_navigation_editor_cases(xui_context context)
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
     { xui_doc_node_info_t info = {0}; info.iSize = sizeof(info);
       CHECK(xuiDocumentSnapshotGetNode(snapshot, table, &info) == XUI_OK && info.iChildCount == 2); }
+    cells[4] = table_cell_text(snapshot, table, 1, 2);
     xuiDocumentSnapshotRelease(snapshot);
+
+    /* A taller neighbour must not attract Down past the last row.
+     * Inside that neighbour Shift+Down still selects exactly one line. */
+    {
+        const char lines[] = "A中B\nA中B\nA中B\nA中B";
+        xui_doc_renderer_stats_t before = {.iSize = sizeof(before)}, after = {.iSize = sizeof(after)};
+        CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
+            xuiDocumentTxnReplaceText(txn, cells[3], 0, 0, "A中B", 5) == XUI_OK &&
+            xuiDocumentTxnReplaceText(txn, cells[4], 0, 0, lines, sizeof(lines) - 1) == XUI_OK &&
+            xuiDocumentTxnCommit(txn, NULL) == XUI_OK);
+        xuiDocumentTxnRelease(txn);
+        revision = xuiDocumentGetRevision(document);
+        select_table_text(editor, cells[3]);
+        key.iKey = XUI_KEY_DOWN; key.iModifiers = XUI_MOD_SHIFT;
+        CHECK(xuiDocumentViewGetRenderStats(editor, &before) == XUI_OK &&
+            xuiDispatchEvent(context, &key) == XUI_OK &&
+            xuiDocumentViewGetSelection(editor, &selection) == XUI_OK);
+        CHECK(selection.tAnchor.iNodeId == cells[3] && selection.tCaret.iNodeId == cells[3] &&
+            !selection.tCaret.iOffset && !selection.tAnchor.iOffset);
+        CHECK(xuiDocumentViewGetRenderStats(editor, &after) == XUI_OK &&
+            after.iHitFragmentsExamined - before.iHitFragmentsExamined < 16);
+        select_table_text(editor, cells[4]);
+        CHECK(xuiDispatchEvent(context, &key) == XUI_OK &&
+            xuiDocumentViewGetSelection(editor, &selection) == XUI_OK);
+        CHECK(selection.tAnchor.iNodeId == cells[4] && !selection.tAnchor.iOffset &&
+            selection.tCaret.iNodeId == cells[4] && selection.tCaret.iOffset == 6);
+        key.iKey = XUI_KEY_UP;
+        CHECK(xuiDispatchEvent(context, &key) == XUI_OK &&
+            xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
+            selection.tCaret.iNodeId == cells[4] && !selection.tCaret.iOffset &&
+            xuiDocumentGetRevision(document) == revision);
+    }
     xuiWidgetDestroy(editor); xuiDocumentRelease(document);
 
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);

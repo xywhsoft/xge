@@ -2495,9 +2495,9 @@ static const doc_render_block* doc_render_text_lines(xui_document_renderer r, si
     /* Table row bounds can contain many text lines per cell. */
     return b && b->measured && b->lines_sorted && b->line_count && !b->row_boxes ? b : NULL;
 }
-double doc_render_adjacent_y(xui_document_renderer r, double y, int down)
+static double doc_render_adjacent_y(xui_document_renderer r, size_t index, double y, int down)
 {
-    size_t index = doc_render_block_at(r, y), line;
+    size_t line;
     const doc_render_block* b = doc_render_text_lines(r, index);
     double top;
     if (!b) return -1;
@@ -2799,6 +2799,8 @@ static int doc_render_hit_block(xui_document_renderer r, double y, size_t* index
     } while (height != (*block)->height && doc_render_block_at(r, y) != *index);
     return XUI_OK;
 }
+static int doc_render_hit_position(xui_document_renderer, doc_render_block*, uint64_t,
+    size_t, double, double, xui_doc_position_t*);
 static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc_position_t* out)
 {
     size_t index, i, first, end, best = SIZE_MAX; doc_render_block* b; uint64_t cell = 0;
@@ -2869,6 +2871,11 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         }
     }
 resolved:
+    return doc_render_hit_position(r, b, cell, best, x, top, out);
+}
+static int doc_render_hit_position(xui_document_renderer r, doc_render_block* b,
+    uint64_t cell, size_t best, double x, double top, xui_doc_position_t* out)
+{
     if (best == SIZE_MAX) doc_render_position(r, cell ? cell : b->node, b->source_line ? b->source_start : 0, out);
     else {
         size_t cluster_first, cluster_end;
@@ -3633,6 +3640,45 @@ static int doc_render_caret_row(xui_document_renderer r, doc_render_block* block
     *first = doc_render_row_first(block, head);
     return XUI_OK;
 }
+/* A table row may contain several visual lines. Walk those lines first,
+ * then cross the current cell's border at the remembered horizontal goal. */
+int doc_render_vertical_move(xui_document_renderer r, double x, double y,
+    int down, xui_doc_position_t* position)
+{
+    size_t index = doc_render_block_at(r, y), first, end;
+    doc_render_block* b = r->mode == XUI_DOC_VISUAL ? doc_render_block_at_index(r, index) : NULL;
+    if (!b || !b->row_boxes) {
+        double target = doc_render_adjacent_y(r, index, y, down);
+        if (target < 0) return XUI_ERROR_NOT_FOUND;
+        return target == y ? XUI_OK : xuiDocumentRendererHitTest(r, x, target, position);
+    }
+    int result = doc_render_caret_row(r, b, position, &first, &end);
+    if (result != XUI_OK) return result;
+    doc_state* state = r->snapshot->state;
+    doc_node* cell = doc_render_cell_ancestor(state, b->fragments[first].node);
+    if (!cell) return XUI_ERROR_NOT_FOUND;
+    double top = doc_render_height_before(r, index);
+    if (down ? end < b->fragment_count : first > 0) {
+        size_t at = down ? end : first - 1;
+        doc_node* other = doc_render_cell_ancestor(state, b->fragments[at].node);
+        if (other == cell) {
+            first = down ? at : doc_render_row_first(b, at);
+            end = b->fragments[at].line_end;
+            size_t best = doc_render_first_at_x(b, first, end, x, 1, &r->stats.iHitFragmentsExamined);
+            return doc_render_hit_position(r, b, cell->id, best, x, top, position);
+        }
+        /* Entering a nested table requires the physical column under x. */
+        if (other && doc_render_node_descends(state, other->id, cell->id)) return XUI_ERROR_NOT_FOUND;
+    }
+    const doc_box* box = doc_render_cell_box(b, cell->id);
+    if (!box || box->table != b->node) return XUI_ERROR_NOT_FOUND;
+    y = top + box->y + (down ? box->height + .001 : -.001);
+    if (y < 0 || y >= doc_render_height_before(r, r->count)) return XUI_OK;
+    /* Before sizing, the view lays out at unit width. Its text padding
+     * exceeds the cell width, so follow the leading column of a span. */
+    x = r->width <= 1 ? box->x : fmax(box->x, fmin(x, nextafter(box->x + box->width, box->x)));
+    return xuiDocumentRendererHitTest(r, x, y, position);
+}
 int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
     int right, xui_doc_position_t* out, int* logical_right)
 {
@@ -3679,9 +3725,7 @@ int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
     edge = &block->fragments[at];
     if (block->box_count && block->boxes[block->box_count - 1].table) {
         doc_state* s = r->snapshot->state;
-        doc_node* node = doc_index_get(s->index, block->fragments[first].node);
-        while (node && node->kind != XUI_DOC_CELL)
-            node = node->parent ? doc_index_get(s->index, node->parent) : NULL;
+        doc_node* node = doc_render_cell_ancestor(s, block->fragments[first].node);
         if (node && !doc_render_node_descends(s, edge->node, node->id)) return XUI_ERROR_NOT_FOUND;
     }
     left = *logical_right != !!(edge->bidi_base & 1);
