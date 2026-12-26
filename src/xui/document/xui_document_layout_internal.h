@@ -54,6 +54,11 @@ typedef struct doc_render_line {
     size_t first, end; /* Contiguous fragment range on one visual line. */
     double top, bottom;
 } doc_render_line;
+/* Table content (including nested boxes) precedes the outer cell borders.
+ * Each group is contiguous in cell order after row relocation. */
+typedef struct doc_table_boxes {
+    uint32_t first[2], end[2];
+} doc_table_boxes;
 typedef struct doc_shape_context {
     uint64_t node, source_bytes;
     char* text;
@@ -152,15 +157,16 @@ typedef struct doc_render_block {
     doc_paragraph_projection* continuation; /* Cached Unicode break stream. */
     doc_shape_context** contexts; size_t context_count, context_capacity, context_cursor;
     doc_shape_context* layout_context; /* Borrowed while measuring one paragraph. */
-    int object_dependent; /* Retained after cache eviction for resource-height anchoring. */
     size_t slice_count; /* Number of contiguous slices, stored on the first slice. */
     doc_render_run* runs; size_t run_count, run_capacity;
     size_t run_cursor;
     doc_fragment* fragments; size_t fragment_count, fragment_capacity;
     size_t* visual_fragments; size_t visual_capacity; /* Per-line permutation of logical fragments. */
     xui_text_bidi layout_bidi; /* Borrowed only while laying out one paragraph. */
+    int object_dependent; /* Retained after cache eviction for resource-height anchoring. */
     int layout_error;
     doc_render_line* lines; size_t line_count, line_capacity;
+    doc_table_boxes* row_boxes; /* Borrowed tail of lines for table rows only. */
     doc_render_paint_group* paint_groups; size_t paint_group_count, paint_group_capacity;
     doc_render_paint_seed* paint_seeds; size_t paint_seed_count, paint_seed_capacity;
     doc_render_paint_variant* variants;

@@ -2471,39 +2471,49 @@ static void doc_render_position(xui_document_renderer r, uint64_t id, uint64_t o
     }
 }
 static int doc_render_node_descends(doc_state* state, uint64_t id, uint64_t ancestor);
-static void doc_render_visible_fragments(const doc_render_block* b,
-    double first_y, double last_y, size_t* first, size_t* end)
+static size_t doc_render_first_line(const doc_render_block* b, double y)
 {
-    size_t low = 0, high = b->line_count, begin, finish;
-    *first = 0; *end = b->fragment_count;
-    if (!b->lines_sorted || !b->line_count) return;
-    while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        if (b->lines[middle].bottom < first_y) low = middle + 1;
-        else high = middle;
-    }
-    begin = low; high = b->line_count;
-    while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        if (b->lines[middle].top <= last_y) low = middle + 1;
-        else high = middle;
-    }
-    finish = low;
-    *first = begin < b->line_count ? b->lines[begin].first : b->fragment_count;
-    *end = finish > begin ? b->lines[finish - 1].end : *first;
-}
-static void doc_render_hit_fragments(const doc_render_block* b,
-    double y, size_t* first, size_t* end)
-{
-    size_t low = 0, high = b->line_count, line;
-    *first = 0; *end = b->fragment_count;
-    if (!b->lines_sorted || !b->line_count) return;
+    size_t low = 0, high = b->line_count;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
         if (b->lines[middle].bottom < y) low = middle + 1;
         else high = middle;
     }
-    line = low < b->line_count ? low : b->line_count - 1;
+    return low;
+}
+typedef struct doc_box_ranges {
+    size_t first[2], end[2];
+} doc_box_ranges;
+static void doc_render_visible_ranges(const doc_render_block* b,
+    double first_y, double last_y, size_t* first, size_t* end, doc_box_ranges* boxes)
+{
+    size_t low, high = b->line_count, begin;
+    *boxes = (doc_box_ranges){.end = {b->box_count, 0}};
+    *first = 0; *end = b->fragment_count;
+    if (!b->lines_sorted || !b->line_count) return;
+    begin = low = doc_render_first_line(b, first_y);
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (b->lines[middle].top <= last_y) low = middle + 1;
+        else high = middle;
+    }
+    *first = begin < b->line_count ? b->lines[begin].first : b->fragment_count;
+    *end = low > begin ? b->lines[low - 1].end : *first;
+    if (b->row_boxes && low > begin) {
+        for (int k = 0; k < 2; k++) {
+            boxes->first[k] = b->row_boxes[begin].first[k];
+            boxes->end[k] = b->row_boxes[low - 1].end[k];
+        }
+    }
+}
+static void doc_render_hit_fragments(const doc_render_block* b,
+    double y, size_t* first, size_t* end)
+{
+    size_t line;
+    *first = 0; *end = b->fragment_count;
+    if (!b->lines_sorted || !b->line_count) return;
+    line = doc_render_first_line(b, y);
+    if (line == b->line_count) line--;
     if (line && y < b->lines[line].top &&
         y - b->lines[line - 1].bottom < b->lines[line].top - y) line--;
     *first = b->lines[line].first; *end = b->lines[line].end;
@@ -2679,10 +2689,29 @@ static xui_doc_rect_t doc_render_grapheme_caret(xui_document_renderer renderer,
     rect.width = 1;
     return rect;
 }
+static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
+    double x, double y, int smallest, size_t* first, size_t* end)
+{
+    const doc_box* best = NULL;
+    doc_box_ranges boxes;
+    if (!b->box_count || (b->box_count == 1 && b->boxes[0].kind != XUI_DOC_CELL)) return NULL;
+    /* Include both sides of a shared border before testing the exact bounds. */
+    doc_render_visible_ranges(b, y - top - .001, y - top + .001, first, end, &boxes);
+    for (int k = 0; k < 2; k++) {
+        for (size_t i = boxes.first[k]; i < boxes.end[k]; i++) {
+            const doc_box* box = &b->boxes[i];
+            if (box->kind != XUI_DOC_CELL || x < box->x || x >= box->x + box->width ||
+                y < top + box->y || y >= top + box->y + box->height) continue;
+            if (!smallest) return box;
+            if (!best || box->width * box->height < best->width * best->height) best = box;
+        }
+    }
+    return best;
+}
 static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc_position_t* out)
 {
     size_t index, i, first, end, best = SIZE_MAX; doc_render_block* b; uint64_t cell = 0;
-    double best_dy = DBL_MAX, best_dx = DBL_MAX, cell_area = DBL_MAX, top; int result;
+    double best_dy = DBL_MAX, best_dx = DBL_MAX, top; int result;
     if (!r || !r->snapshot || !out || !isfinite(x) || !isfinite(y)) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (!r->count) { doc_render_position(r, DOC_ROOT, 0, out); return XUI_OK; }
@@ -2696,16 +2725,9 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
     } while (doc_render_block_at(r, y) != index);
     result = doc_render_cover_line(r, index, b, x, 0);
     if (result != XUI_OK) return result;
-    for (i = 0; i < b->box_count; i++) {
-        doc_box* box = &b->boxes[i]; double area;
-        if (box->kind != XUI_DOC_CELL || x < box->x || x >= box->x + box->width ||
-            y < top + box->y || y >= top + box->y + box->height) continue;
-        area = box->width * box->height;
-        if (area < cell_area) { cell = box->node; cell_area = area; }
-    }
-    /* Include both sides of a shared border. Outside a table preserve
-     * nearest-text hits across rows with different amounts of padding. */
-    if (cell) doc_render_visible_fragments(b, y - top - .001, y - top + .001, &first, &end);
+    const doc_box* box = doc_render_cell_at(b, top, x, y, 1, &first, &end);
+    if (box) cell = box->node;
+    /* Outside a table, preserve nearest-text hits across padded rows. */
     else if (b->box_count && b->boxes[b->box_count - 1].table) {
         first = 0; end = b->fragment_count;
     } else doc_render_hit_fragments(b, y - top, &first, &end);
@@ -2832,7 +2854,7 @@ static int doc_render_cell_hit(xui_document_renderer r, const doc_box* box, doub
 }
 static int doc_impl_HitTestCell(xui_document_renderer r, double x, double y, xui_doc_cell_hit_t* out)
 {
-    size_t index, i; doc_render_block* block; double top; int result;
+    size_t index, first, end; doc_render_block* block; double top; int result;
     if (!r || !r->snapshot || !out || out->iSize != sizeof(*out) || !isfinite(x) || !isfinite(y))
         return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
@@ -2844,15 +2866,8 @@ static int doc_impl_HitTestCell(xui_document_renderer r, double x, double y, xui
         result = doc_render_materialize(r, index); if (result != XUI_OK) return result;
     } while (doc_render_block_at(r, y) != index);
     block = doc_render_block_at_index(r, index); top = doc_render_height_before(r, index);
-    for (i = 0; i < block->box_count; i++) {
-        const doc_box* box = &block->boxes[i]; double left, right, upper, lower;
-        if (box->kind != XUI_DOC_CELL) continue;
-        left = box->x; right = left + box->width;
-        upper = top + box->y; lower = upper + box->height;
-        if (x >= left && x < right && y >= upper && y < lower)
-            return doc_render_cell_hit(r, box, top, out);
-    }
-    return XUI_ERROR_NOT_FOUND;
+    const doc_box* box = doc_render_cell_at(block, top, x, y, 0, &first, &end);
+    return box ? doc_render_cell_hit(r, box, top, out) : XUI_ERROR_NOT_FOUND;
 }
 static int doc_impl_GetCellRect(xui_document_renderer r, xui_doc_node_id cell, xui_doc_cell_hit_t* out)
 {
@@ -4126,11 +4141,12 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         result = doc_render_cover_line(r, index, b,
             fmax(0, clip.fX + clip.fW - ox), 0);
         if (result != XUI_OK) break;
-        doc_render_visible_fragments(b, clip.fY - top - 1,
-            clip.fY + clip.fH - top + 1, &first_fragment, &end_fragment);
+        doc_box_ranges boxes;
+        doc_render_visible_ranges(b, clip.fY - top - 1,
+            clip.fY + clip.fH - top + 1, &first_fragment, &end_fragment, &boxes);
         doc_render_line_fragments_at_x(b, clip.fX - ox - 1,
             clip.fX + clip.fW - ox + 1, &first_fragment, &end_fragment);
-        for (i = b->box_count; i > 0; i--) {
+        for (int k = 1; k >= 0; k--) for (i = boxes.end[k]; i > boxes.first[k]; i--) {
             doc_box* box = &b->boxes[i - 1]; xui_rect_t rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);
             if (!doc_render_visible(rect, clip)) continue;
             uint32_t color = box->kind == XUI_DOC_RULE ? r->desc.iRuleColor :
@@ -4165,7 +4181,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             }
         }
         if (r->table_selection.iTableId) {
-            for (i = b->box_count; i > 0; i--) {
+            for (int k = 1; k >= 0; k--) for (i = boxes.end[k]; i > boxes.first[k]; i--) {
                 doc_box* box = &b->boxes[i - 1]; xui_rect_t rect;
                 if (!doc_render_cell_selected(r, box)) continue;
                 rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);

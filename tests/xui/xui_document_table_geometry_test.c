@@ -48,7 +48,7 @@ static void table_text_after_row_relocation(xui_context context,
     xui_document document; xui_document_transaction txn;
     xui_document_snapshot snapshot; xui_document_renderer renderer;
     xui_doc_position_t caret = {0}, hit = {0}; xui_doc_rect_t rect;
-    xui_doc_cell_hit_t bounds = {.iSize = sizeof(bounds)};
+    xui_doc_cell_hit_t bounds = {.iSize = sizeof(bounds)}, merged = {.iSize = sizeof(merged)};
     xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)}; xui_draw_context draw;
     uint64_t table, row, cell = 0, paragraph, text_id = 0, merged_text = 0; int i;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
@@ -60,13 +60,13 @@ static void table_text_after_row_relocation(xui_context context,
         text.iSize = sizeof(text); text.iKind = XUI_DOC_TEXT;
         text.sText = "sample"; text.iTextBytes = strlen(text.sText);
         if (!(i % 2)) {
-            cell = insert(txn, row, XUI_DOC_CELL, 2, 1, 0);
+            cell = insert(txn, row, XUI_DOC_CELL, 2, 1, 0x225566ff);
             paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
             CHECK(xuiDocumentTxnInsertNode(txn, paragraph, XUI_DOCUMENT_APPEND,
                 &text, &merged_text) == XUI_OK);
         }
         cell = insert(txn, row, XUI_DOC_CELL, 1, 1, 0);
-        paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
+        paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, i == 127 ? 0x776622ff : 0);
         CHECK(xuiDocumentTxnInsertNode(txn, paragraph, XUI_DOCUMENT_APPEND,
             &text, &text_id) == XUI_OK);
     }
@@ -89,10 +89,17 @@ static void table_text_after_row_relocation(xui_context context,
     /* The left cell starts a row earlier. Its text still owns the lower padding. */
     CHECK(xuiDocumentRendererHitTest(renderer, 10, rect.y, &hit) == XUI_OK &&
         hit.iNodeId == merged_text);
+    CHECK(xuiDocumentRendererHitTestCell(renderer, 10, rect.y, &merged) == XUI_OK &&
+        merged.iRow == 126 && merged.iRowSpan == 2);
+    CHECK(xuiDocumentRendererGetNodeRect(renderer, paragraph, &rect) == XUI_OK);
+    fill_count = 0;
     CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -bounds.tBounds.y,
         (xui_rect_t){0, 0, 160, 24}, NULL, 0) == XUI_OK);
     CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+    CHECK(has_fill(0x225566ff, merged.tBounds.x, merged.tBounds.y,
+        merged.tBounds.width, merged.tBounds.height, bounds.tBounds.y));
+    CHECK(has_fill(0x776622ff, rect.x, rect.y, rect.width, rect.height, bounds.tBounds.y));
     CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
     CHECK(stats.iHitFragmentsExamined > 0 && stats.iHitFragmentsExamined < 200);
     CHECK(stats.iDrawFragmentsExamined > 0 && stats.iDrawFragmentsExamined < 100);

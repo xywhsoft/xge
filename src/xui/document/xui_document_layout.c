@@ -172,7 +172,7 @@ int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
         doc_layout_projection_free(b->continuation);
         free(b->continuation);
     }
-    b->runs = NULL; b->fragments = NULL; b->lines = NULL; b->boxes = NULL;
+    b->runs = NULL; b->fragments = NULL; b->lines = NULL; b->row_boxes = NULL; b->boxes = NULL;
     b->paint_groups = NULL;
     b->paint_seeds = NULL;
     b->continuation = NULL;
@@ -198,7 +198,8 @@ size_t doc_render_block_cache_bytes(const doc_render_block* b)
 {
     size_t i, bytes = b->run_capacity * sizeof(*b->runs) +
         b->fragment_capacity * sizeof(*b->fragments) +
-        b->line_capacity * sizeof(*b->lines) + b->box_capacity * sizeof(*b->boxes) +
+        b->line_capacity * (sizeof(*b->lines) + (b->row_boxes ? sizeof(*b->row_boxes) : 0)) +
+        b->box_capacity * sizeof(*b->boxes) +
         b->paint_group_capacity * sizeof(*b->paint_groups);
     bytes += b->paint_seed_capacity * sizeof(*b->paint_seeds);
     bytes += b->visual_capacity * sizeof(*b->visual_fragments);
@@ -282,7 +283,7 @@ int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
     free(b->visual_fragments);
     b->visual_fragments = NULL; b->visual_capacity = 0;
     b->layout_bidi = NULL; b->layout_context = NULL; b->layout_error = XUI_OK;
-    b->fragments = NULL; b->lines = NULL; b->boxes = NULL;
+    b->fragments = NULL; b->lines = NULL; b->row_boxes = NULL; b->boxes = NULL;
     b->fragment_count = b->fragment_capacity = b->line_count = b->line_capacity =
         b->box_count = b->box_capacity = 0;
     b->lines_sorted = 0;
@@ -2692,15 +2693,22 @@ static int doc_layout_table(xui_document_renderer r, doc_render_block* b, doc_no
     /* Cell content is contiguous in row order. Include earlier cells while
      * they span this row. Both cursors only advance, even across empty rows.
      * Nested tables share the outer block and its final coordinates. */
-    if (table->id == b->node && count && doc_render_reserve((void**)&b->lines,
-        &b->line_capacity, (size_t)rows, sizeof(*b->lines)) == XUI_OK) {
-        size_t first = 0, end = 0;
+    size_t stride = sizeof(*b->lines) + sizeof(*b->row_boxes);
+    if (table->id == b->node && count && b->box_count <= UINT32_MAX &&
+        rows <= SIZE_MAX / stride && (b->lines = malloc((size_t)rows * stride)) != NULL) {
+        size_t first = 0, end = 0, borders = b->box_count - count;
+        b->line_capacity = (size_t)rows;
+        b->row_boxes = (doc_table_boxes*)(b->lines + b->line_capacity);
         for (row = 0; row < rows; row++) {
             while (end < count && cells[end].row <= row) end++;
             while (first < end && cells[first].row + cells[first].node->attrs->iRowSpan <= row) first++;
-            if (first < end && tops[row] < tops[row + 1])
+            if (first < end && tops[row] < tops[row + 1]) {
+                b->row_boxes[b->line_count] = (doc_table_boxes){
+                    {(uint32_t)cells[first].box_start, (uint32_t)(borders + first)},
+                    {(uint32_t)cells[end - 1].box_end, (uint32_t)(borders + end)}};
                 b->lines[b->line_count++] = (doc_render_line){cells[first].fragment_start,
                     cells[end - 1].fragment_end, y + tops[row], y + tops[row + 1]};
+            }
         }
         b->lines_sorted = 1;
     }
