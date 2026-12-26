@@ -2411,10 +2411,6 @@ static doc_node* doc_editor_quote_ancestor(doc_state* s,
          node = node->parent ? doc_index_get(s->index, node->parent) : NULL) {}
     return node;
 }
-static int doc_editor_quote_range_can(doc_state* s, const xui_doc_range_t* range)
-{
-    return doc_quote_range_can(s, range);
-}
 static doc_node* doc_editor_cell_ancestor(doc_state* s, const xui_doc_position_t* position)
 {
     return position->iKind == XUI_DOC_POSITION_SOURCE ? NULL :
@@ -2726,7 +2722,7 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                     state->iDisabledReason = XUI_ERROR_UNSUPPORTED; break;
                 }
             }
-        } else state->iDisabledReason = doc_editor_quote_range_can(s,
+        } else state->iDisabledReason = doc_quote_range_can(s,
             &e->view.selection);
     }
     else if (command == XUI_DOC_EDIT_TOGGLE_TASK) {
@@ -2753,14 +2749,15 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
             command == XUI_DOC_EDIT_TASK_LIST ? XUI_DOC_TASK : 0;
         if (e->view.renderer->mode != XUI_DOC_VISUAL || e->view.table_selection.iTableId)
             state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
-        else {
+        else if (!batch || !batch->can_create_list) {
             doc_state* s = e->view.renderer->snapshot->state;
-            result = doc_list_style_range_can(s, &e->view.selection, flags,
-                flags & XUI_DOC_ORDERED ? 1 : 0, &state->bActive, &state->bMixed);
-            if (result == XUI_ERROR_UNSUPPORTED)
-                result = doc_list_create_range_can(s, &e->view.selection,
-                    flags, flags & XUI_DOC_ORDERED ? 1 : 0);
-            else if (result == XUI_OK && state->bActive)
+            uint64_t start = flags & XUI_DOC_ORDERED ? 1 : 0;
+            result = doc_list_style_range_can(s, &e->view.selection, flags, start, &state->bActive, &state->bMixed);
+            if (result == XUI_ERROR_UNSUPPORTED) {
+                result = doc_list_create_range_can(s, &e->view.selection, flags, start);
+                /* New rich lists share the same block checks. Markdown can forbid tasks. */
+                if (batch && result == XUI_OK && s->profile == XUI_DOCUMENT_RICH) batch->can_create_list = 1;
+            } else if (result == XUI_OK && state->bActive)
                 result = doc_unlist_range_can(s, &e->view.selection);
             state->iDisabledReason = result;
         }

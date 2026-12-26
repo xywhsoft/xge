@@ -6322,6 +6322,17 @@ static void list_create_editor_cases(xui_context context)
     CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_TASK_LIST, &state) == XUI_OK &&
         !state.bEnabled && state.iDisabledReason == XUI_DOC_ERROR_UNREPRESENTABLE);
     CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_BULLET_LIST, &state) == XUI_OK && state.bEnabled);
+    {
+        xui_widget toolbar; int task;
+        xui_toolbar_desc_t desc = {.iSize = sizeof(desc)};
+        CHECK(xuiToolbarCreate(context, &toolbar, &desc) == XUI_OK &&
+            xuiDocumentEditorSetupToolbar(editor, toolbar, XUI_DOC_TOOLBAR_LISTS) == XUI_OK);
+        task = document_toolbar_item(toolbar, XUI_DOC_EDIT_TASK_LIST);
+        CHECK(xuiToolbarIsItemEnabled(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_BULLET_LIST)) &&
+            xuiToolbarIsItemEnabled(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_NUMBER_LIST)) &&
+            task >= 0 && !xuiToolbarIsItemEnabled(toolbar, task));
+        xuiWidgetDestroy(toolbar);
+    }
     xuiWidgetDestroy(editor); xuiDocumentRelease(d);
     puts("DocumentEditor list creation: GFM commands, Undo, read-only, SOURCE and CommonMark policy passed");
 }
