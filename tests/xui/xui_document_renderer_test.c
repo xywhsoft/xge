@@ -1112,6 +1112,9 @@ static void justified_rows(int retained)
     } cases[] = {
         {NULL, "aaa bbb ccc ddd eee", 104, 3, 4, 41.5, 83, 49, 28, 0, 133},
         {NULL, "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95", 32, 6, 9, 25, 25, 14, 21, 0, 42},
+        /* Classify the base and stretch after the complete grapheme, even across styles. */
+        {NULL, "\xe4\xb8\xad\xef\xb8\x80\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88", 25, 0, 6, 18, 18, 14, 14, 0, 35},
+        {"\xe4\xb8\xad", "\xcc\x81\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88", 25, 0, 2, 18, 18, 14, 14, 0, 35},
         /* Expand after the closing mark, even when the next ideograph is in a new run. */
         {"\xe4\xb8\xad\xef\xbc\x8c", "\xe6\x96\x87\xe3\x80\x82\xe6\xb5\x8b\xef\xbc\x8c\xe8\xaf\x95\xe3\x80\x82",
             32, 0, 3, 25, 18, 28, 21, 0, 56},

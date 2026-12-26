@@ -2006,11 +2006,16 @@ static void doc_layout_justify(doc_render_block* b, size_t first, size_t end,
         doc_fragment* f = &b->fragments[i];
         if (!(f->flags & DOC_NORMAL_BREAK) || (f->flags & DOC_GRAPHEME_JOIN)) continue;
         if (f->flags & DOC_JUSTIFY_SPACE) { words++; continue; }
-        if (words || f->run == UINT32_MAX || f->end - f->start < 3 ||
-            (f->flags & XUI_TEXT_CLUSTER_EMOJI)) continue;
-        const doc_render_run* run = &b->runs[f->run];
-        if (xuiInternalTextCjkJustifyAfter(run->text + (f->start - run->base_offset),
-                (int)(f->end - f->start))) {
+        if (words) continue;
+        /* The head determines eligibility; only the tail owns the gap. */
+        const doc_fragment* base = f;
+        if (f->flags & DOC_GRAPHEME_MEMBER)
+            while (base > b->fragments + first && (base[-1].flags & DOC_GRAPHEME_JOIN)) base--;
+        if (base->run == UINT32_MAX || base->end - base->start < 3 ||
+            ((base->flags | f->flags) & XUI_TEXT_CLUSTER_EMOJI)) continue;
+        const doc_render_run* run = &b->runs[base->run];
+        if (xuiInternalTextCjkJustifyAfter(run->text + (base->start - run->base_offset),
+                (int)(base->end - base->start))) {
             f->flags |= DOC_JUSTIFY_CJK;
             cjk++;
         }
