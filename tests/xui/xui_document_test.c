@@ -627,10 +627,10 @@ static void table_matrix_paste(void)
     CHECK(xuiDocumentUndo(d, NULL) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     CHECK(xuiDocumentTxnPasteTableMatrix(t, table, 1, 1,
-        "X\tY\tZ\nP\tQ\tR", 11, &last) == XUI_OK);
+        "X\tY\tZ\nP\tQ\tR\nS\nT\tU", 17, &last) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK); info.iSize = sizeof(info);
-    CHECK(xuiDocumentSnapshotGetNode(s, table, &info) == XUI_OK && info.iChildCount == 3);
+    CHECK(xuiDocumentSnapshotGetNode(s, table, &info) == XUI_OK && info.iChildCount == 5);
     CHECK(xuiDocumentSnapshotGetChild(s, table, 0, &row) == XUI_OK);
     CHECK(xuiDocumentSnapshotGetNode(s, row, &info) == XUI_OK && info.iChildCount == 4);
     expect_table_cell_text(s, table, 0, 0, "a");
@@ -638,7 +638,11 @@ static void table_matrix_paste(void)
     expect_table_cell_text(s, table, 1, 1, "X");
     expect_table_cell_text(s, table, 1, 3, "Z");
     expect_table_cell_text(s, table, 2, 1, "P");
-    CHECK(expect_table_cell_text(s, table, 2, 3, "R") == last);
+    expect_table_cell_text(s, table, 2, 3, "R");
+    expect_table_cell_text(s, table, 3, 1, "S");
+    expect_table_cell_text(s, table, 3, 2, "");
+    expect_table_cell_text(s, table, 4, 2, "U");
+    CHECK(expect_table_cell_text(s, table, 4, 3, "") == last);
     xuiDocumentSnapshotRelease(s);
     CHECK(xuiDocumentUndo(d, NULL) == XUI_OK);
     CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK);

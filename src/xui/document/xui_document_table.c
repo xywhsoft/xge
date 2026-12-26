@@ -294,10 +294,22 @@ static int doc_table_empty_cell(xui_document_transaction t, uint64_t row,
     attributes.iFlags = flags;
     return doc_table_empty_cell_attrs(t, row, index, &attributes);
 }
+static int doc_table_append_rows(xui_document_transaction t, uint64_t table,
+    uint32_t rows, uint32_t columns, int header)
+{
+    xui_doc_node_desc_t desc = {0}; uint64_t row; uint32_t r, c; int result = XUI_OK;
+    desc.iSize = sizeof(desc); desc.iKind = XUI_DOC_ROW;
+    for (r = 0; r < rows && result == XUI_OK; r++) {
+        result = doc_txn_insert(t, table, DOC_NONE, &desc, &row);
+        for (c = 0; c < columns && result == XUI_OK; c++)
+            result = doc_table_empty_cell(t, row, DOC_NONE, header && !r ? XUI_DOC_HEADER : 0);
+    }
+    return result;
+}
 static int doc_table_insert(xui_document_transaction t, uint64_t parent, uint64_t index, uint32_t rows, uint32_t columns, int header, uint64_t* out)
 {
-    xui_doc_node_desc_t desc = {0}; uint64_t table, row, required;
-    uint32_t r, c; int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
+    xui_doc_node_desc_t desc = {0}; uint64_t table, required;
+    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
     if (out) *out = 0;
     if (result != XUI_OK) return result;
     if (!out || !rows || !columns || columns > 1024) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
@@ -306,10 +318,7 @@ static int doc_table_insert(xui_document_transaction t, uint64_t parent, uint64_
         required > t->document->max_nodes - t->draft->node_count)
         return doc_txn_fail(t, XUI_DOC_ERROR_LIMIT);
     desc.iSize = sizeof(desc); desc.iKind = XUI_DOC_TABLE; result = doc_txn_insert(t, parent, index, &desc, &table);
-    for (r = 0; r < rows && result == XUI_OK; r++) {
-        desc.iKind = XUI_DOC_ROW; result = doc_txn_insert(t, table, DOC_NONE, &desc, &row);
-        for (c = 0; c < columns && result == XUI_OK; c++) result = doc_table_empty_cell(t, row, DOC_NONE, header && !r ? XUI_DOC_HEADER : 0);
-    }
+    if (result == XUI_OK) result = doc_table_append_rows(t, table, rows, columns, header);
     if (result == XUI_OK) *out = table;
     return result;
 }
@@ -356,23 +365,27 @@ done:
 }
 static int doc_table_insert_column(xui_document_transaction t, uint64_t table, uint32_t column)
 {
-    doc_grid g; uint64_t i; uint32_t row; int result = doc_table_grid(t, table, &g);
+    doc_grid g; uint64_t i; uint32_t row, covered_end = 0; int result = doc_table_grid(t, table, &g);
     if (result != XUI_OK) return result;
     if (column > g.columns || g.columns == 1024) { result = XUI_ERROR_INVALID_ARGUMENT; goto done; }
     for (i = 0; i < g.count; i++) if (g.cells[i].column < column && g.cells[i].column + g.cells[i].columns > column) {
         result = doc_table_span(t, g.cells[i].id, g.cells[i].rows, g.cells[i].columns + 1); if (result != XUI_OK) goto done;
     }
-    for (row = 0; row < g.rows; row++) {
-        int covered = 0; uint64_t index = 0; uint32_t flags = 0;
-        for (i = 0; i < g.count; i++) {
-            doc_grid_cell* cell = &g.cells[i];
-            if (cell->row <= row && cell->row + cell->rows > row && cell->column < column && cell->column + cell->columns > column) covered = 1;
-            if (cell->row == row) {
-                if (cell->column < column) index++;
-                flags |= doc_index_get(t->draft->index, cell->id)->attrs->iFlags & XUI_DOC_HEADER;
+    /* The grid is in row order. Only one span can cross this column at a time. */
+    for (row = 0, i = 0; row < g.rows; row++) {
+        uint64_t index = 0; uint32_t flags = 0;
+        while (i < g.count && g.cells[i].row == row) {
+            const doc_grid_cell* cell = &g.cells[i++];
+            if (cell->column < column) {
+                index++;
+                if (cell->column + cell->columns > column) covered_end = row + cell->rows;
             }
+            flags |= doc_index_get(t->draft->index, cell->id)->attrs->iFlags & XUI_DOC_HEADER;
         }
-        if (!covered) { result = doc_table_empty_cell(t, doc_table_row(t, table, row), index, flags); if (result != XUI_OK) goto done; }
+        if (row >= covered_end) {
+            result = doc_table_empty_cell(t, doc_table_row(t, table, row), index, flags);
+            if (result != XUI_OK) goto done;
+        }
     }
     if (doc_index_get(t->draft->index, table)->column_widths) {
         float widths[1024]; doc_node* node = doc_index_get(t->draft->index, table); uint32_t c;
@@ -464,23 +477,36 @@ XUI_API int xuiDocumentTxnDeleteTableRow(xui_document_transaction t, uint64_t ta
 XUI_API int xuiDocumentTxnInsertTableColumn(xui_document_transaction t, uint64_t table, uint32_t column) { return doc_table_command(t, table, column, doc_table_insert_column); }
 XUI_API int xuiDocumentTxnDeleteTableColumn(xui_document_transaction t, uint64_t table, uint32_t column) { return doc_table_command(t, table, column, doc_table_delete_column); }
 
+/* Keep the selected cells in row order. Reject partial spans before editing. */
+static int doc_table_select_grid(doc_grid* grid, uint32_t row, uint32_t column,
+    uint32_t rows, uint32_t columns, int unmerged)
+{
+    uint64_t i, count = 0;
+    if (!rows || !columns || row >= grid->rows || rows > grid->rows - row ||
+        column >= grid->columns || columns > grid->columns - column) return XUI_ERROR_INVALID_ARGUMENT;
+    for (i = 0; i < grid->count; i++) {
+        const doc_grid_cell* cell = &grid->cells[i];
+        if (cell->row >= row + rows) break;
+        if (cell->row + cell->rows <= row || cell->column >= column + columns ||
+            cell->column + cell->columns <= column) continue;
+        if (cell->row < row || cell->column < column || cell->row + cell->rows > row + rows ||
+            cell->column + cell->columns > column + columns ||
+            (unmerged && (cell->rows != 1 || cell->columns != 1))) return XUI_DOC_ERROR_SCHEMA;
+        grid->cells[count++] = *cell;
+    }
+    grid->count = count;
+    return count ? XUI_OK : XUI_DOC_ERROR_SCHEMA;
+}
 XUI_API int xuiDocumentTxnMergeCells(xui_document_transaction t, uint64_t table, uint32_t row, uint32_t column, uint32_t rows, uint32_t columns, uint64_t* out)
 {
     doc_grid g; uint64_t i, anchor = 0; int result = doc_table_grid(t, table, &g);
     if (out) *out = 0;
     if (result != XUI_OK) return result;
-    if (!out || !rows || !columns || row >= g.rows || column >= g.columns || rows > g.rows - row || columns > g.columns - column) { result = XUI_ERROR_INVALID_ARGUMENT; goto done; }
-    for (i = 0; i < g.count; i++) {
-        doc_grid_cell* c = &g.cells[i];
-        if (c->row < row + rows && c->row + c->rows > row && c->column < column + columns && c->column + c->columns > column) {
-            if (c->row < row || c->column < column || c->row + c->rows > row + rows || c->column + c->columns > column + columns) { result = XUI_DOC_ERROR_SCHEMA; goto done; }
-            if (c->row == row && c->column == column) anchor = c->id;
-        }
-    }
-    if (!anchor) { result = XUI_DOC_ERROR_SCHEMA; goto done; }
-    for (i = 0; i < g.count; i++) {
+    result = out ? doc_table_select_grid(&g, row, column, rows, columns, 0) : XUI_ERROR_INVALID_ARGUMENT;
+    if (result != XUI_OK) goto done;
+    anchor = g.cells[0].id;
+    for (i = 1; i < g.count; i++) {
         doc_grid_cell* c = &g.cells[i]; doc_node* n;
-        if (c->id == anchor || c->row < row || c->row >= row + rows || c->column < column || c->column >= column + columns) continue;
         while (doc_seq_size((n = doc_index_get(t->draft->index, c->id))->children)) {
             result = xuiDocumentTxnMoveNode(t, doc_seq_get_id(n->children, 0), anchor, DOC_NONE); if (result != XUI_OK) goto done;
         }
@@ -608,7 +634,7 @@ static int doc_table_matrix_apply(xui_document_transaction t, uint64_t table,
     uint32_t row, uint32_t column, const char* text, uint64_t bytes,
     uint32_t rows, uint32_t columns, uint64_t* last_cell)
 {
-    doc_grid grid; uint64_t *targets = NULL, count, i, cursor = 0, source_at = 0;
+    doc_grid grid; uint64_t i, source_at = 0;
     uint32_t r = 0, c = 0, target_rows, target_columns; int result;
     result = doc_table_grid(t, table, &grid); if (result != XUI_OK) return result;
     if (row >= grid.rows || column >= grid.columns ||
@@ -616,30 +642,20 @@ static int doc_table_matrix_apply(xui_document_transaction t, uint64_t table,
         result = XUI_ERROR_INVALID_ARGUMENT; goto done;
     }
     target_rows = row + rows; target_columns = column + columns;
-    for (i = grid.columns; i < target_columns && result == XUI_OK; i++)
-        result = doc_table_insert_column(t, table, (uint32_t)i);
-    for (i = grid.rows; i < target_rows && result == XUI_OK; i++)
-        result = doc_table_insert_row(t, table, (uint32_t)i);
-    doc_free(grid.cells); grid.cells = NULL;
-    if (result != XUI_OK) goto done;
-    result = doc_table_grid(t, table, &grid); if (result != XUI_OK) goto done;
-    count = (uint64_t)rows * columns;
-    if (count > SIZE_MAX / sizeof(*targets)) { result = XUI_DOC_ERROR_LIMIT; goto done; }
-    targets = doc_alloc(t->document->allocator, (size_t)count * sizeof(*targets));
-    if (!targets) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }
-    for (r = 0; r < rows && result == XUI_OK; r++) for (c = 0; c < columns; c++) {
-        uint32_t rr = row + r, cc = column + c; doc_grid_cell* cell;
-        while (cursor < grid.count && (grid.cells[cursor].row < rr ||
-            (grid.cells[cursor].row == rr && grid.cells[cursor].column < cc))) cursor++;
-        if (cursor == grid.count) { result = XUI_DOC_ERROR_SCHEMA; break; }
-        cell = &grid.cells[cursor];
-        if (cell->row != rr || cell->column != cc || cell->rows != 1 || cell->columns != 1) {
-            result = XUI_DOC_ERROR_SCHEMA; break;
-        }
-        targets[(uint64_t)r * columns + c] = cell->id;
+    if (target_columns > grid.columns || target_rows > grid.rows) {
+        for (i = grid.columns; i < target_columns && result == XUI_OK; i++)
+            result = doc_table_insert_column(t, table, (uint32_t)i);
+        /* No existing span can cross the bottom edge. Append all new rows at once. */
+        if (result == XUI_OK && target_rows > grid.rows)
+            result = doc_table_append_rows(t, table, target_rows - grid.rows,
+                target_columns > grid.columns ? target_columns : grid.columns, 0);
+        if (result != XUI_OK) goto done;
+        doc_free(grid.cells);
+        result = doc_table_grid(t, table, &grid); if (result != XUI_OK) return result;
     }
+    result = doc_table_select_grid(&grid, row, column, rows, columns, 1);
     if (result != XUI_OK) goto done;
-    *last_cell = targets[count - 1]; r = c = 0;
+    *last_cell = grid.cells[grid.count - 1].id;
     for (;;) {
         doc_table_matrix_field field; const char* value; char* owned;
         uint64_t value_bytes;
@@ -647,19 +663,19 @@ static int doc_table_matrix_apply(xui_document_transaction t, uint64_t table,
         if (result != XUI_OK) break;
         result = doc_table_matrix_value(t, text, &field, &value, &value_bytes, &owned);
         if (result != XUI_OK) break;
-        result = doc_table_matrix_set_cell(t, targets[(uint64_t)r * columns + c],
+        result = doc_table_matrix_set_cell(t, grid.cells[(uint64_t)r * columns + c].id,
             value, value_bytes);
         doc_free(owned); if (result != XUI_OK) break;
         c++;
         if (field.separator == DOC_MATRIX_TAB) continue;
         while (c < columns && result == XUI_OK)
             result = doc_table_matrix_set_cell(t,
-                targets[(uint64_t)r * columns + c++], "", 0);
+                grid.cells[(uint64_t)r * columns + c++].id, "", 0);
         if (result != XUI_OK || field.separator != DOC_MATRIX_ROW || source_at == bytes) break;
         r++; c = 0;
     }
 done:
-    doc_free(targets); doc_free(grid.cells);
+    doc_free(grid.cells);
     return result == XUI_OK ? result : doc_txn_fail(t, result);
 }
 XUI_API int xuiDocumentTxnPasteTableMatrix(xui_document_transaction t,
@@ -697,33 +713,12 @@ static int doc_table_matrix_clear_apply(xui_document_transaction t, uint64_t tab
     uint32_t row, uint32_t column, uint32_t rows, uint32_t columns,
     uint64_t* first_cell)
 {
-    doc_grid grid; uint64_t i; doc_table_cell_slot first; int result;
-    result = doc_table_grid(t, table, &grid); if (result != XUI_OK) return result;
-    if (!rows || !columns || row >= grid.rows || rows > grid.rows - row ||
-        column >= grid.columns || columns > grid.columns - column) {
-        result = XUI_ERROR_INVALID_ARGUMENT; goto done;
-    }
-    result = doc_table_cell_at(t->draft, table, row, column, &first);
-    if (result != XUI_OK) goto done;
-    for (i = 0; i < grid.count; i++) {
-        const doc_grid_cell* cell = &grid.cells[i];
-        if (cell->row >= row + rows || cell->row + cell->rows <= row ||
-            cell->column >= column + columns || cell->column + cell->columns <= column)
-            continue;
-        if (cell->row < row || cell->column < column ||
-            cell->row + cell->rows > row + rows ||
-            cell->column + cell->columns > column + columns) {
-            result = XUI_DOC_ERROR_SCHEMA; goto done;
-        }
-    }
-    for (i = 0; i < grid.count && result == XUI_OK; i++) {
-        const doc_grid_cell* cell = &grid.cells[i];
-        if (cell->row >= row && cell->row < row + rows &&
-            cell->column >= column && cell->column < column + columns)
-            result = doc_table_matrix_set_cell(t, cell->id, "", 0);
-    }
-    if (result == XUI_OK) *first_cell = first.cell;
-done:
+    doc_grid grid; uint64_t i; int result = doc_table_grid(t, table, &grid);
+    if (result != XUI_OK) return result;
+    result = doc_table_select_grid(&grid, row, column, rows, columns, 0);
+    for (i = 0; result == XUI_OK && i < grid.count; i++)
+        result = doc_table_matrix_set_cell(t, grid.cells[i].id, "", 0);
+    if (result == XUI_OK) *first_cell = grid.cells[0].id;
     doc_free(grid.cells);
     return result == XUI_OK ? result : doc_txn_fail(t, result);
 }

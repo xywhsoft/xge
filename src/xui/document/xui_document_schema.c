@@ -61,7 +61,7 @@ static int doc_validate_table(doc_state* s, doc_node* table)
     for (row_index = 0; row_index < row_count; row_index++) {
         doc_node* row = doc_index_get(s->index, doc_seq_get_id(table->children, row_index));
         uint64_t cell_index;
-        unsigned column = 0, row_width = 0, k;
+        unsigned column = 0, k;
         if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
         for (cell_index = 0; cell_index < doc_seq_size(row->children); cell_index++) {
             doc_node* cell = doc_index_get(s->index, doc_seq_get_id(row->children, cell_index));
@@ -77,10 +77,9 @@ static int doc_validate_table(doc_state* s, doc_node* table)
             }
             column += w;
         }
-        for (k = 0; k < 1024; k++) if (occupied[k]) row_width = k + 1;
-        if (!row_width) return XUI_DOC_ERROR_SCHEMA;
-        if (!row_index) width = row_width;
-        if (row_width != width) return XUI_DOC_ERROR_SCHEMA;
+        /* Earlier spans already fit the first row. Only new cells can widen it. */
+        if (!row_index) width = column;
+        if (!width || column > width) return XUI_DOC_ERROR_SCHEMA;
         for (k = 0; k < width; k++) {
             if (!occupied[k]) return XUI_DOC_ERROR_SCHEMA;
             occupied[k]--;
