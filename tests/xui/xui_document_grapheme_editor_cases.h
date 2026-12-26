@@ -64,6 +64,10 @@ static void document_cross_node_grapheme_editor(xui_context context,
                 bytes == strlen(full) && !memcmp(text, full, (size_t)bytes));
             xuiDocumentFreeBuffer(text); xuiDocumentSnapshotRelease(snapshot);
         }
+        /* An API jump invalidates the previous landing even within the same paragraph. */
+        CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK &&
+            xuiDispatchEvent(context, &key) == XUI_OK && xuiDocumentViewGetSelection(editor, &range) == XUI_OK &&
+            range.tCaret.iNodeId == moved.tCaret.iNodeId && range.tCaret.iOffset == moved.tCaret.iOffset);
         key.iKey = XUI_KEY_LEFT;
         CHECK(xuiDispatchEvent(context, &key) == XUI_OK && xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
             selection.tCaret.iNodeId == nodes[0] && selection.tCaret.iOffset == 0);

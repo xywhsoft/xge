@@ -34,6 +34,7 @@ typedef struct doc_editor_data {
     doc_find_ui* find_ui;
     uint64_t origin;
     struct doc_edit_map* navigation;
+    size_t span_hint;
     doc_editor_bookmark* bookmarks;
     unsigned bookmark_count;
     uint32_t pending_set, pending_clear;
@@ -1954,9 +1955,13 @@ static int doc_editor_project(doc_editor_data* e, const xui_doc_position_t* p, d
     result = doc_editor_map_spans(e, n, out); if (result != XUI_OK) return result;
     count = out->count;
     if (p->iKind == XUI_DOC_POSITION_GAP) out->offset = p->iOffset < count ? out->spans[p->iOffset].start : out->length;
-    else for (i = 0; i < count; i++) if (out->spans[i].id == p->iNodeId) {
-        out->offset = out->spans[i].start + (doc_selectable_object_kind(caret->kind) ? (p->iOffset ? 3 : 0) : (int)p->iOffset);
-        break;
+    else {
+        /* Reuse the last landing only if it still names this caret's span. */
+        i = e->span_hint;
+        if (i >= count || out->spans[i].id != p->iNodeId) i = 0;
+        while (i < count && out->spans[i].id != p->iNodeId) ++i;
+        if (i < count)
+            out->offset = out->spans[i].start + (doc_selectable_object_kind(caret->kind) ? (p->iOffset ? 3 : 0) : (int)p->iOffset);
     }
     return XUI_OK;
 }
@@ -1972,7 +1977,8 @@ static size_t doc_editor_span_index(const doc_edit_projection* p, int offset, in
     }
     return lo;
 }
-static xui_doc_position_t doc_editor_unproject(const doc_edit_projection* projection, xui_doc_position_t p, int offset, int after)
+static xui_doc_position_t doc_editor_unproject(doc_editor_data* e, const doc_edit_projection* projection,
+    xui_doc_position_t p, int offset, int after)
 {
     if (p.iKind == XUI_DOC_POSITION_SOURCE) { p.iOffset = (uint64_t)offset; return p; }
     p.iNodeId = projection->block; p.iKind = XUI_DOC_POSITION_GAP; p.iOffset = 0;
@@ -1980,6 +1986,7 @@ static xui_doc_position_t doc_editor_unproject(const doc_edit_projection* projec
         size_t i = doc_editor_span_index(projection, offset, after);
         const doc_edit_span* span = &projection->spans[i];
         unsigned kind = doc_index_get(projection->index, span->id)->kind;
+        e->span_hint = i;
         if (doc_text_kind(kind) && !doc_selectable_object_kind(kind)) {
             p.iNodeId = span->id; p.iKind = XUI_DOC_POSITION_TEXT; p.iOffset = (uint64_t)(offset - span->start);
         } else p.iOffset = i + (offset >= span->end || (after && offset > span->start));
@@ -2111,7 +2118,7 @@ static int doc_editor_horizontal(doc_editor_data* e, xui_doc_position_t p, int r
         offset = (int)(right ? xuiInternalTextGraphemeNext64Read : xuiInternalTextGraphemePrev64Read)(
             doc_editor_read, &reader, projection.length, projection.offset);
     if (reader.error != XUI_OK) return reader.error;
-    *out = doc_editor_unproject(&projection, p, offset, right);
+    *out = doc_editor_unproject(e, &projection, p, offset, right);
     if (offset == projection.offset && p.iKind != XUI_DOC_POSITION_SOURCE) {
         doc_state* s = e->view.renderer->snapshot->state; doc_node* n = doc_index_get(s->index, projection.block);
         while (n && n->parent) {
@@ -3285,8 +3292,8 @@ static int doc_editor_composition(doc_editor_data* e, const xui_event_t* event)
             if (event->iCompositionReplacementStart < 0 || event->iCompositionReplacementEnd < event->iCompositionReplacementStart || event->iCompositionReplacementEnd > projection.length) {
                 return XUI_ERROR_INVALID_ARGUMENT;
             }
-            e->composition_range.tAnchor = doc_editor_unproject(&projection, e->view.selection.tCaret, event->iCompositionReplacementStart, 1);
-            e->composition_range.tCaret = doc_editor_unproject(&projection, e->view.selection.tCaret, event->iCompositionReplacementEnd, 0);
+            e->composition_range.tAnchor = doc_editor_unproject(e, &projection, e->view.selection.tCaret, event->iCompositionReplacementStart, 1);
+            e->composition_range.tCaret = doc_editor_unproject(e, &projection, e->view.selection.tCaret, event->iCompositionReplacementEnd, 0);
         }
     }
     if (!event->bCompositionActive) {
