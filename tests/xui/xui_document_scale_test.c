@@ -254,9 +254,12 @@ static void single_large_paragraph(xui_context context, xui_surface target,
     CHECK(warm.iShapedBytes == first.iShapedBytes && warm.iLayoutPasses == first.iLayoutPasses);
     CHECK(warm.iDrawFragmentsExamined - first.iDrawFragmentsExamined < 20000);
     CHECK(xuiDocumentViewHitTest(view, 100, 100, &hit) == XUI_OK && hit.iNodeId == text_id);
+    /* The resize cursor probes for a cell even over ordinary paragraph text. */
+    xui_doc_cell_hit_t cell = {.iSize = sizeof(cell)};
+    CHECK(xuiDocumentViewHitTestCell(view, 100, 100, &cell) == XUI_ERROR_NOT_FOUND);
     after_hit = render_stats(view);
     CHECK(after_hit.iHitFragmentsExamined - warm.iHitFragmentsExamined < 16 &&
-        after_hit.iShapedBytes == warm.iShapedBytes);
+        after_hit.iShapedBytes == warm.iShapedBytes && after_hit.iLayoutPasses == warm.iLayoutPasses);
     CHECK(xuiDocumentViewSetFindQuery(view, "styled", 6) == XUI_OK);
     position_compares = 0;
     frame(context, target);
@@ -1251,6 +1254,8 @@ static void unbroken_code_line(xui_context context, xui_surface target,
     CHECK(xuiDocumentRendererSetSnapshot(sparse, snapshot, NULL) == XUI_OK);
     CHECK(xuiDocumentRendererSetSnapshot(full, snapshot, NULL) == XUI_OK);
     CHECK(xuiDocumentRendererLayout(sparse, 640, 0, 60) == XUI_OK);
+    xui_doc_cell_hit_t cell = {.iSize = sizeof(cell)};
+    CHECK(xuiDocumentRendererHitTestCell(sparse, 10, 10, &cell) == XUI_ERROR_NOT_FOUND);
     stats.iSize = sizeof(stats);
     CHECK(xuiDocumentRendererGetStats(sparse, &stats) == XUI_OK &&
         stats.iShapedBytes == 8192 && stats.iBlocks == 1);
@@ -1486,6 +1491,8 @@ static void unbroken_source_line(xui_context context, xui_surface target,
     CHECK(xuiDocumentRendererSetSnapshot(sparse, snapshot, NULL) == XUI_OK);
     CHECK(xuiDocumentRendererSetSnapshot(full, snapshot, NULL) == XUI_OK);
     CHECK(xuiDocumentRendererLayout(sparse, 640, 0, 60) == XUI_OK);
+    xui_doc_cell_hit_t cell = {.iSize = sizeof(cell)};
+    CHECK(xuiDocumentRendererHitTestCell(sparse, 10, 10, &cell) == XUI_ERROR_NOT_FOUND);
     stats.iSize = sizeof(stats);
     CHECK(xuiDocumentRendererGetStats(sparse, &stats) == XUI_OK &&
         stats.iShapedBytes == 8192 && stats.iSourceBlocks == 1);

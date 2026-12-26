@@ -2548,34 +2548,42 @@ static void doc_render_hit_fragments(const doc_render_block* b,
         y - b->lines[line - 1].bottom < b->lines[line].top - y) line--;
     *first = b->lines[line].first; *end = b->lines[line].end;
 }
-/* Return the visual slot for drawing and navigation. For a logical hit,
- * return the earliest logical fragment sharing the edge, including controls. */
-static size_t doc_render_first_at_x(const doc_render_block* b,
-    size_t low, size_t end, double x, int logical_hit, uint64_t* visits)
+/* Instantiating the plain and reordered searches separately keeps the
+ * ordinary line free of permutation checks inside the binary search. */
+static inline size_t doc_render_search_x(const doc_fragment* fragments, const size_t* order,
+    size_t low, size_t end, double x, uint64_t* visits)
 {
-    const size_t* order = end <= b->visual_capacity ? b->visual_fragments : NULL;
     size_t high = end - 1, probes = 1;
-    const doc_fragment* last = &b->fragments[order ? order[high] : high];
+    const doc_fragment* last = &fragments[order ? order[high] : high];
     if (x > last->x + last->width) x = last->x + last->width;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
-        const doc_fragment* f = &b->fragments[order ? order[middle] : middle];
+        const doc_fragment* f = &fragments[order ? order[middle] : middle];
         probes++;
         if (f->x + f->width < x) low = middle + 1;
         else high = middle;
     }
-    if (order && logical_hit) {
-        size_t best = order[low];
-        if (x < b->fragments[best].x) x = b->fragments[best].x;
-        while (++low < end) {
-            probes++;
-            if (b->fragments[order[low]].x > x) break;
-            if (order[low] < best) best = order[low];
-        }
-        low = best;
-    }
     if (visits) *visits += probes;
     return low;
+}
+static size_t doc_render_first_at_x(const doc_render_block* b,
+    size_t low, size_t end, double x, int logical_hit, uint64_t* visits)
+{
+    const size_t* order = b->visual_fragments;
+    if (end > b->visual_capacity)
+        return doc_render_search_x(b->fragments, NULL, low, end, x, visits);
+    low = doc_render_search_x(b->fragments, order, low, end, x, visits);
+    if (!logical_hit) return low;
+    /* At a shared edge prefer the earliest logical fragment, even when
+     * trailing zero-width controls have the same advance. */
+    size_t best = order[low];
+    if (x < b->fragments[best].x) x = b->fragments[best].x;
+    while (++low < end) {
+        (*visits)++;
+        if (b->fragments[order[low]].x > x) break;
+        if (order[low] < best) best = order[low];
+    }
+    return best;
 }
 static void doc_render_line_fragments_at_x(const doc_render_block* b,
     double left, double right, size_t* first, size_t* end)
@@ -2765,6 +2773,24 @@ static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
     }
     return best;
 }
+/* Only paragraphs, headings and unwrapped text can be partial. A query
+ * for a cell or task marker needs no more text than a pointer hit at y. */
+static int doc_render_hit_block(xui_document_renderer r, double y, size_t* index,
+    doc_render_block** block, double* top)
+{
+    double height;
+    do {
+        int result = doc_render_resolve_partial_before_y(r, y);
+        if (result != XUI_OK) return result;
+        *index = doc_render_block_at(r, y);
+        *block = doc_render_block_at_index(r, *index);
+        *top = doc_render_height_before(r, *index);
+        height = (*block)->height;
+        result = doc_render_materialize_visible(r, *index, *block, y - *top + 1);
+        if (result != XUI_OK) return result;
+    } while (height != (*block)->height && doc_render_block_at(r, y) != *index);
+    return XUI_OK;
+}
 static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc_position_t* out)
 {
     size_t index, i, first, end, best = SIZE_MAX; doc_render_block* b; uint64_t cell = 0;
@@ -2772,14 +2798,8 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
     if (!r || !r->snapshot || !out || !isfinite(x) || !isfinite(y)) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (!r->count) { doc_render_position(r, DOC_ROOT, 0, out); return XUI_OK; }
-    do {
-        result = doc_render_resolve_partial_before_y(r, y);
-        if (result != XUI_OK) return result;
-        index = doc_render_block_at(r, y);
-        b = doc_render_block_at_index(r, index); top = doc_render_height_before(r, index);
-        result = doc_render_materialize_visible(r, index, b, y - top + 1);
-        if (result != XUI_OK) return result;
-    } while (doc_render_block_at(r, y) != index);
+    result = doc_render_hit_block(r, y, &index, &b, &top);
+    if (result != XUI_OK) return result;
     result = doc_render_cover_line(r, index, b, x, 0);
     if (result != XUI_OK) return result;
     const doc_box* box = doc_render_cell_at(b, top, x, y, 1, &first, &end);
@@ -2896,15 +2916,8 @@ static int doc_impl_HitTaskMarker(xui_document_renderer r,
     result = doc_render_refresh_resources(r);
     if (result != XUI_OK) return result;
     if (!r->count || x < 0 || y < 0) return XUI_ERROR_NOT_FOUND;
-    do {
-        result = doc_render_resolve_partial_before_y(r, y);
-        if (result != XUI_OK) return result;
-        index = doc_render_block_at(r, y);
-        block = doc_render_block_at_index(r, index);
-        top = doc_render_height_before(r, index);
-        result = doc_render_materialize_visible(r, index, block, y - top + 1);
-        if (result != XUI_OK) return result;
-    } while (doc_render_block_at(r, y) != index);
+    result = doc_render_hit_block(r, y, &index, &block, &top);
+    if (result != XUI_OK) return result;
     node = doc_index_get(r->snapshot->state->index, block->marker);
     if (!node || node->kind != XUI_DOC_LIST_ITEM ||
         !(node->attrs->iFlags & XUI_DOC_TASK)) return XUI_ERROR_NOT_FOUND;
@@ -2933,13 +2946,8 @@ static int doc_impl_HitTestCell(xui_document_renderer r, double x, double y, xui
         return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (!r->count || x < 0 || y < 0) return XUI_ERROR_NOT_FOUND;
-    do {
-        result = doc_render_resolve_partial_before_y(r, y);
-        if (result != XUI_OK) return result;
-        index = doc_render_block_at(r, y);
-        result = doc_render_materialize(r, index); if (result != XUI_OK) return result;
-    } while (doc_render_block_at(r, y) != index);
-    block = doc_render_block_at_index(r, index); top = doc_render_height_before(r, index);
+    result = doc_render_hit_block(r, y, &index, &block, &top);
+    if (result != XUI_OK) return result;
     const doc_box* box = doc_render_cell_at(block, top, x, y, 0, &first, &end);
     return box ? doc_render_cell_hit(r, box, top, out) : XUI_ERROR_NOT_FOUND;
 }
