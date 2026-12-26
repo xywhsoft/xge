@@ -2096,10 +2096,8 @@ XUI_API int xuiDocumentTxnMoveBlockRange(xui_document_transaction t,
     }
     return XUI_OK;
 }
-static int doc_quote_child_supported(const doc_state* state, const doc_node* node)
+static int doc_markdown_quote_child(const doc_state* state, const doc_node* node)
 {
-    if (!doc_schema_child(XUI_DOC_QUOTE, node->kind)) return XUI_ERROR_UNSUPPORTED;
-    if (state->profile != XUI_DOCUMENT_MARKDOWN) return XUI_OK;
     /* These are the block forms that can reparse at quote depth. Front matter
      * is root-only; footnote definitions are hoisted; the remaining schema
      * kinds have no standalone Markdown block representation. The adapter
@@ -2161,12 +2159,35 @@ typedef struct doc_quote_span {
     doc_node* parent;
     uint64_t start, count;
 } doc_quote_span;
+static int doc_quote_check_span(doc_state* state, doc_node* parent, uint64_t start, uint64_t end)
+{
+    doc_node* node;
+    if (!parent || start >= end || end > doc_seq_size(parent->children)) return XUI_ERROR_UNSUPPORTED;
+    /* Every parent accepting a quote accepts exactly the same child kinds
+     * as a quote. Only Markdown imposes further restrictions on the span. */
+    if (state->profile != XUI_DOCUMENT_MARKDOWN) return XUI_OK;
+    /* A task marker is parsed through the item's opening paragraph.
+     * Moving that first child under a Quote leaves an extra paragraph
+     * in every Markdown spelling, so the requested tree cannot reload. */
+    if (parent->kind == XUI_DOC_LIST_ITEM && !start && (parent->attrs->iFlags & XUI_DOC_TASK))
+        return XUI_DOC_ERROR_UNREPRESENTABLE;
+    for (node = parent; node; node = doc_index_get(state->index, node->parent))
+        if (node->kind == XUI_DOC_TABLE) return XUI_DOC_ERROR_UNREPRESENTABLE;
+    for (uint64_t i = start; i < end; i++) {
+        int result;
+        node = doc_index_get(state->index, doc_seq_get_id(parent->children, i));
+        if (!node || node->parent != parent->id) return XUI_DOC_ERROR_SCHEMA;
+        result = doc_markdown_quote_child(state, node);
+        if (result != XUI_OK) return result;
+    }
+    return XUI_OK;
+}
 static int doc_quote_range(doc_state* state, const xui_doc_range_t* range,
     doc_quote_span* span)
 {
-    doc_node *parent, *node;
+    doc_node* parent;
     const xui_doc_position_t *left, *right;
-    uint64_t start_parent, end_parent, start, end, i;
+    uint64_t start_parent, end_parent, start, end;
     unsigned start_depth, end_depth;
     int order, result;
     if (!state || !range) return XUI_ERROR_INVALID_ARGUMENT;
@@ -2200,24 +2221,8 @@ static int doc_quote_range(doc_state* state, const xui_doc_range_t* range,
         if (result != XUI_OK) return result;
         parent = doc_index_get(state->index, start_parent);
     }
-    if (!parent || start >= end || end > doc_seq_size(parent->children))
-        return XUI_ERROR_UNSUPPORTED;
-    if (state->profile == XUI_DOCUMENT_MARKDOWN) {
-        /* A task marker is parsed through the item's opening paragraph.
-         * Moving that first child under a Quote leaves an extra paragraph
-         * in every Markdown spelling, so the requested tree cannot reload. */
-        if (parent->kind == XUI_DOC_LIST_ITEM && !start &&
-            (parent->attrs->iFlags & XUI_DOC_TASK))
-            return XUI_DOC_ERROR_UNREPRESENTABLE;
-        for (node = parent; node; node = doc_index_get(state->index, node->parent))
-            if (node->kind == XUI_DOC_TABLE) return XUI_DOC_ERROR_UNREPRESENTABLE;
-    }
-    for (i = start; i < end; i++) {
-        node = doc_index_get(state->index, doc_seq_get_id(parent->children, i));
-        if (!node || node->parent != parent->id) return XUI_ERROR_UNSUPPORTED;
-        result = doc_quote_child_supported(state, node);
-        if (result != XUI_OK) return result;
-    }
+    result = doc_quote_check_span(state, parent, start, end);
+    if (result != XUI_OK) return result;
     if (span) *span = (doc_quote_span){parent, start, end - start};
     return XUI_OK;
 }
@@ -2320,7 +2325,7 @@ static int doc_quote_split_plan_get(doc_state* state,
 {
     const xui_doc_position_t *left, *right;
     doc_node *parent, *node;
-    uint64_t start_parent, end_parent, start, end, a, b, i;
+    uint64_t start_parent, end_parent, start, end, a, b;
     unsigned da, db; int order, result;
     memset(plan, 0, sizeof(*plan));
     result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
@@ -2348,20 +2353,7 @@ static int doc_quote_split_plan_get(doc_state* state,
     if (result == XUI_OK)
         result = doc_quote_edge_plan(state, end_parent, end, 1, parent->id, plan, &end);
     if (result != XUI_OK) return result;
-    if (start >= end || end > doc_seq_size(parent->children)) return XUI_ERROR_UNSUPPORTED;
-    if (state->profile == XUI_DOCUMENT_MARKDOWN) {
-        if (parent->kind == XUI_DOC_LIST_ITEM && !start &&
-            (parent->attrs->iFlags & XUI_DOC_TASK)) return XUI_DOC_ERROR_UNREPRESENTABLE;
-        for (node = parent; node; node = doc_index_get(state->index, node->parent))
-            if (node->kind == XUI_DOC_TABLE) return XUI_DOC_ERROR_UNREPRESENTABLE;
-    }
-    for (i = start; i < end; i++) {
-        node = doc_index_get(state->index, doc_seq_get_id(parent->children, i));
-        if (!node) return XUI_DOC_ERROR_SCHEMA;
-        result = doc_quote_child_supported(state, node);
-        if (result != XUI_OK) return result;
-    }
-    return XUI_OK;
+    return doc_quote_check_span(state, parent, start, end);
 }
 int doc_quote_range_can(doc_state* state, const xui_doc_range_t* range)
 {

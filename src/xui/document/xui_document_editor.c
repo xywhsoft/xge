@@ -2711,17 +2711,9 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         if (e->view.renderer->mode != XUI_DOC_VISUAL || e->view.table_selection.iTableId)
             state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
         else if (quote) {
-            doc_node* parent = doc_index_get(s->index, quote->parent);
-            uint64_t i;
+            /* A quote and its parent admit the same block kinds. */
             state->bActive = 1;
-            if (!parent) state->iDisabledReason = XUI_DOC_ERROR_SCHEMA;
-            for (i = 0; parent && i < doc_seq_size(quote->children); i++) {
-                doc_node* child = doc_index_get(s->index,
-                    doc_seq_get_id(quote->children, i));
-                if (!child || !doc_schema_child(parent->kind, child->kind)) {
-                    state->iDisabledReason = XUI_ERROR_UNSUPPORTED; break;
-                }
-            }
+            if (!doc_index_get(s->index, quote->parent)) state->iDisabledReason = XUI_DOC_ERROR_SCHEMA;
         } else state->iDisabledReason = doc_quote_range_can(s,
             &e->view.selection);
     }

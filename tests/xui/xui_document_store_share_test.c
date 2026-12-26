@@ -34,6 +34,11 @@ int main(void)
     unsigned mode;long total_faults=0;fail_allocator f={-1,0};xui_document d;xui_doc_desc_t desc={0};
     desc.iSize=sizeof(desc);desc.iProfile=XUI_DOCUMENT_RICH;desc.onAlloc=failing_alloc;desc.onFree=failing_free;desc.pAllocatorUser=&f;
     CHECK(xuiDocumentCreate(&desc,&d)==XUI_OK);
+    /* Wrapping and unwrapping can check the parent once for the entire span. */
+    for (unsigned parent = XUI_DOC_ROOT; parent <= XUI_DOC_EXTENSION; parent++)
+        if (doc_schema_child(parent, XUI_DOC_QUOTE))
+            for (unsigned child = XUI_DOC_ROOT; child <= XUI_DOC_EXTENSION; child++)
+                CHECK(doc_schema_child(parent, child) == doc_schema_child(XUI_DOC_QUOTE, child));
     /* Append or prepend, then break the ordering with interior insertions. */
     for(mode=0;mode<2;mode++){
         doc_node parent={0};
