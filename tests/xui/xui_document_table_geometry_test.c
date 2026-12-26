@@ -91,6 +91,8 @@ static void table_text_after_row_relocation(xui_context context,
         hit.iNodeId == merged_text);
     CHECK(xuiDocumentRendererHitTestCell(renderer, 10, rect.y, &merged) == XUI_OK &&
         merged.iRow == 126 && merged.iRowSpan == 2);
+    CHECK(xuiDocumentRendererGetNodeRect(renderer, merged.iCellId, &rect) == XUI_OK &&
+        near(rect.y, merged.tBounds.y) && near(rect.height, merged.tBounds.height));
     CHECK(xuiDocumentRendererGetNodeRect(renderer, paragraph, &rect) == XUI_OK);
     fill_count = 0;
     CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
@@ -179,7 +181,7 @@ static void nested_cells(xui_context context)
 {
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0};
-    xui_doc_position_t caret;
+    xui_doc_position_t caret; xui_doc_rect_t rect;
     xui_doc_cell_hit_t hit = {0}; uint64_t outer_table, outer_row, outer_cell;
     uint64_t inner_table, inner_row[2], inner_cell[4]; int i;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
@@ -207,6 +209,9 @@ static void nested_cells(xui_context context)
         hit.iTableId == inner_table && hit.iRow == 1 && hit.iColumn == 1 &&
         near(hit.tBounds.x, 50) && near(hit.tBounds.y, 32) &&
         near(hit.tBounds.width, 44) && near(hit.tBounds.height, 26));
+    CHECK(xuiDocumentRendererGetNodeRect(renderer, inner_cell[3], &rect) == XUI_OK &&
+        near(rect.x, hit.tBounds.x) && near(rect.y, hit.tBounds.y) &&
+        near(rect.width, hit.tBounds.width) && near(rect.height, hit.tBounds.height));
     CHECK(xuiDocumentRendererHitTestCell(renderer, 1, 1, &hit) == XUI_OK &&
         hit.iCellId == outer_cell);
     CHECK(xuiDocumentRendererHitTestCell(renderer, 70, 50, &hit) == XUI_OK &&

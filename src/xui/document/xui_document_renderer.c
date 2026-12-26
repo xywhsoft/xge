@@ -2943,9 +2943,27 @@ static int doc_impl_HitTestCell(xui_document_renderer r, double x, double y, xui
     const doc_box* box = doc_render_cell_at(block, top, x, y, 0, &first, &end);
     return box ? doc_render_cell_hit(r, box, top, out) : XUI_ERROR_NOT_FOUND;
 }
+static const doc_box* doc_render_cell_box(const doc_render_block* block, uint64_t cell)
+{
+    size_t i;
+    /* Appended cells normally have increasing IDs. Only accept an exact hit:
+     * row/column edits can reorder IDs, and nested cells precede this range. */
+    if (block->row_boxes && block->line_count) {
+        size_t low = block->row_boxes[0].first[1], high = block->box_count;
+        while (low < high) {
+            i = low + (high - low) / 2;
+            if (block->boxes[i].node == cell) return &block->boxes[i];
+            if (block->boxes[i].node < cell) low = i + 1;
+            else high = i;
+        }
+    }
+    for (i = 0; i < block->box_count; i++)
+        if (block->boxes[i].node == cell) return &block->boxes[i];
+    return NULL;
+}
 static int doc_impl_GetCellRect(xui_document_renderer r, xui_doc_node_id cell, xui_doc_cell_hit_t* out)
 {
-    doc_node* node; doc_render_block* block; size_t index, i; int result;
+    doc_node* node; doc_render_block* block; const doc_box* box; size_t index; int result;
     if (!r || !r->snapshot || !cell || !out || out->iSize != sizeof(*out)) return XUI_ERROR_INVALID_ARGUMENT;
     node = doc_index_get(r->snapshot->state->index, cell);
     if (!node || node->kind != XUI_DOC_CELL) return XUI_ERROR_NOT_FOUND;
@@ -2953,22 +2971,28 @@ static int doc_impl_GetCellRect(xui_document_renderer r, xui_doc_node_id cell, x
     index = doc_render_find(r, cell); if (index == SIZE_MAX) return XUI_ERROR_NOT_FOUND;
     result = doc_render_materialize(r, index); if (result != XUI_OK) return result;
     block = doc_render_block_at_index(r, index);
-    /* Appended cells normally have increasing IDs. Only accept an exact hit:
-     * row/column edits can reorder IDs, and nested cells precede this range. */
-    if (block->row_boxes && block->line_count) {
-        size_t low = block->row_boxes[0].first[1], high = block->box_count;
-        while (low < high) {
-            i = low + (high - low) / 2;
-            if (block->boxes[i].node == cell) goto found;
-            if (block->boxes[i].node < cell) low = i + 1;
-            else high = i;
+    box = doc_render_cell_box(block, cell);
+    return box ? doc_render_cell_hit(r, box, doc_render_height_before(r, index), out) : XUI_ERROR_NOT_FOUND;
+}
+/* A row covers the complete contents of each spanning cell, including nested
+ * tables. Restrict both fragment and box walks to the enclosing outer cell's row. */
+static void doc_render_node_ranges(const doc_render_block* block, doc_state* state,
+    uint64_t id, size_t* first, size_t* end, doc_box_ranges* boxes)
+{
+    if (block->row_boxes) {
+        uint64_t cell = 0;
+        for (doc_node* node = doc_index_get(state->index, id); node && node->id != block->node;
+             node = doc_index_get(state->index, node->parent))
+            if (node->kind == XUI_DOC_CELL) cell = node->id;
+        const doc_box* box = cell ? doc_render_cell_box(block, cell) : NULL;
+        if (box) {
+            double y = box->y + box->height * .5;
+            doc_render_visible_ranges(block, y, y, first, end, boxes);
+            return;
         }
     }
-    for (i = 0; i < block->box_count; i++)
-        if (block->boxes[i].node == cell) goto found;
-    return XUI_ERROR_NOT_FOUND;
-found:
-    return doc_render_cell_hit(r, &block->boxes[i], doc_render_height_before(r, index), out);
+    *first = 0; *end = block->fragment_count;
+    *boxes = (doc_box_ranges){.end = {block->box_count, 0}};
 }
 static int doc_render_node_descends(doc_state* state, uint64_t id, uint64_t ancestor)
 {
@@ -3110,7 +3134,10 @@ static int doc_impl_GetNodeRect(xui_document_renderer r, xui_doc_node_id id, xui
         *out = (xui_doc_rect_t){0, top, fmax(r->width, block->width), fmax(1, block->height)};
         return XUI_OK;
     }
-    for (i = 0; i < block->fragment_count; ) {
+    doc_box_ranges boxes;
+    size_t stop;
+    doc_render_node_ranges(block, state, id, &i, &stop, &boxes);
+    for (; i < stop; ) {
         size_t first, end, j;
         doc_render_grapheme(block, i, &first, &end);
         for (j = first; j < end; j++) {
@@ -3122,11 +3149,13 @@ static int doc_impl_GetNodeRect(xui_document_renderer r, xui_doc_node_id id, xui
         }
         i = end;
     }
-    for (i = 0; i < block->box_count; i++) {
-        const doc_box* box = &block->boxes[i];
-        if (doc_render_node_descends(state, box->node, id))
-            doc_render_rect_union(out, box->x, top + box->y,
-                box->width, box->height, &found);
+    for (int k = 0; k < 2; k++) {
+        for (i = boxes.first[k]; i < boxes.end[k]; i++) {
+            const doc_box* box = &block->boxes[i];
+            if (doc_render_node_descends(state, box->node, id))
+                doc_render_rect_union(out, box->x, top + box->y,
+                    box->width, box->height, &found);
+        }
     }
     if (found) return XUI_OK;
     *out = (xui_doc_rect_t){0, top, fmax(r->width, block->width), fmax(1, block->height)};
