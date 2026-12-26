@@ -48,6 +48,7 @@ float doc_table_column_width(const doc_node* table, uint32_t column)
 }
 typedef struct doc_table_cell_walk {
     uint32_t first_row; /* Earliest cell origin to report, including spans for merge checks. */
+    uint32_t grid_columns; /* Reuse the width already checked by a merge query. */
     uint64_t end_row;
     doc_table_cell_visit_fn visit;
     void* user;
@@ -62,7 +63,7 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
     if (!table || table->kind != XUI_DOC_TABLE || (!out && !walk) ||
         doc_seq_size(table->children) > UINT32_MAX) return XUI_ERROR_INVALID_ARGUMENT;
     rows = (uint32_t)doc_seq_size(table->children);
-    columns = doc_table_column_count(state, table);
+    columns = walk && walk->grid_columns ? walk->grid_columns : doc_table_column_count(state, table);
     if (!columns || columns > 1024) return XUI_DOC_ERROR_SCHEMA;
     if (!walk && !wanted_id && (wanted_row >= rows || wanted_column >= columns))
         return XUI_ERROR_INVALID_ARGUMENT;
@@ -72,15 +73,17 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
         uint32_t column = 0; uint64_t i;
         if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
         for (i = 0; i < doc_seq_size(row->children); i++) {
-            doc_node* cell = doc_index_get(state->index, doc_seq_get_id(row->children, i));
-            uint32_t k, w, h;
+            doc_node* cell; uint32_t k, w, h;
             while (column < columns && occupied[column]) column++;
+            /* Later cells cannot affect occupancy to the left of their origin. */
+            if (column > wanted_column) break;
+            cell = doc_index_get(state->index, doc_seq_get_id(row->children, i));
             if (!cell || cell->kind != XUI_DOC_CELL) return XUI_DOC_ERROR_SCHEMA;
             w = cell->attrs->iColumnSpan; h = cell->attrs->iRowSpan;
             if (!w || !h || column >= columns || w > columns - column || h > rows - r)
                 return XUI_DOC_ERROR_SCHEMA;
             if (!walk && ((wanted_id && cell->id == wanted_id) ||
-                (!wanted_id && wanted_row - r < h && wanted_column >= column && wanted_column - column < w))) {
+                (!wanted_id && wanted_row - r < h && wanted_column - column < w))) {
                 *out = (doc_table_cell_slot){table_id, cell->id, r, column, h, w, rows, columns};
                 return XUI_OK;
             }
@@ -111,7 +114,7 @@ int doc_table_locate_cell(const doc_state* state, uint64_t cell_id, doc_table_ce
     if (!table || table->kind != XUI_DOC_TABLE) return XUI_ERROR_INVALID_ARGUMENT;
     index = doc_child_index(table, row->id);
     if (index > UINT32_MAX) return XUI_ERROR_NOT_FOUND;
-    return doc_table_walk_cell(state, table->id, cell_id, (uint32_t)index, 0, out, NULL);
+    return doc_table_walk_cell(state, table->id, cell_id, (uint32_t)index, UINT32_MAX, out, NULL);
 }
 int doc_table_cell_at(const doc_state* state, uint64_t table, uint32_t row, uint32_t column,
     doc_table_cell_slot* out)
@@ -124,8 +127,8 @@ int doc_table_visit_cells(const doc_state* state, uint64_t table, uint32_t first
 {
     if (!state || !visit) return XUI_ERROR_INVALID_ARGUMENT;
     if (!row_count) return XUI_OK;
-    const doc_table_cell_walk walk = {first_row, (uint64_t)first_row + row_count, visit, user};
-    return doc_table_walk_cell(state, table, 0, first_row, 0, NULL, &walk);
+    const doc_table_cell_walk walk = {first_row, 0, (uint64_t)first_row + row_count, visit, user};
+    return doc_table_walk_cell(state, table, 0, first_row, UINT32_MAX, NULL, &walk);
 }
 typedef struct doc_merge_range {
     uint32_t top, left, bottom, right;
@@ -135,7 +138,7 @@ static int doc_table_merge_cell(const doc_table_cell_slot* cell, void* user)
 {
     doc_merge_range* range = user;
     uint32_t bottom = cell->row + cell->row_span, right = cell->column + cell->column_span;
-    if (right <= range->left || cell->column >= range->right) return XUI_OK;
+    if (right <= range->left) return XUI_OK;
     if (cell->row < range->top || cell->column < range->left ||
         bottom > range->bottom || right > range->right) return XUI_DOC_ERROR_SCHEMA;
     range->included++;
@@ -154,8 +157,8 @@ int doc_table_can_merge(const doc_state* state, uint64_t table_id, uint32_t row,
         columns > grid_columns - column) return XUI_ERROR_INVALID_ARGUMENT;
     doc_merge_range range = {row, column, row + rows, column + columns, 0};
     /* Include any cells starting above the top edge of the merge. */
-    const doc_table_cell_walk walk = {0, range.bottom, doc_table_merge_cell, &range};
-    int status = doc_table_walk_cell(state, table_id, 0, row, 0, NULL, &walk);
+    const doc_table_cell_walk walk = {0, grid_columns, range.bottom, doc_table_merge_cell, &range};
+    int status = doc_table_walk_cell(state, table_id, 0, row, range.right - 1, NULL, &walk);
     if (status != XUI_OK) return status;
     return range.included > 1 ? XUI_OK : XUI_ERROR_INVALID_STATE;
 }
@@ -220,7 +223,7 @@ static int doc_table_grid_state(doc_state* state, uint64_t id, doc_grid* grid,
     if (doc_seq_size(table->children) > UINT32_MAX) return XUI_DOC_ERROR_LIMIT;
     grid->rows = (uint32_t)doc_seq_size(table->children);
     uint32_t end = grid->rows;
-    if (count_rows) {
+    if (count_rows && (first || count_rows != end)) {
         if (first >= end || count_rows > end - first) return XUI_ERROR_INVALID_ARGUMENT;
         grid->columns = doc_table_column_count(state, table);
         end = doc_table_boundary(state, table, first + count_rows, grid->columns, 1);
