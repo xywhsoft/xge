@@ -556,6 +556,13 @@ static int doc_layout_ascii_word(unsigned char c)
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
         (c >= '0' && c <= '9');
 }
+/* One U+2028 preserves a hard break's three-byte span and paragraph
+ * direction without exposing interior cut points to long-line layout. */
+static const char* doc_layout_inline_marker(uint32_t kind)
+{
+    return kind == XUI_DOC_SOFT_BREAK ? "   " :
+        kind == XUI_DOC_HARD_BREAK ? "\xe2\x80\xa8" : "\xef\xbf\xbc";
+}
 static int doc_layout_emergency_cut(const char* text, uint64_t bytes,
     uint64_t at)
 {
@@ -606,27 +613,12 @@ static int doc_layout_projection_build(xui_document_renderer r, doc_node* paragr
             result = doc_seq_read(child->text, 0,
                 projection->text + span->start, span->end - span->start);
             if (result != XUI_OK) return result;
-        } else if (child->kind == XUI_DOC_SOFT_BREAK)
-            memcpy(projection->text + span->start, "   ", 3);
-        else if (child->kind == XUI_DOC_HARD_BREAK)
-            memcpy(projection->text + span->start, "\n\n\n", 3);
-        else memcpy(projection->text + span->start, "\xef\xbf\xbc", 3);
+        } else memcpy(projection->text + span->start, doc_layout_inline_marker(child->kind), 3);
     }
     projection->text[bytes] = 0;
     if (xuiInternalTextBidiNeedsAnalysis(projection->text, (size_t)bytes)) {
-        char* bidi_text = malloc((size_t)bytes + 1);
-        if (!bidi_text) return XUI_ERROR_OUT_OF_MEMORY;
-        memcpy(bidi_text, projection->text, (size_t)bytes + 1);
-        /* A semantic HardBreak is a line separator inside this paragraph.
-         * Keep its three-byte source span, and preserve paragraph direction. */
-        for (i = 0; i < count; i++) {
-            doc_node* child = doc_index_get(r->snapshot->state->index, projection->spans[i].node);
-            if (child->kind == XUI_DOC_HARD_BREAK)
-                memcpy(bidi_text + projection->spans[i].start, "\xe2\x80\xa8", 3);
-        }
-        result = xuiInternalTextBidiCreate(bidi_text, (size_t)bytes,
+        result = xuiInternalTextBidiCreate(projection->text, (size_t)bytes,
             XUI_BIDI_AUTO_LTR, &projection->bidi);
-        free(bidi_text);
         if (result != XUI_OK) return result;
     }
     result = xuiInternalTextBreakMap(projection->text, (int)bytes,
@@ -1971,9 +1963,7 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
     for (i = start; i < b->fragment_count; i++) {
         doc_fragment* f = &b->fragments[i]; uint64_t length = f->run != UINT32_MAX ? f->end - f->start : 3;
         if (f->run != UINT32_MAX) memcpy(text + at, b->runs[f->run].text + f->start - b->runs[f->run].base_offset, (size_t)length);
-        else if (f->kind == XUI_DOC_SOFT_BREAK) memcpy(text + at, "   ", 3);
-        else if (f->kind == XUI_DOC_HARD_BREAK) memcpy(text + at, "\n\n\n", 3);
-        else memcpy(text + at, "\xef\xbf\xbc", 3);
+        else memcpy(text + at, doc_layout_inline_marker(f->kind), 3);
         at += length;
     }
     text[at] = 0;
@@ -1984,14 +1974,8 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
     }
     result = xuiInternalTextBreakMap(text, (int)bytes, map);
     if (result == XUI_OK) result = xuiInternalTextDisplayGraphemes(text, (int)bytes, map);
-    if (result == XUI_OK && xuiInternalTextBidiNeedsAnalysis(text, (size_t)bytes)) {
-        for (i = start, at = 0; i < b->fragment_count; i++) {
-            const doc_fragment* f = &b->fragments[i];
-            if (f->kind == XUI_DOC_HARD_BREAK) memcpy(text + at, "\xe2\x80\xa8", 3);
-            at += f->run != UINT32_MAX ? f->end - f->start : 3;
-        }
+    if (result == XUI_OK && xuiInternalTextBidiNeedsAnalysis(text, (size_t)bytes))
         result = xuiInternalTextBidiCreate(text, (size_t)bytes, XUI_BIDI_AUTO_LTR, bidi);
-    }
     if (result == XUI_OK) for (i = start, at = 0; i < b->fragment_count; i++) {
         doc_fragment* f = &b->fragments[i];
         uint64_t begin = at;

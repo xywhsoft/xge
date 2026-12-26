@@ -425,6 +425,36 @@ static void single_large_paragraph(xui_context context, xui_surface target,
     CHECK(xuiSetRootWidget(context, NULL) == XUI_OK);
     xuiWidgetDestroy(view); xuiDocumentRelease(document); free(text);
 }
+/* A structural hard break occupies three projection bytes. Neither a
+ * first cut nor a later continuation may end in the middle of that span. */
+static void paragraph_break_at_cut(xui_context context, size_t lead)
+{
+    char text[32768];
+    xui_document d; xui_document_transaction t; xui_document_snapshot s;
+    xui_document_renderer r; xui_doc_position_t p; xui_doc_rect_t left, right, full;
+    xui_doc_attributes_t attrs = {.iAlignment = 3};
+    memset(text, 'a', sizeof(text));
+    CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    uint64_t paragraph = insert(t, 1, XUI_DOC_PARAGRAPH, NULL, 0);
+    CHECK(xuiDocumentTxnSetAttributes(t, paragraph, &attrs) == XUI_OK);
+    uint64_t before = insert(t, paragraph, XUI_DOC_TEXT, text, lead);
+    insert(t, paragraph, XUI_DOC_HARD_BREAK, NULL, 0);
+    uint64_t after = insert(t, paragraph, XUI_DOC_TEXT, text, sizeof(text));
+    CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
+    CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK &&
+        xuiDocumentRendererCreate(context, NULL, &r) == XUI_OK &&
+        xuiDocumentRendererSetSnapshot(r, s, NULL) == XUI_OK);
+    CHECK(xuiDocumentRendererLayout(r, 672, 0, 240) == XUI_OK);
+    p = position(d, before, lead - 1);
+    CHECK(xuiDocumentRendererGetCaretRect(r, &p, &left) == XUI_OK);
+    p = position(d, after, 0);
+    CHECK(xuiDocumentRendererGetCaretRect(r, &p, &right) == XUI_OK &&
+        right.x == 0 && right.y > left.y);
+    CHECK(xuiDocumentRendererLayout(r, 672, 0, 1000000) == XUI_OK &&
+        xuiDocumentRendererGetCaretRect(r, &p, &full) == XUI_OK &&
+        full.x == right.x && fabs(full.y - right.y) < .01);
+    xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
+}
 static void paragraph_prefix_geometry(xui_context context, const char* pattern,
     int expect_prefix)
 {
@@ -2177,6 +2207,8 @@ int main(void)
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK && xuiInputViewport(context, 960, 640) == XUI_OK);
     CHECK(xuiTestSurfaceCreate(&proxy, &target, 960, 640, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     many_paragraphs(context, target); single_large_paragraph(context, target, &proxy);
+    paragraph_break_at_cut(context, 8192 - 1);
+    paragraph_break_at_cut(context, 16384 - 2);
     paragraph_prefix_geometry(context, "Alpha beta gamma delta. ", 1);
     paragraph_prefix_geometry(context, "Cafe\xcc\x81 "
         "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb "
