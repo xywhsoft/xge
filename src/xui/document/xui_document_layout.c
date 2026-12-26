@@ -2063,38 +2063,36 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
         if (result != XUI_OK) { b->layout_error = result; return 0; }
         for (scan = old; scan < b->visual_capacity; scan++) b->visual_fragments[scan] = scan;
     }
-    for (scan = start; scan < end; scan++) {
-        doc_fragment* fragment = &b->fragments[scan];
-        fragment->flags &= ~DOC_HYPHEN_USED;
-        if (fragment->flags & DOC_SOFT_HYPHEN) {
-            const doc_render_paint_variant* variant=doc_layout_line_variant(b,scan,scan+1);
-            if ((variant && variant->hyphens[scan-variant->first_fragment]) || fragment->width > 0)
-                fragment->hyphen_width = fragment->width;
-            fragment->width = 0;
-        }
-    }
     while (first < end) {
         size_t stop = planned ? b->fragments[first].line_end :
             doc_layout_line_stop(b, first, end, width, wrap, NULL, 0, NULL), i;
-        double advance, ascent = 0, descent = 0, total = 0;
-        if (wrap && doc_layout_line_hyphen(b,first,stop,end)!=SIZE_MAX) {
-            b->fragments[stop - 1].flags |= DOC_HYPHEN_USED;
-            b->fragments[stop - 1].width = b->fragments[stop - 1].hyphen_width;
-        }
+        double advance, above = -DBL_MAX, below = -DBL_MAX, total = 0;
+        size_t hyphen = wrap ? doc_layout_line_hyphen(b, first, stop, end) : SIZE_MAX;
         for (i = first; i < stop; i++) {
-            doc_fragment* f = &b->fragments[i]; total += f->width;
+            doc_fragment* f = &b->fragments[i];
+            if (f->flags & DOC_SOFT_HYPHEN) {
+                const doc_render_paint_variant* variant = doc_layout_line_variant(b, i, i + 1);
+                if ((variant && variant->hyphens[i - variant->first_fragment]) || f->width > 0)
+                    f->hyphen_width = f->width;
+                f->flags &= ~DOC_HYPHEN_USED;
+                if (i == hyphen) f->flags |= DOC_HYPHEN_USED;
+                f->width = i == hyphen ? f->hyphen_width : 0;
+            }
+            total += f->width;
             f->line_end = stop;
-            if (f->baseline > ascent) ascent = f->baseline;
-            if (f->height - f->baseline > descent) descent = f->height - f->baseline;
+            if (f->baseline > above) above = f->baseline;
+            if (f->height - f->baseline > below) below = f->height - f->baseline;
         }
+        /* Keep signed extents for hit testing. Only line spacing clamps
+         * them, e.g. a superscript can sit entirely above its baseline. */
+        double ascent = above > 0 ? above : 0, descent = below > 0 ? below : 0;
         if (alignment == 3 && wrap && stop < end && !(b->fragments[stop - 1].flags & DOC_FORCED_BREAK))
             doc_layout_justify(b, first, stop, width - total, paint_at);
         advance = x + (alignment == 1 ? fmax(0, width - total) / 2 : alignment == 2 ? fmax(0, width - total) : 0);
         if (b->layout_bidi) {
             size_t units = 0, k, slot;
             int maximum = 0, minimum_odd = 126, level;
-            int result = doc_layout_bidi_levels(b, first, stop,
-                (b->fragments[stop - 1].flags & DOC_HYPHEN_USED) ? stop - 1 : SIZE_MAX,doc_layout_line_variant(b,first,stop));
+            int result = doc_layout_bidi_levels(b, first, stop, hyphen, doc_layout_line_variant(b, first, stop));
             if (result != XUI_OK) { b->layout_error = result; return 0; }
             for (i = first; i < stop; ) {
                 uint8_t value = b->fragments[i].bidi_level;
@@ -2153,12 +2151,7 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
                 b->width = fmax(b->width, b->fragments[first].x + run->shape.fWidth);
         }
         if (b->lines_sorted) {
-            double line_top = DBL_MAX, line_bottom = -DBL_MAX;
-            for (i = first; i < stop; i++) {
-                doc_fragment* f = &b->fragments[i];
-                if (f->y < line_top) line_top = f->y;
-                if (f->y + f->height > line_bottom) line_bottom = f->y + f->height;
-            }
+            double line_top = top + ascent - above, line_bottom = top + ascent + below;
             if (b->line_count && line_top < b->lines[b->line_count - 1].bottom - .001)
                 b->lines_sorted = 0;
             else if (doc_render_reserve((void**)&b->lines, &b->line_capacity,
