@@ -160,10 +160,20 @@ static void many_paragraphs(xui_context context, xui_surface target)
     CHECK(narrow.iLayoutPasses > warm.iLayoutPasses &&
         narrow.iLayoutPasses - warm.iLayoutPasses < 200);
 
+    /* Querying a quote over a reversed range needs no temporary list of IDs. */
+    selection.tAnchor = position(document, bodies[PARAGRAPHS - 1], 1);
+    selection.tCaret = position(document, bodies[0], COLUMNS - 1);
+    CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
+    stats_before.iSize = stats_after.iSize = sizeof(stats_before);
+    CHECK(xuiDocumentGetStats(document, &stats_before) == XUI_OK &&
+        xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_BLOCK_QUOTE) &&
+        xuiDocumentGetStats(document, &stats_after) == XUI_OK &&
+        stats_before.iAllocations == stats_after.iAllocations);
+    CHECK(xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_BULLET_LIST));
+
     selection.tAnchor = selection.tCaret = position(document, bodies[PARAGRAPHS / 2], COLUMNS / 2);
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
     memory_before.iSize = sizeof(memory_before); memory_after.iSize = sizeof(memory_after);
-    stats_before.iSize = sizeof(stats_before); stats_after.iSize = sizeof(stats_after);
     CHECK(xuiDocumentGetMemoryStats(document, &memory_before) == XUI_OK &&
         xuiDocumentGetStats(document, &stats_before) == XUI_OK &&
         memory_before.iHistoryBytes == 0);

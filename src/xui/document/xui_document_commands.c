@@ -1386,7 +1386,7 @@ static int doc_command_list_create_plan(doc_state* s, const xui_doc_range_t* ran
     for (i = 0; i < plan->count; i++) {
         block = doc_index_get(s->index, plan->blocks[i]);
         if (!block || !doc_paragraph(block) || block->parent != plan->parent ||
-            doc_child_index(parent, block->id) != plan->index + i)
+            doc_seq_get_id(parent->children, plan->index + i) != block->id)
             return XUI_ERROR_UNSUPPORTED;
     }
     if ((flags & XUI_DOC_ORDERED) && start > UINT64_MAX - (plan->count - 1))
@@ -2160,16 +2160,19 @@ static int doc_quote_promote_gap(doc_state* state, uint64_t* parent_id,
     *offset = index + (uint64_t)(children ? *offset == children : end);
     return XUI_OK;
 }
-int doc_quote_range_ids(doc_state* state, const xui_doc_range_t* range,
-    uint64_t** ids, uint64_t* count)
+typedef struct doc_quote_span {
+    doc_node* parent;
+    uint64_t start, count;
+} doc_quote_span;
+static int doc_quote_range(doc_state* state, const xui_doc_range_t* range,
+    doc_quote_span* span)
 {
     doc_node *parent, *node;
     const xui_doc_position_t *left, *right;
     uint64_t start_parent, end_parent, start, end, i;
     unsigned start_depth, end_depth;
     int order, result;
-    if (!state || !range || !ids || !count) return XUI_ERROR_INVALID_ARGUMENT;
-    *ids = NULL; *count = 0;
+    if (!state || !range) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
     if (result != XUI_OK) return result;
     left = order <= 0 ? &range->tAnchor : &range->tCaret;
@@ -2212,21 +2215,14 @@ int doc_quote_range_ids(doc_state* state, const xui_doc_range_t* range,
         for (node = parent; node; node = doc_index_get(state->index, node->parent))
             if (node->kind == XUI_DOC_TABLE) return XUI_DOC_ERROR_UNREPRESENTABLE;
     }
-    if (end - start > SIZE_MAX / sizeof(**ids)) return XUI_DOC_ERROR_LIMIT;
-    *count = end - start;
-    *ids = doc_alloc(state->allocator, (size_t)*count * sizeof(**ids));
-    if (!*ids) { *count = 0; return XUI_ERROR_OUT_OF_MEMORY; }
-    for (i = 0; i < *count; i++) (*ids)[i] = doc_seq_get_id(parent->children, start + i);
-    result = XUI_OK;
-    for (i = 0; i < *count && result == XUI_OK; i++) {
-        node = doc_index_get(state->index, (*ids)[i]);
-        if (!node || node->parent != parent->id ||
-            doc_child_index(parent, node->id) != start + i)
-            result = XUI_ERROR_UNSUPPORTED;
-        else result = doc_quote_child_supported(state, node);
+    for (i = start; i < end; i++) {
+        node = doc_index_get(state->index, doc_seq_get_id(parent->children, i));
+        if (!node || node->parent != parent->id) return XUI_ERROR_UNSUPPORTED;
+        result = doc_quote_child_supported(state, node);
+        if (result != XUI_OK) return result;
     }
-    if (result != XUI_OK) { doc_free(*ids); *ids = NULL; *count = 0; }
-    return result;
+    if (span) *span = (doc_quote_span){parent, start, end - start};
+    return XUI_OK;
 }
 /* Keep the child on one side of each boundary, rather than a container
  * offset: splitting the first edge can move the second edge into a clone. */
@@ -2372,9 +2368,8 @@ static int doc_quote_split_plan_get(doc_state* state,
 }
 int doc_quote_range_can(doc_state* state, const xui_doc_range_t* range)
 {
-    doc_quote_split_plan plan; uint64_t *ids = NULL, count = 0;
-    int result = doc_quote_range_ids(state, range, &ids, &count);
-    doc_free(ids);
+    doc_quote_split_plan plan;
+    int result = doc_quote_range(state, range, NULL);
     return result == XUI_ERROR_UNSUPPORTED ?
         doc_quote_split_plan_get(state, range, &plan) : result;
 }
@@ -2533,10 +2528,10 @@ XUI_API int xuiDocumentTxnWrapQuoteRange(xui_document_transaction t,
     const xui_doc_range_t* range, xui_doc_node_id* quote_id,
     xui_doc_range_t* after)
 {
-    xui_doc_node_desc_t desc = {0}; doc_node *first, *parent, *item;
-    doc_quote_split_plan split_plan;
+    xui_doc_node_desc_t desc = {0}; doc_sequence* children;
+    doc_quote_split_plan split_plan; doc_quote_span span;
     xui_doc_range_t normalized;
-    uint64_t *ids = NULL, count = 0, index, parent_id, id = 0, i;
+    uint64_t id = 0, i;
     uint64_t first_index, end_index;
     int order, result, split = 0;
     if (quote_id) *quote_id = 0;
@@ -2558,7 +2553,7 @@ XUI_API int xuiDocumentTxnWrapQuoteRange(xui_document_transaction t,
         if (result == XUI_OK) *quote_id = id;
         return result;
     }
-    result = doc_quote_range_ids(t->draft, range, &ids, &count);
+    result = doc_quote_range(t->draft, range, &span);
     if (result == XUI_ERROR_UNSUPPORTED) {
         result = doc_quote_split_plan_get(t->draft, range, &split_plan);
         if (result == XUI_OK) {
@@ -2580,30 +2575,19 @@ XUI_API int xuiDocumentTxnWrapQuoteRange(xui_document_transaction t,
                 order < 0 ? first_index : end_index, XUI_DOC_POSITION_GAP);
             normalized.tCaret = doc_command_caret(t, split_plan.parent,
                 order < 0 ? end_index : first_index, XUI_DOC_POSITION_GAP);
-            result = doc_quote_range_ids(t->draft, &normalized, &ids, &count);
+            result = doc_quote_range(t->draft, &normalized, &span);
         }
     }
     if (result != XUI_OK) return doc_txn_fail(t, result);
-    first = doc_index_get(t->draft->index, ids[0]);
-    parent = first ? doc_index_get(t->draft->index, first->parent) : NULL;
-    index = parent ? doc_child_index(parent, first->id) : DOC_NONE;
-    if (!parent || !doc_schema_child(parent->kind, XUI_DOC_QUOTE) || index == DOC_NONE) {
-        doc_free(ids); return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-    }
-    parent_id = parent->id;
-    for (i = 0; i < count; i++) {
-        item = doc_index_get(t->draft->index, ids[i]);
-        if (!item || !doc_schema_child(XUI_DOC_QUOTE, item->kind) ||
-            item->parent != parent_id ||
-            doc_child_index(parent, item->id) != index + i) {
-            doc_free(ids); return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-        }
-    }
+    /* Moves replace the parent's sequence. Keep the validated child order
+     * alive without copying IDs or searching the parent for each one. */
+    children = span.parent->children;
+    doc_seq_retain(children);
     desc.iSize = sizeof(desc); desc.iKind = XUI_DOC_QUOTE;
-    result = doc_txn_insert(t, parent_id, index, &desc, &id);
-    for (i = 0; i < count && result == XUI_OK; i++)
-        result = xuiDocumentTxnMoveNode(t, ids[i], id, DOC_NONE);
-    doc_free(ids);
+    result = doc_txn_insert(t, span.parent->id, span.start, &desc, &id);
+    for (i = 0; i < span.count && result == XUI_OK; i++)
+        result = xuiDocumentTxnMoveNode(t, doc_seq_get_id(children, span.start + i), id, DOC_NONE);
+    doc_seq_release(children);
     if (result != XUI_OK) return result;
     *quote_id = id; *after = *range;
     if (order) {
@@ -2614,10 +2598,10 @@ XUI_API int xuiDocumentTxnWrapQuoteRange(xui_document_transaction t,
          * already select complete blocks on both sides. */
         if (range->tAnchor.iKind == XUI_DOC_POSITION_GAP ||
             (split && range->tCaret.iKind == XUI_DOC_POSITION_GAP))
-            after->tAnchor = doc_command_caret(t, id, order < 0 ? 0 : count, XUI_DOC_POSITION_GAP);
+            after->tAnchor = doc_command_caret(t, id, order < 0 ? 0 : span.count, XUI_DOC_POSITION_GAP);
         if (range->tCaret.iKind == XUI_DOC_POSITION_GAP ||
             (split && range->tAnchor.iKind == XUI_DOC_POSITION_GAP))
-            after->tCaret = doc_command_caret(t, id, order < 0 ? count : 0, XUI_DOC_POSITION_GAP);
+            after->tCaret = doc_command_caret(t, id, order < 0 ? span.count : 0, XUI_DOC_POSITION_GAP);
     }
     return XUI_OK;
 }
