@@ -73,6 +73,8 @@ static void newline_free(void* pointer)
 #define doc_html_import_document newline_fault_import_document
 #include "../src/xui/document/xui_document_html_import.c"
 #undef doc_html_import_document
+#define xrtRealloc newline_realloc
+#define xrtFree newline_free
 #define doc_html_safe_url newline_fault_safe_url
 #define doc_html_export_children newline_fault_export_children
 #define xuiDocumentExportHtml newline_fault_export
@@ -80,6 +82,8 @@ static void newline_free(void* pointer)
 #undef xuiDocumentExportHtml
 #undef doc_html_export_children
 #undef doc_html_safe_url
+#undef xrtFree
+#undef xrtRealloc
 #undef free
 #undef realloc
 #undef malloc
@@ -91,7 +95,7 @@ static void newline_buffer_failures(void)
         for(point=0;point<64;point++){
             xui_document document=(xui_document)(uintptr_t)1;unsigned depth=99;int result;
             newline_budget=point;
-            result=newline_fault_import_document(c->html,strlen(c->html),&document,&depth);
+            result=newline_fault_import_document(c->html,strlen(c->html),&document,&depth,false);
             newline_budget=-1;CHECK(!newline_live);
             if(result==XUI_OK){
                 xui_document_snapshot snapshot=NULL;CHECK(document);
@@ -100,7 +104,7 @@ static void newline_buffer_failures(void)
                 xuiDocumentSnapshotRelease(snapshot);xuiDocumentRelease(document);break;
             }
             CHECK(result==XUI_ERROR_OUT_OF_MEMORY && !document && !depth);
-            CHECK(newline_fault_import_document(c->html,strlen(c->html),&document,&depth)==XUI_OK && document && !newline_live);
+            CHECK(newline_fault_import_document(c->html,strlen(c->html),&document,&depth,false)==XUI_OK && document && !newline_live);
             xuiDocumentRelease(document);failures++;
         }
         CHECK(point>0 && point<64);
@@ -109,7 +113,7 @@ static void newline_buffer_failures(void)
         const reference_case* c=newline_cases+23;
         const char expected[]="<pre><code data-language=\"A&#13;B\">Z&#13;\n</code></pre>\n";
         xui_document document=NULL;xui_document_snapshot snapshot=NULL;unsigned point,depth;
-        CHECK(newline_fault_import_document(c->html,strlen(c->html),&document,&depth)==XUI_OK);
+        CHECK(newline_fault_import_document(c->html,strlen(c->html),&document,&depth,false)==XUI_OK);
         CHECK(xuiDocumentAcquireSnapshot(document,&snapshot)==XUI_OK);
         for(point=0;point<64;point++){
             char* html=(char*)(uintptr_t)1;uint64_t bytes=99;int result;

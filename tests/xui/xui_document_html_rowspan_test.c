@@ -241,18 +241,18 @@ static void faults(void)
         const span_case* fixture=&cases[selected[f]];
         xui_document document=NULL;unsigned depth=0,points,i;
         fault_attempts=0;fault_budget=-1;
-        SPAN_CHECK(fault_import_document(fixture->html,strlen(fixture->html),&document,&depth)==XUI_OK);
+        SPAN_CHECK(fault_import_document(fixture->html,strlen(fixture->html),&document,&depth,false)==XUI_OK);
         points=fault_attempts;check_document(document,fixture);xuiDocumentRelease(document);
         SPAN_CHECK(fault_live==0 && points>0);
         for(i=0;i<points;i++) {
             int result;
             document=(xui_document)(uintptr_t)1;depth=99;fault_attempts=0;fault_budget=i;
-            result=fault_import_document(fixture->html,strlen(fixture->html),&document,&depth);
+            result=fault_import_document(fixture->html,strlen(fixture->html),&document,&depth,false);
             fault_budget=-1;
             SPAN_CHECK(result==XUI_ERROR_OUT_OF_MEMORY && document==NULL && depth==0);
             SPAN_CHECK(fault_live==0);
         }
-        SPAN_CHECK(fault_import_document(fixture->html,strlen(fixture->html),&document,&depth)==XUI_OK);
+        SPAN_CHECK(fault_import_document(fixture->html,strlen(fixture->html),&document,&depth,false)==XUI_OK);
         check_document(document,fixture);xuiDocumentRelease(document);SPAN_CHECK(fault_live==0);
         total+=points;
         printf("HTML rowspan importer OOM %s: %u points, null output, retry and zero leaks passed\n",fixture->name,points);

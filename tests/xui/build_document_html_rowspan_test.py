@@ -21,9 +21,9 @@ def sha(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 sources=json.loads((root/'config/modules.json').read_text(encoding='utf-8'))['source_groups']['document-core'].copy()
 sources.append('tests/xui/xui_test_xrt_impl.c')
-assert len(sources)==29 and len(set(sources))==29
+assert len(sources)==30 and len(set(sources))==len(sources)
 tests=['xui_document_html_rowspan_test','xui_document_html_runs_test','xui_document_html_buffer_fault_test','xui_document_html_table_numbers_test','xui_document_html_character_reference_test','xui_document_html_named_reference_test','xui_document_html_markdown_reference_test','xui_document_html_markdown_reference_fault_test','xui_document_html_newline_test']
-paths={root/name for name in sources}
+paths={root/name for name in sources} | {root/'config/modules.json',root/'config/includes.rsp'}
 paths.update(root.glob('include/*.h'));paths.update(root.glob('src/**/*.h'))
 paths.update(root.glob('extlibs/xrt/*.h'));paths.update(root.glob('extlibs/md4c/*.h'))
 paths.update(root.glob('tests/xui/*.h'))
@@ -31,7 +31,7 @@ paths.update(root/('tests/xui/'+name+'.c') for name in tests)
 paths.update([root/'extlibs/md4c/md4c.c',root/'tools/build/xui_document_sources.bat',Path(__file__).resolve()])
 inputs={str(path):sha(path) for path in sorted(paths)}
 with (folder/'inputs.json').open('x',encoding='utf-8') as stream:json.dump(inputs,stream,indent=2)
-flags=['-std=c11','-O1' if args.sanitize else '-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'), '-I'+str(root)]
+flags=['-std=c11','-O1' if args.sanitize else '-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','@config/includes.rsp']
 if args.variant=='collision':flags.append('-DXUI_DOC_REFERENCE_HASH_COLLISION_TEST')
 if args.sanitize:flags.extend(['-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie'])
 links=['-lm','-lws2_32','-liphlpapi'] if os.name=='nt' else ['-lm','-ldl','-lpthread']
@@ -101,7 +101,7 @@ for name in tests:
 unchanged()
 with (folder/'report.json').open('x',encoding='utf-8') as stream:
     json.dump({'platform':sys.platform,'variant':args.variant,'sanitizers':args.sanitize,
-        'inputs_sha256':sha(folder/'inputs.json'),'checks':checks,'fresh_kernel_units':29,'reused_kernel_units':0,
+        'inputs_sha256':sha(folder/'inputs.json'),'checks':checks,'fresh_kernel_units':len(objects),'reused_kernel_units':0,
         'literal_fixtures':18,'numeric_literal_fixtures':22,'numeric_fragment_native_html_and_single_history':True,'character_reference_literal_fixtures':22,'character_reference_buffer_fault_points':int(character_faults[0]),'named_reference_literal_fixtures':31,'named_reference_table_context_cases':22310,'named_reference_buffer_fault_points':int(named_faults[0]),'cross_profile_literal_cases':201,'cross_profile_raw_goldens':24,'cross_profile_resource_commands':96,'cross_profile_lossless_cases':36,'cross_profile_atomic_refusals':165,'long_info_fault_scans':4,'long_info_fault_points':sum(int(n) for _,_,n in info_faults),'newline_literal_cases':26,'newline_cross_profile_cases':78,'newline_lossless_cases':18,'newline_atomic_refusals':60,'newline_buffer_fault_points':int(newline_faults[0]),'fault_fixtures':4,'fault_points':points,'library_sha256':sha(archive),
         'object_sha256':{str(path):sha(path) for path in objects},'inputs_unchanged':True,
         'status':'passed','source_landed':False,'full_document_acceptance':False},stream,indent=2)

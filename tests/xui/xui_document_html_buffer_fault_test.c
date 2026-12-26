@@ -7,16 +7,18 @@
 static long html_budget = -1;
 static void* html_owned[32];
 static unsigned html_live, html_attempts;
-static void* html_fault_malloc(size_t bytes)
+static void* html_fault_realloc(void* pointer, size_t bytes)
 {
     unsigned i; void* p;
     html_attempts++;
     if (!html_budget) return NULL;
     if (html_budget > 0) html_budget--;
-    p = malloc(bytes);
+    for (i = 0; i < 32 && html_owned[i] != pointer; i++) {}
+    HTML_CHECK(i < 32);
+    if (!pointer) html_live++;
+    p = xrtRealloc(pointer, bytes);
     HTML_CHECK(p);
-    for (i = 0; i < 32 && html_owned[i]; i++) {}
-    HTML_CHECK(i < 32); html_owned[i] = p; html_live++;
+    html_owned[i] = p;
     return p;
 }
 static void html_fault_free(void* p)
@@ -24,13 +26,13 @@ static void html_fault_free(void* p)
     unsigned i;
     if (!p) return;
     for (i = 0; i < 32 && html_owned[i] != p; i++) {}
-    HTML_CHECK(i < 32 && html_live); html_owned[i] = NULL; html_live--; free(p);
+    HTML_CHECK(i < 32 && html_live); html_owned[i] = NULL; html_live--; xrtFree(p);
 }
 
-/* Compile the production exporter with a failing libc allocation boundary.
+/* Compile the production exporter with a failing XRT allocation boundary.
  * Renamed entry points let the normal kernel archive keep its own exporter. */
-#define malloc html_fault_malloc
-#define free html_fault_free
+#define xrtRealloc html_fault_realloc
+#define xrtFree html_fault_free
 #define doc_html_safe_url html_fault_safe_url
 #define doc_html_export_children html_fault_export_children
 #define xuiDocumentExportHtml html_fault_export
@@ -38,8 +40,8 @@ static void html_fault_free(void* p)
 #undef xuiDocumentExportHtml
 #undef doc_html_export_children
 #undef doc_html_safe_url
-#undef free
-#undef malloc
+#undef xrtFree
+#undef xrtRealloc
 
 static uint64_t html_insert(xui_document_transaction t, uint64_t parent, uint64_t index,
     unsigned kind, const char* text)
