@@ -261,9 +261,10 @@ int main(int argc, char** argv)
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
     for (i = 0; i < 3; i++) row[i] = insert(txn, table, XUI_DOC_ROW, 1, 1, 0);
+    /* Create the second row's cell first so ID order differs from visual order. */
+    cells[2] = insert(txn, row[1], XUI_DOC_CELL, 1, 1, colors[2]);
     cells[0] = insert(txn, row[0], XUI_DOC_CELL, 2, 2, colors[0]);
     cells[1] = insert(txn, row[0], XUI_DOC_CELL, 1, 1, colors[1]);
-    cells[2] = insert(txn, row[1], XUI_DOC_CELL, 1, 1, colors[2]);
     for (i = 3; i < 6; i++) cells[i] = insert(txn, row[2], XUI_DOC_CELL, 1, 1, colors[i]);
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);

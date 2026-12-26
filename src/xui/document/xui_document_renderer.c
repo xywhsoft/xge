@@ -2879,10 +2879,22 @@ static int doc_impl_GetCellRect(xui_document_renderer r, xui_doc_node_id cell, x
     index = doc_render_find(r, cell); if (index == SIZE_MAX) return XUI_ERROR_NOT_FOUND;
     result = doc_render_materialize(r, index); if (result != XUI_OK) return result;
     block = doc_render_block_at_index(r, index);
+    /* Appended cells normally have increasing IDs. Only accept an exact hit:
+     * row/column edits can reorder IDs, and nested cells precede this range. */
+    if (block->row_boxes && block->line_count) {
+        size_t low = block->row_boxes[0].first[1], high = block->box_count;
+        while (low < high) {
+            i = low + (high - low) / 2;
+            if (block->boxes[i].node == cell) goto found;
+            if (block->boxes[i].node < cell) low = i + 1;
+            else high = i;
+        }
+    }
     for (i = 0; i < block->box_count; i++)
-        if (block->boxes[i].kind == XUI_DOC_CELL && block->boxes[i].node == cell)
-            return doc_render_cell_hit(r, &block->boxes[i], doc_render_height_before(r, index), out);
+        if (block->boxes[i].node == cell) goto found;
     return XUI_ERROR_NOT_FOUND;
+found:
+    return doc_render_cell_hit(r, &block->boxes[i], doc_render_height_before(r, index), out);
 }
 static int doc_render_node_descends(doc_state* state, uint64_t id, uint64_t ancestor)
 {
