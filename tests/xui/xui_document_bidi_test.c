@@ -77,6 +77,17 @@ static void mixed(xui_context ctx, xui_font font, const xui_doc_renderer_desc_t*
     CHECK(xuiDocumentRendererGetCaretRect(r,&p,&a)==XUI_OK && fabs(a.x-left.fWidth)<.001);
     p.iAffinity=XUI_DOC_AFTER;
     CHECK(xuiDocumentRendererGetCaretRect(r,&p,&b)==XUI_OK && fabs(b.x-size)<.001 && b.y>a.y);
+    /* Crossing the wrap enters the visual left edge of the RTL run.
+     * Moving back recovers the upstream affinity of the previous line. */
+    {
+        xui_doc_position_t next; xui_doc_rect_t edge; int logical;
+        p.iAffinity=XUI_DOC_BEFORE;
+        CHECK(doc_render_visual_move(r,&p,1,&next,&logical)==XUI_OK &&
+            xuiDocumentRendererGetCaretRect(r,&next,&edge)==XUI_OK &&
+            fabs(edge.x)<.001 && fabs(edge.y-b.y)<.001);
+        CHECK(doc_render_visual_move(r,&next,0,&p,&logical)==XUI_OK &&
+            p.iOffset==2 && p.iAffinity==XUI_DOC_BEFORE);
+    }
     xuiTextShapeFree(&left);xuiTextShapeFree(&middle);xuiTextShapeFree(&right);
     xuiDocumentRendererRelease(r);xuiDocumentRelease(d);
 }

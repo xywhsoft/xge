@@ -2548,10 +2548,10 @@ static void doc_render_hit_fragments(const doc_render_block* b,
         y - b->lines[line - 1].bottom < b->lines[line].top - y) line--;
     *first = b->lines[line].first; *end = b->lines[line].end;
 }
-/* Advances are contiguous in visual order. When several fragments share
- * a boundary, preserve the first hit in logical order, including controls. */
+/* Return the visual slot for drawing and navigation. For a logical hit,
+ * return the earliest logical fragment sharing the edge, including controls. */
 static size_t doc_render_first_at_x(const doc_render_block* b,
-    size_t low, size_t end, double x, uint64_t* visits)
+    size_t low, size_t end, double x, int logical_hit, uint64_t* visits)
 {
     const size_t* order = end <= b->visual_capacity ? b->visual_fragments : NULL;
     size_t high = end - 1, probes = 1;
@@ -2564,7 +2564,7 @@ static size_t doc_render_first_at_x(const doc_render_block* b,
         if (f->x + f->width < x) low = middle + 1;
         else high = middle;
     }
-    if (order) {
+    if (order && logical_hit) {
         size_t best = order[low];
         if (x < b->fragments[best].x) x = b->fragments[best].x;
         while (++low < end) {
@@ -2583,7 +2583,7 @@ static void doc_render_line_fragments_at_x(const doc_render_block* b,
     size_t low, high;
     if (!b->line_lazy || b->line_count != 1 || *first >= *end)
         return;
-    low = *first = doc_render_first_at_x(b, *first, *end, left, NULL);
+    low = *first = doc_render_first_at_x(b, *first, *end, left, 0, NULL);
     high = *end;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
@@ -2804,7 +2804,7 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         first = 0; end = b->fragment_count;
     } else doc_render_hit_fragments(b, y - top, &first, &end);
     if (first < end && b->fragments[first].line_end == end) {
-        best = doc_render_first_at_x(b, first, end, x, &r->stats.iHitFragmentsExamined);
+        best = doc_render_first_at_x(b, first, end, x, 1, &r->stats.iHitFragmentsExamined);
         goto resolved;
     }
     for (i = first; i < end; i++) {
@@ -3393,80 +3393,6 @@ located:
     }
     return XUI_ERROR_NOT_FOUND;
 }
-int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
-    int right, xui_doc_position_t* out, int* logical_right)
-{
-    xui_doc_rect_t caret, candidate = {0}; doc_render_block* block;
-    doc_node* node; uint64_t cell = 0;
-    size_t index, i; double top, distance = DBL_MAX;
-    int result, found = 0, base = 0;
-    if (!out || !logical_right) return XUI_ERROR_INVALID_ARGUMENT;
-    *logical_right = right;
-    result = doc_impl_GetCaretRect(r, p, &caret);
-    if (result != XUI_OK) return result;
-    index = doc_render_block_at(r, caret.y + caret.height * .5);
-    block = doc_render_block_at_index(r, index);
-    if (!block || !block->visual_fragments) return XUI_ERROR_NOT_FOUND;
-    top = doc_render_height_before(r, index);
-    node = p->iKind == XUI_DOC_POSITION_SOURCE ? NULL :
-        doc_index_get(r->snapshot->state->index, p->iNodeId);
-    while (node) {
-        if (node->kind == XUI_DOC_CELL) { cell = node->id; break; }
-        node = node->parent ? doc_index_get(r->snapshot->state->index, node->parent) : NULL;
-    }
-    for (i = 0; i < block->fragment_count; ) {
-        size_t head, tail; xui_doc_rect_t rect; double edge, delta;
-        const doc_fragment* fragment;
-        doc_render_grapheme(block, doc_render_visual_index(block, i), &head, &tail);
-        i += tail - head; fragment = &block->fragments[head];
-        if (cell && !doc_render_node_descends(r->snapshot->state, fragment->node, cell)) continue;
-        rect = doc_render_grapheme_rect(block, head, tail, top);
-        if (fmin(rect.y + rect.height, caret.y + caret.height) - fmax(rect.y, caret.y) <= .001) continue;
-        base = fragment->bidi_base;
-        if (rect.width <= 0) continue;
-        edge = right ? rect.x + rect.width : rect.x;
-        delta = right ? edge - caret.x : caret.x - edge;
-        if (delta > .001 && delta < distance) { candidate = rect; distance = delta; found = 1; }
-    }
-    if (found) {
-        double inset = fmin(.0001, candidate.width * .25);
-        return doc_impl_HitTest(r, right ? candidate.x + candidate.width - inset : candidate.x + inset,
-            candidate.y + candidate.height * .5, out);
-    }
-    *logical_right = right != !!(base & 1);
-    /* Crossing a wrapped row follows paragraph reading order. At a block or
-     * table-cell edge the editor's logical projection selects the next block. */
-    distance = DBL_MAX;
-    for (i = 0; i < block->fragment_count; ) {
-        size_t head, tail; xui_doc_rect_t rect; double delta;
-        const doc_fragment* fragment;
-        doc_render_grapheme(block, doc_render_visual_index(block, i), &head, &tail);
-        i += tail - head; fragment = &block->fragments[head];
-        if (cell && !doc_render_node_descends(r->snapshot->state, fragment->node, cell)) continue;
-        rect = doc_render_grapheme_rect(block, head, tail, top);
-        if (fmin(rect.y + rect.height, caret.y + caret.height) - fmax(rect.y, caret.y) > .001) continue;
-        delta = *logical_right ? rect.y + rect.height * .5 - (caret.y + caret.height * .5) :
-            caret.y + caret.height * .5 - (rect.y + rect.height * .5);
-        if (delta > .001 && delta < distance) {
-            candidate = rect; distance = delta; found = 1; base = fragment->bidi_base;
-        }
-    }
-    if (!found) return XUI_ERROR_NOT_FOUND;
-    {
-        double left = DBL_MAX, right_edge = -DBL_MAX;
-        for (i = 0; i < block->fragment_count; ) {
-            size_t head, tail; xui_doc_rect_t rect;
-            doc_render_grapheme(block, doc_render_visual_index(block, i), &head, &tail); i += tail - head;
-            if (cell && !doc_render_node_descends(r->snapshot->state, block->fragments[head].node, cell)) continue;
-            rect = doc_render_grapheme_rect(block, head, tail, top);
-            if (fmin(rect.y + rect.height, candidate.y + candidate.height) - fmax(rect.y, candidate.y) <= .001) continue;
-            left = fmin(left, rect.x); right_edge = fmax(right_edge, rect.x + rect.width);
-        }
-        if (left == DBL_MAX) return XUI_ERROR_NOT_FOUND;
-        return doc_impl_HitTest(r, *logical_right != !!(base & 1) ? left : right_edge,
-            candidate.y + candidate.height * .5, out);
-    }
-}
 static xui_rect_t doc_render_rect(double x, double y, double w, double h)
 {
     double left = floor(x + .5), top = floor(y + .5);
@@ -3627,12 +3553,89 @@ static size_t doc_render_row_first(const doc_render_block* block, size_t at)
     }
     return low;
 }
+static int doc_render_caret_row(xui_document_renderer r, doc_render_block* block,
+    const xui_doc_position_t* position, size_t* first, size_t* end)
+{
+    xui_doc_position_t carrier;
+    doc_fragment* chosen;
+    size_t head, tail, next;
+    int empty, after, result = doc_render_line_position(r, block, position, &carrier);
+    if (result != XUI_OK) return result;
+    /* Match GetCaretRect for a source position inside CRLF. */
+    if (block->source_line && carrier.iOffset > block->source_end) carrier.iOffset = block->source_end;
+    chosen = doc_render_caret_fragment(r, block, &carrier);
+    if (!chosen) return XUI_ERROR_NOT_FOUND;
+    doc_render_grapheme(block, (size_t)(chosen - block->fragments), &head, &tail);
+    next = doc_render_caret_downstream(r, block, chosen, &carrier, head, tail, &empty, &after);
+    if (next != SIZE_MAX) head = next;
+    *end = block->fragments[head].line_end;
+    if (*end <= head || *end > block->fragment_count) return XUI_ERROR_INVALID_STATE;
+    *first = doc_render_row_first(block, head);
+    return XUI_OK;
+}
+int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
+    int right, xui_doc_position_t* out, int* logical_right)
+{
+    xui_doc_rect_t caret;
+    doc_render_block* block;
+    const doc_fragment* edge;
+    size_t index, first, end, at;
+    double top;
+    int result, left;
+    if (!out || !logical_right) return XUI_ERROR_INVALID_ARGUMENT;
+    *logical_right = right;
+    result = doc_impl_GetCaretRect(r, p, &caret);
+    if (result != XUI_OK) return result;
+    index = doc_render_block_at(r, caret.y + caret.height * .5);
+    block = doc_render_block_at_index(r, index);
+    if (!block || !block->visual_fragments) return XUI_ERROR_NOT_FOUND;
+    top = doc_render_height_before(r, index);
+    result = doc_render_caret_row(r, block, p, &first, &end);
+    if (result != XUI_OK) return result;
+    /* Visual order keeps each grapheme contiguous and internally logical. */
+    at = doc_render_first_at_x(block, first, end, caret.x, 0, NULL);
+    for (;;) {
+        size_t head, tail, logical = doc_render_visual_index(block, at);
+        xui_doc_rect_t rect;
+        doc_render_grapheme(block, logical, &head, &tail);
+        rect = doc_render_grapheme_rect(block, head, tail, top);
+        if (rect.width > 0 && (right ? rect.x + rect.width - caret.x : caret.x - rect.x) > .001) {
+            double inset = fmin(.0001, rect.width * .25);
+            return doc_impl_HitTest(r, right ? rect.x + rect.width - inset : rect.x + inset,
+                rect.y + rect.height * .5, out);
+        }
+        at -= logical - head;
+        if (right) {
+            at += tail - head;
+            if (at >= end) break;
+        } else if (at == first) break;
+        else at--;
+    }
+    /* Cross a wrap in reading order. Leave cell and block transitions to
+     * the editor's logical movement. */
+    *logical_right = right != !!(block->fragments[first].bidi_base & 1);
+    if (*logical_right ? end == block->fragment_count : !first) return XUI_ERROR_NOT_FOUND;
+    at = *logical_right ? end : first - 1;
+    edge = &block->fragments[at];
+    if (block->box_count && block->boxes[block->box_count - 1].table) {
+        doc_state* s = r->snapshot->state;
+        doc_node* node = doc_index_get(s->index, block->fragments[first].node);
+        while (node && node->kind != XUI_DOC_CELL)
+            node = node->parent ? doc_index_get(s->index, node->parent) : NULL;
+        if (node && !doc_render_node_descends(s, edge->node, node->id)) return XUI_ERROR_NOT_FOUND;
+    }
+    left = *logical_right != !!(edge->bidi_base & 1);
+    at = left ? doc_render_row_first(block, at) : edge->line_end - 1;
+    edge = &block->fragments[doc_render_visual_index(block, at)];
+    return doc_impl_HitTest(r, left ? edge->x : edge->x + edge->width,
+        top + edge->y + edge->height * .5, out);
+}
 static int doc_impl_GetLineRange(xui_document_renderer r,
     const xui_doc_position_t* position, xui_doc_range_t* out)
 {
-    xui_doc_rect_t caret; xui_doc_position_t carrier; xui_doc_range_t range, fragment;
-    doc_render_block* block; doc_fragment* chosen;
-    size_t index, first, end, next; int result, empty, after;
+    xui_doc_rect_t caret; xui_doc_range_t range, fragment;
+    doc_render_block* block;
+    size_t index, first, end; int result;
     if (!r || !r->snapshot || !position || !out) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     { int order; result = doc_render_compare(r, position, position, &order); if (result != XUI_OK) return result; }
@@ -3665,16 +3668,8 @@ static int doc_impl_GetLineRange(xui_document_renderer r,
     if (block->source_line || block->line_lazy) {
         return doc_render_horizontal_row_range(r, block, out);
     }
-    result = doc_render_line_position(r, block, position, &carrier);
+    result = doc_render_caret_row(r, block, position, &first, &end);
     if (result != XUI_OK) return result;
-    chosen = doc_render_caret_fragment(r, block, &carrier);
-    if (!chosen) return XUI_ERROR_NOT_FOUND;
-    doc_render_grapheme(block, (size_t)(chosen - block->fragments), &first, &end);
-    next = doc_render_caret_downstream(r, block, chosen, &carrier, first, end, &empty, &after);
-    if (next != SIZE_MAX) first = next;
-    end = block->fragments[first].line_end;
-    if (end <= first || end > block->fragment_count) return XUI_ERROR_INVALID_STATE;
-    first = doc_render_row_first(block, first);
     result = doc_render_fragment_range(r, &block->fragments[first], &range);
     if (result == XUI_OK) result = doc_render_fragment_range(r, &block->fragments[end - 1], &fragment);
     if (result != XUI_OK) return result;
