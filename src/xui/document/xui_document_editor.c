@@ -3465,7 +3465,9 @@ static int doc_editor_key(doc_editor_data* e, const xui_event_t* event)
         } else {
             int logical_right = key == XUI_KEY_RIGHT;
             /* Logical movement only needs the layout at the destination. */
-            int visual = !ctrl && (p.iKind != XUI_DOC_POSITION_TEXT || doc_render_position_may_bidi(e->view.renderer, &p));
+            int visual = !ctrl && ((p.iKind != XUI_DOC_POSITION_TEXT &&
+                e->view.renderer->mode != XUI_DOC_SOURCE_TEXT) ||
+                doc_render_position_may_bidi(e->view.renderer, &p));
             if (visual || e->view.renderer->mode == XUI_DOC_LIVE_MARKDOWN) {
                 result = doc_view_layout(&e->view); if (result != XUI_OK) return result;
             }
