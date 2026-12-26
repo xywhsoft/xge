@@ -50,7 +50,8 @@ static void table_text_after_row_relocation(xui_context context,
     xui_doc_position_t caret = {0}, hit = {0}; xui_doc_rect_t rect;
     xui_doc_cell_hit_t bounds = {.iSize = sizeof(bounds)}, merged = {.iSize = sizeof(merged)};
     xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)}; xui_draw_context draw;
-    uint64_t table, row, cell = 0, paragraph, text_id = 0, merged_text = 0; int i;
+    uint64_t table, row, cell = 0, paragraph, text_id = 0, merged_text = 0;
+    uint64_t first_paragraph = 0, inserted = 0; int i;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
@@ -69,6 +70,10 @@ static void table_text_after_row_relocation(xui_context context,
         paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, i == 127 ? 0x776622ff : 0);
         CHECK(xuiDocumentTxnInsertNode(txn, paragraph, XUI_DOCUMENT_APPEND,
             &text, &text_id) == XUI_OK);
+        /* A later edit gives the first row a higher ID than the last. */
+        if (!i) first_paragraph = paragraph;
+        if (i == 127) CHECK(xuiDocumentTxnInsertNode(txn, first_paragraph, 0,
+            &text, &inserted) == XUI_OK);
     }
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
@@ -79,7 +84,9 @@ static void table_text_after_row_relocation(xui_context context,
     caret.iSize = sizeof(caret); caret.iKind = XUI_DOC_POSITION_TEXT;
     caret.iDocumentId = xuiDocumentGetIdentity(document);
     caret.iRevision = xuiDocumentGetRevision(document);
-    caret.iNodeId = text_id; caret.iOffset = 2;
+    caret.iNodeId = inserted; caret.iOffset = 2;
+    CHECK(xuiDocumentRendererGetCaretRect(renderer, &caret, &rect) == XUI_OK && rect.y < 25);
+    caret.iNodeId = text_id;
     CHECK(xuiDocumentRendererGetCaretRect(renderer, &caret, &rect) == XUI_OK && rect.y > 25);
     CHECK(xuiDocumentRendererHitTest(renderer, rect.x + 1,
         rect.y + rect.height / 2, &hit) == XUI_OK && hit.iNodeId == text_id);
@@ -118,7 +125,7 @@ static void bidi_table_tail(xui_context context)
     xui_doc_position_t hit; xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
     xui_doc_node_desc_t text = {.iSize = sizeof(text), .iKind = XUI_DOC_TEXT,
         .sText = "אבגדהוזחטיכלמנס"};
-    uint64_t table, cell = 0, id = 0, count;
+    uint64_t table, cell = 0, id = 0, count; xui_doc_rect_t rect;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
@@ -142,6 +149,12 @@ static void bidi_table_tail(xui_context context)
     range.tAnchor = range.tCaret = hit;
     range.tAnchor.iOffset = range.tCaret.iOffset = 0;
     range.tCaret.iNodeId = cell; range.tCaret.iKind = XUI_DOC_POSITION_GAP;
+    /* The empty tail cell owns a gap, unrelated to the initial RTL text. */
+    CHECK(xuiDocumentRendererGetCaretRect(renderer, &range.tCaret, &rect) == XUI_OK);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
+        stats.iCaretFragmentsExamined > 0 && stats.iCaretFragmentsExamined < 8);
+    CHECK(xuiDocumentRendererHitTest(renderer, rect.x, rect.y + rect.height / 2, &hit) == XUI_OK &&
+        hit.iNodeId == cell && hit.iKind == XUI_DOC_POSITION_GAP);
     CHECK(xuiDocumentRendererGetRangeRects(renderer, &range, NULL, 0, &count) == XUI_OK && count == 1);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
 }

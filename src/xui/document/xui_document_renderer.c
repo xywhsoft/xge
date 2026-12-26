@@ -3164,8 +3164,22 @@ static int doc_impl_GetNodeRect(xui_document_renderer r, xui_doc_node_id id, xui
 static doc_fragment* doc_render_caret_fragment(xui_document_renderer r,
     doc_render_block* b, const xui_doc_position_t* p)
 {
-    size_t i;
-    for (i = 0; i < b->run_count; i++) {
+    enum { prefix = 16 };
+    size_t i = 0, stop;
+    doc_box_ranges boxes;
+    /* Keep short scans near the start cheap. Runs for one node are contiguous
+     * but edits can reorder IDs, so only use an exact lower-bound hit. */
+    if (p->iKind == XUI_DOC_POSITION_GAP) i = b->run_count;
+    else if (b->run_count > 2 * prefix && b->runs[prefix - 1].node < p->iNodeId) {
+        size_t low = prefix, high = b->run_count;
+        while (low < high) {
+            size_t mid = low + (high - low) / 2;
+            if (b->runs[mid].node < p->iNodeId) low = mid + 1;
+            else high = mid;
+        }
+        if (low < b->run_count && b->runs[low].node == p->iNodeId) i = low;
+    }
+    for (; i < b->run_count; i++) {
         doc_render_run* run = &b->runs[i]; size_t low, high;
         doc_fragment* chosen;
         if (run->node != p->iNodeId) continue;
@@ -3201,7 +3215,8 @@ static doc_fragment* doc_render_caret_fragment(xui_document_renderer r,
             node->kind == XUI_DOC_FRONT_MATTER)) return NULL;
     }
     /* Empty structural fragments and inline objects do not have a text run. */
-    for (i = 0; i < b->fragment_count; i++) {
+    doc_render_node_ranges(b, r->snapshot->state, p->iNodeId, &i, &stop, &boxes);
+    for (; i < stop; i++) {
         doc_fragment* f = &b->fragments[i];
         r->stats.iCaretFragmentsExamined++;
         if (f->node == p->iNodeId && p->iOffset >= f->start && p->iOffset <= f->end)
