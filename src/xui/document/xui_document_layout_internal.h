@@ -39,7 +39,7 @@ typedef struct doc_fragment {
     double x, y, width, height, baseline;
     double hyphen_width;
     size_t bidi_start, bidi_end; /* Private paragraph UTF-8 projection. */
-    size_t line_end; /* Exclusive logical fragment end of the actual visual row. */
+    size_t line_end; /* Exclusive row end. Only the head is authoritative on line_lazy rows. */
     uint8_t bidi_level, bidi_active, bidi_base;
 } doc_fragment;
 static inline uint32_t doc_fragment_paint_run(const doc_fragment* fragment)

@@ -1385,6 +1385,19 @@ static void unbroken_code_line(xui_context context, xui_surface target,
     scale_fail_shape_after = 2;
     CHECK(xuiDocumentRendererGetCaretRect(sparse, &p, &a) == XUI_ERROR_OUT_OF_MEMORY);
     scale_fail_shape_after = 0;
+    /* A taller chunk realigns the prefix. A later normal chunk must
+     * retain the shifted baseline, even when it can append directly. */
+    {
+        xui_doc_position_t early = position(document, code, 100), late = position(document, code, 48000);
+        xui_doc_rect_t before, shifted;
+        CHECK(xuiDocumentRendererGetCaretRect(cold, &early, &before) == XUI_OK);
+        scale_ascii_tall_char = 'a';
+        CHECK(xuiDocumentRendererGetCaretRect(cold, &p, &a) == XUI_OK && a.height > before.height);
+        scale_ascii_tall_char = 0;
+        CHECK(xuiDocumentRendererGetCaretRect(cold, &late, &b) == XUI_OK);
+        CHECK(xuiDocumentRendererGetCaretRect(cold, &early, &shifted) == XUI_OK &&
+            shifted.y > before.y && fabs(shifted.y - b.y) < .01 && fabs(shifted.x - before.x) < .01);
+    }
     proxy->hooks.textShape = scale_base_shape;
     CHECK(xuiDocumentRendererGetCaretRect(sparse, &p, &a) == XUI_OK);
     CHECK(xuiDocumentRendererGetCaretRect(full, &p, &b) == XUI_OK);

@@ -2426,10 +2426,10 @@ static void doc_layout_line_size(xui_document_renderer r, doc_render_block* b,
     b->line_partial = b->line_cutoff < b->text_end;
     b->width = b->line_partial ? fmax(b->line_exact_width, estimate) :
         b->line_exact_width;
-    b->height = line_height + line_gap + spacing;
-    if (b->box_count) {
-        b->boxes[0].width = fmax(inner_width, b->width - b->indent);
-        b->boxes[0].height = line_height + line_gap;
+    if (b->box_count) b->boxes[0].width = fmax(inner_width, b->width - b->indent);
+    if (line_height > 0) {
+        b->height = line_height + line_gap + spacing;
+        if (b->box_count) b->boxes[0].height = line_height + line_gap;
     }
 }
 /* A long, printable ASCII code or source line has one visual row. Shape only
@@ -2513,7 +2513,11 @@ int doc_layout_line_extend(xui_document_renderer r, doc_render_block* b,
     old_fragments = b->fragment_count;
     old_width = b->width;
     cutoff = b->line_cutoff;
-    exact_width = b->line_exact_width;
+    /* The first shape's ink may overhang its advance. Append at the
+     * actual caret, and keep the prefix unless vertical metrics change. */
+    int append = old_fragments && b->lines_sorted && b->line_count == 1 && !b->visual_fragments;
+    exact_width = append ? b->fragments[old_fragments - 1].x +
+        b->fragments[old_fragments - 1].width : b->line_exact_width;
     while (cutoff < b->text_end &&
         (required_x > exact_width || required_offset > cutoff)) {
         size_t first = b->fragment_count;
@@ -2521,18 +2525,29 @@ int doc_layout_line_extend(xui_document_renderer r, doc_render_block* b,
             b->text_end : cutoff + 8192;
         result = doc_layout_run(r, b, node, 0, NULL, next - cutoff, cutoff, NULL);
         if (result != XUI_OK) goto rollback;
-        for (i = first; i < b->fragment_count; i++)
-            exact_width += b->fragments[i].width;
+        const doc_fragment* head = b->fragments;
+        for (i = first; i < b->fragment_count; i++) {
+            doc_fragment* f = &b->fragments[i];
+            if (f->baseline != head->baseline || f->height != head->height) append = 0;
+            f->x = exact_width;
+            f->y = head->y;
+            exact_width += f->width;
+        }
         cutoff = next;
     }
     if (cutoff == b->line_cutoff) return XUI_OK;
     inner_width = fmax(1, width - b->indent);
-    b->line_count = 0;
-    b->lines_sorted = 1;
-    b->width = 0;
-    line_height = doc_layout_lines(r, b, 0,
-        b->source_line ? 0 : b->indent + 8, 0,
-        inner_width, 0, 0);
+    if (append) {
+        b->fragments[0].line_end = b->lines[0].end = b->fragment_count;
+        b->width = exact_width;
+        line_height = 0; /* Preserve the previous line and box heights. */
+    } else {
+        b->line_count = 0;
+        b->lines_sorted = 1;
+        b->width = 0;
+        line_height = doc_layout_lines(r, b, 0,
+            b->source_line ? 0 : b->indent + 8, 0, inner_width, 0, 0);
+    }
     b->line_cutoff = cutoff;
     b->line_exact_width = b->width;
     doc_layout_line_size(r, b, node, inner_width, line_height);

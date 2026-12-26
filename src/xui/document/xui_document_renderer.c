@@ -3632,6 +3632,8 @@ static int doc_render_caret_row(xui_document_renderer r, doc_render_block* block
     if (block->source_line && carrier.iOffset > block->source_end) carrier.iOffset = block->source_end;
     chosen = doc_render_caret_fragment(r, block, &carrier);
     if (!chosen) return XUI_ERROR_NOT_FOUND;
+    /* An extended ASCII line publishes its end once at the row head. */
+    if (block->line_lazy) { *first = 0; *end = block->fragment_count; return XUI_OK; }
     doc_render_grapheme(block, (size_t)(chosen - block->fragments), &head, &tail);
     next = doc_render_caret_downstream(r, block, chosen, &carrier, head, tail, &empty, &after);
     if (next != SIZE_MAX) head = next;
