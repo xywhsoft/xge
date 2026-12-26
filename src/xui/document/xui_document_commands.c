@@ -1258,11 +1258,13 @@ XUI_API int xuiDocumentTxnOutdentListRange(xui_document_transaction t, const xui
 {
     return doc_command_list_range(t, range, after, 1);
 }
-typedef struct doc_block_collect {
+typedef struct doc_block_walk {
     doc_state* state;
-    uint64_t last, *ids, count, capacity;
+    doc_block_visitor visit;
+    void* user;
+    uint64_t last, count;
     int done, error;
-} doc_block_collect;
+} doc_block_walk;
 static doc_node* doc_command_block(doc_state* state, const xui_doc_position_t* at)
 {
     doc_node *n, *parent;
@@ -1278,35 +1280,27 @@ static doc_node* doc_command_block(doc_state* state, const xui_doc_position_t* a
     }
     return n;
 }
-static void doc_command_append_block(doc_block_collect* c, uint64_t id)
+static void doc_command_visit_block(doc_block_walk* c, const doc_node* n)
 {
-    if (c->count == c->capacity) {
-        uint64_t capacity = c->capacity ? c->capacity * 2 : 8; uint64_t* next;
-        if (capacity < c->capacity || capacity > SIZE_MAX / sizeof(*c->ids)) {
-            c->error = XUI_DOC_ERROR_LIMIT; return;
-        }
-        next = doc_realloc(c->state->allocator, c->ids, (size_t)capacity * sizeof(*c->ids));
-        if (!next) { c->error = XUI_ERROR_OUT_OF_MEMORY; return; }
-        c->ids = next; c->capacity = capacity;
-    }
-    c->ids[c->count++] = id;
-    c->done = id == c->last;
+    c->done = n->id == c->last;
+    c->error = c->visit(c->user, n, c->count++);
 }
-static void doc_command_collect_blocks(doc_block_collect* c, doc_node* parent, uint64_t start, uint64_t end)
+static void doc_command_visit_children(doc_block_walk* c, doc_node* parent, uint64_t start, uint64_t end)
 {
     for (; start < end && !c->error && !c->done; start++) {
         doc_node* n = doc_index_get(c->state->index, doc_seq_get_id(parent->children, start));
         if (c->state->profile == XUI_DOCUMENT_MARKDOWN && n->kind == XUI_DOC_TABLE) continue;
-        if (doc_paragraph(n)) doc_command_append_block(c, n->id);
-        else doc_command_collect_blocks(c, n, 0, doc_seq_size(n->children));
+        if (doc_paragraph(n)) doc_command_visit_block(c, n);
+        else doc_command_visit_children(c, n, 0, doc_seq_size(n->children));
     }
 }
-int doc_block_range_ids(doc_state* state, const xui_doc_range_t* range,
-    const int* known_order, uint64_t** ids, uint64_t* count)
+int doc_visit_blocks(doc_state* state, const xui_doc_range_t* range,
+    const int* known_order, doc_block_visitor visit, void* user)
 {
-    doc_block_collect c = {.state = state}; doc_node *a, *b; int order, result;
-    if (!state || !range || !ids || !count) return XUI_ERROR_INVALID_ARGUMENT;
-    *ids = NULL; *count = 0;
+    doc_block_walk c = {.state = state, .visit = visit, .user = user};
+    uint64_t id, parent_id;
+    doc_node *a, *b; int order, result;
+    if (!state || !range || !visit) return XUI_ERROR_INVALID_ARGUMENT;
     if (known_order) order = *known_order;
     else {
         result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
@@ -1318,49 +1312,55 @@ int doc_block_range_ids(doc_state* state, const xui_doc_range_t* range,
         if (!doc_paragraph(container)) {
             uint64_t start = order < 0 ? range->tAnchor.iOffset : range->tCaret.iOffset;
             uint64_t end = order < 0 ? range->tCaret.iOffset : range->tAnchor.iOffset;
-            doc_command_collect_blocks(&c, container, start, end);
-            if (c.error || !c.count) { result = c.error ? c.error : XUI_ERROR_UNSUPPORTED; doc_free(c.ids); return result; }
-            *ids = c.ids; *count = c.count; return XUI_OK;
+            doc_command_visit_children(&c, container, start, end);
+            return !c.count ? XUI_ERROR_UNSUPPORTED : c.error;
         }
     }
     a = doc_command_block(state, order <= 0 ? &range->tAnchor : &range->tCaret);
     b = doc_command_block(state, order <= 0 ? &range->tCaret : &range->tAnchor);
     if (!a || !b) return XUI_ERROR_UNSUPPORTED;
-    /* Start at the first selected paragraph. At each enclosing level only
-     * its following siblings can contribute before we reach the last one. */
-    c.last = b->id;
-    doc_command_append_block(&c, a->id);
+    /* Save the first block's IDs before a style edit can replace it.
+     * At each enclosing level, only following siblings can contribute. */
+    id = a->id; parent_id = a->parent; c.last = b->id;
+    doc_command_visit_block(&c, a);
     while (!c.done && !c.error) {
-        doc_node* parent = doc_index_get(state->index, a->parent);
-        uint64_t index = parent ? doc_child_index(parent, a->id) : DOC_NONE;
-        if (index == DOC_NONE) { c.error = XUI_DOC_ERROR_SCHEMA; break; }
-        doc_command_collect_blocks(&c, parent, index + 1, doc_seq_size(parent->children));
-        a = parent;
+        doc_node* parent = doc_index_get(state->index, parent_id);
+        uint64_t index = parent ? doc_child_index(parent, id) : DOC_NONE;
+        if (index == DOC_NONE) return XUI_DOC_ERROR_SCHEMA;
+        doc_command_visit_children(&c, parent, index + 1, doc_seq_size(parent->children));
+        id = parent->id; parent_id = parent->parent;
     }
-    if (c.error) { doc_free(c.ids); return c.error; }
-    *ids = c.ids; *count = c.count; return XUI_OK;
+    return c.error;
 }
+
 typedef struct doc_list_create_plan {
-    uint64_t* blocks;
-    uint64_t count, parent, index;
-    int empty;
+    doc_sequence* children;
+    uint64_t first, last, count, parent, index;
+    int order;
 } doc_list_create_plan;
+static int doc_list_collect_block(void* user, const doc_node* n, uint64_t index)
+{
+    doc_list_create_plan* plan = user;
+    if (!index) { plan->parent = n->parent; plan->first = n->id; }
+    else if (n->parent != plan->parent) return XUI_ERROR_UNSUPPORTED;
+    plan->last = n->id; plan->count = index + 1;
+    return XUI_OK;
+}
 static int doc_command_list_create_plan(doc_state* s, const xui_doc_range_t* range,
     uint32_t flags, uint64_t start, doc_list_create_plan* plan)
 {
-    doc_node *first, *parent, *block; uint64_t i;
-    int order, result;
+    doc_node* parent; int result;
     memset(plan, 0, sizeof(*plan));
     if (!range || flags & ~(XUI_DOC_ORDERED | XUI_DOC_TASK) ||
         ((flags & XUI_DOC_ORDERED) ? !start : !!start)) return XUI_ERROR_INVALID_ARGUMENT;
     if ((flags & XUI_DOC_TASK) && s->profile == XUI_DOCUMENT_MARKDOWN &&
         s->dialect == XUI_MD_COMMONMARK) return XUI_DOC_ERROR_UNREPRESENTABLE;
-    result = doc_position_compare(s, &range->tAnchor, &range->tCaret, &order);
+    result = doc_position_compare(s, &range->tAnchor, &range->tCaret, &plan->order);
     if (result != XUI_OK) return result;
     if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE ||
         range->tCaret.iKind == XUI_DOC_POSITION_SOURCE) return XUI_DOC_ERROR_DOMAIN;
-    result = doc_block_range_ids(s, range, &order, &plan->blocks, &plan->count);
-    if (result == XUI_ERROR_UNSUPPORTED && !order &&
+    result = doc_visit_blocks(s, range, &plan->order, doc_list_collect_block, plan);
+    if (result == XUI_ERROR_UNSUPPORTED && !plan->order &&
         range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP &&
         range->tAnchor.iNodeId == range->tCaret.iNodeId &&
@@ -1369,23 +1369,20 @@ static int doc_command_list_create_plan(doc_state* s, const xui_doc_range_t* ran
         if (parent && doc_schema_child(parent->kind, XUI_DOC_LIST)) {
             plan->parent = parent->id;
             plan->index = range->tAnchor.iOffset;
-            plan->count = 1; plan->empty = 1;
+            plan->count = 1;
             return XUI_OK;
         }
     }
     if (result != XUI_OK) return result;
-    first = doc_index_get(s->index, plan->blocks[0]);
-    parent = first ? doc_index_get(s->index, first->parent) : NULL;
-    plan->index = parent ? doc_child_index(parent, first->id) : DOC_NONE;
+    parent = doc_index_get(s->index, plan->parent);
+    plan->index = parent ? doc_child_index(parent, plan->first) : DOC_NONE;
     if (!parent || !doc_schema_child(parent->kind, XUI_DOC_LIST) ||
         plan->index == DOC_NONE) return XUI_ERROR_UNSUPPORTED;
-    plan->parent = parent->id;
-    for (i = 0; i < plan->count; i++) {
-        block = doc_index_get(s->index, plan->blocks[i]);
-        if (!block || !doc_paragraph(block) || block->parent != plan->parent ||
-            doc_seq_get_id(parent->children, plan->index + i) != block->id)
-            return XUI_ERROR_UNSUPPORTED;
-    }
+    /* The walk visits siblings once in document order. The last rank proves
+     * that no rule, code block or other unselected sibling lies between. */
+    plan->children = parent->children;
+    if (plan->count > 1 && doc_seq_get_id(plan->children, plan->index + plan->count - 1) != plan->last)
+        return XUI_ERROR_UNSUPPORTED;
     if ((flags & XUI_DOC_ORDERED) && start > UINT64_MAX - (plan->count - 1))
         return XUI_DOC_ERROR_LIMIT;
     return XUI_OK;
@@ -1393,17 +1390,16 @@ static int doc_command_list_create_plan(doc_state* s, const xui_doc_range_t* ran
 int doc_list_create_range_can(doc_state* state, const xui_doc_range_t* range,
     uint32_t flags, uint64_t start)
 {
-    doc_list_create_plan plan; int result;
+    doc_list_create_plan plan;
     if (!state) return XUI_ERROR_INVALID_ARGUMENT;
-    result = doc_command_list_create_plan(state, range, flags, start, &plan);
-    doc_free(plan.blocks); return result;
+    return doc_command_list_create_plan(state, range, flags, start, &plan);
 }
 XUI_API int xuiDocumentTxnCreateListRange(xui_document_transaction t,
     const xui_doc_range_t* range, uint32_t flags, uint64_t start,
     xui_doc_node_id* list_id, xui_doc_range_t* after)
 {
     doc_list_create_plan plan; xui_doc_node_desc_t desc = {0};
-    uint64_t id = 0, item = 0, paragraph = 0, i; int result, order;
+    uint64_t id = 0, item = 0, paragraph = 0, i; int result;
     if (list_id) *list_id = 0;
     result = doc_txn_check(t, XUI_DOC_SEMANTIC); if (result != XUI_OK) return result;
     if (!range || !list_id || !after) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
@@ -1419,9 +1415,8 @@ XUI_API int xuiDocumentTxnCreateListRange(xui_document_transaction t,
         return result;
     }
     result = doc_command_list_create_plan(t->draft, range, flags, start, &plan);
-    if (result != XUI_OK) { doc_free(plan.blocks); return doc_txn_fail(t, result); }
-    result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) { doc_free(plan.blocks); return doc_txn_fail(t, result); }
+    if (result != XUI_OK) return doc_txn_fail(t, result);
+    doc_seq_retain(plan.children);
     desc.iSize = sizeof(desc); desc.iKind = XUI_DOC_LIST;
     desc.tAttributes.iFlags = (flags & XUI_DOC_ORDERED) | XUI_DOC_TIGHT;
     desc.tAttributes.iListStart = start;
@@ -1432,22 +1427,23 @@ XUI_API int xuiDocumentTxnCreateListRange(xui_document_transaction t,
         desc.tAttributes.iFlags = flags & XUI_DOC_TASK;
         result = doc_txn_insert(t, id, DOC_NONE, &desc, &item);
         if (result != XUI_OK) break;
-        if (!plan.empty) result = xuiDocumentTxnMoveNode(t, plan.blocks[i], item, DOC_NONE);
+        if (plan.children) result = xuiDocumentTxnMoveNode(t,
+            doc_seq_get_id(plan.children, plan.index + i), item, DOC_NONE);
         else {
             desc.iKind = XUI_DOC_PARAGRAPH; desc.tAttributes.iFlags = 0;
             result = doc_txn_insert(t, item, DOC_NONE, &desc, &paragraph);
         }
     }
-    doc_free(plan.blocks);
+    doc_seq_release(plan.children);
     if (result != XUI_OK) return result;
     *list_id = id; *after = *range;
-    if (plan.empty)
+    if (paragraph)
         after->tAnchor = after->tCaret = doc_command_caret(t, paragraph, 0, XUI_DOC_POSITION_GAP);
-    else if (order && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
+    else if (plan.order && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP &&
         range->tAnchor.iNodeId == plan.parent && range->tCaret.iNodeId == plan.parent) {
-        after->tAnchor = doc_command_caret(t, id, order < 0 ? 0 : plan.count, XUI_DOC_POSITION_GAP);
-        after->tCaret = doc_command_caret(t, id, order < 0 ? plan.count : 0, XUI_DOC_POSITION_GAP);
+        after->tAnchor = doc_command_caret(t, id, plan.order < 0 ? 0 : plan.count, XUI_DOC_POSITION_GAP);
+        after->tCaret = doc_command_caret(t, id, plan.order < 0 ? plan.count : 0, XUI_DOC_POSITION_GAP);
     }
     return XUI_OK;
 }
@@ -2677,59 +2673,6 @@ XUI_API int xuiDocumentTxnUnwrapQuote(xui_document_transaction t,
         doc_command_caret(t, parent_id, index, XUI_DOC_POSITION_GAP) : *at;
     return XUI_OK;
 }
-static int doc_command_set_heading_node(xui_document_transaction t, uint64_t id, uint32_t level)
-{
-    doc_node *n = doc_index_get(t->draft->index, id), *copy;
-    xui_doc_operation_t op = {0}; xui_doc_attributes_t attrs;
-    uint32_t kind = level ? XUI_DOC_HEADING : XUI_DOC_PARAGRAPH; int result;
-    if (!doc_paragraph(n)) return doc_txn_fail(t, XUI_DOC_ERROR_SCHEMA);
-    attrs = *n->attrs; attrs.iHeadingLevel = level;
-    if (!doc_schema_attrs(kind, &attrs)) return doc_txn_fail(t, XUI_DOC_ERROR_SCHEMA);
-    if (n->kind == kind && doc_attributes_equal(n->attrs, &attrs)) return XUI_OK;
-    copy = doc_node_clone(t->draft->allocator, n);
-    if (!copy) return doc_txn_fail(t, XUI_ERROR_OUT_OF_MEMORY);
-    copy->kind = kind;
-    result = doc_node_set_attrs(t->draft->allocator, copy, &attrs);
-    if (result != XUI_OK) { doc_node_release(copy); return doc_txn_fail(t, result); }
-    result = doc_state_set(t->draft, copy); doc_node_release(copy);
-    if (result != XUI_OK) return doc_txn_fail(t, result);
-    op.iKind = XUI_DOC_OP_ATTRIBUTES; op.iFlags = XUI_DOC_CHANGE_STRUCTURE | XUI_DOC_CHANGE_STYLE; op.iNodeId = id;
-    return doc_txn_op(t, &op);
-}
-XUI_API int xuiDocumentTxnSetHeading(xui_document_transaction t, const xui_doc_range_t* range,
-    uint32_t level, xui_doc_range_t* after)
-{
-    uint64_t *ids = NULL, count = 0, i; int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
-    if (result != XUI_OK) return result;
-    if (!range || !after || level > 6) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
-    result = doc_command_position(t, &range->tAnchor);
-    if (result == XUI_OK) result = doc_command_position(t, &range->tCaret);
-    if (result != XUI_OK) return doc_txn_fail(t, result);
-    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing) {
-        struct xui_doc_transaction_t shadow; xui_doc_range_t target;
-        result = doc_markdown_shadow_begin(t, &shadow); if (result != XUI_OK) return result;
-        result = xuiDocumentTxnSetHeading(&shadow, range, level, &target);
-        return doc_markdown_shadow_end_range(t, &shadow, result, &target, after);
-    }
-    result = doc_block_range_ids(t->draft, range, NULL, &ids, &count);
-    if (result == XUI_ERROR_UNSUPPORTED && level && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
-        range->tCaret.iKind == XUI_DOC_POSITION_GAP && range->tAnchor.iNodeId == range->tCaret.iNodeId &&
-        range->tAnchor.iOffset == range->tCaret.iOffset) {
-        doc_node* parent = doc_index_get(t->draft->index, range->tAnchor.iNodeId);
-        if (parent && doc_schema_child(parent->kind, XUI_DOC_HEADING)) {
-            xui_doc_node_desc_t desc = {0}; uint64_t id;
-            desc.iSize = sizeof(desc); desc.iKind = XUI_DOC_HEADING; desc.tAttributes.iHeadingLevel = level;
-            result = doc_txn_insert(t, parent->id, range->tAnchor.iOffset, &desc, &id);
-            if (result == XUI_OK) after->tAnchor = after->tCaret = doc_command_caret(t, id, 0, XUI_DOC_POSITION_GAP);
-            return result;
-        }
-    }
-    if (result != XUI_OK) return doc_txn_fail(t, result);
-    *after = *range;
-    for (i = 0; i < count && result == XUI_OK; i++) result = doc_command_set_heading_node(t, ids[i], level);
-    doc_free(ids);
-    return result == XUI_OK ? XUI_OK : doc_txn_fail(t, result);
-}
 static void doc_command_apply_block_style(xui_doc_attributes_t* attrs, uint32_t fields,
     const xui_doc_block_style_t* style)
 {
@@ -2745,10 +2688,76 @@ static void doc_command_apply_block_style(xui_doc_attributes_t* attrs, uint32_t 
             (style->bSpacingExplicit ? XUI_DOC_SPACING_EXPLICIT : 0);
     }
 }
+typedef struct doc_block_edit {
+    xui_document_transaction transaction;
+    uint32_t level, fields;
+    const xui_doc_block_style_t* style;
+} doc_block_edit;
+static int doc_command_edit_block(void* user, const doc_node* n, uint64_t index)
+{
+    doc_block_edit* edit = user;
+    xui_document_transaction t = edit->transaction;
+    doc_node* copy; uint64_t id = n->id;
+    xui_doc_operation_t op = {0}; xui_doc_attributes_t attrs;
+    uint32_t kind = n->kind; int result;
+    (void)index;
+    attrs = *n->attrs;
+    if (edit->style) doc_command_apply_block_style(&attrs, edit->fields, edit->style);
+    else {
+        kind = edit->level ? XUI_DOC_HEADING : XUI_DOC_PARAGRAPH;
+        attrs.iHeadingLevel = edit->level;
+        op.iFlags = XUI_DOC_CHANGE_STRUCTURE;
+    }
+    if (!doc_schema_attrs(kind, &attrs)) return doc_txn_fail(t, XUI_DOC_ERROR_SCHEMA);
+    if (n->kind == kind && doc_attributes_equal(n->attrs, &attrs)) return XUI_OK;
+    copy = doc_node_clone(t->draft->allocator, n);
+    if (!copy) return doc_txn_fail(t, XUI_ERROR_OUT_OF_MEMORY);
+    copy->kind = kind;
+    result = doc_node_set_attrs(t->draft->allocator, copy, &attrs);
+    if (result != XUI_OK) { doc_node_release(copy); return doc_txn_fail(t, result); }
+    result = doc_state_set(t->draft, copy); doc_node_release(copy);
+    if (result != XUI_OK) return doc_txn_fail(t, result);
+    op.iKind = XUI_DOC_OP_ATTRIBUTES; op.iFlags |= XUI_DOC_CHANGE_STYLE; op.iNodeId = id;
+    return doc_txn_op(t, &op);
+}
+XUI_API int xuiDocumentTxnSetHeading(xui_document_transaction t, const xui_doc_range_t* range,
+    uint32_t level, xui_doc_range_t* after)
+{
+    doc_block_edit edit = {.transaction = t, .level = level};
+    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
+    if (result != XUI_OK) return result;
+    if (!range || !after || level > 6) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
+    result = doc_command_position(t, &range->tAnchor);
+    if (result == XUI_OK) result = doc_command_position(t, &range->tCaret);
+    if (result != XUI_OK) return doc_txn_fail(t, result);
+    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing) {
+        struct xui_doc_transaction_t shadow; xui_doc_range_t target;
+        result = doc_markdown_shadow_begin(t, &shadow); if (result != XUI_OK) return result;
+        result = xuiDocumentTxnSetHeading(&shadow, range, level, &target);
+        return doc_markdown_shadow_end_range(t, &shadow, result, &target, after);
+    }
+    result = doc_visit_blocks(t->draft, range, NULL, doc_command_edit_block, &edit);
+    if (result == XUI_ERROR_UNSUPPORTED && level && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
+        range->tCaret.iKind == XUI_DOC_POSITION_GAP && range->tAnchor.iNodeId == range->tCaret.iNodeId &&
+        range->tAnchor.iOffset == range->tCaret.iOffset) {
+        doc_node* parent = doc_index_get(t->draft->index, range->tAnchor.iNodeId);
+        if (parent && doc_schema_child(parent->kind, XUI_DOC_HEADING)) {
+            xui_doc_node_desc_t desc = {0}; uint64_t id;
+            desc.iSize = sizeof(desc); desc.iKind = XUI_DOC_HEADING; desc.tAttributes.iHeadingLevel = level;
+            result = doc_txn_insert(t, parent->id, range->tAnchor.iOffset, &desc, &id);
+            if (result == XUI_OK) after->tAnchor = after->tCaret = doc_command_caret(t, id, 0, XUI_DOC_POSITION_GAP);
+            return result;
+        }
+    }
+    if (result != XUI_OK) return doc_txn_fail(t, result);
+    *after = *range;
+    return XUI_OK;
+}
 XUI_API int xuiDocumentTxnSetBlockStyleRange(xui_document_transaction t, const xui_doc_range_t* range,
     uint32_t fields, const xui_doc_block_style_t* style, xui_doc_range_t* after)
 {
-    uint64_t *ids = NULL, count = 0, i; int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
+    doc_block_edit edit = {.transaction = t, .fields = fields, .style = style};
+    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
     if (result != XUI_OK) return result;
     if (!range || !style || style->iSize != sizeof(*style) || !after || !fields ||
         fields & ~(XUI_DOC_BLOCK_STYLE_ALIGNMENT | XUI_DOC_BLOCK_STYLE_SPACING) ||
@@ -2766,7 +2775,7 @@ XUI_API int xuiDocumentTxnSetBlockStyleRange(xui_document_transaction t, const x
     if (result != XUI_OK) return doc_txn_fail(t, result);
     if (t->draft->profile == XUI_DOCUMENT_MARKDOWN)
         return doc_txn_fail(t, XUI_DOC_ERROR_UNREPRESENTABLE);
-    result = doc_block_range_ids(t->draft, range, NULL, &ids, &count);
+    result = doc_visit_blocks(t->draft, range, NULL, doc_command_edit_block, &edit);
     if (result == XUI_ERROR_UNSUPPORTED && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP && range->tAnchor.iNodeId == range->tCaret.iNodeId &&
         range->tAnchor.iOffset == range->tCaret.iOffset) {
@@ -2782,14 +2791,7 @@ XUI_API int xuiDocumentTxnSetBlockStyleRange(xui_document_transaction t, const x
     }
     if (result != XUI_OK) return doc_txn_fail(t, result);
     *after = *range;
-    for (i = 0; i < count && result == XUI_OK; i++) {
-        doc_node* n = doc_index_get(t->draft->index, ids[i]);
-        xui_doc_attributes_t attrs = *n->attrs;
-        doc_command_apply_block_style(&attrs, fields, style);
-        result = xuiDocumentTxnSetAttributes(t, n->id, &attrs);
-    }
-    doc_free(ids);
-    return result == XUI_OK ? XUI_OK : doc_txn_fail(t, result);
+    return XUI_OK;
 }
 XUI_API int xuiDocumentTxnJoinBlocks(xui_document_transaction t, uint64_t left, uint64_t right, xui_doc_position_t* caret)
 {

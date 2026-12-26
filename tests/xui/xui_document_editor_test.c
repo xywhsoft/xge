@@ -4423,7 +4423,10 @@ static void document_toolbar_cases(xui_context context)
     uint32_t common = 0, mixed = 0;
     int bold, undo, center, separator, bullet, number, task, indent, click_x, click_y;
     char english[128];
-    CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
+    editor_fail_allocator allocator = {-1, 0};
+    xui_doc_desc_t doc = {.iSize = sizeof(doc), .iProfile = XUI_DOCUMENT_RICH,
+        .onAlloc = editor_failing_alloc, .onFree = editor_failing_free, .pAllocatorUser = &allocator};
+    CHECK(xuiDocumentCreate(&doc, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
     node.iSize = sizeof(node); node.iKind = XUI_DOC_PARAGRAPH;
     CHECK(xuiDocumentTxnInsertNode(transaction, 1, XUI_DOCUMENT_APPEND,
@@ -4452,6 +4455,14 @@ static void document_toolbar_cases(xui_context context)
     xuiDocumentSnapshotRelease(snapshot); snapshot = NULL;
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
     CHECK(xuiDocumentEditorSetupToolbar(editor, toolbar, 0) == XUI_OK);
+    {
+        xui_doc_paragraph_spacing_state_t spacing = {.iSize = sizeof(spacing)};
+        allocator.remaining = 0;
+        CHECK(xuiDocumentEditorSyncToolbar(editor, toolbar) == XUI_OK &&
+            xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK && spacing.bUseDefault &&
+            xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_BULLET_LIST));
+        allocator.remaining = -1;
+    }
     bold = document_toolbar_item(toolbar, XUI_DOC_EDIT_BOLD);
     undo = document_toolbar_item(toolbar, XUI_DOC_EDIT_UNDO);
     center = document_toolbar_item(toolbar, XUI_DOC_EDIT_ALIGN_CENTER);
@@ -4560,6 +4571,7 @@ static void document_toolbar_cases(xui_context context)
     CHECK(xuiToolbarSetSelect(toolbar, NULL, NULL) == XUI_OK);
     xuiWidgetDestroy(root);
     xuiDocumentRelease(markdown); xuiDocumentRelease(document);
+    CHECK(!allocator.live);
     puts("DocumentEditor Toolbar: pointer command, state, read-only, locale and Markdown mode passed");
 }
 static void document_structural_select(xui_widget editor, xui_document document,

@@ -599,8 +599,11 @@ int doc_markdown_shadow_end_quote_range(xui_document_transaction, struct xui_doc
     uint64_t, const xui_doc_range_t*, xui_doc_range_t*);
 uint64_t doc_markdown_resolve_node(doc_state*, doc_state*, uint64_t);
 xui_doc_position_t doc_markdown_resolve_caret(xui_document_transaction, doc_state*, xui_doc_position_t);
+/* Visits paragraphs and headings in document order. The visitor may replace
+ * the current block's style but must preserve IDs and the tree structure. */
+typedef int (*doc_block_visitor)(void*, const doc_node*, uint64_t index);
 /* Pass an order only for endpoints already compared against this state. */
-int doc_block_range_ids(doc_state*, const xui_doc_range_t*, const int*, uint64_t**, uint64_t*);
+int doc_visit_blocks(doc_state*, const xui_doc_range_t*, const int*, doc_block_visitor, void*);
 int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, const int*, uint32_t*, uint32_t*, int*);
 int doc_quote_range_can(doc_state*, const xui_doc_range_t*);
 int doc_move_block_range_can(doc_state*, const xui_doc_range_t*, int down);

@@ -13366,6 +13366,21 @@ static void list_create_commands(void)
         CHECK(xuiDocumentUndo(d, NULL) == XUI_OK);
         CHECK(xuiDocumentAcquireSnapshot(d, &after) == XUI_OK);
         expect_identity_tree(before, after, 1);
+        xuiDocumentSnapshotRelease(after);
+        /* A skipped sibling breaks list continuity even when both text endpoints
+         * have the same parent. Exercise replacement of a draft-only heading. */
+        xui_doc_node_desc_t rule = {.iSize = sizeof(rule), .iKind = XUI_DOC_RULE};
+        range.tAnchor = test_position(d, texts[1], XUI_DOC_POSITION_TEXT, 3, XUI_DOC_AFTER);
+        range.tCaret = test_position(d, texts[0], XUI_DOC_POSITION_TEXT, 1, XUI_DOC_BEFORE);
+        CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK &&
+            xuiDocumentTxnSetHeading(t, &range, 2, &selected) == XUI_OK &&
+            xuiDocumentTxnSetHeading(t, &range, 1, &selected) == XUI_OK &&
+            xuiDocumentTxnInsertNode(t, 1, 1, &rule, &child) == XUI_OK);
+        CHECK(xuiDocumentTxnCreateListRange(t, &range, 0, 0, &list, &selected) == XUI_ERROR_UNSUPPORTED &&
+            !list && xuiDocumentTxnCommit(t, NULL) == XUI_ERROR_UNSUPPORTED);
+        xuiDocumentTxnRelease(t);
+        CHECK(xuiDocumentAcquireSnapshot(d, &after) == XUI_OK);
+        expect_identity_tree(before, after, 1);
         xuiDocumentSnapshotRelease(after); xuiDocumentSnapshotRelease(before); xuiDocumentRelease(d);
     }
     {

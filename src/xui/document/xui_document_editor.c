@@ -2560,6 +2560,26 @@ static int doc_editor_has_horizontal_neighbor(doc_state* s,
     }
     return 0;
 }
+typedef struct doc_editor_block_query {
+    doc_state* state;
+    uint32_t *headings, *alignments;
+    xui_doc_paragraph_spacing_state_t* spacing;
+} doc_editor_block_query;
+static int doc_editor_read_block(void* user, const doc_node* n, uint64_t index)
+{
+    doc_editor_block_query* q = user;
+    xui_doc_paragraph_spacing_state_t* spacing = q->spacing;
+    if (spacing) {
+        int def = !(n->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) && n->attrs->fParagraphSpacing == 0;
+        if (!index) { spacing->bUseDefault = def; spacing->fValue = n->attrs->fParagraphSpacing; }
+        else if (spacing->bUseDefault != def || (!def && spacing->fValue != n->attrs->fParagraphSpacing))
+            spacing->bMixed = 1;
+    } else {
+        if (q->headings) *q->headings |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
+        if (q->alignments) *q->alignments |= 1u << doc_effective_alignment(q->state, n);
+    }
+    return XUI_OK;
+}
 static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
     xui_doc_command_state_t* state, doc_command_batch* batch, xui_doc_paragraph_spacing_state_t* spacing)
 {
@@ -2762,28 +2782,16 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         else {
             uint32_t levels = batch ? batch->headings : 0, alignments = batch ? batch->alignments : 0;
             if (!levels) {
-                uint64_t *blocks = NULL, count = 0, i;
-                result = doc_block_range_ids(s, &e->view.selection,
-                    e->view.renderer->input ? NULL : &order, &blocks, &count);
+                doc_editor_block_query q = {s, !align || batch ? &levels : NULL,
+                    align || batch ? &alignments : NULL, spacing};
+                result = doc_visit_blocks(s, &e->view.selection,
+                    e->view.renderer->input ? NULL : &order, doc_editor_read_block, &q);
                 if (result == XUI_ERROR_UNSUPPORTED) {
                     if (!order && (align || heading) && doc_editor_style_insertable(s, &e->view.selection,
                         align ? XUI_DOC_PARAGRAPH : XUI_DOC_HEADING)) {
                         if (spacing) spacing->bUseDefault = 1;
                     } else state->iDisabledReason = result;
                 } else if (result != XUI_OK) return result;
-                for (i = 0; i < count; i++) {
-                    doc_node* n = doc_index_get(s->index, blocks[i]);
-                    if (spacing) {
-                        int def = !(n->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) && n->attrs->fParagraphSpacing == 0;
-                        if (!i) { spacing->bUseDefault = def; spacing->fValue = n->attrs->fParagraphSpacing; }
-                        else if (spacing->bUseDefault != def || (!def && spacing->fValue != n->attrs->fParagraphSpacing))
-                            spacing->bMixed = 1;
-                    } else {
-                        if (!align || batch) levels |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
-                        if (align || batch) alignments |= 1u << doc_effective_alignment(s, n);
-                    }
-                }
-                doc_free(blocks);
                 if (batch) { batch->headings = levels; batch->alignments = alignments; }
             }
             uint32_t values = align ? alignments : levels, bit = 1u << (align ? alignment : heading);
