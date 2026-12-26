@@ -2548,20 +2548,31 @@ static void doc_render_hit_fragments(const doc_render_block* b,
         y - b->lines[line - 1].bottom < b->lines[line].top - y) line--;
     *first = b->lines[line].first; *end = b->lines[line].end;
 }
-/* LTR advances are contiguous. At a shared edge keep the earlier fragment,
- * including when a line ends in one or more zero-width controls. */
+/* Advances are contiguous in visual order. When several fragments share
+ * a boundary, preserve the first hit in logical order, including controls. */
 static size_t doc_render_first_at_x(const doc_render_block* b,
     size_t low, size_t end, double x, uint64_t* visits)
 {
+    const size_t* order = end <= b->visual_capacity ? b->visual_fragments : NULL;
     size_t high = end - 1, probes = 1;
-    const doc_fragment* last = &b->fragments[high];
+    const doc_fragment* last = &b->fragments[order ? order[high] : high];
     if (x > last->x + last->width) x = last->x + last->width;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
-        const doc_fragment* f = &b->fragments[middle];
+        const doc_fragment* f = &b->fragments[order ? order[middle] : middle];
         probes++;
         if (f->x + f->width < x) low = middle + 1;
         else high = middle;
+    }
+    if (order) {
+        size_t best = order[low];
+        if (x < b->fragments[best].x) x = b->fragments[best].x;
+        while (++low < end) {
+            probes++;
+            if (b->fragments[order[low]].x > x) break;
+            if (order[low] < best) best = order[low];
+        }
+        low = best;
     }
     if (visits) *visits += probes;
     return low;
@@ -2580,6 +2591,12 @@ static void doc_render_line_fragments_at_x(const doc_render_block* b,
         else high = middle;
     }
     *end = low > *first ? low : *first + 1;
+}
+/* Cells following the last reordered row, including empty cells, may
+ * extend past the permutation. Their logical order is already visual. */
+static size_t doc_render_visual_index(const doc_render_block* b, size_t at)
+{
+    return at < b->visual_capacity ? b->visual_fragments[at] : at;
 }
 static void doc_render_grapheme(const doc_render_block* block, size_t at,
     size_t* first, size_t* end)
@@ -2786,7 +2803,7 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         /* Outside a table, preserve nearest-text hits across padded rows. */
         first = 0; end = b->fragment_count;
     } else doc_render_hit_fragments(b, y - top, &first, &end);
-    if (!b->visual_fragments && first < end && b->fragments[first].line_end == end) {
+    if (first < end && b->fragments[first].line_end == end) {
         best = doc_render_first_at_x(b, first, end, x, &r->stats.iHitFragmentsExamined);
         goto resolved;
     }
@@ -3400,7 +3417,7 @@ int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
     for (i = 0; i < block->fragment_count; ) {
         size_t head, tail; xui_doc_rect_t rect; double edge, delta;
         const doc_fragment* fragment;
-        doc_render_grapheme(block, block->visual_fragments[i], &head, &tail);
+        doc_render_grapheme(block, doc_render_visual_index(block, i), &head, &tail);
         i += tail - head; fragment = &block->fragments[head];
         if (cell && !doc_render_node_descends(r->snapshot->state, fragment->node, cell)) continue;
         rect = doc_render_grapheme_rect(block, head, tail, top);
@@ -3423,7 +3440,7 @@ int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
     for (i = 0; i < block->fragment_count; ) {
         size_t head, tail; xui_doc_rect_t rect; double delta;
         const doc_fragment* fragment;
-        doc_render_grapheme(block, block->visual_fragments[i], &head, &tail);
+        doc_render_grapheme(block, doc_render_visual_index(block, i), &head, &tail);
         i += tail - head; fragment = &block->fragments[head];
         if (cell && !doc_render_node_descends(r->snapshot->state, fragment->node, cell)) continue;
         rect = doc_render_grapheme_rect(block, head, tail, top);
@@ -3439,7 +3456,7 @@ int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
         double left = DBL_MAX, right_edge = -DBL_MAX;
         for (i = 0; i < block->fragment_count; ) {
             size_t head, tail; xui_doc_rect_t rect;
-            doc_render_grapheme(block, block->visual_fragments[i], &head, &tail); i += tail - head;
+            doc_render_grapheme(block, doc_render_visual_index(block, i), &head, &tail); i += tail - head;
             if (cell && !doc_render_node_descends(r->snapshot->state, block->fragments[head].node, cell)) continue;
             rect = doc_render_grapheme_rect(block, head, tail, top);
             if (fmin(rect.y + rect.height, candidate.y + candidate.height) - fmax(rect.y, candidate.y) <= .001) continue;
@@ -3829,7 +3846,7 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
             size_t cluster_first, cluster_end;
             xui_doc_rect_t next;
             int selected;
-            doc_render_grapheme(block, block->visual_fragments ? block->visual_fragments[i] : i,
+            doc_render_grapheme(block, doc_render_visual_index(block, i),
                 &cluster_first, &cluster_end);
             next = doc_render_grapheme_rect(block, cluster_first, cluster_end, top);
             i += cluster_end - cluster_first;

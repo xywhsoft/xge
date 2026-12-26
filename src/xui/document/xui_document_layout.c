@@ -2090,7 +2090,7 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
         if (b->paint_groups[middle].end_fragment <= start) paint_at = middle + 1;
         else paint_end = middle;
     }
-    if (b->visual_fragments) {
+    if (b->layout_bidi && end > b->visual_capacity) {
         size_t old = b->visual_capacity;
         int result = doc_render_reserve((void**)&b->visual_fragments, &b->visual_capacity,
             end, sizeof(*b->visual_fragments));
@@ -2125,14 +2125,11 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
             doc_layout_justify(b, first, stop, width - total, paint_at);
         advance = x + (alignment == 1 ? fmax(0, width - total) / 2 : alignment == 2 ? fmax(0, width - total) : 0);
         if (b->layout_bidi) {
-            size_t old_capacity = b->visual_capacity, units = 0, k, slot;
+            size_t units = 0, k, slot;
             int maximum = 0, minimum_odd = 126, level;
             int result = doc_layout_bidi_levels(b, first, stop,
                 (b->fragments[stop - 1].flags & DOC_HYPHEN_USED) ? stop - 1 : SIZE_MAX,doc_layout_line_variant(b,first,stop));
-            if (result == XUI_OK) result = doc_render_reserve((void**)&b->visual_fragments,
-                &b->visual_capacity, b->fragment_count, sizeof(*b->visual_fragments));
             if (result != XUI_OK) { b->layout_error = result; return 0; }
-            for (i = old_capacity; i < b->visual_capacity; i++) b->visual_fragments[i] = i;
             for (i = first; i < stop; ) {
                 uint8_t value = b->fragments[i].bidi_level;
                 b->visual_fragments[first + units++] = i;
@@ -2175,7 +2172,6 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b, siz
         } else for (i = first; i < stop; i++) {
             doc_fragment* f = &b->fragments[i];
             f->x = advance; f->y = top + ascent - f->baseline; advance += f->width;
-            if (b->visual_fragments) b->visual_fragments[i] = i;
         }
         if (advance > b->width) b->width = advance;
         /* A complete cached LTR run needs no second shape, but its ink can

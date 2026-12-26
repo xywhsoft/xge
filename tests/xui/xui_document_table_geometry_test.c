@@ -107,6 +107,42 @@ static void table_text_after_row_relocation(xui_context context,
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Table row index bounds drawing and text hits across merged rows");
 }
+/* Empty cells do not run paragraph layout. A short RTL prefix must not
+ * require a permutation entry for every subsequent empty cell. */
+static void bidi_table_tail(xui_context context)
+{
+    xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
+    xui_document_renderer renderer; xui_doc_range_t range = {0};
+    xui_doc_position_t hit; xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+    xui_doc_node_desc_t text = {.iSize = sizeof(text), .iKind = XUI_DOC_TEXT,
+        .sText = "אבגדהוזחטיכלמנס"};
+    uint64_t table, cell = 0, id = 0, count;
+    CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
+        xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
+    table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
+    for (int i = 0; i < 32; i++) {
+        uint64_t row = insert(txn, table, XUI_DOC_ROW, 1, 1, 0);
+        cell = insert(txn, row, XUI_DOC_CELL, 1, 1, 0);
+        if (!i) {
+            uint64_t paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
+            text.iTextBytes = strlen(text.sText);
+            CHECK(xuiDocumentTxnInsertNode(txn, paragraph, XUI_DOCUMENT_APPEND, &text, &id) == XUI_OK);
+        }
+    }
+    CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
+        xuiDocumentRendererCreate(context, NULL, &renderer) == XUI_OK &&
+        xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK);
+    xuiDocumentSnapshotRelease(snapshot);
+    CHECK(xuiDocumentRendererLayout(renderer, 320, 0, 100) == XUI_OK);
+    CHECK(xuiDocumentRendererHitTest(renderer, 8, 10, &hit) == XUI_OK && hit.iNodeId == id);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iHitFragmentsExamined < 16);
+    range.tAnchor = range.tCaret = hit;
+    range.tAnchor.iOffset = range.tCaret.iOffset = 0;
+    range.tCaret.iNodeId = cell; range.tCaret.iKind = XUI_DOC_POSITION_GAP;
+    CHECK(xuiDocumentRendererGetRangeRects(renderer, &range, NULL, 0, &count) == XUI_OK && count == 1);
+    xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
+}
 static void large_row_span(xui_context context)
 {
     const uint32_t rows = 1024;
@@ -323,6 +359,7 @@ int main(int argc, char** argv)
     xuiDocumentRelease(document);
     table_text_after_row_relocation(context, &proxy, target);
     nested_cells(context);
+    bidi_table_tail(context);
     preferred_column_widths(context);
     if (argc > 1 && !strcmp(argv[1], "span")) large_row_span(context);
     xuiDestroy(context);
