@@ -2410,7 +2410,7 @@ static int doc_impl_Layout(xui_document_renderer r, double width, double top, do
 int doc_render_prepare_caret_viewport(xui_document_renderer r,
     const xui_doc_position_t* position, double height, xui_doc_rect_t* caret)
 {
-    size_t index; double covered; int result;
+    size_t index; double covered; int result, refresh = 0;
     result = doc_impl_GetCaretRect(r, position, caret);
     if (result != XUI_OK || r->mode == XUI_DOC_SOURCE_TEXT || !r->count)
         return result;
@@ -2419,12 +2419,15 @@ int doc_render_prepare_caret_viewport(xui_document_renderer r,
     while (index && covered < height + 128) {
         doc_render_block* block = doc_render_block_at_index(r, --index);
         if (!block) return XUI_ERROR_NOT_FOUND;
-        result = doc_render_materialize_visible(r, index, block,
-            height + 128 - covered);
-        if (result != XUI_OK) return result;
+        if (!block->measured || block->partial) {
+            result = doc_render_materialize_visible(r, index, block, height + 128 - covered);
+            if (result != XUI_OK) return result;
+            refresh = 1;
+        }
         covered += block->height;
     }
-    return doc_impl_GetCaretRect(r, position, caret);
+    /* Only laying out a preceding block can move this caret. */
+    return refresh ? doc_impl_GetCaretRect(r, position, caret) : XUI_OK;
 }
 static int doc_impl_GetSize(xui_document_renderer r, xui_doc_rect_t* size, int* exact)
 {
