@@ -470,6 +470,7 @@ static int doc_editor_commit(doc_editor_data* e, xui_document_transaction t, con
 }
 static void doc_editor_retire_inputs(doc_editor_data* e)
 {
+    if (!e->retired) return;
     xrtownershipscope mutation={0};if(!xrtOwnershipMutationBegin(&mutation))abort();
     doc_input_job** link = &e->retired;
     while (*link) {
