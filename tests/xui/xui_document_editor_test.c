@@ -3198,8 +3198,10 @@ static void table_keyboard_selection_cases(xui_context context)
 
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
-    CHECK(xuiDocumentTxnInsertTable(txn, 1, 0, 2, 3, 0, &table) == XUI_OK);
+    CHECK(xuiDocumentTxnInsertTable(txn, 1, 0, 6, 3, 0, &table) == XUI_OK);
     CHECK(xuiDocumentTxnMergeCells(txn, table, 0, 0, 1, 2, &merged) == XUI_OK);
+    CHECK(xuiDocumentTxnMergeCells(txn, table, 2, 0, 2, 1, &merged) == XUI_OK);
+    CHECK(xuiDocumentTxnMergeCells(txn, table, 3, 1, 2, 1, &merged) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
     text_ids[0] = table_cell_text(snapshot, table, 0, 0);
@@ -3220,6 +3222,13 @@ static void table_keyboard_selection_cases(xui_context context)
     key.iKey = XUI_KEY_LEFT;
     CHECK(xuiDispatchEvent(context, &key) == XUI_OK);
     expect_table_rectangle(editor, table, 0, 0, 2, 2);
+    /* One span enters the selected row from above, another extends below it. */
+    request.iTableId = table; request.iRow = 3; request.iColumn = 0;
+    request.iRows = 1; request.iColumns = 2;
+    CHECK(xuiDocumentViewSetTableSelection(editor, &request) == XUI_OK);
+    expect_table_rectangle(editor, table, 2, 0, 3, 2);
+    CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_TABLE_MERGE_CELLS,
+        &command) == XUI_OK && command.bEnabled);
     xuiWidgetDestroy(editor); xuiDocumentRelease(document);
 
     {

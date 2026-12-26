@@ -6,11 +6,9 @@
 typedef struct doc_grid_cell { uint64_t id; uint32_t row, column, rows, columns; } doc_grid_cell;
 typedef struct doc_grid { doc_grid_cell* cells; uint64_t count; uint32_t rows, columns; } doc_grid;
 static int doc_table_grid(xui_document_transaction, uint64_t, doc_grid*);
-uint32_t doc_table_column_count(const doc_state* state, const doc_node* table)
+static uint32_t doc_table_row_width(const doc_state* state, const doc_node* row)
 {
-    doc_node* row; uint64_t i; uint32_t columns = 0;
-    if (!state || !table || table->kind != XUI_DOC_TABLE || !doc_seq_size(table->children)) return 0;
-    row = doc_index_get(state->index, doc_seq_get_id(table->children, 0));
+    uint64_t i; uint32_t columns = 0;
     if (!row || row->kind != XUI_DOC_ROW) return 0;
     for (i = 0; i < doc_seq_size(row->children); i++) {
         doc_node* cell = doc_index_get(state->index, doc_seq_get_id(row->children, i));
@@ -18,6 +16,27 @@ uint32_t doc_table_column_count(const doc_state* state, const doc_node* table)
         columns += cell->attrs->iColumnSpan;
     }
     return columns;
+}
+uint32_t doc_table_column_count(const doc_state* state, const doc_node* table)
+{
+    if (!state || !table || table->kind != XUI_DOC_TABLE || !doc_seq_size(table->children)) return 0;
+    return doc_table_row_width(state, doc_index_get(state->index, doc_seq_get_id(table->children, 0)));
+}
+/* In a rectangular table a row that starts all columns cannot be crossed by
+ * a span from above. Such rows bound the work for a snapshot rectangle. */
+static uint32_t doc_table_boundary(const doc_state* state, const doc_node* table,
+    uint32_t row, uint32_t columns, int direction)
+{
+    uint32_t rows = (uint32_t)doc_seq_size(table->children);
+    for (unsigned probes = 0; row && row < rows; probes++) {
+        /* Staggered spans can leave no boundary. Avoid a second full scan. */
+        if (probes == 16) return direction < 0 ? 0 : rows;
+        doc_node* node = doc_index_get(state->index, doc_seq_get_id(table->children, row));
+        if (!node || doc_seq_size(node->children) == columns ||
+            doc_table_row_width(state, node) == columns) break;
+        row += direction;
+    }
+    return row;
 }
 float doc_table_column_width(const doc_node* table, uint32_t column)
 {
@@ -28,7 +47,7 @@ float doc_table_column_width(const doc_node* table, uint32_t column)
     return width;
 }
 typedef struct doc_table_cell_walk {
-    uint32_t first_row;
+    uint32_t first_row; /* Earliest cell origin to report, including spans for merge checks. */
     uint64_t end_row;
     doc_table_cell_visit_fn visit;
     void* user;
@@ -40,7 +59,6 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
 {
     doc_node* table = doc_index_get(state->index, table_id);
     uint32_t occupied[1024] = {0}, rows, columns, r, c;
-    doc_table_cell_slot covering[1024] = {{0}};
     if (!table || table->kind != XUI_DOC_TABLE || (!out && !walk) ||
         doc_seq_size(table->children) > UINT32_MAX) return XUI_ERROR_INVALID_ARGUMENT;
     rows = (uint32_t)doc_seq_size(table->children);
@@ -48,14 +66,11 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
     if (!columns || columns > 1024) return XUI_DOC_ERROR_SCHEMA;
     if (!walk && !wanted_id && (wanted_row >= rows || wanted_column >= columns))
         return XUI_ERROR_INVALID_ARGUMENT;
-    /* Preceding rows can still occupy columns in the requested rows via row spans. */
-    for (r = 0; r < rows && (!walk || r < walk->end_row); r++) {
+    r = doc_table_boundary(state, table, wanted_row, columns, -1);
+    for (; r < rows && (walk ? r < walk->end_row : r <= wanted_row); r++) {
         doc_node* row = doc_index_get(state->index, doc_seq_get_id(table->children, r));
         uint32_t column = 0; uint64_t i;
         if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
-        if (!walk && !wanted_id && r == wanted_row && occupied[wanted_column]) {
-            *out = covering[wanted_column]; return XUI_OK;
-        }
         for (i = 0; i < doc_seq_size(row->children); i++) {
             doc_node* cell = doc_index_get(state->index, doc_seq_get_id(row->children, i));
             uint32_t k, w, h;
@@ -65,18 +80,15 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
             if (!w || !h || column >= columns || w > columns - column || h > rows - r)
                 return XUI_DOC_ERROR_SCHEMA;
             if (!walk && ((wanted_id && cell->id == wanted_id) ||
-                (!wanted_id && r == wanted_row && wanted_column >= column && wanted_column - column < w))) {
+                (!wanted_id && wanted_row - r < h && wanted_column >= column && wanted_column - column < w))) {
                 *out = (doc_table_cell_slot){table_id, cell->id, r, column, h, w, rows, columns};
                 return XUI_OK;
             }
             for (k = 0; k < w; k++) {
                 if (occupied[column + k]) return XUI_DOC_ERROR_SCHEMA;
                 occupied[column + k] = h;
-                if (!walk)
-                    covering[column + k] = (doc_table_cell_slot){table_id, cell->id, r, column,
-                        h, w, rows, columns};
             }
-            if (walk && r >= walk->first_row) {
+            if (walk && r >= walk->first_row && r + h > wanted_row) {
                 doc_table_cell_slot slot = {table_id, cell->id, r, column, h, w, rows, columns};
                 int status = walk->visit(&slot, walk->user);
                 if (status != XUI_OK) return status;
@@ -89,13 +101,17 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
 }
 int doc_table_locate_cell(const doc_state* state, uint64_t cell_id, doc_table_cell_slot* out)
 {
-    doc_node *cell, *row;
+    doc_node *cell, *row, *table; uint64_t index;
     if (!state || !out) return XUI_ERROR_INVALID_ARGUMENT;
     cell = doc_index_get(state->index, cell_id);
     if (!cell || cell->kind != XUI_DOC_CELL) return XUI_ERROR_NOT_FOUND;
     row = doc_index_get(state->index, cell->parent);
     if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
-    return doc_table_walk_cell(state, row->parent, cell_id, 0, 0, out, NULL);
+    table = doc_index_get(state->index, row->parent);
+    if (!table || table->kind != XUI_DOC_TABLE) return XUI_ERROR_INVALID_ARGUMENT;
+    index = doc_child_index(table, row->id);
+    if (index > UINT32_MAX) return XUI_ERROR_NOT_FOUND;
+    return doc_table_walk_cell(state, table->id, cell_id, (uint32_t)index, 0, out, NULL);
 }
 int doc_table_cell_at(const doc_state* state, uint64_t table, uint32_t row, uint32_t column,
     doc_table_cell_slot* out)
@@ -109,13 +125,26 @@ int doc_table_visit_cells(const doc_state* state, uint64_t table, uint32_t first
     if (!state || !visit) return XUI_ERROR_INVALID_ARGUMENT;
     if (!row_count) return XUI_OK;
     const doc_table_cell_walk walk = {first_row, (uint64_t)first_row + row_count, visit, user};
-    return doc_table_walk_cell(state, table, 0, 0, 0, NULL, &walk);
+    return doc_table_walk_cell(state, table, 0, first_row, 0, NULL, &walk);
+}
+typedef struct doc_merge_range {
+    uint32_t top, left, bottom, right;
+    uint64_t included;
+} doc_merge_range;
+static int doc_table_merge_cell(const doc_table_cell_slot* cell, void* user)
+{
+    doc_merge_range* range = user;
+    uint32_t bottom = cell->row + cell->row_span, right = cell->column + cell->column_span;
+    if (right <= range->left || cell->column >= range->right) return XUI_OK;
+    if (cell->row < range->top || cell->column < range->left ||
+        bottom > range->bottom || right > range->right) return XUI_DOC_ERROR_SCHEMA;
+    range->included++;
+    return XUI_OK;
 }
 int doc_table_can_merge(const doc_state* state, uint64_t table_id, uint32_t row,
     uint32_t column, uint32_t rows, uint32_t columns)
 {
-    doc_node* table; uint32_t occupied[1024] = {0}, grid_rows, grid_columns, r, c;
-    uint64_t included = 0;
+    doc_node* table; uint32_t grid_rows, grid_columns;
     if (!state || !(table = doc_index_get(state->index, table_id)) ||
         table->kind != XUI_DOC_TABLE || !rows || !columns) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_seq_size(table->children) > UINT32_MAX) return XUI_DOC_ERROR_LIMIT;
@@ -123,33 +152,12 @@ int doc_table_can_merge(const doc_state* state, uint64_t table_id, uint32_t row,
     grid_columns = doc_table_column_count(state, table);
     if (row >= grid_rows || rows > grid_rows - row || column >= grid_columns ||
         columns > grid_columns - column) return XUI_ERROR_INVALID_ARGUMENT;
-    for (r = 0; r < grid_rows; r++) {
-        doc_node* row_node = doc_index_get(state->index, doc_seq_get_id(table->children, r));
-        uint32_t current = 0; uint64_t i;
-        if (!row_node || row_node->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
-        for (i = 0; i < doc_seq_size(row_node->children); i++) {
-            doc_node* cell = doc_index_get(state->index, doc_seq_get_id(row_node->children, i));
-            uint32_t w, h, k;
-            while (current < grid_columns && occupied[current]) current++;
-            if (!cell || cell->kind != XUI_DOC_CELL) return XUI_DOC_ERROR_SCHEMA;
-            w = cell->attrs->iColumnSpan; h = cell->attrs->iRowSpan;
-            if (!w || !h || current >= grid_columns || w > grid_columns - current || h > grid_rows - r)
-                return XUI_DOC_ERROR_SCHEMA;
-            if (r < row + rows && r + h > row && current < column + columns &&
-                current + w > column) {
-                if (r < row || current < column || r + h > row + rows ||
-                    current + w > column + columns) return XUI_DOC_ERROR_SCHEMA;
-                included++;
-            }
-            for (k = 0; k < w; k++) {
-                if (occupied[current + k]) return XUI_DOC_ERROR_SCHEMA;
-                occupied[current + k] = h;
-            }
-            current += w;
-        }
-        for (c = 0; c < grid_columns; c++) if (occupied[c]) occupied[c]--;
-    }
-    return included > 1 ? XUI_OK : XUI_ERROR_INVALID_STATE;
+    doc_merge_range range = {row, column, row + rows, column + columns, 0};
+    /* Include any cells starting above the top edge of the merge. */
+    const doc_table_cell_walk walk = {0, range.bottom, doc_table_merge_cell, &range};
+    int status = doc_table_walk_cell(state, table_id, 0, row, 0, NULL, &walk);
+    if (status != XUI_OK) return status;
+    return range.included > 1 ? XUI_OK : XUI_ERROR_INVALID_STATE;
 }
 static int doc_table_set_widths(xui_document_transaction t, uint64_t id, const float* widths, uint32_t columns)
 {
@@ -202,7 +210,8 @@ XUI_API int xuiDocumentTxnSetTableColumnWidth(xui_document_transaction t,
     result = doc_table_set_widths(t, id, widths, grid.columns);
     doc_free(grid.cells); return result;
 }
-static int doc_table_grid_state(doc_state* state, uint64_t id, doc_grid* grid)
+static int doc_table_grid_state(doc_state* state, uint64_t id, doc_grid* grid,
+    uint32_t first, uint32_t count_rows)
 {
     doc_node* table; uint32_t occupied[1024] = {0}; uint64_t r, i, count = 0; uint32_t j;
     memset(grid, 0, sizeof(*grid));
@@ -210,7 +219,14 @@ static int doc_table_grid_state(doc_state* state, uint64_t id, doc_grid* grid)
     if (!table || table->kind != XUI_DOC_TABLE) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_seq_size(table->children) > UINT32_MAX) return XUI_DOC_ERROR_LIMIT;
     grid->rows = (uint32_t)doc_seq_size(table->children);
-    for (r = 0; r < grid->rows; r++) {
+    uint32_t end = grid->rows;
+    if (count_rows) {
+        if (first >= end || count_rows > end - first) return XUI_ERROR_INVALID_ARGUMENT;
+        grid->columns = doc_table_column_count(state, table);
+        end = doc_table_boundary(state, table, first + count_rows, grid->columns, 1);
+        first = doc_table_boundary(state, table, first, grid->columns, -1);
+    }
+    for (r = first; r < end; r++) {
         doc_node* row = doc_index_get(state->index, doc_seq_get_id(table->children, r));
         if (!row || row->kind != XUI_DOC_ROW || doc_seq_size(row->children) > UINT64_MAX - count)
             return XUI_DOC_ERROR_SCHEMA;
@@ -219,8 +235,8 @@ static int doc_table_grid_state(doc_state* state, uint64_t id, doc_grid* grid)
     if (count > SIZE_MAX / sizeof(*grid->cells)) return XUI_DOC_ERROR_LIMIT;
     grid->cells = doc_alloc(state->allocator, (size_t)(count ? count : 1) * sizeof(*grid->cells));
     if (!grid->cells) return XUI_ERROR_OUT_OF_MEMORY;
-    for (r = 0; r < grid->rows; r++) {
-        doc_node* row = doc_index_get(state->index, doc_seq_get_id(table->children, r)); uint32_t column = 0, width = 0;
+    for (r = first; r < end; r++) {
+        doc_node* row = doc_index_get(state->index, doc_seq_get_id(table->children, r)); uint32_t column = 0;
         for (i = 0; i < doc_seq_size(row->children); i++) {
             doc_node* cell = doc_index_get(state->index, doc_seq_get_id(row->children, i));
             uint32_t w, h;
@@ -231,10 +247,9 @@ static int doc_table_grid_state(doc_state* state, uint64_t id, doc_grid* grid)
             for (j = 0; j < w; j++) { if (occupied[column + j]) goto invalid; occupied[column + j] = h; }
             grid->cells[grid->count++] = (doc_grid_cell){cell->id, (uint32_t)r, column, h, w}; column += w;
         }
-        for (j = 0; j < 1024; j++) if (occupied[j]) width = j + 1;
-        if (!r) grid->columns = width;
-        if (!width || width != grid->columns) goto invalid;
-        for (j = 0; j < width; j++) { if (!occupied[j]) goto invalid; occupied[j]--; }
+        if (!r) grid->columns = column;
+        if (!grid->columns || column > grid->columns) goto invalid;
+        for (j = 0; j < grid->columns; j++) { if (!occupied[j]) goto invalid; occupied[j]--; }
     }
     return XUI_OK;
 invalid:
@@ -246,7 +261,7 @@ static int doc_table_grid(xui_document_transaction t, uint64_t id, doc_grid* gri
     if (result != XUI_OK) return result;
     if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing)
         return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-    result = doc_table_grid_state(t->draft, id, grid);
+    result = doc_table_grid_state(t->draft, id, grid, 0, 0);
     return result == XUI_OK ? result : doc_txn_fail(t, result);
 }
 static uint64_t doc_table_row(xui_document_transaction t, uint64_t table, uint32_t row)
@@ -830,10 +845,11 @@ XUI_API int xuiDocumentSnapshotCopyTableMatrix(xui_document_snapshot snapshot,
     if (out) *out = NULL;
     if (bytes) *bytes = 0;
     if (!snapshot || !out || !bytes || !rows || !columns) return XUI_ERROR_INVALID_ARGUMENT;
-    result = doc_table_grid_state(snapshot->state, table, &grid);
+    result = doc_table_grid_state(snapshot->state, table, &grid, row, rows);
     if (result != XUI_OK) return result;
-    if (row >= grid.rows || rows > grid.rows - row || column >= grid.columns ||
-        columns > grid.columns - column) { result = XUI_ERROR_INVALID_ARGUMENT; goto done; }
+    if (column >= grid.columns || columns > grid.columns - column) {
+        result = XUI_ERROR_INVALID_ARGUMENT; goto done;
+    }
     for (; next < grid.count && grid.cells[next].row < row; next++) {
         const doc_grid_cell* cell = &grid.cells[next];
         if (cell->row + cell->rows > row)
@@ -875,10 +891,9 @@ int doc_table_expand_selection(doc_state* state, uint64_t table, uint32_t* row,
     uint64_t i; int changed, result;
     if (!state || !row || !column || !rows || !columns || !*rows || !*columns)
         return XUI_ERROR_INVALID_ARGUMENT;
-    result = doc_table_grid_state(state, table, &grid);
+    result = doc_table_grid_state(state, table, &grid, *row, *rows);
     if (result != XUI_OK) return result;
-    if (*row >= grid.rows || *rows > grid.rows - *row || *column >= grid.columns ||
-        *columns > grid.columns - *column) {
+    if (*column >= grid.columns || *columns > grid.columns - *column) {
         doc_free(grid.cells); return XUI_ERROR_INVALID_ARGUMENT;
     }
     first_row = *row; first_column = *column;
