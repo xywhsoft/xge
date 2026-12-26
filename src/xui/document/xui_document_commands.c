@@ -1260,8 +1260,8 @@ XUI_API int xuiDocumentTxnOutdentListRange(xui_document_transaction t, const xui
 }
 typedef struct doc_block_collect {
     doc_state* state;
-    uint64_t first, last, *ids, count, capacity;
-    int started, done, error;
+    uint64_t last, *ids, count, capacity;
+    int done, error;
 } doc_block_collect;
 static doc_node* doc_command_block(doc_state* state, const xui_doc_position_t* at)
 {
@@ -1290,33 +1290,20 @@ static void doc_command_append_block(doc_block_collect* c, uint64_t id)
         c->ids = next; c->capacity = capacity;
     }
     c->ids[c->count++] = id;
+    c->done = id == c->last;
 }
-static void doc_command_collect_blocks(doc_block_collect* c, uint64_t id)
+static void doc_command_collect_blocks(doc_block_collect* c, doc_node* parent, uint64_t start, uint64_t end)
 {
-    doc_node* n = doc_index_get(c->state->index, id); uint64_t i;
-    if (c->error || c->done) return;
-    if (c->state->profile == XUI_DOCUMENT_MARKDOWN && n->kind == XUI_DOC_TABLE) return;
-    if (doc_paragraph(n)) {
-        if (id == c->first) c->started = 1;
-        if (c->started) doc_command_append_block(c, id);
-        if (id == c->last) c->done = 1;
-        return;
+    for (; start < end && !c->error && !c->done; start++) {
+        doc_node* n = doc_index_get(c->state->index, doc_seq_get_id(parent->children, start));
+        if (c->state->profile == XUI_DOCUMENT_MARKDOWN && n->kind == XUI_DOC_TABLE) continue;
+        if (doc_paragraph(n)) doc_command_append_block(c, n->id);
+        else doc_command_collect_blocks(c, n, 0, doc_seq_size(n->children));
     }
-    for (i = 0; i < doc_seq_size(n->children) && !c->error && !c->done; i++)
-        doc_command_collect_blocks(c, doc_seq_get_id(n->children, i));
-}
-static void doc_command_collect_all_blocks(doc_block_collect* c, uint64_t id)
-{
-    doc_node* n = doc_index_get(c->state->index, id); uint64_t i;
-    if (c->error) return;
-    if (c->state->profile == XUI_DOCUMENT_MARKDOWN && n->kind == XUI_DOC_TABLE) return;
-    if (doc_paragraph(n)) { doc_command_append_block(c, id); return; }
-    for (i = 0; i < doc_seq_size(n->children) && !c->error; i++)
-        doc_command_collect_all_blocks(c, doc_seq_get_id(n->children, i));
 }
 int doc_block_range_ids(doc_state* state, const xui_doc_range_t* range, uint64_t** ids, uint64_t* count)
 {
-    doc_block_collect c = {0}; doc_node *a, *b; int order, result;
+    doc_block_collect c = {.state = state}; doc_node *a, *b; int order, result;
     if (!state || !range || !ids || !count) return XUI_ERROR_INVALID_ARGUMENT;
     *ids = NULL; *count = 0;
     result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
@@ -1326,20 +1313,26 @@ int doc_block_range_ids(doc_state* state, const xui_doc_range_t* range, uint64_t
         doc_node* container = doc_index_get(state->index, range->tAnchor.iNodeId);
         if (!doc_paragraph(container)) {
             uint64_t start = order < 0 ? range->tAnchor.iOffset : range->tCaret.iOffset;
-            uint64_t end = order < 0 ? range->tCaret.iOffset : range->tAnchor.iOffset, i;
-            c.state = state;
-            for (i = start; i < end && !c.error; i++)
-                doc_command_collect_all_blocks(&c, doc_seq_get_id(container->children, i));
+            uint64_t end = order < 0 ? range->tCaret.iOffset : range->tAnchor.iOffset;
+            doc_command_collect_blocks(&c, container, start, end);
             if (c.error || !c.count) { result = c.error ? c.error : XUI_ERROR_UNSUPPORTED; doc_free(c.ids); return result; }
             *ids = c.ids; *count = c.count; return XUI_OK;
         }
     }
-    a = doc_command_block(state, &range->tAnchor);
-    b = doc_command_block(state, &range->tCaret);
+    a = doc_command_block(state, order <= 0 ? &range->tAnchor : &range->tCaret);
+    b = doc_command_block(state, order <= 0 ? &range->tCaret : &range->tAnchor);
     if (!a || !b) return XUI_ERROR_UNSUPPORTED;
-    c.state = state; c.first = order <= 0 ? a->id : b->id; c.last = order <= 0 ? b->id : a->id;
-    doc_command_collect_blocks(&c, a == b ? a->id : DOC_ROOT);
-    if (!c.error && (!c.done || !c.count)) c.error = XUI_DOC_ERROR_SCHEMA;
+    /* Start at the first selected paragraph. At each enclosing level only
+     * its following siblings can contribute before we reach the last one. */
+    c.last = b->id;
+    doc_command_append_block(&c, a->id);
+    while (!c.done && !c.error) {
+        doc_node* parent = doc_index_get(state->index, a->parent);
+        uint64_t index = parent ? doc_child_index(parent, a->id) : DOC_NONE;
+        if (index == DOC_NONE) { c.error = XUI_DOC_ERROR_SCHEMA; break; }
+        doc_command_collect_blocks(&c, parent, index + 1, doc_seq_size(parent->children));
+        a = parent;
+    }
     if (c.error) { doc_free(c.ids); return c.error; }
     *ids = c.ids; *count = c.count; return XUI_OK;
 }
