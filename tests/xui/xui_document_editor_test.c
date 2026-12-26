@@ -7645,11 +7645,11 @@ int main(void)
     {
         xui_doc_command_state_t state = {0}; xui_doc_paragraph_spacing_state_t spacing = {0};
         xui_doc_range_t selected;
-        xui_document_snapshot snap; xui_doc_node_info_t node = {0}; uint64_t blocks[2], text, i;
+        xui_document_snapshot snap; xui_doc_node_info_t node = {0}; uint64_t blocks[3], text, i;
         xui_document_transaction t; xui_doc_node_desc_t desc = {0};
         CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
         desc.iSize = sizeof(desc); desc.iKind = XUI_DOC_PARAGRAPH;
-        for (i = 0; i < 2; i++) {
+        for (i = 0; i < 3; i++) {
             CHECK(xuiDocumentTxnInsertNode(t, 1, UINT64_MAX, &desc, &blocks[i]) == XUI_OK);
             desc.iKind = XUI_DOC_TEXT; desc.sText = i ? "Beta" : "Alpha"; desc.iTextBytes = i ? 4 : 5;
             CHECK(xuiDocumentTxnInsertNode(t, blocks[i], UINT64_MAX, &desc, &text) == XUI_OK);
@@ -7670,7 +7670,7 @@ int main(void)
             spacing.bEnabled && !spacing.bUseDefault && !spacing.bMixed && spacing.fValue == 0);
         CHECK(xuiDocumentAcquireSnapshot(d, &snap) == XUI_OK);
         node.iSize = sizeof(node);
-        for (i = 0; i < 2; i++) {
+        for (i = 0; i < 3; i++) {
             CHECK(xuiDocumentSnapshotGetNode(snap, blocks[i], &node) == XUI_OK &&
                 node.tAttributes.iAlignment == 1 && (node.tAttributes.iFlags & XUI_DOC_SPACING_EXPLICIT));
         }
@@ -7688,14 +7688,22 @@ int main(void)
         CHECK(xuiDocumentViewSetSelection(editor, &selected) == XUI_OK);
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_ALIGN_RIGHT) == XUI_OK);
         CHECK(xuiDocumentEditorSetParagraphSpacing(editor, 7, 0) == XUI_OK);
+        /* The second block establishes mixed spacing. Reset must still reach
+         * the explicit zero on the last block. */
+        selected.tAnchor.iNodeId = selected.tCaret.iNodeId = blocks[2];
+        selected.tAnchor.iRevision = selected.tCaret.iRevision = xuiDocumentGetRevision(d);
+        CHECK(xuiDocumentViewSetSelection(editor, &selected) == XUI_OK);
+        CHECK(xuiDocumentEditorSetParagraphSpacing(editor, 0, 0) == XUI_OK);
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_SELECT_ALL) == XUI_OK);
         CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_ALIGN_RIGHT, &state) == XUI_OK && state.bMixed);
-        CHECK(xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK && spacing.bMixed);
+        CHECK(xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK &&
+            spacing.bEnabled && spacing.bMixed && !spacing.bUseDefault && spacing.fValue == 7);
         CHECK(xuiDocumentEditorSetParagraphSpacing(editor, 0, 1) == XUI_OK);
         CHECK(xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK &&
             spacing.bEnabled && !spacing.bMixed && spacing.bUseDefault);
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
-        CHECK(xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK && spacing.bMixed);
+        CHECK(xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK &&
+            spacing.bEnabled && spacing.bMixed && !spacing.bUseDefault && spacing.fValue == 7);
         xuiWidgetDestroy(editor); xuiDocumentRelease(d);
     }
     {

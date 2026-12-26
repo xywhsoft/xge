@@ -2573,8 +2573,10 @@ static int doc_editor_read_block(void* user, const doc_node* n, uint64_t index)
     if (spacing) {
         int def = !(n->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) && n->attrs->fParagraphSpacing == 0;
         if (!index) { spacing->bUseDefault = def; spacing->fValue = n->attrs->fParagraphSpacing; }
-        else if (spacing->bUseDefault != def || (!def && spacing->fValue != n->attrs->fParagraphSpacing))
+        else if (spacing->bUseDefault != def || (!def && spacing->fValue != n->attrs->fParagraphSpacing)) {
             spacing->bMixed = 1;
+            return DOC_VISIT_DONE;
+        }
     } else doc_read_block_fields(&q->fields, q->state, n);
     return XUI_OK;
 }
