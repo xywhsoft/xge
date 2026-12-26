@@ -101,7 +101,8 @@ static void table_text_after_row_relocation(xui_context context,
         merged.tBounds.width, merged.tBounds.height, bounds.tBounds.y));
     CHECK(has_fill(0x776622ff, rect.x, rect.y, rect.width, rect.height, bounds.tBounds.y));
     CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
-    CHECK(stats.iHitFragmentsExamined > 0 && stats.iHitFragmentsExamined < 200);
+    /* Three hits should skip neighbouring text runs, even across a span. */
+    CHECK(stats.iHitFragmentsExamined > 0 && stats.iHitFragmentsExamined < 40);
     CHECK(stats.iDrawFragmentsExamined > 0 && stats.iDrawFragmentsExamined < 100);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Table row index bounds drawing and text hits across merged rows");
@@ -142,6 +143,7 @@ static void nested_cells(xui_context context)
 {
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_document_renderer renderer; xui_doc_renderer_desc_t desc = {0};
+    xui_doc_position_t caret;
     xui_doc_cell_hit_t hit = {0}; uint64_t outer_table, outer_row, outer_cell;
     uint64_t inner_table, inner_row[2], inner_cell[4]; int i;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
@@ -173,6 +175,8 @@ static void nested_cells(xui_context context)
         hit.iCellId == outer_cell);
     CHECK(xuiDocumentRendererHitTestCell(renderer, 70, 50, &hit) == XUI_OK &&
         hit.iCellId == inner_cell[3]);
+    CHECK(xuiDocumentRendererHitTest(renderer, 70, 50, &caret) == XUI_OK &&
+        caret.iKind == XUI_DOC_POSITION_GAP && caret.iNodeId == inner_cell[3]);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Unified Document nested table cell bounds, off-viewport lookup and innermost hit passed");
 }

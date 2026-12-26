@@ -2766,21 +2766,33 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
     result = doc_render_cover_line(r, index, b, x, 0);
     if (result != XUI_OK) return result;
     const doc_box* box = doc_render_cell_at(b, top, x, y, 1, &first, &end);
-    if (box) cell = box->node;
-    /* Outside a table, preserve nearest-text hits across padded rows. */
-    else if (b->box_count && b->boxes[b->box_count - 1].table) {
-        first = 0; end = b->fragment_count;
-    } else {
-        doc_render_hit_fragments(b, y - top, &first, &end);
-        if (b->lines_sorted && b->line_count && !b->visual_fragments && first < end) {
-            best = doc_render_first_at_x(b, first, end, x, &r->stats.iHitFragmentsExamined);
-            goto resolved;
+    if (box) {
+        cell = box->node;
+        /* Each cell emits one contiguous range, including any nested table.
+         * Skip other cells by text run before comparing individual fragments. */
+        while (first < end) {
+            const doc_fragment* f = &b->fragments[first];
+            r->stats.iHitFragmentsExamined++;
+            if (doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
+            first = f->run == UINT32_MAX ? first + 1 : b->runs[f->run].end_fragment;
         }
+        while (first < end) {
+            const doc_fragment* f = &b->fragments[end - 1];
+            r->stats.iHitFragmentsExamined++;
+            if (doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
+            end = f->run == UINT32_MAX ? end - 1 : b->runs[f->run].first_fragment;
+        }
+    } else if (b->box_count && b->boxes[b->box_count - 1].table) {
+        /* Outside a table, preserve nearest-text hits across padded rows. */
+        first = 0; end = b->fragment_count;
+    } else doc_render_hit_fragments(b, y - top, &first, &end);
+    if (!b->visual_fragments && first < end && b->fragments[first].line_end == end) {
+        best = doc_render_first_at_x(b, first, end, x, &r->stats.iHitFragmentsExamined);
+        goto resolved;
     }
     for (i = first; i < end; i++) {
         doc_fragment* f = &b->fragments[i];
         r->stats.iHitFragmentsExamined++;
-        if (cell && !doc_render_node_descends(r->snapshot->state, f->node, cell)) continue;
         double dx = x < f->x ? f->x - x : x > f->x + f->width ? x - f->x - f->width : 0;
         double dy = y < top + f->y ? top + f->y - y : y > top + f->y + f->height ? y - top - f->y - f->height : 0;
         /* Pick the visual row before the horizontal caret. A weighted 2-D
@@ -2798,7 +2810,6 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         for (i = first; i < end; i++) {
             doc_fragment* f = &b->fragments[i]; double dx;
             r->stats.iHitFragmentsExamined++;
-            if (cell && !doc_render_node_descends(r->snapshot->state, f->node, cell)) continue;
             if (fabs(f->y + f->baseline - baseline) > .001) continue;
             dx = x < f->x ? f->x - x : x > f->x + f->width ? x - f->x - f->width : 0;
             /* End uses a far-right coordinate. Subtracting finite fragment
