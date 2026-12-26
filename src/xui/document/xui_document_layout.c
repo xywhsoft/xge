@@ -71,6 +71,16 @@ static void doc_layout_variant_unlink(xui_document_renderer r,doc_render_paint_v
     if(*link)*link=variant->work_next;
     variant->work_next=NULL;
 }
+static void doc_layout_prepare_shape(xui_document_renderer renderer,xui_text_shape_t* shape,
+    xui_cleanup_receipt_t* receipt,bool* waiting)
+{
+    bool consumed=false,called=false;
+    int status=xuiInternalTextShapeFreeOutcome(shape,&consumed,&called);
+    if(!consumed && !called && status==XUI_ERROR_BUSY){*waiting=true;return;}
+    if(called)xuiInternalContextCleanupOutcome(renderer->context,status,&receipt->status,&receipt->error);
+    else xuiInternalCleanupAdd(receipt,status);
+    if(!consumed)*waiting=true;
+}
 static int doc_layout_variant_free(xui_document_renderer r,doc_render_paint_variant* variant)
 {
     if(!variant)return XUI_OK;
@@ -78,11 +88,7 @@ static int doc_layout_variant_free(xui_document_renderer r,doc_render_paint_vari
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     for(size_t i=0;i<variant->span_count;++i){
         if(variant->spans[i].source_run)continue;
-        bool consumed=false,called=false;int status=xuiInternalTextShapeFreeOutcome(&variant->spans[i].shape,&consumed,&called);
-        if(!consumed && !called && status==XUI_ERROR_BUSY){waiting=true;continue;}
-        if(called)xuiInternalContextCleanupOutcome(r->context,status,&receipt.status,&receipt.error);
-        else xuiInternalCleanupAdd(&receipt,status);
-        if(!consumed)waiting=true;
+        doc_layout_prepare_shape(r, &variant->spans[i].shape, &receipt, &waiting);
     }
     if(waiting){root->work_blocked=true;int status=xuiInternalCleanupEnd(NULL,&receipt);return status==XUI_OK ? XUI_STATUS_DEFERRED:status;}
     doc_layout_variant_unlink(root,variant);
@@ -108,16 +114,6 @@ static const doc_render_paint_variant* doc_layout_line_variant(const doc_render_
 /* Clear real payload owners before freeing a block directory. Readiness
  * may change after an earlier arbitrary Drop, so retain every unconsumed
  * record and report pure waiting independently from consuming failures. */
-static void doc_layout_prepare_shape(xui_document_renderer renderer,xui_text_shape_t* shape,
-    xui_cleanup_receipt_t* receipt,bool* waiting)
-{
-    bool consumed=false,called=false;
-    int status=xuiInternalTextShapeFreeOutcome(shape,&consumed,&called);
-    if(!consumed && !called && status==XUI_ERROR_BUSY){*waiting=true;return;}
-    if(called)xuiInternalContextCleanupOutcome(renderer->context,status,&receipt->status,&receipt->error);
-    else xuiInternalCleanupAdd(receipt,status);
-    if(!consumed)*waiting=true;
-}
 static int doc_layout_block_prepare(xui_document_renderer renderer,doc_render_block* block,bool* complete,bool full)
 {
     if(!complete || !renderer || !block)return XUI_ERROR_INVALID_ARGUMENT;
@@ -141,23 +137,26 @@ static int doc_layout_block_prepare(xui_document_renderer renderer,doc_render_bl
 int doc_render_block_prepare(xui_document_renderer renderer,doc_render_block* block,bool* complete)
 {return doc_layout_block_prepare(renderer,block,complete,true);}
 
+/* Preparation consumes every owned shape. Only plain buffers remain.
+ * Shared groups borrow their seed and never own a shape. */
+static void doc_layout_group_buffers(doc_render_paint_group* groups, size_t count)
+{
+    for (size_t i = 0; i < count; i++) { free(groups[i].text); free(groups[i].display_ends); }
+}
+static void doc_layout_text_buffers(doc_render_block* b)
+{
+    for (size_t i = 0; i < b->run_count; i++) free(b->runs[i].text);
+    doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
+    for (size_t i = 0; i < b->paint_seed_count; i++) {
+        free(b->paint_seeds[i].widths); free(b->paint_seeds[i].offsets);
+    }
+}
 int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
 {
     size_t i;bool complete=false;int prepared=doc_render_block_prepare(r,b,&complete);
     if(!complete)return prepared;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
-    for (i = 0; i < b->run_count; i++) {
-        xuiInternalContextCleanupOutcome(r->context,xuiTextShapeFreeChecked(&b->runs[i].shape),&receipt.status,&receipt.error);
-        free(b->runs[i].text);
-    }
-    for (i = 0; i < b->paint_group_count; i++) {
-        free(b->paint_groups[i].text); free(b->paint_groups[i].display_ends);
-        xuiInternalContextCleanupOutcome(r->context,xuiTextShapeFreeChecked(&b->paint_groups[i].shape),&receipt.status,&receipt.error);
-    }
-    for (i = 0; i < b->paint_seed_count; i++) {
-        free(b->paint_seeds[i].widths);free(b->paint_seeds[i].offsets);
-        xuiInternalContextCleanupOutcome(r->context,xuiTextShapeFreeChecked(&b->paint_seeds[i].shape),&receipt.status,&receipt.error);
-    }
+    doc_layout_text_buffers(b);
     free(b->runs); free(b->fragments); free(b->lines); free(b->boxes);
     free(b->paint_groups);
     free(b->paint_seeds);
@@ -268,13 +267,10 @@ size_t doc_render_block_cache_bytes(const doc_render_block* b)
 }
 int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
 {
-    size_t i;bool complete=false;int prepared=doc_layout_block_prepare(r,b,&complete,false);
+    bool complete=false;int prepared=doc_layout_block_prepare(r,b,&complete,false);
     if(!complete)return prepared;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
-    for (i = 0; i < b->paint_group_count; i++) {
-        free(b->paint_groups[i].text); free(b->paint_groups[i].display_ends);
-        xuiInternalContextCleanupOutcome(r->context,xuiTextShapeFreeChecked(&b->paint_groups[i].shape),&receipt.status,&receipt.error);
-    }
+    doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
     free(b->paint_groups);
     xuiInternalCleanupAdd(&receipt,doc_layout_variants_free(r,b->variants));b->variants=NULL;
     b->paint_groups = NULL;
@@ -972,14 +968,10 @@ static int doc_layout_pending_paint_free(xui_document_renderer r,doc_render_pain
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     for(size_t i=0;i<count;++i){
         if(groups[i].shared_seed || groups[i].variant_span)continue;
-        bool consumed=false,called=false;int status=xuiInternalTextShapeFreeOutcome(&groups[i].shape,&consumed,&called);
-        if(!consumed && !called && status==XUI_ERROR_BUSY){waiting=true;continue;}
-        if(called)xuiInternalContextCleanupOutcome(r->context,status,&receipt.status,&receipt.error);
-        else xuiInternalCleanupAdd(&receipt,status);
-        if(!consumed)waiting=true;
+        doc_layout_prepare_shape(r, &groups[i].shape, &receipt, &waiting);
     }
     if(waiting){root->work_blocked=true;int status=xuiInternalCleanupEnd(NULL,&receipt);return status==XUI_OK ? XUI_STATUS_DEFERRED:status;}
-    for(size_t i=0;i<count;++i){free(groups[i].text);free(groups[i].display_ends);}
+    doc_layout_group_buffers(groups, count);
     if(root->work_groups==groups){root->work_groups=NULL;root->work_group_capacity=0;}
     free(groups);return xuiInternalCleanupEnd(NULL,&receipt);
 }
@@ -1027,9 +1019,8 @@ int doc_render_work_prepare(xui_document_renderer r,bool* complete)
     xui_document_renderer root=doc_layout_owner(r);*complete=false;
     if(root->work_shape_active)return XUI_STATUS_DEFERRED;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);bool waiting=false;
-    bool consumed=false,called=false;int status=xuiInternalTextShapeFreeOutcome(&root->work_shape,&consumed,&called);
-    if(!consumed && !called && status==XUI_ERROR_BUSY)waiting=true;
-    else {if(called)xuiInternalContextCleanupOutcome(r->context,status,&receipt.status,&receipt.error);else xuiInternalCleanupAdd(&receipt,status);if(!consumed)waiting=true;}
+    int status;
+    doc_layout_prepare_shape(r, &root->work_shape, &receipt, &waiting);
     for(doc_render_paint_variant* v=root->work_variants;v;){
         doc_render_paint_variant* next=v->work_next;status=doc_layout_variant_free(root,v);
         if(status==XUI_STATUS_DEFERRED)waiting=true;else xuiInternalCleanupAdd(&receipt,status);
