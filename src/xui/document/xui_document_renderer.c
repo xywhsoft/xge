@@ -1969,6 +1969,7 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
     xuiDocumentSnapshotRetain(s); xuiDocumentSnapshotRelease(r->snapshot); r->snapshot = s;
     xuiDocumentPrepareRelease(r->input); r->input = NULL;
     if (paint_only) {
+        size_t previous = SIZE_MAX;
         /* Geometry remains valid in the successor snapshot. A later width-only
          * reflow must not discard its shared shape merely for the old revision. */
         for(i=0;i<r->count;i++)if(r->blocks[i].shaped_revision==changes->before_revision)
@@ -1976,9 +1977,11 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
         for (i = 0; i < changes->count; i++) {
             size_t index = doc_render_find(r, changes->ops[i].iNodeId), j;
             doc_render_block* block;
-            if (index == SIZE_MAX) continue;
+            /* One pass reads all final colors, including later edits in this block. */
+            if (index == SIZE_MAX || index == previous) continue;
+            previous = index;
             block = &r->blocks[index];
-            for (j = 0; j < r->blocks[index].run_count; j++) {
+            for (j = 0; j < block->run_count; j++) {
                 doc_render_run* run = &block->runs[j];
                 doc_node* node = doc_index_get(s->state->index, run->node);
                 if (node) run->attrs = doc_effective_text_attrs(s->state, node);

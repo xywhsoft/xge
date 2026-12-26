@@ -2497,17 +2497,19 @@ static void renderer_paint_only_cell_refresh(xui_context context, xui_surface ta
     xui_test_recorder_t* proxy)
 {
     const uint32_t background = XUI_COLOR_RGBA(137, 202, 112, 255);
+    const uint32_t other_background = XUI_COLOR_RGBA(230, 99, 28, 255);
     const uint32_t foreground = XUI_COLOR_RGBA(57, 71, 188, 255);
     xui_document document; xui_document_transaction txn; xui_document_change_set changes;
     xui_document_snapshot snapshot; xui_document_renderer renderer;
     xui_doc_node_info_t cell_info = {0};
     xui_doc_renderer_stats_t before = {0}, after = {0};
-    xui_draw_context draw; uint64_t table, row, cell, paragraph;
+    xui_draw_context draw; uint64_t table, row, cell, other, paragraph;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     table = add(txn, 1, XUI_DOC_TABLE, NULL);
     row = add(txn, table, XUI_DOC_ROW, NULL);
     cell = add(txn, row, XUI_DOC_CELL, NULL);
+    other = add(txn, row, XUI_DOC_CELL, NULL);
     paragraph = add(txn, cell, XUI_DOC_PARAGRAPH, NULL);
     add(txn, paragraph, XUI_DOC_TEXT, "Cell paint");
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
@@ -2520,9 +2522,12 @@ static void renderer_paint_only_cell_refresh(xui_context context, xui_surface ta
     CHECK(xuiDocumentSnapshotGetNode(snapshot, cell, &cell_info) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &before) == XUI_OK);
     xuiDocumentSnapshotRelease(snapshot);
+    xui_doc_attributes_t other_attrs = cell_info.tAttributes;
+    other_attrs.iBackgroundColor = other_background;
     cell_info.tAttributes.iBackgroundColor = background;
     cell_info.tAttributes.iTextColor = foreground;
     CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
+        xuiDocumentTxnSetAttributes(txn, other, &other_attrs) == XUI_OK &&
         xuiDocumentTxnSetAttributes(txn, cell, &cell_info.tAttributes) == XUI_OK &&
         xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
     xuiDocumentTxnRelease(txn);
@@ -2537,6 +2542,7 @@ static void renderer_paint_only_cell_refresh(xui_context context, xui_surface ta
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
             (xui_rect_t){0, 0, 240, 120}, NULL, 0) == XUI_OK &&
         proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
+        xuiTestSurfaceGetRectFillColorCount(target, other_background) > 0 &&
         xuiTestSurfaceGetRectFillColorCount(target, background) > 0 &&
         xuiTestSurfaceGetLastTextColor(target) == foreground);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
