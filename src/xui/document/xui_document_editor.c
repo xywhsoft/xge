@@ -3882,7 +3882,6 @@ static int doc_editor_render(xui_widget w, xui_draw_context draw, uint32_t state
     doc_editor_data* e = doc_editor_get(w); xui_rect_t content = xuiWidgetGetContentRect(w), caret; int result;
     if (!e) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
-    doc_view_resolve_style(&e->view);
     if (e->composing && e->projection) {
 #if XUI_ENABLE_WEBVIEW
         if (e->projection->web_provider != e->view.renderer->web_provider) {
@@ -3891,25 +3890,12 @@ static int doc_editor_render(xui_widget w, xui_draw_context draw, uint32_t state
             if (result != XUI_OK) return result;
         }
 #endif
-        e->projection->desc.iTextColor = e->view.renderer->desc.iTextColor;
-        e->projection->desc.iBorderColor = e->view.renderer->desc.iBorderColor;
-        e->projection->desc.iCodeBackground = e->view.renderer->desc.iCodeBackground;
-        e->projection->desc.iHighlightColor = e->view.renderer->desc.iHighlightColor;
-        e->projection->desc.iLinkColor = e->view.renderer->desc.iLinkColor;
-        e->projection->desc.iQuoteBorderColor = e->view.renderer->desc.iQuoteBorderColor;
-        e->projection->desc.iRuleColor = e->view.renderer->desc.iRuleColor;
-        e->projection->desc.iParagraphBackgroundColor = e->view.renderer->desc.iParagraphBackgroundColor;
-        e->projection->desc.iTableBorderColor = e->view.renderer->desc.iTableBorderColor;
-        e->projection->desc.iTableHeaderColor = e->view.renderer->desc.iTableHeaderColor;
-        e->projection->desc.iTableCellColor = e->view.renderer->desc.iTableCellColor;
-        e->projection->desc.iImagePlaceholderColor = e->view.renderer->desc.iImagePlaceholderColor;
-        e->projection->desc.iImageBorderColor = e->view.renderer->desc.iImageBorderColor;
-        e->projection->desc.iImageTextColor = e->view.renderer->desc.iImageTextColor;
+        doc_view_resolve_style(&e->view, e->projection);
         result = doc_view_paint_background(&e->view, draw, content);
         if (result != XUI_OK) return result;
         result = xuiDocumentRendererLayout(e->projection, fmax(1, content.fW), e->view.scroll_y, fmax(1, content.fH));
         if (result == XUI_OK) result = xuiDocumentRendererDraw(e->projection, draw, content.fX - e->view.scroll_x, content.fY - e->view.scroll_y, content, NULL, 0);
-        if (result == XUI_OK) result = doc_view_paint_border(&e->view, draw, content);
+        if (result == XUI_OK) result = doc_view_paint_border(e->projection, draw, content);
     } else result = doc_view_render(w, draw, state, user);
     if (result != XUI_OK) return result;
     if (!e->desc.bReadOnly && (xuiInternalCaretBlinkVisible(w) || e->composing) &&

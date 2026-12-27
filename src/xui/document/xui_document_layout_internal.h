@@ -277,6 +277,7 @@ struct xui_document_renderer_t {
     uint8_t owned_font_mask;
     bool destroying,retiring;
     bool work_shape_active,work_blocked;
+    bool colors_ready;
     doc_render_paint_variant* work_variants;
     doc_render_paint_group* work_groups;
     size_t work_group_capacity;
@@ -329,6 +330,7 @@ struct xui_document_renderer_t {
     xui_doc_renderer_stats_t stats;
     xui_doc_table_selection_t table_selection;
     uint32_t table_selection_color;
+    uint32_t color_version;
     const xui_doc_range_t* find_matches; /* Borrowed for one Draw call. */
     uint64_t find_count, find_active;
     uint32_t find_result_color, find_active_color;

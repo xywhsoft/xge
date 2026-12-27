@@ -14,9 +14,12 @@ uint32_t doc_view_style_color(xui_widget widget, const char* name, uint32_t fall
     return xuiWidgetGetResolvedStyleProperty(widget, name, &property) == XUI_OK &&
         property.tValue.iType == XUI_STYLE_VALUE_COLOR ? property.tValue.iColor : fallback;
 }
-void doc_view_resolve_style(doc_view_data* v)
+void doc_view_resolve_style(doc_view_data* v, xui_document_renderer r)
 {
-    xui_doc_renderer_desc_t* colors = &v->renderer->desc;
+    /* The main renderer and each IME preview start with their own defaults.
+     * A widget without any overrides can stay at style version zero. */
+    if (r->colors_ready && r->color_version == v->widget->iStyleVersion) return;
+    xui_doc_renderer_desc_t* colors = &r->desc;
     colors->iTextColor = doc_view_style_color(v->widget, "document.text.color", v->base_renderer.iTextColor);
     colors->iBorderColor = doc_view_style_color(v->widget, "document.border.color", v->base_renderer.iBorderColor);
     colors->iCodeBackground = doc_view_style_color(v->widget, "document.code.background_color", v->base_renderer.iCodeBackground);
@@ -31,6 +34,14 @@ void doc_view_resolve_style(doc_view_data* v)
     colors->iImagePlaceholderColor = doc_view_style_color(v->widget, "document.image.placeholder_color", v->base_renderer.iImagePlaceholderColor);
     colors->iImageBorderColor = doc_view_style_color(v->widget, "document.image.border_color", v->base_renderer.iImageBorderColor);
     colors->iImageTextColor = doc_view_style_color(v->widget, "document.image.text_color", v->base_renderer.iImageTextColor);
+    r->table_selection_color = doc_view_style_color(v->widget,
+        "document.selection.color", v->desc.iSelectionColor);
+    r->find_result_color = doc_view_style_color(v->widget,
+        "document.find.result_color", XUI_COLOR_RGBA(255, 235, 128, 150));
+    r->find_active_color = doc_view_style_color(v->widget,
+        "document.find.active_color", XUI_COLOR_RGBA(255, 183, 77, 190));
+    r->color_version = v->widget->iStyleVersion;
+    r->colors_ready = true;
 }
 int doc_view_paint_background(doc_view_data* v, xui_draw_context draw, xui_rect_t content)
 {
@@ -38,9 +49,9 @@ int doc_view_paint_background(doc_view_data* v, xui_draw_context draw, xui_rect_
     return color ?
         xuiInternalDrawRectFill(draw, content, color) : XUI_OK;
 }
-int doc_view_paint_border(doc_view_data* v, xui_draw_context draw, xui_rect_t content)
+int doc_view_paint_border(xui_document_renderer r, xui_draw_context draw, xui_rect_t content)
 {
-    uint32_t color = v->renderer->desc.iBorderColor;
+    uint32_t color = r->desc.iBorderColor;
     return color ?
         xuiInternalDrawRectStroke(draw,
             content, 1, color) : XUI_OK;
@@ -453,7 +464,7 @@ XUI_API xui_document xuiDocumentViewGetDocument(xui_widget widget)
 int doc_view_layout(doc_view_data* v)
 {
     xui_rect_t content = xuiWidgetGetContentRect(v->widget); int result = doc_view_refresh_resources(v);
-    doc_view_resolve_style(v);
+    doc_view_resolve_style(v, v->renderer);
     if (result == XUI_OK) result = doc_view_sync(v);
     if (result == XUI_OK && v->renderer->mode == XUI_DOC_LIVE_MARKDOWN) {
         xui_doc_rect_t before, after; uint64_t start = v->renderer->live_start, end = v->renderer->live_end;
@@ -1222,7 +1233,7 @@ static int doc_view_rebuild_renderer(doc_view_data* v, float zoom, int prepare_o
     #endif
     xuiDocumentRendererRelease(v->renderer); v->renderer = renderer; v->base_renderer = renderer->desc;
     v->scroll_x = next_x; v->scroll_y = next_y;
-    v->desc.tRenderer = desc; doc_view_resolve_style(v);
+    v->desc.tRenderer = desc; doc_view_resolve_style(v, v->renderer);
     if (v->onProjectionChanged) v->onProjectionChanged(widget);
     return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -1594,7 +1605,7 @@ int doc_view_measure(xui_widget widget, xui_vec2_t constraint, xui_vec2_t* size,
     (void)user;
     if (!v || !size) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_view_refresh_resources(v); if (result != XUI_OK) return result;
-    doc_view_resolve_style(v);
+    doc_view_resolve_style(v, v->renderer);
     result = doc_view_sync(v); if (result != XUI_OK) return result;
     if (v->renderer->mode == XUI_DOC_LIVE_MARKDOWN) {
         result = xuiDocumentRendererSetActivePosition(v->renderer, &v->selection.tCaret);
@@ -1656,22 +1667,16 @@ int doc_view_render(xui_widget widget, xui_draw_context draw, uint32_t state, vo
     result = doc_view_paint_background(v, draw, content); if (result != XUI_OK) return result;
     if (!v->renderer->input) { result = doc_view_find_refresh(v); if (result != XUI_OK) return result; }
     v->renderer->table_selection = v->table_selection;
-    v->renderer->table_selection_color = doc_view_style_color(widget,
-        "document.selection.color", v->desc.iSelectionColor);
     v->renderer->find_matches = v->renderer->input ? NULL : v->find_matches;
     v->renderer->find_count = v->renderer->input ? 0 : v->find_count;
     v->renderer->find_active = v->find_active;
-    v->renderer->find_result_color = doc_view_style_color(widget,
-        "document.find.result_color", XUI_COLOR_RGBA(255, 235, 128, 150));
-    v->renderer->find_active_color = doc_view_style_color(widget,
-        "document.find.active_color", XUI_COLOR_RGBA(255, 183, 77, 190));
     result = xuiDocumentRendererDraw(v->renderer, draw, content.fX - v->scroll_x, content.fY - v->scroll_y, content,
         v->desc.bDisableSelection || v->table_selection.iTableId ? NULL : &v->selection,
         v->renderer->table_selection_color);
     memset(&v->renderer->table_selection, 0, sizeof(v->renderer->table_selection));
     v->renderer->find_matches = NULL; v->renderer->find_count = 0;
     if (result == XUI_OK) result = doc_view_paint_link(v, draw, content);
-    return result == XUI_OK ? doc_view_paint_border(v, draw, content) : result;
+    return result == XUI_OK ? doc_view_paint_border(v->renderer, draw, content) : result;
 }
 static void doc_view_table_drag(doc_view_data* v, const xui_doc_cell_hit_t* hit)
 {

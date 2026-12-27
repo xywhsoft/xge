@@ -198,7 +198,7 @@ static int doc_text_expand(xui_internal_accessible_text_range* base, int unit)
     result = doc_text_begin(range, &context, 0);
     if (result == XUI_OK && unit == XUI_INTERNAL_TEXT_FORMAT) {
         result = doc_view_refresh_resources(range->owner);
-        if (result == XUI_OK) doc_view_resolve_style(range->owner);
+        if (result == XUI_OK) doc_view_resolve_style(range->owner, range->owner->renderer);
     }
     if (result == XUI_OK) result = doc_text_project(range, &mapped, &a, &b);
     if (result == XUI_OK && range->owner->edit_projection.bytes > INT64_MAX) result = XUI_DOC_ERROR_LIMIT;
@@ -222,7 +222,7 @@ static int doc_text_move_common(xui_internal_accessible_text_range* base, int en
     result = doc_text_begin(range, &context, 0);
     if (result == XUI_OK && unit == XUI_INTERNAL_TEXT_FORMAT && count) {
         result = doc_view_refresh_resources(range->owner);
-        if (result == XUI_OK) doc_view_resolve_style(range->owner);
+        if (result == XUI_OK) doc_view_resolve_style(range->owner, range->owner->renderer);
     }
     if (result == XUI_OK) result = doc_text_project(range, &mapped, &a, &b);
     if (result != XUI_OK) return doc_text_end(context, result);

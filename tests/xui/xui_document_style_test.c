@@ -261,6 +261,23 @@ int main(void)
     CHECK(xuiDocumentViewGetRenderStats(editor, &shape_after) == XUI_OK &&
         shape_after.iShapedBytes == shape_before.iShapedBytes &&
         xuiDocumentGetRevision(d) == version);
+    /* A live IME projection, its owner and a replacement after zoom all
+     * need the latest inline colors, including explicit transparency. */
+    {
+        xui_event_t ime = {.iSize = sizeof(ime), .iType = XUI_EVENT_IME_COMPOSITION,
+            .pTarget = editor, .sText = "X", .iTextSize = 1, .bCompositionActive = 1, .iCompositionCursor = 1};
+        xui_style_property_t colors[] = {color_property(names[TEXT], 0x1155ccffu), color_property(names[BORDER], 0)};
+        CHECK(xuiDispatchEvent(ctx, &ime) == XUI_OK && xuiDocumentEditorIsComposing(editor));
+        render(ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && has(properties[BORDER].tValue.iColor));
+        CHECK(xuiWidgetSetInlineStyle(editor, colors, 2) == XUI_OK);
+        render(ctx, target); CHECK(has(colors[0].tValue.iColor) && !has(properties[BORDER].tValue.iColor));
+        CHECK(xuiDocumentEditorCancelComposition(editor) == XUI_OK);
+        render(ctx, target); CHECK(has(colors[0].tValue.iColor) && has(explicit_color));
+        CHECK(xuiDocumentViewSetZoom(editor, 1.25f) == XUI_OK);
+        render(ctx, target); CHECK(has(colors[0].tValue.iColor) && !has(properties[BORDER].tValue.iColor));
+        CHECK(xuiWidgetSetInlineStyle(editor, NULL, 0) == XUI_OK && xuiDocumentViewSetZoom(editor, 1) == XUI_OK);
+        render(ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && has(properties[BORDER].tValue.iColor));
+    }
     CHECK(xuiDocumentViewSetFindQuery(editor, "default", 7) == XUI_OK);
     CHECK(xuiDocumentViewGetFindResultCount(editor, &find_count) == XUI_OK && find_count == 2);
     CHECK(xuiDocumentViewGetFindResult(editor, 0, &found, &active) == XUI_OK && !active &&

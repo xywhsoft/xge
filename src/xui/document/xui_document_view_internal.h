@@ -74,9 +74,9 @@ int doc_view_refresh_resources(doc_view_data*);
 void doc_view_web_objects_changed(void* widget);
 #endif
 uint32_t doc_view_style_color(xui_widget, const char*, uint32_t);
-void doc_view_resolve_style(doc_view_data*);
+void doc_view_resolve_style(doc_view_data*, xui_document_renderer);
 int doc_view_paint_background(doc_view_data*, xui_draw_context, xui_rect_t);
-int doc_view_paint_border(doc_view_data*, xui_draw_context, xui_rect_t);
+int doc_view_paint_border(xui_document_renderer, xui_draw_context, xui_rect_t);
 int doc_view_layout(doc_view_data*);
 enum { DOC_VIEW_REVEAL_NEAREST, DOC_VIEW_REVEAL_TOP, DOC_VIEW_REVEAL_BOTTOM };
 typedef int (*doc_view_reveal_current_proc)(xui_widget, const doc_view_data*, const void*);
