@@ -3333,6 +3333,8 @@ static int doc_render_object_edge_caret(xui_document_renderer r, uint64_t id,
     doc_render_block* block;
     int result;
     if (index == SIZE_MAX) return XUI_ERROR_NOT_FOUND;
+    result = doc_render_resolve_partial_before_index(r, index, 0, NULL);
+    if (result != XUI_OK) return result;
     result = doc_render_materialize(r, index); if (result != XUI_OK) return result;
     block = doc_render_block_at_index(r, index);
     for (i = 0; i < block->fragment_count; i++) {
@@ -3828,12 +3830,13 @@ static size_t doc_render_range_descendant(xui_document_renderer r,
 static size_t doc_render_range_bound(xui_document_renderer r,
     const xui_doc_position_t* position, int first)
 {
-    doc_node* node = doc_index_get(r->snapshot->state->index,
-        position->iNodeId);
+    doc_node* node;
     uint64_t count, child;
-    if (!node || position->iKind != XUI_DOC_POSITION_GAP)
+    if (position->iKind != XUI_DOC_POSITION_GAP)
         return doc_render_find_text(r, position->iNodeId,
             position->iOffset, position->iAffinity);
+    node = doc_index_get(r->snapshot->state->index, position->iNodeId);
+    if (!node) return SIZE_MAX;
     count = doc_seq_size(node->children);
     if (count && (first ? position->iOffset < count : position->iOffset > 0)) {
         child = doc_seq_get_id(node->children,
@@ -3928,12 +3931,14 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     } else if (start->iKind != XUI_DOC_POSITION_SOURCE &&
         end->iKind != XUI_DOC_POSITION_SOURCE) {
         size_t a = doc_render_range_bound(r, start, 1);
-        size_t b = doc_render_range_bound(r, end, 0);
+        size_t b = a != SIZE_MAX && start->iKind == XUI_DOC_POSITION_TEXT &&
+            start->iNodeId == end->iNodeId && !r->blocks[a].code_slice ?
+            a : doc_render_range_bound(r, end, 0);
         if (a != SIZE_MAX && b != SIZE_MAX && a <= b) {
             first = a; last = b;
         }
     }
-    if (r->mode == XUI_DOC_SOURCE_TEXT) {
+    if (first) {
         result = doc_render_resolve_partial_before_index(r, first, 0, NULL);
         if (result != XUI_OK) return result;
     }

@@ -1012,6 +1012,7 @@ static void overestimated_prefix_hit(xui_context context)
     second_id = insert(txn, paragraph, XUI_DOC_TEXT, second, second_bytes);
     tail_paragraph = insert(txn, 1, XUI_DOC_PARAGRAPH, NULL, 0);
     tail_id = insert(txn, tail_paragraph, XUI_DOC_TEXT, tail, tail_bytes);
+    insert(txn, tail_paragraph, XUI_DOC_IMAGE, "alt", 3);
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
     CHECK(xuiDocumentRendererCreate(context, NULL, &lazy) == XUI_OK &&
@@ -1027,6 +1028,30 @@ static void overestimated_prefix_hit(xui_context context)
     }
     CHECK(xuiDocumentRendererGetNodeRect(oracle, tail_paragraph, &actual) == XUI_OK &&
         estimated.y > actual.y + 300);
+    /* Query the following paragraph before any caret or hit has settled
+     * its predecessor. Give each query its own partially measured block. */
+    for (int object = 0; object < 2; object++) {
+        xui_document_renderer cold;
+        xui_doc_rect_t expected[8], found[8];
+        CHECK(xuiDocumentRendererCreate(context, NULL, &cold) == XUI_OK &&
+            xuiDocumentRendererSetSnapshot(cold, snapshot, NULL) == XUI_OK &&
+            xuiDocumentRendererLayout(cold, 936, 0, 616) == XUI_OK);
+        if (object) {
+            xui_doc_position_t gap = position(document, tail_paragraph, 2);
+            gap.iKind = XUI_DOC_POSITION_GAP;
+            CHECK(xuiDocumentRendererGetCaretRect(oracle, &gap, expected) == XUI_OK &&
+                xuiDocumentRendererGetCaretRect(cold, &gap, found) == XUI_OK &&
+                fabs(found[0].y - expected[0].y) < .01);
+        } else {
+            uint64_t a, b;
+            xui_doc_range_t range = {position(document, tail_id, 279), position(document, tail_id, 1)};
+            CHECK(xuiDocumentRendererGetRangeRects(oracle, &range, expected, 8, &a) == XUI_OK &&
+                xuiDocumentRendererGetRangeRects(cold, &range, found, 8, &b) == XUI_OK &&
+                a > 1 && a <= 8 && a == b);
+            for (i = 0; i < a; i++) CHECK(fabs(found[i].y - expected[i].y) < .01);
+        }
+        xuiDocumentRendererRelease(cold);
+    }
     target = actual.y + 200;
     CHECK(target < actual.y + actual.height && target < estimated.y);
     CHECK(xuiDocumentRendererHitTest(lazy, 100, target, &hit) == XUI_OK &&
