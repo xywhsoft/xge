@@ -158,6 +158,10 @@ static void table_text_after_row_relocation(xui_context context,
                 near(rect.x, reference.x) && near(rect.y, reference.y));
             CHECK(xuiDocumentRendererHitTest(renderer, rect.x, rect.y + rect.height / 2, &hit) == XUI_OK &&
                 hit.iNodeId == text_id);
+            xui_doc_range_t line;
+            CHECK(xuiDocumentRendererGetLineRange(renderer, &caret, &line) == XUI_OK &&
+                line.tAnchor.iNodeId == text_id && !line.tAnchor.iOffset &&
+                line.tCaret.iNodeId == text_id && line.tCaret.iOffset == strlen("ab中文cd"));
         }
         CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
         CHECK(xuiDocumentRendererDraw(renderer, draw, 0, 0,

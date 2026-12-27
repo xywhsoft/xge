@@ -2833,7 +2833,7 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         /* Outside a table, preserve nearest-text hits across padded rows. */
         first = 0; end = b->fragment_count;
     } else doc_render_hit_fragments(b, y - top, &first, &end);
-    if (first < end && b->fragments[first].line_end == end) {
+    if (first < end && b->fragments[first].line_remaining == end - first) {
         best = doc_render_first_at_x(b, first, end, x, 1, &r->stats.iHitFragmentsExamined);
         goto resolved;
     }
@@ -3612,10 +3612,10 @@ static int doc_render_horizontal_row_range(xui_document_renderer r,
 }
 static size_t doc_render_row_first(const doc_render_block* block, size_t at)
 {
-    size_t low = 0, high = at, end = block->fragments[at].line_end;
+    size_t low = 0, high = at, end = at + block->fragments[at].line_remaining;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
-        if (block->fragments[middle].line_end < end) low = middle + 1;
+        if (middle + block->fragments[middle].line_remaining < end) low = middle + 1;
         else high = middle;
     }
     return low;
@@ -3637,7 +3637,7 @@ static int doc_render_caret_row(xui_document_renderer r, doc_render_block* block
     doc_render_grapheme(block, (size_t)(chosen - block->fragments), &head, &tail);
     next = doc_render_caret_downstream(r, block, chosen, &carrier, head, tail, &empty, &after);
     if (next != SIZE_MAX) head = next;
-    *end = block->fragments[head].line_end;
+    *end = head + block->fragments[head].line_remaining;
     if (*end <= head || *end > block->fragment_count) return XUI_ERROR_INVALID_STATE;
     *first = doc_render_row_first(block, head);
     return XUI_OK;
@@ -3665,7 +3665,7 @@ int doc_render_vertical_move(xui_document_renderer r, double x, double y,
         doc_node* other = doc_render_cell_ancestor(state, b->fragments[at].node);
         if (other == cell) {
             first = down ? at : doc_render_row_first(b, at);
-            end = b->fragments[at].line_end;
+            end = at + b->fragments[at].line_remaining;
             size_t best = doc_render_first_at_x(b, first, end, x, 1, &r->stats.iHitFragmentsExamined);
             return doc_render_hit_position(r, b, cell->id, best, x, top, position);
         }
@@ -3731,7 +3731,7 @@ int doc_render_visual_move(xui_document_renderer r, const xui_doc_position_t* p,
         if (node && !doc_render_node_descends(s, edge->node, node->id)) return XUI_ERROR_NOT_FOUND;
     }
     left = *logical_right != !!(edge->bidi_base & 1);
-    at = left ? doc_render_row_first(block, at) : edge->line_end - 1;
+    at = left ? doc_render_row_first(block, at) : at + edge->line_remaining - 1;
     edge = &block->fragments[doc_render_visual_index(block, at)];
     return doc_impl_HitTest(r, left ? edge->x : edge->x + edge->width,
         top + edge->y + edge->height * .5, out);
@@ -3902,7 +3902,7 @@ static size_t doc_render_range_edge(xui_document_renderer r, doc_render_block* b
     if (!known || known->run == UINT32_MAX) return first ? 0 : block->fragment_count;
     at = (size_t)(known - block->fragments);
     if (block->visual_fragments)
-        return first ? doc_render_row_first(block, at) : known->line_end;
+        return first ? doc_render_row_first(block, at) : at + known->line_remaining;
     doc_render_grapheme(block, at, &head, &tail);
     return first ? head : tail;
 }

@@ -368,7 +368,7 @@ static int doc_layout_fragment(doc_render_block* b, const doc_fragment* f)
         b->fragments[b->fragment_count] = *f;
         /* Standalone objects and empty cells own a row even when they never
          * enter doc_layout_lines. Ordinary inline rows overwrite this below. */
-        b->fragments[b->fragment_count].line_end = b->fragment_count + 1;
+        b->fragments[b->fragment_count].line_remaining = 1;
         b->fragment_count++;
     }
     return result;
@@ -1534,7 +1534,7 @@ static int doc_layout_publish_lines(doc_render_block* block, size_t first,
      * row head so positioning can consume it without rescanning the row. */
     block->fragments[first].flags |= DOC_CONTEXT_LAYOUT;
     for (i = 0; i < count; i++) {
-        block->fragments[first].line_end = cuts[i];
+        block->fragments[first].line_remaining = cuts[i] - first;
         first = cuts[i];
     }
     if (group_count) memcpy(block->paint_groups + block->paint_group_count, pending, group_count * sizeof(*pending));
@@ -2081,7 +2081,7 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b,
         for (scan = old; scan < b->visual_capacity; scan++) b->visual_fragments[scan] = scan;
     }
     while (first < end) {
-        size_t stop = planned ? b->fragments[first].line_end :
+        size_t stop = planned ? first + b->fragments[first].line_remaining :
             doc_layout_line_stop(b, first, end, width, wrap, NULL, 0, NULL), i;
         double advance, above = -DBL_MAX, below = -DBL_MAX, total = 0;
         size_t hyphen = wrap ? doc_layout_line_hyphen(b, first, stop, end) : SIZE_MAX;
@@ -2096,7 +2096,7 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b,
                 f->width = i == hyphen ? f->hyphen_width : 0;
             }
             total += f->width;
-            f->line_end = stop;
+            f->line_remaining = stop - i;
             if (f->baseline > above) above = f->baseline;
             if (f->height - f->baseline > below) below = f->height - f->baseline;
         }
@@ -2541,7 +2541,7 @@ int doc_layout_line_extend(xui_document_renderer r, doc_render_block* b,
     if (cutoff == b->line_cutoff) return XUI_OK;
     inner_width = fmax(1, width - b->indent);
     if (append) {
-        b->fragments[0].line_end = b->lines[0].end = b->fragment_count;
+        b->fragments[0].line_remaining = b->lines[0].end = b->fragment_count;
         b->width = exact_width;
         line_height = 0; /* Preserve the previous line and box heights. */
     } else {
@@ -2874,12 +2874,8 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     doc_layout_splice(b->paint_groups, sizeof(*b->paint_groups), group_first, group_end, groups, &b->paint_group_count, tmp);
     doc_layout_splice(b->paint_seeds, sizeof(*b->paint_seeds), seed_first, seed_end, seeds, &b->paint_seed_count, tmp);
     free(tmp);
-    for (size_t i = first; i < first + added; i++) {
-        b->fragments[i].run -= (uint32_t)(runs - run);
-        b->fragments[i].line_end -= previous - first;
-    }
+    for (size_t i = first; i < first + added; i++) b->fragments[i].run -= (uint32_t)(runs - run);
     if (delta) {
-        for (size_t i = first + added; i < b->fragment_count; i++) b->fragments[i].line_end += delta;
         for (size_t i = run + count; i < runs; i++) {
             b->runs[i].first_fragment += delta; b->runs[i].end_fragment += delta;
         }

@@ -40,7 +40,7 @@ typedef struct doc_fragment {
     double x, y, width, height, baseline;
     double hyphen_width;
     uint32_t bidi_start, bidi_end; /* Paragraph and code projections are limited to INT_MAX bytes. */
-    size_t line_end; /* Exclusive row end. Only the head is authoritative on line_lazy rows. */
+    size_t line_remaining; /* Fragments through row end, including this one. Only the head is valid on line_lazy rows. */
 } doc_fragment;
 static inline uint32_t doc_fragment_paint_run(const doc_fragment* fragment)
 {
