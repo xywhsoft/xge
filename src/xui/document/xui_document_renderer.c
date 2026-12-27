@@ -370,21 +370,28 @@ static unsigned char* doc_render_layout_groups(double* heights, size_t count)
 {
     return (unsigned char*)(heights + count + 1);
 }
-static size_t doc_render_next_layout(xui_document_renderer r, size_t i)
+static size_t doc_render_skip_empty(xui_document_renderer r, size_t i)
 {
-    if (!(i % DOC_LAYOUT_GROUP) && r->heights) {
+    if (!r->blocks) return r->count;
+    if (r->heights) {
         const unsigned char* used = doc_render_layout_groups(r->heights, r->count);
         while (i < r->count && !used[i / DOC_LAYOUT_GROUP]) i += DOC_LAYOUT_GROUP;
     }
     return i;
 }
+static inline size_t doc_render_next_layout(xui_document_renderer r, size_t i)
+{
+    return i % DOC_LAYOUT_GROUP ? i : doc_render_skip_empty(r, i);
+}
+#define DOC_FOR_LAYOUT_BLOCK(r, i) \
+    for (size_t i = doc_render_skip_empty((r), 0); i < (r)->count; i = doc_render_next_layout((r), i + 1))
+
 static int doc_renderer_paint_ready(xui_document_renderer r)
 {
     xui_document_renderer root=doc_renderer_root(r);
     bool managed=root->group!=NULL;int status=r==root ? doc_render_work_ready(root):XUI_OK;
     if(status!=XUI_OK)return status;
-    if (r->blocks) for (size_t i = doc_render_next_layout(r, 0);
-        i < r->count; i = doc_render_next_layout(r, i + 1)) {
+    DOC_FOR_LAYOUT_BLOCK(r, i) {
         if (!r->blocks[i].cache_bytes) continue;
         status = doc_render_block_ready(&r->blocks[i], managed);
         if (status != XUI_OK) return status;
@@ -413,7 +420,8 @@ XUI_API bool xuiDocumentRendererTraceOwnership(xui_document_renderer r,xrtowners
     for(unsigned i=0;i<5;++i)if((r->owned_font_mask&(1u<<i)) && !visit(xuiFontOwnership(*doc_renderer_font_slot(r,i)),user))return false;
     if(r->group)for(size_t i=0;i<r->font_count;++i)
         if(r->fonts[i].font && !visit(xuiFontOwnership(r->fonts[i].font),user))return false;
-    for(size_t i=0;i<r->count;++i)if(r->blocks && !doc_renderer_block_trace(&r->blocks[i],visit,user))return false;
+    DOC_FOR_LAYOUT_BLOCK(r, i)
+        if (!doc_renderer_block_trace(&r->blocks[i], visit, user)) return false;
     return doc_rows_trace_ownership(r->source_rows,visit,user);
 }
 
@@ -566,7 +574,7 @@ static int doc_renderer_paint_prepare(xui_document_renderer renderer,bool* compl
     bool workComplete=true;int workStatus=renderer->lifecycle==renderer ? doc_render_work_prepare(renderer,&workComplete):XUI_OK;
     if(workStatus!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,workStatus);
     if(!workComplete)*complete=false;
-    if(renderer->blocks)for(size_t i=0;i<renderer->count;++i){
+    DOC_FOR_LAYOUT_BLOCK(renderer, i) {
         bool done=false;int status=doc_render_prepare_cached_block(renderer,&renderer->blocks[i],&done);
         if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);
         if(!done)*complete=false;
@@ -910,7 +918,8 @@ static int doc_render_clear_checked(xui_document_renderer r,bool* completed)
     *completed=false;bool complete=false;int prepared=doc_renderer_paint_prepare(r,&complete);if(!complete)return prepared;
     *completed=true;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
-    if(r->blocks)for(size_t i=0;i<r->count;++i)xuiInternalCleanupAdd(&receipt,doc_render_block_free(r,&r->blocks[i]));
+    DOC_FOR_LAYOUT_BLOCK(r, i)
+        xuiInternalCleanupAdd(&receipt, doc_render_block_free(r, &r->blocks[i]));
     xuiInternalCleanupAdd(&receipt,doc_rows_free(r,r->source_rows));
     free(r->blocks);free(r->heights);
     r->blocks = NULL; r->heights = NULL; r->source_rows = NULL; r->count = r->capacity = 0;
@@ -1176,7 +1185,7 @@ static double* doc_render_build_heights(const doc_render_block* blocks, size_t c
     if (heights) for (i = 1; i <= count; i++) {
         size_t parent = i + (i & (~i + 1));
         /* LIVE splices move retained rows, including evicted rows with a width. */
-        if (blocks[i - 1].measured || blocks[i - 1].width || blocks[i - 1].cache_bytes)
+        if (blocks[i - 1].ever_measured || blocks[i - 1].width || blocks[i - 1].cache_bytes)
             doc_render_layout_groups(heights, count)[(i - 1) / DOC_LAYOUT_GROUP] = 1;
         heights[i] += blocks[i - 1].height;
         if (parent <= count) heights[parent] += heights[i];
@@ -2025,8 +2034,9 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
         size_t previous = SIZE_MAX;
         /* Geometry remains valid in the successor snapshot. A later width-only
          * reflow must not discard its shared shape merely for the old revision. */
-        for(i=0;i<r->count;i++)if(r->blocks[i].shaped_revision==changes->before_revision)
-            r->blocks[i].shaped_revision=s->revision;
+        DOC_FOR_LAYOUT_BLOCK(r, i)
+            if (r->blocks[i].shaped_revision == changes->before_revision)
+                r->blocks[i].shaped_revision = s->revision;
         /* A whole table is one block. Reuse its index from the checks above. */
         size_t count = paint_block == SIZE_MAX ? changes->count : 1;
         for (i = 0; i < count; i++) {
@@ -2156,11 +2166,10 @@ static int doc_impl_SetMode(xui_document_renderer r, uint32_t mode)
 }
 static int doc_impl_InvalidateObjects(xui_document_renderer r)
 {
-    size_t i;
     if (!r) return XUI_ERROR_INVALID_ARGUMENT;
     r->resource_registry_generation = xuiResourceGetRegistryGeneration(r->context);
     if (r->mode == XUI_DOC_SOURCE_TEXT) return XUI_OK;
-    for (i = 0; i < r->count; i++) {
+    DOC_FOR_LAYOUT_BLOCK(r, i) {
         doc_render_block* block = &r->blocks[i];
         if (!block->object_dependent) continue;
         if (i < r->live_height_prefix) r->live_height_prefix = i;
@@ -2182,24 +2191,20 @@ static int doc_impl_InvalidateObjects(xui_document_renderer r)
 static int doc_render_live_reset_source_heights(xui_document_renderer r)
 {
     double line_height;int status=doc_render_code_line_height(r,NULL,&line_height);if(status!=XUI_OK)return status;
-    size_t i;
+    /* LIVE has one contiguous source range, or all source rows in fallback. */
+    size_t first = r->live_rows ? r->live_first : 0;
+    size_t end = r->live_rows ? first + r->live_rows : r->count;
     r->source_height_hint_valid = 0;
-    for (i = 0; i < r->count; i++) {
+    for (size_t i = first; i < end; i++) {
         doc_render_block* b = &r->blocks[i];
         if (!b->source_line) continue;
+        if (b->height != line_height) doc_render_set_height(r, i, line_height - b->height);
         b->height = line_height;
         b->ever_measured = 0;
         if (b->height_uncertain && !r->source_height_hint_valid) {
             r->source_height_hint = i;
             r->source_height_hint_valid = 1;
         }
-    }
-    if (!r->heights) return XUI_OK;
-    memset(r->heights, 0, (r->count + 1) * sizeof(*r->heights));
-    for (i = 1; i <= r->count; i++) {
-        size_t parent = i + (i & (~i + 1));
-        r->heights[i] += r->blocks[i - 1].height;
-        if (parent <= r->count) r->heights[parent] += r->heights[i];
     }
     return XUI_OK;
 }
@@ -2389,8 +2394,12 @@ static int doc_impl_Layout(xui_document_renderer r, double width, double top, do
         else {
             double block_top = 0, keep_top = fmax(0, r->viewport_top - 128), keep_bottom = r->viewport_top + r->viewport_height + 128;
             float dpi_scale = xuiGetVirtualDpi(r->context);
-            for (i = 0; i < r->count; i++) {
+            size_t next = 0;
+            DOC_FOR_LAYOUT_BLOCK(r, i) {
                 doc_render_block* block = &r->blocks[i];
+                /* Rejoin the height tree only after a gap. */
+                if (i != next) block_top = doc_render_height_before(r, i);
+                next = i + 1;
                 double block_bottom = block_top + block->height;
                 size_t previous_bytes = block->cache_bytes;
                 if (r->viewport_height > 0 && (!block->partial || block->continuation) && !block->line_partial &&
@@ -2483,7 +2492,7 @@ int doc_render_prepare_caret_viewport(xui_document_renderer r,
 }
 static int doc_impl_GetSize(xui_document_renderer r, xui_doc_rect_t* size, int* exact)
 {
-    size_t i; int result;
+    int result;
     if (!r || !size || !exact) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (r->mode == XUI_DOC_SOURCE_TEXT) {
@@ -2494,7 +2503,7 @@ static int doc_impl_GetSize(xui_document_renderer r, xui_doc_rect_t* size, int* 
     if (r->size_dirty) {
         size_t exact_blocks = 0;
         r->size_width = 0;
-        for (i = doc_render_next_layout(r, 0); i < r->count; i = doc_render_next_layout(r, i + 1)) {
+        DOC_FOR_LAYOUT_BLOCK(r, i) {
             doc_render_block* b = &r->blocks[i];
             if (b->measured && !b->partial && !b->line_partial) exact_blocks++;
             if (b->width > r->size_width) r->size_width = b->width;
