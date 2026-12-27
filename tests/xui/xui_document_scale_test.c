@@ -835,15 +835,18 @@ static void inline_object_geometry_continue(xui_context context)
     CHECK(xuiDocumentRendererGetStats(lazy, &stats) == XUI_OK &&
         stats.iTextRunBytes < (lead_bytes + tail_bytes) * 2 / 3 && stats.iShapedBytes < stats.iTextRunBytes * 4);
     CHECK(xuiDocumentRendererGetSize(lazy, &size, &exact) == XUI_OK && !exact);
-    {
+    for (int caret = 0; caret < 2; caret++) {
         xui_document_renderer cold;
+        xui_doc_position_t gap = position(document, paragraph, 1);
+        gap.iKind = XUI_DOC_POSITION_GAP;
         CHECK(xuiDocumentRendererCreate(context, NULL, &cold) == XUI_OK &&
             xuiDocumentRendererSetSnapshot(cold, snapshot, NULL) == XUI_OK);
         CHECK(xuiDocumentRendererLayout(cold, 936, 0, 0) == XUI_OK);
-        CHECK(xuiDocumentRendererGetNodeRect(cold, image_id, &actual) == XUI_OK &&
+        CHECK((caret ? xuiDocumentRendererGetCaretRect(cold, &gap, &actual) :
+            xuiDocumentRendererGetNodeRect(cold, image_id, &actual)) == XUI_OK &&
             fabs(actual.x - expected.x) < .01 &&
             fabs(actual.y - expected.y) < .01 &&
-            fabs(actual.width - expected.width) < .01 &&
+            fabs(actual.width - (caret ? 1 : expected.width)) < .01 &&
             fabs(actual.height - expected.height) < .01);
         stats.iSize = sizeof(stats);
         CHECK(xuiDocumentRendererGetStats(cold, &stats) == XUI_OK &&

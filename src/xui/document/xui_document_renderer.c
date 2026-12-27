@@ -3034,26 +3034,30 @@ static void doc_render_rect_union(xui_doc_rect_t* out, double x, double y,
         *out = (xui_doc_rect_t){left, top, right - left, bottom - top};
     }
 }
-static int doc_render_partial_through_object(xui_document_renderer r,
+static int doc_render_object_fragment(xui_document_renderer r,
     size_t index, doc_render_block* b, uint64_t id, doc_fragment** covered)
 {
-    int result;
+    size_t i = 0, end;
+    int result = doc_render_materialize_visible(r, index, b, 1);
     *covered = NULL;
-    if (!b || !b->partial) return XUI_OK;
-    do {
-        size_t i;
-        for (i = 0; i < b->fragment_count; i++) {
-            doc_fragment* fragment = &b->fragments[i];
-            if (fragment->node == id && fragment->run == UINT32_MAX &&
-                fragment->y + fragment->height < b->partial_bottom - .001) {
-                *covered = fragment;
-                return XUI_OK;
-            }
+    while (result == XUI_OK) {
+        /* The last partial line can still move. Only search newly committed
+         * fragments after extension, or the object's row in a full table. */
+        if (b->partial) end = b->lines[b->line_count - 1].first;
+        else {
+            doc_box_ranges boxes;
+            doc_render_node_ranges(b, r->snapshot->state, id, &i, &end, &boxes);
         }
+        while (i < end) {
+            doc_fragment* f = &b->fragments[i];
+            if (f->run != UINT32_MAX) i = b->runs[f->run].end_fragment;
+            else if (f->node == id) { *covered = f; return XUI_OK; }
+            else i++;
+        }
+        if (!b->partial) break;
         result = doc_render_materialize_block(r, index, b, b->partial_bottom + 1);
-        if (result != XUI_OK) return result;
-    } while (b->partial);
-    return XUI_OK;
+    }
+    return result;
 }
 static int doc_render_partial_through_text(xui_document_renderer r,
     size_t index, doc_render_block* b, const xui_doc_position_t* p,
@@ -3135,7 +3139,7 @@ static int doc_impl_GetNodeRect(xui_document_renderer r, xui_doc_node_id id, xui
     }
     if (block && block->partial && doc_selectable_object_kind(node->kind)) {
         doc_fragment* covered = NULL;
-        result = doc_render_partial_through_object(r, index, block, id,
+        result = doc_render_object_fragment(r, index, block, id,
             &covered);
         if (result != XUI_OK) return result;
         if (covered) {
@@ -3296,7 +3300,7 @@ static int doc_render_partial_through_range_end(xui_document_renderer r,
     child = doc_index_get(r->snapshot->state->index, child_id);
     if (!child) return XUI_OK;
     if (doc_selectable_object_kind(child->kind))
-        return doc_render_partial_through_object(r, index, b,
+        return doc_render_object_fragment(r, index, b,
             child_id, covered);
     if (child->kind == XUI_DOC_TEXT || child->kind == XUI_DOC_FOOTNOTE_REF) {
         xui_doc_position_t tail = *end;
@@ -3312,22 +3316,18 @@ static int doc_render_partial_through_range_end(xui_document_renderer r,
 static int doc_render_object_edge_caret(xui_document_renderer r, uint64_t id,
     int after, xui_doc_rect_t* out)
 {
-    size_t index = doc_render_find(r, id), i;
-    doc_render_block* block;
+    size_t index = doc_render_find(r, id);
+    doc_fragment* f;
     int result;
     if (index == SIZE_MAX) return XUI_ERROR_NOT_FOUND;
     result = doc_render_resolve_partial_before_index(r, index, 0, NULL);
     if (result != XUI_OK) return result;
-    result = doc_render_materialize(r, index); if (result != XUI_OK) return result;
-    block = doc_render_block_at_index(r, index);
-    for (i = 0; i < block->fragment_count; i++) {
-        doc_fragment* fragment = &block->fragments[i];
-        if (fragment->node != id || fragment->run != UINT32_MAX) continue;
-        *out = (xui_doc_rect_t){fragment->x + ((after != !!(fragment->bidi_level & 1)) ? fragment->width : 0),
-            doc_render_height_before(r, index) + fragment->y, 1, fragment->height};
-        return XUI_OK;
-    }
-    return XUI_ERROR_NOT_FOUND;
+    result = doc_render_object_fragment(r, index, doc_render_block_at_index(r, index), id, &f);
+    if (result != XUI_OK) return result;
+    if (!f) return XUI_ERROR_NOT_FOUND;
+    *out = (xui_doc_rect_t){f->x + ((after != !!(f->bidi_level & 1)) ? f->width : 0),
+        doc_render_height_before(r, index) + f->y, 1, f->height};
+    return XUI_OK;
 }
 static int doc_impl_GetCaretRect(xui_document_renderer r, const xui_doc_position_t* p, xui_doc_rect_t* out)
 {
