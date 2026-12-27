@@ -1978,6 +1978,9 @@ static void source_callback_cold_height(xui_context context,
     CHECK(xuiDocumentRendererGetCaretRect(fresh, &p, &b) == XUI_OK);
     CHECK(fabs(a.y - b.y) > 10);
     CHECK(xuiDocumentRendererInvalidateFonts(cold) == XUI_OK);
+    busy_long_line = 1;
+    CHECK(xuiDocumentRendererInvalidateFonts(live) == XUI_ERROR_BUSY);
+    busy_long_line = 0;
     CHECK(xuiDocumentRendererInvalidateFonts(live) == XUI_OK);
     CHECK(xuiDocumentRendererGetCaretRect(cold, &p, &a) == XUI_OK);
     CHECK(xuiDocumentRendererGetCaretRect(fresh, &p, &b) == XUI_OK);

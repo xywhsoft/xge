@@ -368,7 +368,11 @@ static int doc_renderer_paint_ready(xui_document_renderer r)
     xui_document_renderer root=doc_renderer_root(r);
     bool managed=root->group!=NULL;int status=r==root ? doc_render_work_ready(root):XUI_OK;
     if(status!=XUI_OK)return status;
-    if(r->blocks)for(size_t i=0;i<r->count;++i){status=doc_render_block_ready(&r->blocks[i],managed);if(status!=XUI_OK)return status;}
+    if (r->blocks) for (size_t i = 0; i < r->count; i++) {
+        if (!r->blocks[i].cache_bytes) continue;
+        status = doc_render_block_ready(&r->blocks[i], managed);
+        if (status != XUI_OK) return status;
+    }
     return doc_rows_paint_ready(r->source_rows,managed);
 }
 int doc_render_destroy_ready(xui_document_renderer renderer)
