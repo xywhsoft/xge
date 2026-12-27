@@ -3490,7 +3490,7 @@ static int doc_render_fragment_range(xui_document_renderer r, const doc_fragment
 typedef struct doc_render_selection {
     const xui_doc_position_t *start, *end;
     uint64_t node;
-    int included;
+    int included, source;
 } doc_render_selection;
 
 static int doc_render_order_selection(xui_document_renderer r, const xui_doc_range_t* range,
@@ -3503,6 +3503,8 @@ static int doc_render_order_selection(xui_document_renderer r, const xui_doc_ran
     if (result != XUI_OK || !order) return result;
     selection->start = order < 0 ? &range->tAnchor : &range->tCaret;
     selection->end = order < 0 ? &range->tCaret : &range->tAnchor;
+    selection->source = range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE &&
+        range->tCaret.iKind == XUI_DOC_POSITION_SOURCE;
     return XUI_OK;
 }
 /* A rendered list, quote or sliced code block can share one source interval.
@@ -3524,8 +3526,7 @@ static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
     xui_doc_range_t fragment;
     int left, right;
     if (!a) return 0;
-    if (f->node == DOC_ROOT && f->kind == XUI_DOC_TEXT &&
-        a->iKind == XUI_DOC_POSITION_SOURCE && b->iKind == XUI_DOC_POSITION_SOURCE)
+    if (selection->source && f->node == DOC_ROOT && f->kind == XUI_DOC_TEXT)
         return a->iOffset < f->end && b->iOffset > f->start;
     if (r->mode == XUI_DOC_VISUAL && f->run != UINT32_MAX && a->iKind != XUI_DOC_POSITION_SOURCE) {
         if (a->iNodeId == f->node || b->iNodeId == f->node)
@@ -3547,8 +3548,7 @@ static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
          * glyphs from one character reference can have the same caret offset. */
         if (doc_render_live_text_edge(r, f->node, f->start, XUI_DOC_AFTER, &start) != XUI_OK ||
             doc_render_live_text_edge(r, f->node, f->end, XUI_DOC_BEFORE, &end) != XUI_OK) return 0;
-        if (a->iKind == XUI_DOC_POSITION_SOURCE && b->iKind == XUI_DOC_POSITION_SOURCE)
-            return a->iOffset < end && b->iOffset > start;
+        if (selection->source) return a->iOffset < end && b->iOffset > start;
         doc_render_position(r, DOC_ROOT, start, &fragment.tAnchor);
         doc_render_position(r, DOC_ROOT, end, &fragment.tCaret);
         fragment.tCaret.iAffinity = XUI_DOC_BEFORE;
@@ -3800,7 +3800,10 @@ static int doc_render_grapheme_selected(xui_document_renderer r,
     doc_render_selection* selection)
 {
     size_t i;
-    if (!selection->start) return 0;
+    /* A source row keeps the cluster contiguous even in visual RTL order. */
+    if (block->source_line && selection->source)
+        return selection->start->iOffset < block->fragments[end - 1].end &&
+            selection->end->iOffset > block->fragments[first].start;
     for (i = first; i < end; i++)
         if (doc_render_selected(r, &block->fragments[i], selection)) return 1;
     return 0;
@@ -3937,8 +3940,7 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     if (result != XUI_OK || !selection.start || !r->count) return result;
     start = selection.start; end = selection.end;
     last = r->count - 1;
-    if (r->mode == XUI_DOC_LIVE_MARKDOWN && start->iKind == XUI_DOC_POSITION_SOURCE &&
-        end->iKind == XUI_DOC_POSITION_SOURCE) {
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN && selection.source) {
         doc_render_live_bounds(r, &selection, &first, &last);
         /* Earlier visual blocks can still have estimated heights. Only their
          * vertical extents are needed. Variable source rows settle below. */
@@ -3948,9 +3950,7 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
             result = doc_render_materialize_visible(r, i, &r->blocks[i], 1);
             if (result != XUI_OK) return result;
         }
-    } else if (r->mode == XUI_DOC_SOURCE_TEXT &&
-        start->iKind == XUI_DOC_POSITION_SOURCE &&
-        end->iKind == XUI_DOC_POSITION_SOURCE) {
+    } else if (r->mode == XUI_DOC_SOURCE_TEXT && selection.source) {
         first = doc_render_source_at(r, start->iOffset);
         last = doc_render_source_at(r, end->iOffset);
     } else if (start->iKind != XUI_DOC_POSITION_SOURCE &&
@@ -4371,8 +4371,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
     doc_render_find_cursor find = {0};
     (void)doc_render_order_selection(r, selection, &selected);
     size_t begin = 0, last = r->count;
-    if (r->mode == XUI_DOC_LIVE_MARKDOWN && selected.start &&
-        selected.start->iKind == XUI_DOC_POSITION_SOURCE && selected.end->iKind == XUI_DOC_POSITION_SOURCE)
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN && selected.source)
         doc_render_live_bounds(r, &selected, &begin, &last);
     index = doc_render_block_at(r, fmax(0, clip.fY - oy));
     for (; index < r->count; index++) {

@@ -182,9 +182,9 @@ static void document_cross_node_graphemes(xui_context parent,
             xuiDocumentRendererRelease(renderer[variant]); xuiDocumentRelease(document[variant]);
         }
     }
-    /* SOURCE rows and code blocks use the same Unicode boundary flags even
-     * when the proxy emits a separate cluster for the combining scalar. */
-    for (sample = 0; sample < 2; sample++) {
+    /* SOURCE, active LIVE rows and code blocks use the same Unicode boundary
+     * flags when the proxy emits a separate cluster for the combining scalar. */
+    for (sample = 0; sample < 3; sample++) {
         xui_document document; xui_document_snapshot snapshot;
         xui_document_renderer renderer; xui_doc_desc_t desc = {0};
         xui_doc_position_t at, hit; xui_doc_range_t selection;
@@ -206,7 +206,8 @@ static void document_cross_node_graphemes(xui_context parent,
             xuiDocumentRendererCreate(context, NULL, &renderer) == XUI_OK &&
             xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK);
         xuiDocumentSnapshotRelease(snapshot);
-        if (sample) CHECK(xuiDocumentRendererSetMode(renderer, XUI_DOC_SOURCE_TEXT) == XUI_OK);
+        if (sample) CHECK(xuiDocumentRendererSetMode(renderer,
+            sample == 1 ? XUI_DOC_SOURCE_TEXT : XUI_DOC_LIVE_MARKDOWN) == XUI_OK);
         CHECK(xuiDocumentRendererLayout(renderer, 300, 0, 100) == XUI_OK);
         at = grapheme_position(document, node_id, 0, XUI_DOC_BEFORE);
         if (sample) at.iKind = XUI_DOC_POSITION_SOURCE;
