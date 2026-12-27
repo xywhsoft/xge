@@ -880,6 +880,7 @@ static int doc_render_clear_checked(xui_document_renderer r,bool* completed)
     r->blocks = NULL; r->heights = NULL; r->source_rows = NULL; r->count = r->capacity = 0;
     r->cache_bytes = 0;
     r->size_width = 0; r->size_exact = 1; r->size_dirty = 1;
+    r->live_height_prefix = 0;
     r->partial_hint_valid = 0;
     r->source_height_hint_valid = 0;
     r->has_named_images = 0;
@@ -1456,6 +1457,10 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     free(part.blocks);
     r->blocks = new_blocks; r->heights = new_heights; r->block_index = new_index;
     r->count = r->capacity = new_count;
+    /* The visual suffix moved by the change in active row count. */
+    if (r->live_height_prefix > r->live_first)
+        r->live_height_prefix = r->live_height_prefix >= last_abs ?
+            first_abs + part.count + (r->live_height_prefix - last_abs) : r->live_first;
     r->live_rows = first + part.count + old_live_rows - last;
     r->live_end = candidate_end;
     r->cache_bytes -= removed_cache;
@@ -1530,6 +1535,10 @@ static int doc_render_materialize_block(xui_document_renderer r, size_t index,
         result = doc_layout_block_extend(r, b, r->width, required_bottom);
         if (result == XUI_ERROR_NOT_FOUND) result = doc_layout_block(r, b, r->width, 0);
     } else result = doc_layout_block(r, b, r->width, required_bottom);
+    if (result == XUI_OK && r->live_rows) {
+        if (b->partial && index < r->live_height_prefix) r->live_height_prefix = index;
+        if (!b->partial && index == r->live_height_prefix) r->live_height_prefix++;
+    }
     if (result == XUI_OK && b->partial && (!r->partial_hint_valid || index < r->partial_hint)) {
         r->partial_hint = index;
         r->partial_hint_valid = 1;
@@ -1947,6 +1956,7 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
         r->stats.iSourceBytesScanned += next.stats.iSourceBytesScanned;
         r->stats.iSourceRowsCreated += next.stats.iSourceRowsCreated;
     } else if (!promote && !paint_only) {
+        r->live_height_prefix = 0;
         for (i = 0; i < changes->count; i++) {
             const xui_doc_operation_t* op = &changes->ops[i];
             size_t index = doc_render_find(r, op->iNodeId);
@@ -2109,6 +2119,7 @@ static int doc_impl_InvalidateObjects(xui_document_renderer r)
     for (i = 0; i < r->count; i++) {
         doc_render_block* block = &r->blocks[i];
         if (!block->object_dependent) continue;
+        if (i < r->live_height_prefix) r->live_height_prefix = i;
         /* Object geometry/pixels changed, but immutable text and its fonts
          * can still seed the next layout, including a retained paragraph prefix. */
         if (r->snapshot && (block->measured || block->reflow) &&
@@ -2325,6 +2336,7 @@ static int doc_impl_Layout(xui_document_renderer r, double width, double top, do
     if (!r || !r->snapshot || !isfinite(width) || !isfinite(top) || !isfinite(height) || width <= 0 || top < 0 || height < 0) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (fabs(r->width - width) > .001) {
+        r->live_height_prefix = 0;
         if (r->mode == XUI_DOC_SOURCE_TEXT) {
             double line_height;result=doc_render_code_line_height(r,NULL,&line_height);if(result!=XUI_OK)return result;
             doc_rows_unmeasure(r,r->source_rows,line_height);
@@ -3942,10 +3954,10 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     last = r->count - 1;
     if (r->mode == XUI_DOC_LIVE_MARKDOWN && selection.source) {
         doc_render_live_bounds(r, &selection, &first, &last);
-        /* Earlier visual blocks can still have estimated heights. Only their
-         * vertical extents are needed. Variable source rows settle below. */
-        for (size_t i = 0; i < first && r->live_rows; i++) {
-            if (i == r->live_first) { i += r->live_rows - 1; continue; }
+        /* Eviction drops glyphs but keeps exact heights. Resume at the first
+         * uncertain visual block. Variable source rows settle separately. */
+        for (size_t i = r->live_height_prefix; i < first && r->live_rows; i++) {
+            if (r->blocks[i].source_line) { i = r->live_first + r->live_rows - 1; continue; }
             if (r->blocks[i].measured) continue;
             result = doc_render_materialize_visible(r, i, &r->blocks[i], 1);
             if (result != XUI_OK) return result;
@@ -3966,6 +3978,8 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     if (first) {
         result = doc_render_resolve_partial_before_index(r, first, 0, NULL);
         if (result != XUI_OK) return result;
+        if (selection.source && r->live_rows && first > r->live_height_prefix)
+            r->live_height_prefix = first;
     }
     for (block_index = first; block_index <= last; block_index++) {
         doc_render_block* block = doc_render_block_at_index(r, block_index);

@@ -1101,23 +1101,26 @@ static void renderer_cache_budget(xui_context context)
     CHECK(xuiDocumentCreate(&document_desc, &document) == XUI_OK);
     CHECK(xuiDocumentLoadMarkdown(document, source, bytes) == XUI_OK);
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
-    for (mode = XUI_DOC_VISUAL; mode <= XUI_DOC_SOURCE_TEXT; mode++) {
+    for (mode = XUI_DOC_VISUAL; mode <= XUI_DOC_LIVE_MARKDOWN; mode++) {
         xui_doc_renderer_desc_t renderer_desc = {0};
         xui_document_renderer renderer = NULL;
         xui_doc_renderer_stats_t stats = {0};
-        xui_doc_rect_t size;
-        uint64_t shaped_after_scroll;
+        xui_doc_rect_t size, tail;
+        xui_doc_range_t range = {source_position(document, bytes - 5), source_position(document, bytes - 2)};
+        uint64_t count, shaped_after_scroll;
         int exact;
         renderer_desc.iSize = sizeof(renderer_desc);
         renderer_desc.iLayoutCacheBudgetBytes = 65536;
         CHECK(xuiDocumentRendererCreate(context, &renderer_desc, &renderer) == XUI_OK);
-        if (mode == XUI_DOC_SOURCE_TEXT) CHECK(xuiDocumentRendererSetMode(renderer, mode) == XUI_OK);
+        CHECK(xuiDocumentRendererSetMode(renderer, mode) == XUI_OK);
         CHECK(xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK);
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 24) == XUI_OK);
         CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK);
         CHECK(size.height > 1000);
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 1000000) == XUI_OK);
         CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK && exact);
+        if (mode == XUI_DOC_LIVE_MARKDOWN)
+            CHECK(xuiDocumentRendererGetRangeRects(renderer, &range, &tail, 1, &count) == XUI_OK && count == 1);
         stats.iSize = sizeof(stats);
         CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
             stats.iLayoutCacheBytes > stats.iLayoutCacheBudgetBytes);
@@ -1140,9 +1143,26 @@ static void renderer_cache_budget(xui_context context)
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 24) == XUI_OK);
         CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
         CHECK(stats.iShapedBytes == shaped_after_scroll);
+        if (mode == XUI_DOC_LIVE_MARKDOWN) {
+            /* Dropping glyphs keeps exact heights. Only the selected paragraph is shaped again. */
+            xui_doc_rect_t rect;
+            uint64_t measured = stats.iMeasuredBlocks;
+            CHECK(xuiDocumentRendererGetRangeRects(renderer, &range, &rect, 1, &count) == XUI_OK &&
+                count == 1 && fabs(rect.y - tail.y) < .01 &&
+                xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
+                stats.iMeasuredBlocks <= measured + 1);
+        }
         CHECK(xuiDocumentRendererLayout(renderer, 520, 0, 24) == XUI_OK);
         CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
         CHECK(stats.iLayoutCacheBytes <= stats.iLayoutCacheBudgetBytes);
+        if (mode == XUI_DOC_LIVE_MARKDOWN) {
+            xui_doc_rect_t cold, full;
+            CHECK(xuiDocumentRendererLayout(renderer, 210, 0, 0) == XUI_OK &&
+                xuiDocumentRendererGetRangeRects(renderer, &range, &cold, 1, &count) == XUI_OK && count == 1 &&
+                xuiDocumentRendererLayout(renderer, 210, 0, 1000000) == XUI_OK &&
+                xuiDocumentRendererGetRangeRects(renderer, &range, &full, 1, &count) == XUI_OK && count == 1 &&
+                cold.y > tail.y && fabs(cold.y - full.y) < .01);
+        }
         if (mode == XUI_DOC_VISUAL) {
             uint64_t cache_bytes = stats.iLayoutCacheBytes;
             uint64_t shaped_bytes = stats.iShapedBytes;
@@ -1171,7 +1191,7 @@ static void renderer_cache_budget(xui_context context)
         xuiDocumentRendererRelease(renderer);
     }
     xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(document); free(source);
-    puts("Renderer VISUAL/SOURCE layout cache budgets and offscreen eviction passed");
+    puts("Renderer VISUAL/SOURCE/LIVE layout cache budgets, offscreen eviction and reflow passed");
 }
 static void long_code_block(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {

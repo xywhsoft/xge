@@ -331,6 +331,7 @@ struct xui_document_renderer_t {
     const xui_doc_range_t* find_matches; /* Borrowed for one Draw call. */
     uint64_t find_count, find_active;
     uint32_t find_result_color, find_active_color;
+    size_t live_height_prefix; /* LIVE visual blocks before this index have exact heights. */
 };
 int doc_render_reserve(void**, size_t*, size_t, size_t);
 /* Shared effective font/foreground rules for layout and text attributes. */
