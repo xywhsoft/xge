@@ -4588,13 +4588,12 @@ draw_done:
 }
 static int doc_impl_GetStats(xui_document_renderer r, xui_doc_renderer_stats_t* out)
 {
-    size_t i;
     if (!r || !out || out->iSize != sizeof(*out)) return XUI_ERROR_INVALID_ARGUMENT;
-    *out = r->stats; out->iBlocks = r->count; out->iSourceBlocks = 0; out->bLiveSourceFallback = r->live_fallback;
+    *out = r->stats; out->iBlocks = r->count; out->bLiveSourceFallback = r->live_fallback;
+    /* Without an active group, LIVE displays the entire source, including source-only documents. */
+    out->iSourceBlocks = r->mode == XUI_DOC_VISUAL ? 0 : (r->live_rows ? r->live_rows : r->count);
     out->iLayoutCacheBytes = r->cache_bytes;
     out->iLayoutCacheBudgetBytes = r->desc.iLayoutCacheBudgetBytes;
-    if (r->mode == XUI_DOC_SOURCE_TEXT) { out->iSourceBlocks = r->count; return XUI_OK; }
-    for (i = 0; i < r->count; i++) out->iSourceBlocks += !!r->blocks[i].source_line;
     return XUI_OK;
 }
 

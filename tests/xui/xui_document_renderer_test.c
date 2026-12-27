@@ -3320,6 +3320,9 @@ static void live_source_only_document(xui_context context)
         xuiDocumentRendererCreate(context, NULL, &r) == XUI_OK &&
         xuiDocumentRendererSetMode(r, XUI_DOC_LIVE_MARKDOWN) == XUI_OK &&
         xuiDocumentRendererSetSnapshot(r, snapshot, NULL) == XUI_OK);
+    xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+    CHECK(xuiDocumentRendererGetStats(r, &stats) == XUI_OK &&
+        stats.iSourceBlocks == stats.iBlocks && stats.iBlocks == 2);
     p = position(d, 1, 0); p.iKind = XUI_DOC_POSITION_SOURCE;
     CHECK(xuiDocumentRendererGetCaretRect(r, &p, &caret) == XUI_OK &&
         xuiDocumentRendererHitTest(r, caret.x + .1, caret.y + caret.height / 2, &hit) == XUI_OK &&
