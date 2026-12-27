@@ -1715,9 +1715,15 @@ static int __xuiInteractionPolicyValid(const xui_interaction_policy_t* pPolicy)
 int xuiInternalSetInteractionPolicy(xui_context pContext, const xui_interaction_policy_t* pPolicy, int bUserSet)
 {
 	if ( !__xuiContextValid(pContext) || !__xuiInteractionPolicyValid(pPolicy) ) return XUI_ERROR_INVALID_ARGUMENT;
+	int bRestart = pContext->tInteractionPolicy.fCaretBlinkSeconds != pPolicy->fCaretBlinkSeconds;
 	pContext->tInteractionPolicy = *pPolicy;
 	pContext->tInteractionPolicy.iSize = sizeof(pContext->tInteractionPolicy);
 	if ( bUserSet ) pContext->bInteractionPolicyUserSet = 1;
+	if ( bRestart ) {
+		xuiInternalCaretBlinkReset(pContext);
+		if ( pContext->pFocusWidget && pContext->pFocusWidget->bUsesCaretBlink )
+			return xuiInternalWidgetInvalidatePaintIfNeeded(pContext->pFocusWidget);
+	}
 	return XUI_OK;
 }
 
@@ -1726,6 +1732,8 @@ void xuiInternalCaretBlinkReset(xui_context pContext)
 	double fNow;
 
 	if ( !__xuiContextValid(pContext) ) return;
+	if ( !pContext->bCaretBlinkVisible && pContext->pFocusWidget && pContext->pFocusWidget->bUsesCaretBlink )
+		(void)xuiInternalWidgetInvalidatePaintIfNeeded(pContext->pFocusWidget);
 	pContext->fCaretBlinkElapsed = 0.0f;
 	pContext->bCaretBlinkVisible = 1;
 	fNow = xuiInternalClockSeconds(pContext);
@@ -1733,19 +1741,28 @@ void xuiInternalCaretBlinkReset(xui_context pContext)
 	pContext->fCaretBlinkClockSeconds = pContext->bCaretBlinkClockValid ? fNow : 0.0;
 }
 
+static float __xuiCaretBlinkInterval(xui_context pContext)
+{
+	float fInterval = pContext->tInteractionPolicy.fCaretBlinkSeconds;
+	return fInterval > 0.0f && fInterval < 0.05f ? 0.05f : fInterval;
+}
+
+static void __xuiRequestCaretFrame(xui_context pContext, float fInterval)
+{
+	float fRemaining = fInterval - pContext->fCaretBlinkElapsed;
+	xuiInternalRequestFrame(pContext, fRemaining < 0.001f ? 0.001f : fRemaining);
+}
+
 int xuiInternalCaretBlinkVisible(xui_widget pWidget)
 {
 	xui_context pContext;
-	float fRemaining;
 
 	if ( !xuiInternalWidgetIsValid(pWidget) ) return 1;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !__xuiContextValid(pContext) ) return 1;
 	pWidget->bUsesCaretBlink = true;
 	if ( pContext->pFocusWidget == pWidget && pContext->tInteractionPolicy.fCaretBlinkSeconds > 0.0f ) {
-		fRemaining = pContext->tInteractionPolicy.fCaretBlinkSeconds - pContext->fCaretBlinkElapsed;
-		if ( fRemaining < 0.001f ) fRemaining = 0.001f;
-		xuiInternalRequestFrame(pContext, fRemaining);
+		__xuiRequestCaretFrame(pContext, __xuiCaretBlinkInterval(pContext));
 	}
 	return pContext->bCaretBlinkVisible;
 }
@@ -1753,38 +1770,37 @@ int xuiInternalCaretBlinkVisible(xui_widget pWidget)
 void xuiInternalCaretBlinkUpdate(xui_context pContext, float fDelta)
 {
 	float fInterval;
-	float fStep;
-	int bOldVisible;
+	double fStep;
 	double fNow;
 
 	if ( !__xuiContextValid(pContext) ) return;
-	if ( (pContext->pFocusWidget == NULL) || (pContext->tInteractionPolicy.fCaretBlinkSeconds <= 0.0f) ) {
-		xuiInternalCaretBlinkReset(pContext);
-		return;
-	}
+	fInterval = __xuiCaretBlinkInterval(pContext);
+	if ( !pContext->pFocusWidget || fInterval <= 0.0f ) return;
 	fStep = fDelta;
 	fNow = xuiInternalClockSeconds(pContext);
 	if ( isfinite(fNow) && fNow >= 0.0 ) {
 		if ( pContext->bCaretBlinkClockValid && fNow >= pContext->fCaretBlinkClockSeconds ) {
-			fStep = (float)(fNow - pContext->fCaretBlinkClockSeconds);
+			fStep = fNow - pContext->fCaretBlinkClockSeconds;
 		}
 		pContext->fCaretBlinkClockSeconds = fNow;
 		pContext->bCaretBlinkClockValid = 1;
 	}
-	if ( fStep <= 0.0f ) return;
-	/* Windows reports the interval between visible-state toggles, not a full cycle. */
-	fInterval = pContext->tInteractionPolicy.fCaretBlinkSeconds;
-	if ( fInterval < 0.05f ) fInterval = 0.05f;
-	bOldVisible = pContext->bCaretBlinkVisible;
-	pContext->fCaretBlinkElapsed += fStep;
-	while ( pContext->fCaretBlinkElapsed >= fInterval ) {
-		pContext->fCaretBlinkElapsed -= fInterval;
+	if ( fStep <= 0.0 ) return;
+	/* Elapsed time can span many complete cycles after a suspended window. */
+	double fElapsed = pContext->fCaretBlinkElapsed + fStep;
+	if ( fElapsed >= 2.0 * fInterval ) fElapsed = fmod(fElapsed, 2.0 * fInterval);
+	int bToggle = fElapsed >= fInterval;
+	if ( bToggle ) {
+		fElapsed -= fInterval;
 		pContext->bCaretBlinkVisible = !pContext->bCaretBlinkVisible;
 	}
-	if ( bOldVisible != pContext->bCaretBlinkVisible &&
-	     pContext->pFocusWidget && pContext->pFocusWidget->bUsesCaretBlink ) {
-		(void)xuiWidgetInvalidate(pContext->pFocusWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
+	pContext->fCaretBlinkElapsed = (float)fElapsed;
+	xui_widget pFocus = pContext->pFocusWidget;
+	if ( !pFocus || !pFocus->bUsesCaretBlink ) return;
+	if ( bToggle ) (void)xuiInternalWidgetInvalidatePaintIfNeeded(pFocus);
+	/* An earlier on-demand wakeup consumes the single pending deadline.
+	 * A clean cache will skip the paint that normally schedules the caret. */
+	else if ( !(pFocus->iDirtyFlags & XUI_WIDGET_DIRTY_CACHE) ) __xuiRequestCaretFrame(pContext, fInterval);
 }
 
 XUI_API int xuiSetInteractionPolicy(xui_context pContext, const xui_interaction_policy_t* pPolicy)

@@ -254,7 +254,28 @@ int main(void)
     render(ctx, target);
     CHECK(has(properties[SELECTION].tValue.iColor) && has(properties[CARET].tValue.iColor) &&
         has(properties[FOCUS_BORDER].tValue.iColor));
+    /* An earlier frame consumes the pending timer, even if the cache is clean. */
+    xui_interaction_policy_t policy = {.iSize = sizeof(policy)};
+    CHECK(xuiGetInteractionPolicy(ctx, &policy) == XUI_OK);
+    float interval = policy.fCaretBlinkSeconds;
+    proxy.iFrameRequestCount = 0;
+    xuiTestRecorderSetClockSeconds(&proxy, proxy.fClockSeconds + .25);
+    CHECK(xuiUpdate(ctx, .25f) == XUI_OK);
+    render(ctx, target);
+    CHECK(!seen_count && proxy.iFrameRequestCount && fabs(proxy.fLastFrameDelay - (interval - .25)) < .001);
     blink(&proxy, ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && !has(properties[CARET].tValue.iColor));
+    /* Even an unbound key restores a hidden caret without an edit. */
+    CHECK(xuiInputKeyDown(ctx, XUI_KEY_F12, 0) == XUI_OK && xuiInputKeyUp(ctx, XUI_KEY_F12, 0) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(ctx) == XUI_OK);
+    render(ctx, target); CHECK(has(properties[CARET].tValue.iColor));
+    blink(&proxy, ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && !has(properties[CARET].tValue.iColor));
+    /* Turning off blinking during the hidden phase must expose the caret. */
+    policy.fCaretBlinkSeconds = 0; proxy.iFrameRequestCount = 0;
+    CHECK(xuiSetInteractionPolicy(ctx, &policy) == XUI_OK);
+    render(ctx, target); CHECK(has(properties[CARET].tValue.iColor) && !proxy.iFrameRequestCount);
+    policy.fCaretBlinkSeconds = interval;
+    CHECK(xuiSetInteractionPolicy(ctx, &policy) == XUI_OK);
+    render(ctx, target); CHECK(has(properties[CARET].tValue.iColor) && proxy.iFrameRequestCount);
     CHECK(xuiDocumentEditorSetReadOnly(editor, 1) == XUI_OK);
     render(ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && !has(properties[CARET].tValue.iColor));
     blink(&proxy, ctx, target); CHECK(!seen_count);
