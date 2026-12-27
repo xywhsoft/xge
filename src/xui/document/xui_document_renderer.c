@@ -3498,7 +3498,8 @@ static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
     xui_doc_range_t fragment;
     int left, right;
     if (!a) return 0;
-    if (r->mode == XUI_DOC_SOURCE_TEXT && a->iKind == XUI_DOC_POSITION_SOURCE)
+    if (f->node == DOC_ROOT && f->kind == XUI_DOC_TEXT &&
+        a->iKind == XUI_DOC_POSITION_SOURCE && b->iKind == XUI_DOC_POSITION_SOURCE)
         return a->iOffset < f->end && b->iOffset > f->start;
     if (r->mode == XUI_DOC_VISUAL && f->run != UINT32_MAX && a->iKind != XUI_DOC_POSITION_SOURCE) {
         if (a->iNodeId == f->node || b->iNodeId == f->node)
@@ -3876,12 +3877,14 @@ int doc_render_visual_order(xui_document_renderer r, const xui_doc_position_t* a
 }
 /* A logical selection is contiguous before bidi reordering. Keep the
  * entire boundary row when its visual order may differ, and the entire
- * boundary grapheme otherwise. LIVE positions can cover several glyphs. */
+ * boundary grapheme otherwise. Only inactive LIVE blocks project source
+ * tokens to glyphs. Active rows have the same offsets as SOURCE. */
 static size_t doc_render_range_edge(xui_document_renderer r, doc_render_block* block,
     const xui_doc_position_t* p, int first, doc_fragment* known)
 {
     size_t at, head, tail;
-    if (r->mode == XUI_DOC_LIVE_MARKDOWN || p->iKind == XUI_DOC_POSITION_GAP)
+    if (p->iKind == XUI_DOC_POSITION_GAP ||
+        (r->mode == XUI_DOC_LIVE_MARKDOWN && !block->source_line))
         return first ? 0 : block->fragment_count;
     if (!known) known = doc_render_caret_fragment(r, block, p);
     if (!known || known->run == UINT32_MAX) return first ? 0 : block->fragment_count;

@@ -1679,6 +1679,14 @@ static void unbroken_source_line(xui_context context, xui_surface target,
             live_stats.iShapedBytes < bytes / 4);
         CHECK(xuiDocumentRendererGetCaretRect(live, &p,
             &live_caret) == XUI_OK);
+        range.tAnchor = source_position(document, p.iOffset + 10);
+        range.tCaret = p;
+        xui_doc_rect_t selected, reference;
+        CHECK(xuiDocumentRendererGetRangeRects(full, &range, &reference, 1, &count) == XUI_OK && count == 1);
+        position_compares = 0;
+        CHECK(xuiDocumentRendererGetRangeRects(live, &range, &selected, 1, &count) == XUI_OK &&
+            count == 1 && fabs(selected.x - reference.x) < .01 && fabs(selected.width - reference.width) < .01);
+        CHECK(position_compares < 8);
         CHECK(xuiDocumentRendererHitTest(live, live_caret.x + .1,
             live_caret.y + live_caret.height / 2, &hit) == XUI_OK &&
             hit.iKind == XUI_DOC_POSITION_SOURCE &&
