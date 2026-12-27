@@ -1142,12 +1142,34 @@ static double* doc_render_build_heights(const doc_render_block* blocks, size_t c
     }
     return heights;
 }
+static size_t doc_render_flat_source_at(const doc_render_block* blocks, size_t count, uint64_t offset)
+{
+    size_t low = 0, high = count;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        if (blocks[mid].source_start <= offset) low = mid + 1;
+        else high = mid;
+    }
+    return low ? low - 1 : 0;
+}
+static size_t doc_render_live_row_at(xui_document_renderer r, uint64_t offset)
+{
+    return doc_render_flat_source_at(r->blocks + r->live_first, r->live_rows, offset);
+}
 size_t doc_render_source_at(xui_document_renderer r, uint64_t offset)
 {
-    size_t low = 0, high = r->count;
     if (r->mode == XUI_DOC_SOURCE_TEXT) return doc_rows_source_at(r->source_rows, offset);
-    while (low < high) { size_t mid = low + (high - low) / 2; if (r->blocks[mid].source_start <= offset) low = mid + 1; else high = mid; }
-    return low ? low - 1 : 0;
+    if (r->input && r->live_rows) {
+        /* Only the active rows have candidate offsets. The suffix retains
+         * snapshot coordinates even when the edit crosses its old start. */
+        size_t tail = r->live_first + r->live_rows;
+        if (offset < r->live_start) return doc_render_flat_source_at(r->blocks, r->live_first, offset);
+        if (offset < r->live_end) return r->live_first + doc_render_live_row_at(r, offset);
+        if (tail == r->count) return tail - 1;
+        return tail + doc_render_flat_source_at(r->blocks + tail, r->count - tail,
+            r->live_base_end + (offset - r->live_end));
+    }
+    return doc_render_flat_source_at(r->blocks, r->count, offset);
 }
 /* Rescan the edited lines plus context on both sides, so joining/splitting a
  * CRLF (including at EOF) cannot affect a reused line. All allocations finish
@@ -1284,22 +1306,11 @@ int doc_render_live_partition(xui_document_renderer r, uint64_t offset,
     if (!r || !r->snapshot || !node || !first || !last ||
         r->mode != XUI_DOC_LIVE_MARKDOWN || r->live_fallback) return XUI_ERROR_UNSUPPORTED;
     if (r->input) {
-        size_t begin, low, high;
         result = doc_render_live_input_to_base(r, offset, &base);
         if (result != XUI_OK) return result;
-        /* Active rows have candidate offsets; inactive blocks have base
-         * offsets. Search only the applicable inactive side so a longer
-         * candidate cannot make the mixed directory non-monotonic. */
-        begin = base < r->live_start ? 0 : r->live_first + r->live_rows;
-        low = begin; high = base < r->live_start ? r->live_first : r->count;
-        while (low < high) {
-            size_t mid = low + (high - low) / 2;
-            if (r->blocks[mid].source_start <= base) low = mid + 1;
-            else high = mid;
-        }
-        index = low > begin ? low - 1 : SIZE_MAX;
-    } else index = doc_render_source_at(r, base);
-    block = index == SIZE_MAX ? NULL : doc_render_block_at_index(r, index);
+    }
+    index = doc_render_source_at(r, offset);
+    block = doc_render_block_at_index(r, index);
     if (!block || block->source_line || base < block->source_start ||
         base > block->source_end) return XUI_ERROR_NOT_FOUND;
     start = block->source_start; stop = block->source_end;
@@ -1314,16 +1325,6 @@ int doc_render_live_partition(xui_document_renderer r, uint64_t offset,
     if (!n || n->parent != DOC_ROOT) return XUI_DOC_ERROR_SCHEMA;
     *node = n->id; *first = start; *last = stop;
     return XUI_OK;
-}
-static size_t doc_render_live_row_at(xui_document_renderer r, uint64_t offset)
-{
-    size_t low = 0, high = r->live_rows;
-    while (low < high) {
-        size_t mid = low + (high - low) / 2;
-        if (r->blocks[r->live_first + mid].source_start <= offset) low = mid + 1;
-        else high = mid;
-    }
-    return low ? low - 1 : 0;
 }
 static void doc_render_live_shift_row(doc_render_block* b, int64_t shift)
 {
@@ -3504,6 +3505,18 @@ static int doc_render_order_selection(xui_document_renderer r, const xui_doc_ran
     selection->end = order < 0 ? &range->tCaret : &range->tAnchor;
     return XUI_OK;
 }
+/* A rendered list, quote or sliced code block can share one source interval.
+ * The upper-bound lookup finds its last block. Include the whole first group. */
+static void doc_render_live_bounds(xui_document_renderer r, const doc_render_selection* s,
+    size_t* first, size_t* last)
+{
+    if (r->count <= 1) return;
+    size_t i = doc_render_source_at(r, s->start->iOffset);
+    while (i && !r->blocks[i - 1].source_line &&
+        r->blocks[i - 1].source_start == r->blocks[i].source_start) i--;
+    *first = i;
+    *last = doc_render_source_at(r, s->end->iOffset - 1);
+}
 static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
     doc_render_selection* selection)
 {
@@ -3534,6 +3547,8 @@ static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
          * glyphs from one character reference can have the same caret offset. */
         if (doc_render_live_text_edge(r, f->node, f->start, XUI_DOC_AFTER, &start) != XUI_OK ||
             doc_render_live_text_edge(r, f->node, f->end, XUI_DOC_BEFORE, &end) != XUI_OK) return 0;
+        if (a->iKind == XUI_DOC_POSITION_SOURCE && b->iKind == XUI_DOC_POSITION_SOURCE)
+            return a->iOffset < end && b->iOffset > start;
         doc_render_position(r, DOC_ROOT, start, &fragment.tAnchor);
         doc_render_position(r, DOC_ROOT, end, &fragment.tCaret);
         fragment.tCaret.iAffinity = XUI_DOC_BEFORE;
@@ -3922,7 +3937,18 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     if (result != XUI_OK || !selection.start || !r->count) return result;
     start = selection.start; end = selection.end;
     last = r->count - 1;
-    if (r->mode == XUI_DOC_SOURCE_TEXT &&
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN && start->iKind == XUI_DOC_POSITION_SOURCE &&
+        end->iKind == XUI_DOC_POSITION_SOURCE) {
+        doc_render_live_bounds(r, &selection, &first, &last);
+        /* Earlier visual blocks can still have estimated heights. Only their
+         * vertical extents are needed. Variable source rows settle below. */
+        for (size_t i = 0; i < first && r->live_rows; i++) {
+            if (i == r->live_first) { i += r->live_rows - 1; continue; }
+            if (r->blocks[i].measured) continue;
+            result = doc_render_materialize_visible(r, i, &r->blocks[i], 1);
+            if (result != XUI_OK) return result;
+        }
+    } else if (r->mode == XUI_DOC_SOURCE_TEXT &&
         start->iKind == XUI_DOC_POSITION_SOURCE &&
         end->iKind == XUI_DOC_POSITION_SOURCE) {
         first = doc_render_source_at(r, start->iOffset);
@@ -4344,9 +4370,14 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
     doc_render_selection selected;
     doc_render_find_cursor find = {0};
     (void)doc_render_order_selection(r, selection, &selected);
+    size_t begin = 0, last = r->count;
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN && selected.start &&
+        selected.start->iKind == XUI_DOC_POSITION_SOURCE && selected.end->iKind == XUI_DOC_POSITION_SOURCE)
+        doc_render_live_bounds(r, &selected, &begin, &last);
     index = doc_render_block_at(r, fmax(0, clip.fY - oy));
     for (; index < r->count; index++) {
         doc_render_block* b; size_t first_fragment, end_fragment;
+        int intersects = selected.start && index >= begin && index <= last;
         double top = oy + doc_render_height_before(r, index);
         if (top > clip.fY + clip.fH) break;
         b = doc_render_block_at_index(r, index);
@@ -4428,7 +4459,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                     if (color) background = color;
                 }
             }
-            if (!background && !selected.start && !r->find_count && end == first + 1) continue;
+            if (!background && !intersects && !r->find_count && end == first + 1) continue;
             bounds = doc_render_grapheme_rect(b, first, end, top);
             rect = doc_render_rect(ox + bounds.x, bounds.y, bounds.width, bounds.height);
             if (!doc_render_visible(rect, clip)) continue;
@@ -4445,7 +4476,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             if (background) xuiInternalDrawRectFill(draw, rect, background);
             if (found)
                 xuiInternalDrawRectFill(draw, rect, r->find_result_color);
-            if (doc_render_grapheme_selected(r, b, first, end, &selected))
+            if (intersects && doc_render_grapheme_selected(r, b, first, end, &selected))
                 xuiInternalDrawRectFill(draw, rect, selection_color);
             if (active)
                 xuiInternalDrawRectFill(draw, rect, r->find_active_color);
@@ -4486,7 +4517,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                             doc_index_get(r->snapshot->state->index, f->node), draw, rect);
                     if (object_result == XUI_ERROR_UNSUPPORTED) xuiInternalDrawRectStroke(draw, rect, 1, r->desc.iBorderColor);
                     else if (object_result != XUI_OK && object_result != XUI_ERROR_UNSUPPORTED) { result = object_result; break; }
-                    if (doc_render_selected(r, f, &selected)) {
+                    if (intersects && doc_render_selected(r, f, &selected)) {
                         xuiInternalDrawRectFill(draw, rect, selection_color);
                         xuiInternalDrawRectStroke(draw, rect, 1, selection_color);
                     }

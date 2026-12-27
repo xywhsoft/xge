@@ -3151,16 +3151,23 @@ static void live_pending_source(xui_context context)
     stats.iSize = sizeof(stats);
     CHECK(xuiDocumentRendererGetStats(r, &stats) == XUI_OK &&
         stats.iSourceBlocks > 0 && stats.iSourceBlocks < stats.iBlocks && !stats.bLiveSourceFallback);
+    /* A cold range needs the heading's exact height, but no later blocks. */
+    xui_doc_range_t range;
+    xui_doc_rect_t rect;
     CHECK(xuiDocumentPrepareSourcePosition(first, middle + 5, XUI_DOC_AFTER, &candidate) == XUI_OK &&
-        xuiDocumentRendererLayout(r, 320, 0, 2000) == XUI_OK &&
+        xuiDocumentRendererLayout(r, 320, 0, 0) == XUI_OK);
+    range.tAnchor = candidate;
+    CHECK(xuiDocumentPrepareSourcePosition(first, middle + 6, XUI_DOC_BEFORE, &range.tCaret) == XUI_OK &&
+        xuiDocumentRendererGetRangeRects(r, &range, &rect, 1, &count) == XUI_OK && count == 1 &&
+        xuiDocumentRendererGetStats(r, &stats) == XUI_OK && stats.iMeasuredBlocks < stats.iBlocks);
+    CHECK(xuiDocumentRendererLayout(r, 320, 0, 2000) == XUI_OK &&
         xuiDocumentRendererGetCaretRect(r, &candidate, &caret) == XUI_OK &&
+        fabs(rect.x - caret.x) < .01 && fabs(rect.y - caret.y) < .01 &&
         xuiDocumentRendererHitTest(r, caret.x + .1, caret.y + caret.height / 2, &hit) == XUI_OK &&
         hit.iKind == XUI_DOC_POSITION_SOURCE && hit.iInputGeneration == candidate.iInputGeneration &&
         hit.iOffset == candidate.iOffset);
     /* The HTML block is root child 2. It must not be selected by byte 2
      * in the heading, and its own syntax has shifted with the pending edit. */
-    xui_doc_range_t range;
-    xui_doc_rect_t rect;
     uint64_t html = (uint64_t)(strstr(source, "<div>") - source) + 2;
     CHECK(xuiDocumentPrepareSourcePosition(first, 2, XUI_DOC_AFTER, &range.tAnchor) == XUI_OK &&
         xuiDocumentPrepareSourcePosition(first, 3, XUI_DOC_BEFORE, &range.tCaret) == XUI_OK &&

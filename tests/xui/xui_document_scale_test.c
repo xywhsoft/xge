@@ -2236,6 +2236,11 @@ static void source_unicode_cold_height(void)
     CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
     CHECK(xuiDocumentRendererGetStats(live_cold, &stats) == XUI_OK &&
         stats.iShapedBytes < bytes / 4);
+    CHECK(xuiDocumentRendererGetRangeRects(live_cold, &range, actual, 2,
+        &actual_count) == XUI_OK && actual_count == expected_count &&
+        fabs(actual[0].x - expected[0].x) < .01 && fabs(actual[0].y - expected[0].y) < .01 &&
+        xuiDocumentRendererGetStats(live_cold, &stats) == XUI_OK &&
+        stats.iShapedBytes < bytes / 4);
     patch.iSize = sizeof(patch); patch.iStart = patch.iEnd = 0;
     patch.sText = head; patch.iTextBytes = sizeof(head) - 1;
     CHECK(xuiDocumentPrepareSource(document, NULL, &patch, 1,
