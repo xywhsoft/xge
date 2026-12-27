@@ -56,20 +56,10 @@ int doc_render_reserve(void** data, size_t* capacity, size_t count, size_t item)
 {
     return doc_layout_reserve(NULL, data, capacity, count, item);
 }
-static int doc_layout_context_acquire(xui_document_renderer r,doc_render_block* block,uint64_t node,
+static int doc_layout_context_acquire(doc_render_block* block,uint64_t node,
     const char* source,size_t bytes,const doc_paragraph_span* spans,size_t count,doc_shape_context** out)
 {
     return doc_context_acquire(block,node,source,bytes,spans,count,XGE_ENABLE_HARFBUZZ,out);
-}
-static int doc_layout_cleanup_shape(xui_document_renderer renderer,xui_text_shape_t* shape,int prior)
-{
-    xui_context context=renderer->context;xerror* first=xrtTakeError();
-    xuiInternalContextCleanupOutcome(context,xuiTextShapeFreeChecked(shape),&prior,&first);
-    xrtSetErrorTake(first);return prior;
-}
-static int doc_layout_cleanup_end(xui_document_renderer renderer,xui_cleanup_receipt_t* receipt)
-{
-    return xuiInternalCleanupEnd(NULL,receipt);
 }
 static xui_document_renderer doc_layout_owner(xui_document_renderer r)
 {return r->lifecycle ? r->lifecycle:r;}
@@ -103,7 +93,7 @@ static int doc_layout_variant_free(xui_document_renderer r,doc_render_paint_vari
     doc_layout_variant_unlink(root,variant);
     for(size_t i=0;i<variant->span_count;++i){free(variant->spans[i].widths);free(variant->spans[i].offsets);}
     free(variant->spans);free(variant->span_map);free(variant->hyphens);free(variant->offsets);free(variant->bidi_offsets);free(variant->text);
-    xuiInternalTextBidiFree(variant->bidi);free(variant);return doc_layout_cleanup_end(r,&receipt);
+    xuiInternalTextBidiFree(variant->bidi);free(variant);return xuiInternalCleanupEnd(NULL,&receipt);
 }
 
 static int doc_layout_variants_free(xui_document_renderer r,doc_render_paint_variant* variants)
@@ -111,7 +101,7 @@ static int doc_layout_variants_free(xui_document_renderer r,doc_render_paint_var
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     while(variants){doc_render_paint_variant* next=variants->next;
         xuiInternalCleanupAdd(&receipt,doc_layout_variant_free(r,variants));variants=next;}
-    return doc_layout_cleanup_end(r,&receipt);
+    return xuiInternalCleanupEnd(NULL,&receipt);
 }
 static const doc_render_paint_variant* doc_layout_line_variant(const doc_render_block* block,size_t first,size_t end)
 {
@@ -203,7 +193,7 @@ int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
     b->shaped_revision = 0;
     b->admonition_font = NULL;
     b->cache_bytes = 0;
-    return doc_layout_cleanup_end(r,&receipt);
+    return xuiInternalCleanupEnd(NULL,&receipt);
 }
 static size_t doc_layout_array_bytes(const doc_render_block* b)
 {
@@ -357,7 +347,7 @@ int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
     b->measured = 0;
     b->reflow = 1;
     b->cache_bytes = doc_render_block_cache_bytes(b);
-    return doc_layout_cleanup_end(r,&receipt);
+    return xuiInternalCleanupEnd(NULL,&receipt);
 }
 int doc_layout_text_font(xui_document_renderer r,const xui_doc_attributes_t* a,uint32_t heading,xui_font* output)
 {
@@ -2016,7 +2006,7 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
         at += length;
     }
     {doc_shape_context* retained=NULL;
-        result=doc_layout_context_acquire(r,b,b->fragments[start].node,text,(size_t)bytes,NULL,0,&retained);
+        result=doc_layout_context_acquire(b,b->fragments[start].node,text,(size_t)bytes,NULL,0,&retained);
         if (result != XUI_OK) { free(text); return result; }
         b->layout_context=retained;
     }
@@ -2258,7 +2248,7 @@ static int doc_layout_block_prefix(xui_document_renderer r, doc_render_block* b,
         r->desc.fParagraphGap) * r->desc.fZoom;
     if (!reuse) {
         doc_render_block_free(r,b);
-        result=doc_layout_context_acquire(r,b,paragraph->id,projection.text,(size_t)projection.bytes,
+        result=doc_layout_context_acquire(b,paragraph->id,projection.text,(size_t)projection.bytes,
             projection.spans,(size_t)projection.count,&projection.shaping);
         if(result!=XUI_OK)goto done;
     }
@@ -2746,7 +2736,7 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
         doc_paragraph_projection projection = {0};
         if (ready) { projection = *ready; memset(ready, 0, sizeof(*ready)); }
         else result = doc_layout_projection_build(r, n, &projection);
-        if (result == XUI_OK) result=doc_layout_context_acquire(r,b,n->id,projection.text,(size_t)projection.bytes,
+        if (result == XUI_OK) result=doc_layout_context_acquire(b,n->id,projection.text,(size_t)projection.bytes,
             projection.spans,(size_t)projection.count,&projection.shaping);
         if (result != XUI_OK) { doc_layout_projection_free(&projection); return result; }
         b->layout_context=projection.shaping;

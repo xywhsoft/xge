@@ -515,7 +515,7 @@ static int doc_render_image_placeholder(xui_document_renderer r, doc_node* n,
     while (bytes && !doc_utf8(alt, bytes)) bytes--;
     if (!bytes) return XUI_OK;
     alt[bytes] = 0;
-    return xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=alt, .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,n).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, bounds, r->desc.iImageTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+    return xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=alt, .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,n).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, bounds, r->desc.iImageTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 }
 
 /* SOURCE rows keep layout ownership in an implicit treap. A source edit only
@@ -4172,8 +4172,7 @@ static uint32_t doc_render_text_background(xui_document_renderer r, const xui_do
     if (doc_background_color_set(attrs)) return attrs->iBackgroundColor;
     return attrs->iMarks & XUI_DOC_HIGHLIGHT ? r->desc.iHighlightColor : 0;
 }
-static int doc_render_decoration_line(xui_document_renderer r,
-    xui_draw_context draw, const xui_font_metrics_t* metrics,
+static int doc_render_decoration_line(xui_draw_context draw, const xui_font_metrics_t* metrics,
     double left, double right, double baseline, double height,
     uint32_t color, int strike)
 {
@@ -4194,14 +4193,14 @@ static int doc_render_run_decorations(xui_document_renderer r,
     xui_font_metrics_t metrics = {0}; int result = XUI_OK;
     uint32_t marks = run->attrs.iMarks;
     double baseline = rect.fY + (run->shape.fAscent > 0 ? run->shape.fAscent : rect.fH * .8);
-    if (!((marks & (XUI_DOC_UNDERLINE | XUI_DOC_LINK | XUI_DOC_STRIKE)))) return XUI_OK;
+    if (!(marks & (XUI_DOC_UNDERLINE | XUI_DOC_LINK | XUI_DOC_STRIKE))) return XUI_OK;
     if (xuiInternalXgeFontGetMetrics(run->font, &metrics) != XUI_OK)
         memset(&metrics, 0, sizeof(metrics));
     if (marks & (XUI_DOC_UNDERLINE | XUI_DOC_LINK))
-        result = doc_render_decoration_line(r, draw, &metrics, rect.fX,
+        result = doc_render_decoration_line(draw, &metrics, rect.fX,
             rect.fX + rect.fW, baseline, rect.fH, color, 0);
     if (result == XUI_OK && (marks & XUI_DOC_STRIKE))
-        result = doc_render_decoration_line(r, draw, &metrics, rect.fX,
+        result = doc_render_decoration_line(draw, &metrics, rect.fX,
             rect.fX + rect.fW, baseline, rect.fH, color, 1);
     return result;
 }
@@ -4210,8 +4209,7 @@ typedef struct doc_decoration_segment {
     uint32_t color;
     int active;
 } doc_decoration_segment;
-static int doc_render_decoration_extend(xui_document_renderer r,
-    xui_draw_context draw, const xui_font_metrics_t* metrics,
+static int doc_render_decoration_extend(xui_draw_context draw, const xui_font_metrics_t* metrics,
     doc_decoration_segment* segment, double left, double right,
     double baseline, double height, uint32_t color, int strike)
 {
@@ -4219,7 +4217,7 @@ static int doc_render_decoration_extend(xui_document_renderer r,
     if (right <= left) return XUI_OK;
     if (segment->active && (segment->color != color || left > segment->right + .001 ||
         right < segment->left - .001)) {
-        result = doc_render_decoration_line(r, draw, metrics, segment->left,
+        result = doc_render_decoration_line(draw, metrics, segment->left,
             segment->right, baseline, height, segment->color, strike);
         segment->active = 0;
     }
@@ -4269,7 +4267,7 @@ static int doc_render_group_decorations(xui_document_renderer r,
             right = doc_render_grapheme_rect(block, head, tail, top);
             for (type = 0; type < 2; type++) {
                 if (!(marks & (type ? XUI_DOC_STRIKE : XUI_DOC_UNDERLINE | XUI_DOC_LINK))) continue;
-                result = doc_render_decoration_extend(r, draw, &metrics, &segments[type],
+                result = doc_render_decoration_extend(draw, &metrics, &segments[type],
                     floor(ox + fmin(left.x, right.x) + .5),
                     floor(ox + fmax(left.x + left.width, right.x + right.width) + .5),
                     baseline, group->line_height, color, type);
@@ -4279,36 +4277,12 @@ static int doc_render_group_decorations(xui_document_renderer r,
         i = end;
     }
     for (type = 0; type < 2; type++) if (segments[type].active) {
-        result = doc_render_decoration_line(r, draw, &metrics,
+        result = doc_render_decoration_line(draw, &metrics,
             segments[type].left, segments[type].right, baseline,
             group->line_height, segments[type].color, type);
         if (result != XUI_OK) return result;
     }
     return XUI_OK;
-}
-/* A drawText-only group can keep the complete shaping context. Uniform color
- * needs one call; different colors use disjoint visual grapheme intervals.
- * The first visible source fragment owns a grapheme spanning styled nodes.
- * This spatial fallback cannot reproduce per-glyph ink coloring at an overlap;
- * a native drawTextSpans backend remains the exact glyph-color path. */
-static int doc_render_group_color_unit(const doc_render_block* block,
-    const doc_render_paint_group* group, size_t at, size_t* end)
-{
-    size_t first;
-    uint64_t bytes = 0;
-    doc_render_grapheme(block, at, &first, end);
-    if (first < group->first_fragment || *end > group->end_fragment) return -1;
-    if (group->display_ends) {
-        size_t begin = at - group->first_fragment;
-        bytes = group->display_ends[*end - group->first_fragment - 1] -
-            (begin ? group->display_ends[begin - 1] : 0);
-    } else {
-        size_t i;
-        for (i = at; i < *end; i++) bytes +=
-            block->fragments[i].kind == XUI_DOC_SOFT_BREAK ? 1 :
-            doc_fragment_paint_bytes(&block->fragments[i]);
-    }
-    return bytes != 0;
 }
 static int doc_render_group_text(const doc_render_block* block, const doc_render_paint_group* group,
     xui_draw_context draw, xui_rect_t rect, uint32_t color, float offset,
@@ -4495,7 +4469,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             xui_rect_t rect = doc_render_rect(ox + b->indent, top,
                 fmax(1, r->width - b->indent), b->height);
             if (quote && quote->info && doc_render_visible(rect, clip)) {
-                result = xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=b->admonition_font, .sText=doc_string(quote->info), .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,quote).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP | XUI_TEXT_ALIGN_MIDDLE) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, rect, r->desc.iQuoteBorderColor ? r->desc.iQuoteBorderColor : r->desc.iTextColor, XUI_TEXT_CLIP | XUI_TEXT_ALIGN_MIDDLE);
+                result = xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=b->admonition_font, .sText=doc_string(quote->info), .iTextSize=-1, .sLanguage=doc_effective_text_attrs(r->snapshot->state,quote).sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, rect, r->desc.iQuoteBorderColor ? r->desc.iQuoteBorderColor : r->desc.iTextColor, XUI_TEXT_CLIP | XUI_TEXT_ALIGN_MIDDLE);
                 if (result != XUI_OK) break;
             }
         }
@@ -4509,7 +4483,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 xuiInternalDrawRectStroke(draw, rect, 1, r->desc.iTableBorderColor);
             }
         }
-        if (b->marker_text[0]) xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=b->marker_text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, doc_render_rect(ox + fmax(0, b->indent - r->desc.fIndent * r->desc.fZoom), top, r->desc.fIndent * r->desc.fZoom, 24 * r->desc.fZoom), r->desc.iTextColor, XUI_TEXT_CLIP);
+        if (b->marker_text[0]) xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=b->marker_text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, doc_render_rect(ox + fmax(0, b->indent - r->desc.fIndent * r->desc.fZoom), top, r->desc.fIndent * r->desc.fZoom, 24 * r->desc.fZoom), r->desc.iTextColor, XUI_TEXT_CLIP);
         /* If the block has fewer runs than visible fragments, check the
          * final run styles once before walking individual graphemes. */
         size_t background_start = first_fragment, background_end = end_fragment;
@@ -4670,7 +4644,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                         if (b->fragments[end - 1].flags & DOC_HYPHEN_USED) display[bytes++] = '-';
                         display[bytes] = 0; text = display;
                     } else run->text[text_end - run->base_offset] = 0;
-                    result = xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=run->font, .sText=text, .iTextSize=-1, .sLanguage=run->attrs.sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP | (0)) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, paint_rect, color, XUI_TEXT_CLIP | (0));
+                    result = xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=run->font, .sText=text, .iTextSize=-1, .sLanguage=run->attrs.sLanguage, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, paint_rect, color, XUI_TEXT_CLIP);
                     run->text[text_end - run->base_offset] = terminator;
                     free(display);
                     if (result == XUI_OK) result = doc_render_run_decorations(r, run, draw, rect, color);
