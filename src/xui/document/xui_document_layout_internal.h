@@ -34,13 +34,13 @@ typedef struct doc_render_run {
 } doc_render_run;
 typedef struct doc_fragment {
     uint64_t node, start, end;
-    uint32_t kind, run, flags;
+    uint32_t run, flags;
     uint32_t break_style_run; /* Only explicit SoftBreak/HardBreak atoms use this font/marks run. */
+    uint8_t kind, bidi_level, bidi_active, bidi_base;
     double x, y, width, height, baseline;
     double hyphen_width;
-    size_t bidi_start, bidi_end; /* Private paragraph UTF-8 projection. */
+    uint32_t bidi_start, bidi_end; /* Paragraph and code projections are limited to INT_MAX bytes. */
     size_t line_end; /* Exclusive row end. Only the head is authoritative on line_lazy rows. */
-    uint8_t bidi_level, bidi_active, bidi_base;
 } doc_fragment;
 static inline uint32_t doc_fragment_paint_run(const doc_fragment* fragment)
 {

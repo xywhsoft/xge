@@ -732,7 +732,7 @@ static int doc_layout_break_flags(doc_render_block* block, doc_fragment* f,
     if (map[end] & XUI_LB_EMERGENCY) f->flags |= DOC_EMERGENCY_BREAK;
     /* paint_group resolves levels for the whole pending range, including
      * any last line resumed from a previously laid out prefix. */
-    f->bidi_start = (size_t)begin; f->bidi_end = (size_t)end;
+    f->bidi_start = (uint32_t)begin; f->bidi_end = (uint32_t)end;
     f->bidi_active = bidi != NULL; f->bidi_level = 0;
     return !!(f->flags & DOC_GRAPHEME_JOIN);
 }
