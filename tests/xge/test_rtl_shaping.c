@@ -90,6 +90,7 @@ static void geometry(float size)
     reference(XGE_TEST_OPENTYPE_FIXTURE,&font,"\xd7\x90 \xd7\x91",&run);
     CHECK(xgeGlyphRunHitTest(&run,1400*s,0,&at,&trailing)==XGE_OK && at==0 && !trailing);
     CHECK(xgeGlyphRunHitTest(&run,870*s,0,&at,&trailing)==XGE_OK && at==0 && trailing);
+    CHECK(xgeGlyphRunHitTest(&run,run.pGlyphs[0].fVisualX,0,&at,&trailing)==XGE_OK && at==0 && trailing);
     CHECK(xgeGlyphRunHitTest(&run,590*s,0,&at,&trailing)==XGE_OK && at==3 && !trailing);
     CHECK(xgeGlyphRunHitTest(&run,-10*s,0,&at,&trailing)==XGE_OK && at==3 && trailing); xgeGlyphRunFree(&run);
     run=shape(&font,"\xd7\x90\xd6\xb0 \xd7\x91");
@@ -102,6 +103,10 @@ static void geometry(float size)
     run=shape(&font,"\xd7\x90\r\n\xd7\x90 \xd7\x91"); CHECK(run.iGlyphCount==5 && run.pGlyphs[1].iFlags==XGE_GLYPH_POSITION_LINE_BREAK);
     near(run.pGlyphs[0].fVisualX,0); near(run.pGlyphs[2].fVisualX,850*s);
     CHECK(xgeGlyphRunHitTest(&run,1400*s,run.fLineHeight+1,&at,&trailing)==XGE_OK && at==4 && !trailing); xgeGlyphRunFree(&run);
+    run=shape(&font,"\xd7\x90\r\n\n\xd7\x91");
+    CHECK(xgeGlyphRunHitTest(&run,0,run.fLineHeight+1,&at,&trailing)==XGE_OK && at==4 && !trailing);
+    CHECK(xgeGlyphRunHitTest(&run,0,2*run.fLineHeight+1,&at,&trailing)==XGE_OK && at==5 && trailing);
+    xgeGlyphRunFree(&run);
     xgeFontFree(&font);
     {
         xge_font_t arabic={0}; const char* text="\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85";

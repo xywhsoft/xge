@@ -410,7 +410,6 @@ int xgeGlyphRunHitTest(const xge_glyph_run_t* pRun, float fX, float fY, uint32_t
 	const xge_glyph_position_t* pPosition;
 	float fPenX;
 	int iTargetLine;
-	int iLine;
 	int i;
 	int j;
 	float fAdvance;
@@ -419,60 +418,42 @@ int xgeGlyphRunHitTest(const xge_glyph_run_t* pRun, float fX, float fY, uint32_t
 	if ( (pRun == NULL) || (pCluster == NULL) || (pTrailing == NULL) || !isfinite(fX) || !isfinite(fY) ) return XGE_ERROR_INVALID_ARGUMENT;
 	line = (pRun->fLineHeight > 0.0f) ? floor((double)fY / pRun->fLineHeight) : 0;
 	iTargetLine = line <= 0 ? 0 : line >= INT_MAX ? INT_MAX : (int)line;
+	/* Prior lines need only their break markers, not cluster advances. */
+	for ( i = 0; i < pRun->iGlyphCount && iTargetLine; i++ ) {
+		if ( pRun->pGlyphs[i].iFlags & XGE_GLYPH_POSITION_LINE_BREAK ) iTargetLine--;
+	}
 	if ( pRun->iFlags & XGE_TEXT_SHAPE_RTL ) {
-		float nearest = INFINITY; int found = 0;
-		iLine = 0; *pCluster = (uint32_t)pRun->iTextSize; *pTrailing = 0;
-		for ( i = 0; i < pRun->iGlyphCount; i = j ) {
+		float nearest = INFINITY;
+		for ( ; i < pRun->iGlyphCount; i = j ) {
 			pPosition = &pRun->pGlyphs[i];
-			if ( pPosition->iFlags & XGE_GLYPH_POSITION_LINE_BREAK ) {
-				if ( iLine == iTargetLine ) {
-					if ( !found ) *pCluster = pPosition->iCluster;
-					return XGE_OK;
-				}
-				iLine++; j = i + 1; continue;
-			}
+			if ( pPosition->iFlags & XGE_GLYPH_POSITION_LINE_BREAK ) break;
 			fAdvance = xgeInternalGlyphClusterAdvance(pRun, i, &j);
-			if ( iLine == iTargetLine ) {
-				float left = pPosition->fVisualX, right = left + fAdvance;
-				float distance = fX < left ? left - fX : fX > right ? fX - right : 0;
-				if ( distance < nearest ) {
-					nearest = distance; found = 1; *pCluster = pPosition->iCluster;
-					*pTrailing = fX < left + fAdvance * .5f;
-				}
+			float left = pPosition->fVisualX, right = left + fAdvance;
+			float distance = fX < left ? left - fX : fX > right ? fX - right : 0;
+			if ( distance < nearest ) {
+				*pCluster = pPosition->iCluster;
+				*pTrailing = fX < left + fAdvance * .5f;
+				if ( distance == 0 ) return XGE_OK; /* First cluster wins ties. */
+				nearest = distance;
 			}
 		}
-		return XGE_OK;
-	}
-	fPenX = 0.0f;
-	iLine = 0;
-	for ( i = 0; i < pRun->iGlyphCount; i++ ) {
-		pPosition = &pRun->pGlyphs[i];
-		if ( (pPosition->iFlags & XGE_GLYPH_POSITION_LINE_BREAK) != 0 ) {
-			if ( iLine == iTargetLine ) {
+		if ( nearest < INFINITY ) return XGE_OK;
+	} else {
+		fPenX = 0.0f;
+		for ( ; i < pRun->iGlyphCount; i = j ) {
+			pPosition = &pRun->pGlyphs[i];
+			if ( pPosition->iFlags & XGE_GLYPH_POSITION_LINE_BREAK ) break;
+			fAdvance = xgeInternalGlyphClusterAdvance(pRun, i, &j);
+			float middle = fPenX + fAdvance * .5f;
+			if ( fX <= middle || fX <= fPenX + fAdvance ) {
 				*pCluster = pPosition->iCluster;
-				*pTrailing = 0;
+				*pTrailing = fX > middle;
 				return XGE_OK;
 			}
-			iLine++;
-			fPenX = 0.0f;
-			continue;
+			fPenX += fAdvance;
 		}
-		if ( iLine != iTargetLine ) continue;
-		fAdvance = xgeInternalGlyphClusterAdvance(pRun, i, &j);
-		if ( fX <= (fPenX + fAdvance * 0.5f) ) {
-			*pCluster = pPosition->iCluster;
-			*pTrailing = 0;
-			return XGE_OK;
-		}
-		if ( fX <= (fPenX + fAdvance) ) {
-			*pCluster = pPosition->iCluster;
-			*pTrailing = 1;
-			return XGE_OK;
-		}
-		fPenX += fAdvance;
-		i = j - 1;
 	}
-	*pCluster = (uint32_t)pRun->iTextSize;
+	*pCluster = i < pRun->iGlyphCount ? pRun->pGlyphs[i].iCluster : (uint32_t)pRun->iTextSize;
 	*pTrailing = 0;
 	return XGE_OK;
 }
