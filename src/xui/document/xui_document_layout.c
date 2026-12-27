@@ -2905,9 +2905,11 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
         for (size_t i = run + count; i < runs; i++) {
             b->runs[i].first_fragment += delta; b->runs[i].end_fragment += delta;
         }
-        for (size_t i = 0; i < b->line_count; i++) {
-            if (b->lines[i].first >= end) b->lines[i].first += delta;
-            if (b->lines[i].end >= end) b->lines[i].end += delta;
+        /* Row ends are nondecreasing even when cells span several rows. */
+        for (size_t i = b->line_count; i && b->lines[i - 1].end >= end; ) {
+            doc_render_line* line = &b->lines[--i];
+            if (line->first >= end) line->first += delta;
+            line->end += delta;
         }
     }
     /* New records still refer to the appended tail. Other records after
