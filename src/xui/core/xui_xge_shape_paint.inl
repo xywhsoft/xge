@@ -212,7 +212,7 @@ int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
             clip=(xge_rect_t){left,top,right-left,bottom-top};
         }
         if(clip.fW<=0 || clip.fH<=0){if(native!=small)xrtFree(native);return XUI_OK;}
-        xgeFlush();xgeClipSet(clip);clipped=1;
+        xgeClipSet(clip);clipped=1;
     }else if(!pending || !*pending)xgeFlush();
     xgeGlyphRunDrawSpans(&view,(float)rect.fX+offset-origin,rect.fY,color,
         XGE_DRAW_SCREEN_SPACE | (offset!=0 || origin!=0?XGE_DRAW_TEXT_SUBPIXEL_X:0),native,count);
@@ -224,9 +224,10 @@ int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
             xgeShapeLinePx((float)rect.fX+offset,y,(float)rect.fX+offset+width,y,metrics.fUnderlineThickness,color);
         }
     }
-    if(pending && !clipped)*pending=true;
-    else xgeFlush();
+    /* Setting or clearing the scissor already flushes queued text. */
     if(clipped){if(had_clip)xgeClipSet(saved);else xgeClipClear();}
+    else if(pending)*pending=true;
+    else xgeFlush();
     if(native!=small)xrtFree(native);
     __xuiXgeDrawMarkDirty(draw);return XUI_OK;
 }

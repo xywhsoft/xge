@@ -773,7 +773,6 @@ static int __xuiXgeClearRectLocal(xui_rect_t tRect, uint32_t iColor)
 	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) {
 		return XGE_OK;
 	}
-	(void)xgeFlush();
 	xgeClipSetPixels(__xuiXgePixelRect(tRect));
 	xgeClear(iColor);
 	xgeClipClear();
@@ -2293,7 +2292,6 @@ int xuiInternalDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTex
 				tClip.fH = fBottom - fTop;
 			}
 			if ( tClip.fW > 0.0f && tClip.fH > 0.0f ) {
-				xgeFlush();
 				xgeClipSet(tClip);
 				bClip = 1;
 			}
@@ -2313,8 +2311,7 @@ int xuiInternalDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTex
 		else if ( iFlags & XUI_TEXT_ALIGN_MIDDLE )
 			fTextY += (float)xuiInternalPixelFloor((float)(tRect.fH - iTextHeight) * 0.5f);
 		if ( (iFlags & XUI_TEXT_CLIP) == 0 || bClip ) {
-			/* Match the existing clipped-text submission boundaries even
-			 * when the caller's viewport clip needs no item-edge clip. */
+			/* Clip changes already flush on both sides of the text. */
 			if ( (iFlags & XUI_TEXT_CLIP) == 0 ) xgeFlush();
 			xgeGlyphRunDrawSpans(&tRun, fTextX, fTextY, iColor,
 				XGE_DRAW_SCREEN_SPACE | (pTextItem->fDrawOffsetX!=0 ? XGE_DRAW_TEXT_SUBPIXEL_X : 0), pXgeSpans, iSpanCount);
@@ -2334,7 +2331,6 @@ int xuiInternalDrawTextSpans(xui_draw_context pDraw, const xui_text_item_t* pTex
 			if ( (iFlags & XUI_TEXT_CLIP) == 0 ) xgeFlush();
 		}
 		if ( bClip ) {
-			xgeFlush();
 			if ( bOldClip ) xgeClipSet(tOldClip);
 			else xgeClipClear();
 		}
@@ -2369,7 +2365,6 @@ int xuiInternalDrawClipSet(xui_draw_context pDraw, xui_rect_t tRect)
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 
-	(void)xgeFlush();
 	xgeClipSetPixels(__xuiXgePixelRect(__xuiScaleRect(tRect, pDraw->fScale)));
 	return XGE_OK;
 }
@@ -2380,7 +2375,6 @@ int xuiInternalDrawClipClear(xui_draw_context pDraw)
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 
-	(void)xgeFlush();
 	xgeClipClear();
 	return XGE_OK;
 }
