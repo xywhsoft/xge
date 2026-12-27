@@ -2821,8 +2821,23 @@ static xui_doc_rect_t doc_render_grapheme_caret(xui_document_renderer renderer,
     rect.width = 1;
     return rect;
 }
+static inline size_t doc_render_row_start(const doc_render_block* block, size_t low, size_t at, uint64_t* visits)
+{
+    size_t high = at, end = at + block->fragments[at].line_remaining;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (visits) (*visits)++;
+        if (middle + block->fragments[middle].line_remaining < end) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+static size_t doc_render_row_first(const doc_render_block* block, size_t at)
+{
+    return doc_render_row_start(block, 0, at, NULL);
+}
 static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
-    double x, double y, int smallest, size_t* first, size_t* end)
+    double x, double y, bool* ordered, size_t* first, size_t* end)
 {
     const doc_box* best = NULL;
     doc_box_ranges boxes;
@@ -2832,9 +2847,12 @@ static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
     for (int k = 0; k < 2; k++) {
         for (size_t i = boxes.first[k]; i < boxes.end[k]; i++) {
             const doc_box* box = &b->boxes[i];
-            if (box->kind != XUI_DOC_CELL || x < box->x || x >= box->x + box->width ||
+            if (box->kind != XUI_DOC_CELL) continue;
+            /* The first range contains nested cells, or the entire unindexed table. */
+            if (ordered && k == 0) *ordered = false;
+            if (x < box->x || x >= box->x + box->width ||
                 y < top + box->y || y >= top + box->y + box->height) continue;
-            if (!smallest) return box;
+            if (!ordered) return box;
             if (!best || box->width * box->height < best->width * best->height) best = box;
         }
     }
@@ -2871,7 +2889,8 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
     if (result != XUI_OK) return result;
     result = doc_render_cover_line(r, index, b, x, 0);
     if (result != XUI_OK) return result;
-    const doc_box* box = doc_render_cell_at(b, top, x, y, 1, &first, &end);
+    bool ordered = true;
+    const doc_box* box = doc_render_cell_at(b, top, x, y, &ordered, &first, &end);
     if (box) {
         cell = box->node;
         /* Each cell emits one contiguous range, including any nested table.
@@ -2885,27 +2904,38 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         while (first < end) {
             const doc_fragment* f = &b->fragments[end - 1];
             r->stats.iHitFragmentsExamined++;
-            if (doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
+            if (f->node == b->fragments[first].node || doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
             end = f->run == UINT32_MAX ? end - 1 : b->runs[f->run].first_fragment;
         }
-        /* Wrapped text in one leaf stays in vertical order after the cell
-         * moves. Only narrow to a confirmed row head and an interior hit.
-         * Padding, shared edges and mixed content keep the distance search. */
-        if (first < end && b->fragments[first].line_remaining < end - first &&
-            b->fragments[first].kind == XUI_DOC_TEXT && b->fragments[first].node == b->fragments[end - 1].node) {
+        /* Lines in a flat cell do not overlap. Glyphs within a line can
+         * have different heights, so retain the adjacent rows at a gap or tie. */
+        if (first < end && b->fragments[first].line_remaining < end - first) {
             const doc_fragment* f = b->fragments;
+            bool single = f[first].kind == XUI_DOC_TEXT && f[first].node == f[end - 1].node;
+            if (!ordered && !single) goto nearest;
             size_t lo = first, hi = end;
+            /* Mixed sizes can round a shared baseline or edge in either direction. */
+            double tolerance = single ? 0 : .001;
             while (lo < hi) {
                 size_t mid = lo + (hi - lo) / 2;
                 r->stats.iHitFragmentsExamined++;
-                if (top + f[mid].y + f[mid].height < y) lo = mid + 1;
+                if (top + f[mid].y + f[mid].height < y - tolerance) lo = mid + 1;
                 else hi = mid;
             }
-            r->stats.iHitFragmentsExamined += (lo < end) + (lo > first && lo < end);
-            if (lo < end && (lo == first || f[lo - 1].line_remaining == 1) &&
-                top + f[lo].y < y && y < top + f[lo].y + f[lo].height) {
-                first = lo; end = lo + f[lo].line_remaining;
+            r->stats.iHitFragmentsExamined += (lo < end) + (lo > first);
+            bool head = lo == first || f[lo - 1].line_remaining == 1;
+            bool inside = lo < end && head && top + f[lo].y < y - tolerance &&
+                y + tolerance < top + f[lo].y + f[lo].height;
+            if (inside) first = lo;
+            else if (lo > first) first = doc_render_row_start(b, first, lo - 1, &r->stats.iHitFragmentsExamined);
+            if (lo < end) {
+                size_t next = lo + f[lo].line_remaining;
+                if (next < end && y + tolerance >= top + f[lo].y + f[lo].height)
+                    next += f[next].line_remaining;
+                end = next;
             }
+            /* Keep the distance tie-break for mixed runs, gaps and shared edges. */
+            if (!single || !inside) goto nearest;
         }
     } else if (b->box_count && b->boxes[b->box_count - 1].table) {
         /* Outside a table, preserve nearest-text hits across padded rows. */
@@ -2915,6 +2945,7 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
         best = doc_render_first_at_x(b, first, end, x, 1, &r->stats.iHitFragmentsExamined);
         goto resolved;
     }
+nearest:
     for (i = first; i < end; i++) {
         doc_fragment* f = &b->fragments[i];
         r->stats.iHitFragmentsExamined++;
@@ -3041,7 +3072,7 @@ static int doc_impl_HitTestCell(xui_document_renderer r, double x, double y, xui
     if (!r->count || x < 0 || y < 0) return XUI_ERROR_NOT_FOUND;
     result = doc_render_hit_block(r, y, &index, &block, &top);
     if (result != XUI_OK) return result;
-    const doc_box* box = doc_render_cell_at(block, top, x, y, 0, &first, &end);
+    const doc_box* box = doc_render_cell_at(block, top, x, y, NULL, &first, &end);
     return box ? doc_render_cell_hit(r, box, top, out) : XUI_ERROR_NOT_FOUND;
 }
 static const doc_box* doc_render_cell_box(const doc_render_block* block, uint64_t cell)
@@ -3705,16 +3736,6 @@ static int doc_render_horizontal_row_range(xui_document_renderer r,
     doc_render_position(r, block->node, stop, &range.tCaret);
     range.tCaret.iAffinity = XUI_DOC_BEFORE;
     *out = range; return XUI_OK;
-}
-static size_t doc_render_row_first(const doc_render_block* block, size_t at)
-{
-    size_t low = 0, high = at, end = at + block->fragments[at].line_remaining;
-    while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        if (middle + block->fragments[middle].line_remaining < end) low = middle + 1;
-        else high = middle;
-    }
-    return low;
 }
 static int doc_render_caret_row(xui_document_renderer r, doc_render_block* block,
     const xui_doc_position_t* position, size_t* first, size_t* end)
