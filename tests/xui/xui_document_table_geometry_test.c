@@ -175,6 +175,24 @@ static void table_text_after_row_relocation(xui_context context,
         if (!edit_narrow || i != 1) CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK);
         CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
     }
+    /* This text was inserted in row zero after the last row. A color
+     * change must find it even though the run IDs are out of order. */
+    xui_document_change_set colors;
+    xui_doc_attributes_t tint = {.iBackgroundColor = 0x19aaddff};
+    uint64_t shaped = stats.iShapedBytes;
+    CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
+        xuiDocumentTxnSetAttributes(txn, inserted, &tint) == XUI_OK &&
+        xuiDocumentTxnCommit(txn, &colors) == XUI_OK);
+    xuiDocumentTxnRelease(txn);
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
+        xuiDocumentRendererSetSnapshot(renderer, snapshot, colors) == XUI_OK);
+    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(colors);
+    xuiTestSurfaceReset(target);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
+        xuiDocumentRendererDraw(renderer, draw, 0, 0, (xui_rect_t){0, 0, 160, 160}, NULL, 0) == XUI_OK &&
+        proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
+        xuiTestSurfaceGetRectFillColorCount(target, tint.iBackgroundColor) > 0 &&
+        xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iShapedBytes == shaped);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Table row index bounds drawing and text hits across merged rows");
 }

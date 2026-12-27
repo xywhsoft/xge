@@ -2808,7 +2808,7 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     doc_state* state = r->snapshot->state;
     doc_node* text = doc_index_get(state->index, b->table_edit);
     doc_node* p = text ? doc_index_get(state->index, text->parent) : NULL;
-    size_t run = 0, box = 0, context = 0;
+    size_t box = 0, context = 0;
     size_t group_first, group_end, seed_first, seed_end;
     size_t runs = b->run_count, groups = b->paint_group_count, seeds = b->paint_seed_count;
     size_t previous = b->fragment_count;
@@ -2820,16 +2820,8 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
      * run per child, without objects, explicit breaks or long-text slices. */
     uint64_t head = doc_seq_get_id(p->children, 0);
     size_t count = (size_t)doc_seq_size(p->children);
-    /* In append order, IDs increase and a simple paragraph has one run,
-     * context and box. After edits an index is only a hint. Check each ID. */
-    size_t limit = runs;
-    while (run < limit) {
-        size_t mid = run + (limit - run) / 2;
-        if (b->runs[mid].node < head) run = mid + 1;
-        else limit = mid;
-    }
-    if (run == runs || b->runs[run].node != head) run = 0;
-    while (run < runs && b->runs[run].node != head) run++;
+    /* A simple paragraph has one run, context and box. Verify each ID. */
+    size_t run = doc_render_run_start(b, head);
     if (run < b->context_count && b->contexts[run]->node == p->id) context = run;
     while (context < b->context_count && b->contexts[context]->node != p->id) context++;
     if (context < b->box_count && b->boxes[context].node == p->id) box = context;

@@ -1764,21 +1764,23 @@ int doc_render_metric_style_change(xui_document_change_set changes)
     }
     return 0;
 }
-static int doc_render_paint_only_change(xui_document_change_set changes)
+/* A node's runs are contiguous, but edits can reorder node IDs. Accept a
+ * binary search only on an exact hit and keep short prefix scans cheap. */
+size_t doc_render_run_start(const doc_render_block* b, uint64_t node)
 {
-    uint64_t i;
-    if (!changes || changes->flags != XUI_DOC_CHANGE_STYLE || !changes->count ||
-        doc_render_metric_style_change(changes)) return 0;
-    for (i = 0; i < changes->count; i++) {
-        const xui_doc_operation_t* op = &changes->ops[i];
-        doc_node* before = doc_index_get(changes->before->index, op->iNodeId);
-        doc_node* after = doc_index_get(changes->after->index, op->iNodeId);
-        if (op->iKind != XUI_DOC_OP_ATTRIBUTES || op->iFlags != XUI_DOC_CHANGE_STYLE ||
-            !before || !after || before->kind != after->kind ||
-            (after->kind != XUI_DOC_TEXT && after->kind != XUI_DOC_PARAGRAPH &&
-             after->kind != XUI_DOC_HEADING && after->kind != XUI_DOC_CELL)) return 0;
+    enum { prefix = 16 };
+    size_t low = prefix, high = b->run_count;
+    if (high > 2 * prefix && b->runs[prefix - 1].node < node) {
+        while (low < high) {
+            size_t mid = low + (high - low) / 2;
+            if (b->runs[mid].node < node) low = mid + 1;
+            else high = mid;
+        }
+        if (low < b->run_count && b->runs[low].node == node) return low;
     }
-    return 1;
+    low = 0;
+    while (low < b->run_count && b->runs[low].node != node) low++;
+    return low;
 }
 static size_t doc_render_find_text(xui_document_renderer r, uint64_t id, uint64_t offset, uint32_t affinity)
 {
@@ -1903,6 +1905,7 @@ XUI_API void xuiDocumentRendererRelease(xui_document_renderer r)
 static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s, xui_document_change_set changes)
 {
     int rebuild, promote, paint_only; size_t i;
+    doc_node* single_text = NULL;
     if (!r || !s) return XUI_ERROR_INVALID_ARGUMENT;
     if (r->mode != XUI_DOC_VISUAL && s->state->profile != XUI_DOCUMENT_MARKDOWN) return XUI_ERROR_UNSUPPORTED;
     if (!r->input && r->snapshot && r->snapshot->state == s->state &&
@@ -1917,19 +1920,29 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
         (changes->flags & (XUI_DOC_CHANGE_SOURCE | XUI_DOC_CHANGE_RESET)) ||
         ((changes->flags & XUI_DOC_CHANGE_STRUCTURE) &&
             !(r->mode == XUI_DOC_VISUAL && doc_render_inline_style_splits(changes))));
+    paint_only = !rebuild && !promote && r->mode == XUI_DOC_VISUAL &&
+        changes->flags == XUI_DOC_CHANGE_STYLE && changes->count;
     if (!rebuild && !promote) for (i = 0; i < changes->count; i++) {
-        size_t index = doc_render_find(r, changes->ops[i].iNodeId);
-        doc_node* changed = doc_index_get(s->state->index, changes->ops[i].iNodeId);
+        const xui_doc_operation_t* op = &changes->ops[i];
+        size_t index = doc_render_find(r, op->iNodeId);
+        doc_node* changed = doc_index_get(s->state->index, op->iNodeId);
         /* Root/quote/list attributes can affect many descendant blocks.
          * They have no block entry of their own; dropping just an indexed
          * ancestor would leave inherited font/language measurements stale. */
-        if ((changes->ops[i].iFlags & XUI_DOC_CHANGE_STYLE) && changed &&
+        if ((op->iFlags & XUI_DOC_CHANGE_STYLE) && changed &&
             (changed->kind == XUI_DOC_ROOT ||
              (index == SIZE_MAX && doc_seq_size(changed->children)))) { rebuild = 1; break; }
         if (index != SIZE_MAX && r->blocks[index].code_slice) { rebuild = 1; break; }
+        if (paint_only) {
+            if (op->iKind != XUI_DOC_OP_ATTRIBUTES || op->iFlags != XUI_DOC_CHANGE_STYLE || !changed)
+                paint_only = 0;
+            else if (changed->kind == XUI_DOC_TEXT) {
+                if (changes->count == 1) single_text = changed;
+            } else if (changed->kind != XUI_DOC_PARAGRAPH && changed->kind != XUI_DOC_HEADING &&
+                changed->kind != XUI_DOC_CELL) paint_only = 0;
+        }
     }
-    paint_only = !rebuild && !promote && r->mode == XUI_DOC_VISUAL &&
-        doc_render_paint_only_change(changes);
+    paint_only = paint_only && !rebuild && !doc_render_metric_style_change(changes);
     if (rebuild) {
         struct xui_document_renderer_t next = {0}; int result;
         next.lifecycle=doc_renderer_root(r); next.context = r->context; next.group = r->group;
@@ -1994,6 +2007,13 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
             if (index == SIZE_MAX || index == previous) continue;
             previous = index;
             block = &r->blocks[index];
+            /* Text colors affect only this leaf, including all its layout slices. */
+            if (single_text) {
+                j = doc_render_run_start(block, single_text->id);
+                while (j < block->run_count && block->runs[j].node == single_text->id)
+                    block->runs[j++].attrs = doc_effective_text_attrs(s->state, single_text);
+                continue;
+            }
             for (j = 0; j < block->run_count; j++) {
                 doc_render_run* run = &block->runs[j];
                 doc_node* node = doc_index_get(s->state->index, run->node);
@@ -3187,25 +3207,13 @@ static int doc_impl_GetNodeRect(xui_document_renderer r, xui_doc_node_id id, xui
 static doc_fragment* doc_render_caret_fragment(xui_document_renderer r,
     doc_render_block* b, const xui_doc_position_t* p)
 {
-    enum { prefix = 16 };
-    size_t i = 0, stop;
+    size_t i = p->iKind == XUI_DOC_POSITION_GAP ? b->run_count : doc_render_run_start(b, p->iNodeId);
+    size_t stop;
     doc_box_ranges boxes;
-    /* Keep short scans near the start cheap. Runs for one node are contiguous
-     * but edits can reorder IDs, so only use an exact lower-bound hit. */
-    if (p->iKind == XUI_DOC_POSITION_GAP) i = b->run_count;
-    else if (b->run_count > 2 * prefix && b->runs[prefix - 1].node < p->iNodeId) {
-        size_t low = prefix, high = b->run_count;
-        while (low < high) {
-            size_t mid = low + (high - low) / 2;
-            if (b->runs[mid].node < p->iNodeId) low = mid + 1;
-            else high = mid;
-        }
-        if (low < b->run_count && b->runs[low].node == p->iNodeId) i = low;
-    }
     for (; i < b->run_count; i++) {
         doc_render_run* run = &b->runs[i]; size_t low, high;
         doc_fragment* chosen;
-        if (run->node != p->iNodeId) continue;
+        if (run->node != p->iNodeId) break;
         if (p->iOffset < run->base_offset ||
             p->iOffset - run->base_offset > run->bytes) continue;
         if (p->iAffinity == XUI_DOC_AFTER &&

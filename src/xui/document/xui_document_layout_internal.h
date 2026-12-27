@@ -370,6 +370,7 @@ size_t doc_render_block_at(xui_document_renderer, double);
 doc_render_block* doc_render_block_at_index(xui_document_renderer, size_t);
 size_t doc_render_source_at(xui_document_renderer, uint64_t);
 size_t doc_render_find(xui_document_renderer, uint64_t);
+size_t doc_render_run_start(const doc_render_block*, uint64_t);
 int doc_render_inline_style_splits(xui_document_change_set);
 int doc_render_metric_style_change(xui_document_change_set);
 int doc_render_materialize(xui_document_renderer, size_t);
