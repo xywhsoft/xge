@@ -3969,7 +3969,15 @@ int main(int argc, char** argv)
         CHECK(xuiDocumentImageResourceLoadMemory(context, "doc.teardown", &encoded, 1, NULL, NULL) == XUI_OK);
         proxy.hooks.surfaceDestroy(&proxy.hooks, target);
         destroyed = xuiTestRecorderGetSurfaceDestroyCount(&proxy);
-        xuiDestroy(context);
+        /* Released image requests may still have a decoder running. */
+        xui_test_deadline_t deadline = xuiTestDeadlineAfterUs(5000000);
+        for (;;) {
+            bool consumed = false;
+            int status = xuiDestroyOwnerChecked(context, &consumed);
+            if (consumed) { CHECK(status == XUI_OK); break; }
+            CHECK(status == XUI_STATUS_DEFERRED && !xuiTestDeadlineExpired(deadline));
+            xrtThreadYield();
+        }
         CHECK(xuiTestRecorderGetSurfaceDestroyCount(&proxy) == destroyed + 1);
     }
     proxy.hooks.fontDestroy(&proxy.hooks, font);
