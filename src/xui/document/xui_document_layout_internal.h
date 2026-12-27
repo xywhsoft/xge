@@ -242,6 +242,17 @@ static inline int doc_render_seed_range_item(const doc_render_block* block,
     if(!item->pShape->pPaint)item->pShape=NULL;
     return XUI_OK;
 }
+/* Published groups are ordered by fragment, including across table cells. */
+static inline size_t doc_render_group_start(const doc_render_block* b, size_t first)
+{
+    size_t low = 0, high = first ? b->paint_group_count : 0;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2;
+        if (b->paint_groups[mid].end_fragment <= first) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
 static inline double doc_render_group_x(const doc_render_block* block,
     const doc_render_paint_group* group)
 {

@@ -59,7 +59,7 @@ static void table_text_after_row_relocation(xui_context context,
         xui_doc_node_desc_t text = {0};
         row = insert(txn, table, XUI_DOC_ROW, 1, 1, 0);
         text.iSize = sizeof(text); text.iKind = XUI_DOC_TEXT;
-        text.sText = "sample"; text.iTextBytes = strlen(text.sText);
+        text.sText = i % 2 ? "ab中文cd" : "sample"; text.iTextBytes = strlen(text.sText);
         if (!(i % 2)) {
             cell = insert(txn, row, XUI_DOC_CELL, 2, 1, 0x225566ff);
             paragraph = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
@@ -107,6 +107,7 @@ static void table_text_after_row_relocation(xui_context context,
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -bounds.tBounds.y,
         (xui_rect_t){0, 0, 160, 24}, NULL, 0) == XUI_OK);
     CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+    CHECK(!strcmp(xuiTestSurfaceGetLastText(target), "cd"));
     CHECK(has_fill(0x225566ff, merged.tBounds.x, merged.tBounds.y,
         merged.tBounds.width, merged.tBounds.height, bounds.tBounds.y));
     CHECK(has_fill(0x776622ff, rect.x, rect.y, rect.width, rect.height, bounds.tBounds.y));

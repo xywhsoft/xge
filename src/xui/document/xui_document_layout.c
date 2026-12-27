@@ -2738,7 +2738,7 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     doc_node* text = doc_index_get(state->index, b->table_edit);
     doc_node* p = text ? doc_index_get(state->index, text->parent) : NULL;
     size_t run = 0, box = 0, context = 0;
-    size_t group_first = 0, group_end, seed_first, seed_end;
+    size_t group_first, group_end, seed_first, seed_end;
     size_t runs = b->run_count, groups = b->paint_group_count, seeds = b->paint_seed_count;
     size_t previous = b->fragment_count;
     double height;
@@ -2772,7 +2772,7 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     }
     doc_box bounds = b->boxes[box];
     seed_first = doc_layout_seed_start(b, first); seed_end = doc_layout_seed_start(b, end);
-    while (group_first < groups && b->paint_groups[group_first].end_fragment <= first) group_first++;
+    group_first = doc_render_group_start(b, first);
     group_end = group_first;
     while (group_end < groups && b->paint_groups[group_end].first_fragment < end) group_end++;
 

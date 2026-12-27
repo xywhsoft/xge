@@ -4448,7 +4448,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 xuiInternalDrawRectFill(draw, rect, r->find_active_color);
         }
         {
-        size_t group_at = 0;
+        size_t group_at = first_fragment < 16 ? 0 : doc_render_group_start(b, first_fragment);
         for (i = first_fragment; i < end_fragment; ) {
             doc_fragment* f = &b->fragments[i]; size_t end = i + 1;
             xui_rect_t rect = doc_render_rect(ox + f->x, top + f->y, f->width, f->height);
