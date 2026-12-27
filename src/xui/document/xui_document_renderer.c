@@ -739,24 +739,29 @@ static int doc_rows_free(xui_document_renderer renderer,doc_source_row* row)
 static void doc_render_release_block(xui_document_renderer r, doc_render_block* b)
 {
     size_t bytes = b->cache_bytes;
-    int status=doc_render_block_free(r,b);
-    r->cache_bytes=r->cache_bytes-bytes+b->cache_bytes;
-    if(status==XUI_STATUS_DEFERRED)r->size_dirty=1;
+    (void)doc_render_block_free(r, b);
+    r->cache_bytes = r->cache_bytes - bytes + b->cache_bytes;
     r->size_dirty = 1;
 }
-static void doc_rows_trim_cache(xui_document_renderer r, doc_source_row* n, double y,
-    double top, double bottom, int reverse)
+static void doc_render_evict_outside(xui_document_renderer r, doc_render_block* b, double y)
+{
+    if (b->cache_bytes && (y + b->height <= r->viewport_top ||
+        y >= r->viewport_top + r->viewport_height)) {
+        doc_render_release_block(r, b);
+        r->stats.iLayoutCacheEvictions++;
+    }
+}
+static void doc_rows_trim_cache(xui_document_renderer r, doc_source_row* n, double y, int reverse)
 {
     double row_y;
     if (!n || !n->cache_bytes || r->cache_bytes <= r->desc.iLayoutCacheBudgetBytes) return;
     row_y = y + doc_rows_height(n->left);
-    if (reverse) doc_rows_trim_cache(r, n->right, row_y + n->block.height, top, bottom, reverse);
-    else doc_rows_trim_cache(r, n->left, y, top, bottom, reverse);
-    if (n->block.cache_bytes && r->cache_bytes > r->desc.iLayoutCacheBudgetBytes &&
-        (row_y + n->block.height <= top || row_y >= bottom))
-        { doc_render_release_block(r, &n->block); r->stats.iLayoutCacheEvictions++; }
-    if (reverse) doc_rows_trim_cache(r, n->left, y, top, bottom, reverse);
-    else doc_rows_trim_cache(r, n->right, row_y + n->block.height, top, bottom, reverse);
+    if (reverse) doc_rows_trim_cache(r, n->right, row_y + n->block.height, reverse);
+    else doc_rows_trim_cache(r, n->left, y, reverse);
+    if (r->cache_bytes > r->desc.iLayoutCacheBudgetBytes)
+        doc_render_evict_outside(r, &n->block, row_y);
+    if (reverse) doc_rows_trim_cache(r, n->left, y, reverse);
+    else doc_rows_trim_cache(r, n->right, row_y + n->block.height, reverse);
     doc_rows_update(n);
 }
 static uint64_t doc_rows_priority(uint64_t serial)
@@ -1525,9 +1530,10 @@ size_t doc_render_block_at(xui_document_renderer r, double y)
     return index < r->count ? index : r->count ? r->count - 1 : 0;
 }
 static int doc_render_materialize_block(xui_document_renderer r, size_t index,
-    doc_render_block* b, double required_bottom)
+    doc_render_block* b, double required_bottom, bool height_only)
 {
     double previous; size_t previous_bytes; int result;
+    if (!b) return XUI_ERROR_NOT_FOUND;
     if (b->measured && !b->partial && !b->line_partial) return XUI_OK;
     previous = b->height;
     previous_bytes = b->cache_bytes;
@@ -1546,6 +1552,12 @@ static int doc_render_materialize_block(xui_document_renderer r, size_t index,
     r->cache_bytes = r->cache_bytes - previous_bytes + b->cache_bytes;
     r->size_dirty = 1;
     if (result != XUI_OK) b->height = previous;
+    /* A distant query only needs predecessor heights. Release their glyphs
+     * before updating the source tree so its byte totals agree. */
+    else if (height_only && r->cache_bytes > r->desc.iLayoutCacheBudgetBytes) {
+        double y = r->viewport_height ? doc_render_height_before(r, index) : r->viewport_top;
+        doc_render_evict_outside(r, b, y);
+    }
     doc_render_set_height(r, index, b->height - previous);
     return result;
 }
@@ -1553,7 +1565,7 @@ static int doc_render_materialize_visible(xui_document_renderer r, size_t index,
     doc_render_block* b, double required_bottom)
 {
     if (b->measured && (!b->partial || required_bottom < b->partial_bottom)) return XUI_OK;
-    return doc_render_materialize_block(r, index, b, required_bottom);
+    return doc_render_materialize_block(r, index, b, required_bottom, false);
 }
 static int doc_render_cover_line(xui_document_renderer r, size_t index,
     doc_render_block* b, double required_x, uint64_t required_offset)
@@ -1599,7 +1611,7 @@ int doc_render_cover_x(xui_document_renderer r, double x,
 int doc_render_materialize(xui_document_renderer r, size_t index)
 {
     doc_render_block* b = doc_render_block_at_index(r, index);
-    return b ? doc_render_materialize_block(r, index, b, 0) : XUI_ERROR_NOT_FOUND;
+    return doc_render_materialize_block(r, index, b, 0, false);
 }
 /* Partial visual blocks and source rows with variable glyph metrics can move
  * every later block. Settle only uncertain predecessors before using their
@@ -1617,7 +1629,7 @@ static int doc_render_resolve_partial_before_index(xui_document_renderer r,
             i = doc_rows_first_unsettled_before(r->source_rows,
                 source_limit, 0);
             if (i == SIZE_MAX) break;
-            result = doc_render_materialize(r, i);
+            result = doc_render_materialize_block(r, i, doc_render_block_at_index(r, i), 1, i < index);
             if (result != XUI_OK) return result;
             did_change = 1;
         }
@@ -1631,7 +1643,7 @@ static int doc_render_resolve_partial_before_index(xui_document_renderer r,
             doc_render_block* b = &r->blocks[i];
             if (!b->source_line || !b->height_uncertain || b->ever_measured)
                 continue;
-            result = doc_render_materialize(r, i);
+            result = doc_render_materialize_block(r, i, b, 1, i < index);
             if (result != XUI_OK) return result;
             did_change = 1;
         }
@@ -1645,7 +1657,7 @@ static int doc_render_resolve_partial_before_index(xui_document_renderer r,
     if (index > r->count) index = r->count;
     for (i = r->partial_hint; i < index; i++) {
         if (!r->blocks[i].partial) continue;
-        result = doc_render_materialize_block(r, i, &r->blocks[i], 0);
+        result = doc_render_materialize_block(r, i, &r->blocks[i], 0, false);
         if (result != XUI_OK) return result;
         did_change = 1;
     }
@@ -2393,23 +2405,19 @@ static int doc_impl_Layout(xui_document_renderer r, double width, double top, do
     }
     if (r->cache_bytes > r->desc.iLayoutCacheBudgetBytes && r->cache_bytes > visible_bytes) {
         if (r->mode == XUI_DOC_SOURCE_TEXT)
-            doc_rows_trim_cache(r, r->source_rows, 0, top, top + height, reverse);
+            doc_rows_trim_cache(r, r->source_rows, 0, reverse);
         else if (reverse) {
             double y = doc_render_height_before(r, r->count);
             for (i = r->count; i && r->cache_bytes > r->desc.iLayoutCacheBudgetBytes; i--) {
                 doc_render_block* b = &r->blocks[i - 1];
                 y -= b->height;
-                if (b->cache_bytes && (y + b->height <= top || y >= top + height)) {
-                    doc_render_release_block(r, b); r->stats.iLayoutCacheEvictions++;
-                }
+                doc_render_evict_outside(r, b, y);
             }
         } else {
             double y = 0;
             for (i = 0; i < r->count && r->cache_bytes > r->desc.iLayoutCacheBudgetBytes; i++) {
                 doc_render_block* b = &r->blocks[i];
-                if (b->cache_bytes && (y + b->height <= top || y >= top + height)) {
-                    doc_render_release_block(r, b); r->stats.iLayoutCacheEvictions++;
-                }
+                doc_render_evict_outside(r, b, y);
                 y += b->height;
             }
         }
@@ -3068,7 +3076,7 @@ static int doc_render_object_fragment(xui_document_renderer r,
             else i++;
         }
         if (!b->partial) break;
-        result = doc_render_materialize_block(r, index, b, b->partial_bottom + 1);
+        result = doc_render_materialize_block(r, index, b, b->partial_bottom + 1, false);
     }
     return result;
 }
@@ -3273,7 +3281,7 @@ static int doc_render_partial_through_text(xui_document_renderer r,
             *covered = chosen;
             return XUI_OK;
         }
-        result = doc_render_materialize_block(r, index, b, b->partial_bottom + 1);
+        result = doc_render_materialize_block(r, index, b, b->partial_bottom + 1, false);
         if (result != XUI_OK) return result;
     } while (b->partial);
     return XUI_OK;
@@ -3959,7 +3967,7 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
         for (size_t i = r->live_height_prefix; i < first && r->live_rows; i++) {
             if (r->blocks[i].source_line) { i = r->live_first + r->live_rows - 1; continue; }
             if (r->blocks[i].measured) continue;
-            result = doc_render_materialize_visible(r, i, &r->blocks[i], 1);
+            result = doc_render_materialize_block(r, i, &r->blocks[i], 1, true);
             if (result != XUI_OK) return result;
         }
     } else if (r->mode == XUI_DOC_SOURCE_TEXT && selection.source) {

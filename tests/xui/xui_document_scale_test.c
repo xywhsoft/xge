@@ -1159,6 +1159,8 @@ static void renderer_cache_budget(xui_context context)
             xui_doc_rect_t cold, full;
             CHECK(xuiDocumentRendererLayout(renderer, 210, 0, 0) == XUI_OK &&
                 xuiDocumentRendererGetRangeRects(renderer, &range, &cold, 1, &count) == XUI_OK && count == 1 &&
+                xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
+                stats.iLayoutCacheBytes <= 2 * stats.iLayoutCacheBudgetBytes &&
                 xuiDocumentRendererLayout(renderer, 210, 0, 1000000) == XUI_OK &&
                 xuiDocumentRendererGetRangeRects(renderer, &range, &full, 1, &count) == XUI_OK && count == 1 &&
                 cold.y > tail.y && fabs(cold.y - full.y) < .01);
@@ -2110,6 +2112,7 @@ static void source_ascii_content_height(void)
     CHECK(xuiDocumentAcquireSnapshot(plain_document, &plain_snapshot) == XUI_OK);
     renderer_desc.iSize = sizeof(renderer_desc);
     renderer_desc.bSourceLineHeightMayVary = 1;
+    renderer_desc.iLayoutCacheBudgetBytes = 65536;
     p = source_position(document, PREFIX_ROWS * 3 + LONG_BYTES + 1 + 25 * 3);
     plain_position = source_position(plain_document, p.iOffset);
     for (mode = XUI_DOC_SOURCE_TEXT; mode <= XUI_DOC_LIVE_MARKDOWN; mode++) {
@@ -2135,6 +2138,10 @@ static void source_ascii_content_height(void)
         CHECK(b.y - normal.y > 10);
         CHECK(xuiDocumentRendererGetCaretRect(cold, &p, &a) == XUI_OK);
         CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
+        /* The tall 9 KB predecessor determines Y but its glyphs need not stay cached. */
+        xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+        CHECK(xuiDocumentRendererGetStats(cold, &stats) == XUI_OK && stats.iLayoutCacheEvictions &&
+            stats.iLayoutCacheBytes <= 2 * stats.iLayoutCacheBudgetBytes);
         CHECK(xuiDocumentRendererHitTest(cold, b.x + .1,
             b.y + b.height / 2, &hit) == XUI_OK &&
             hit.iKind == XUI_DOC_POSITION_SOURCE && hit.iOffset == p.iOffset);
