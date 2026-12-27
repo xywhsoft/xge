@@ -596,6 +596,12 @@ static void __xgeGlyphRunDrawSpans(const xge_glyph_run_t* pRun, float fX, float 
 	int i;
 	int screen_space = (iFlags & XGE_DRAW_SCREEN_SPACE) != 0;
 	int keep_x = (iFlags & XGE_DRAW_TEXT_SUBPIXEL_X) != 0;
+	/* Screen-space glyphs share scissor coordinates only in the default
+	 * viewport. Cull actual atlas ink, keeping the full shaping and pen. */
+	int clip_x = screen_space && g_xge.bClipEnabled && !g_xge.bViewportEnabled &&
+		g_xge.bGraphicsRunning && xge_glScissor;
+	float left = clip_x ? floorf(g_xge.tClipRect.fX) : 0;
+	float right = clip_x ? ceilf(g_xge.tClipRect.fX + g_xge.tClipRect.fW) : 0;
 	iFlags &= ~XGE_DRAW_TEXT_SUBPIXEL_X; /* Never forward text-only flags to quads. */
 
 	if ( (pRun == NULL) || (pRun->pGlyphs == NULL) ) return;
@@ -673,9 +679,11 @@ static void __xgeGlyphRunDrawSpans(const xge_glyph_run_t* pRun, float fX, float 
 			}
 			tDraw.tDst.fW = (float)tGlyph.iWidth;
 			tDraw.tDst.fH = (float)tGlyph.iHeight;
-			tDraw.iColor = __xgeGlyphRunSpanColor(pPosition, iColor, pSpans, iSpanCount);
-			tDraw.iFlags = iFlags;
-			if(tDraw.pTexture)__xgeGlyphRunDrawPaint(pRun, pPosition, &tDraw, fClusterX, fClusterAdvance, iColor, pSpans, iSpanCount);
+			if ( tDraw.pTexture && (!clip_x || (tDraw.tDst.fX < right && tDraw.tDst.fX + tDraw.tDst.fW > left)) ) {
+				tDraw.iColor = __xgeGlyphRunSpanColor(pPosition, iColor, pSpans, iSpanCount);
+				tDraw.iFlags = iFlags;
+				__xgeGlyphRunDrawPaint(pRun, pPosition, &tDraw, fClusterX, fClusterAdvance, iColor, pSpans, iSpanCount);
+			}
 		}
 		fPenX += pPosition->fAdvanceX;
 	}

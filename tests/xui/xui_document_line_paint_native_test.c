@@ -109,6 +109,12 @@ static void sample_cases(xui_context context, xui_font font, const sample_t* sam
                 xuiDocumentRendererDraw(r,draw,ox,0,clip,NULL,0)==XUI_OK && xuiDrawReleaseChecked(draw)==XUI_OK &&
                 cached_draws>0 && raw_draws==0 && shaped==before);
             CHECK(xuiSurfaceClear(targets[1], 0)==XUI_OK && xuiDrawBegin(targets[1], &draw)==XUI_OK && xuiDrawClipSet(draw, clip)==XUI_OK);
+            if (!form && !pass) {
+                /* The text rect overlaps the clip but its only glyph is outside. */
+                int calls = xgeFrameStatsGet().iDrawCallCount;
+                literal(draw, font, sample->base + sample->glyphs[0], -W/2, 0, colors[0]);
+                CHECK(xgeFrameStatsGet().iDrawCallCount == calls);
+            }
             for(unsigned i=0;i<sample->count;i++){
                 unsigned from=form==1?0:offsets[i],to=form==1?offsets[i+1]-offsets[i]:offsets[i+1];
                 uint64_t node=leaves[form==1?i:0];xui_doc_rect_t a,b;
