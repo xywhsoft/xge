@@ -1734,33 +1734,18 @@ int doc_render_inline_style_splits(xui_document_change_set changes)
     }
     return 1;
 }
+static int doc_render_same_metrics(const doc_state* before, const doc_node* node)
+{
+    doc_node* old = node ? doc_index_get(before->index, node->id) : NULL;
+    return old && old->kind == node->kind && doc_attributes_match(old->attrs, node->attrs, true);
+}
 int doc_render_metric_style_change(xui_document_change_set changes)
 {
-    uint64_t i;
-    const uint32_t color_flags = XUI_DOC_TEXT_COLOR_EXPLICIT_ZERO |
-        XUI_DOC_BACKGROUND_COLOR_EXPLICIT_ZERO |
-        XUI_DOC_TEXT_COLOR_CURRENT | XUI_DOC_BACKGROUND_COLOR_CURRENT;
     if (!changes) return 0;
-    for (i = 0; i < changes->count; i++) {
+    for (uint64_t i = 0; i < changes->count; i++) {
         const xui_doc_operation_t* op = &changes->ops[i];
-        doc_node *a, *b;
-        if (!(op->iFlags & XUI_DOC_CHANGE_STYLE)) continue;
-        a = doc_index_get(changes->before->index, op->iNodeId);
-        b = doc_index_get(changes->after->index, op->iNodeId);
-        if (!a || !b || a->kind != b->kind ||
-            a->attrs->iMarks != b->attrs->iMarks ||
-            ((a->attrs->iFlags ^ b->attrs->iFlags) & ~color_flags) ||
-            a->attrs->iHeadingLevel != b->attrs->iHeadingLevel ||
-            a->attrs->iAlignment != b->attrs->iAlignment ||
-            a->attrs->iRowSpan != b->attrs->iRowSpan ||
-            a->attrs->iColumnSpan != b->attrs->iColumnSpan ||
-            a->attrs->iListStart != b->attrs->iListStart ||
-            a->attrs->fFontSize != b->attrs->fFontSize ||
-            a->attrs->fWidth != b->attrs->fWidth ||
-            a->attrs->fHeight != b->attrs->fHeight ||
-            a->attrs->fParagraphSpacing != b->attrs->fParagraphSpacing ||
-            strcmp(a->attrs->sFontFamily, b->attrs->sFontFamily) ||
-            !doc_language_equal(a->attrs->sLanguage, b->attrs->sLanguage)) return 1;
+        if ((op->iFlags & XUI_DOC_CHANGE_STYLE) && !doc_render_same_metrics(changes->before,
+            doc_index_get(changes->after->index, op->iNodeId))) return 1;
     }
     return 0;
 }
@@ -1906,6 +1891,7 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
 {
     int rebuild, promote, paint_only; size_t i;
     doc_node* single_text = NULL;
+    size_t paint_block = SIZE_MAX;
     if (!r || !s) return XUI_ERROR_INVALID_ARGUMENT;
     if (r->mode != XUI_DOC_VISUAL && s->state->profile != XUI_DOCUMENT_MARKDOWN) return XUI_ERROR_UNSUPPORTED;
     if (!r->input && r->snapshot && r->snapshot->state == s->state &&
@@ -1934,7 +1920,10 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
              (index == SIZE_MAX && doc_seq_size(changed->children)))) { rebuild = 1; break; }
         if (index != SIZE_MAX && r->blocks[index].code_slice) { rebuild = 1; break; }
         if (paint_only) {
-            if (op->iKind != XUI_DOC_OP_ATTRIBUTES || op->iFlags != XUI_DOC_CHANGE_STYLE || !changed)
+            if (!i) paint_block = index;
+            else if (paint_block != index) paint_block = SIZE_MAX;
+            if (op->iKind != XUI_DOC_OP_ATTRIBUTES || op->iFlags != XUI_DOC_CHANGE_STYLE ||
+                !doc_render_same_metrics(changes->before, changed))
                 paint_only = 0;
             else if (changed->kind == XUI_DOC_TEXT) {
                 if (changes->count == 1) single_text = changed;
@@ -1942,8 +1931,8 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
                 changed->kind != XUI_DOC_CELL) paint_only = 0;
         }
     }
-    paint_only = paint_only && !rebuild && !doc_render_metric_style_change(changes);
     if (rebuild) {
+        paint_only = 0;
         struct xui_document_renderer_t next = {0}; int result;
         next.lifecycle=doc_renderer_root(r); next.context = r->context; next.group = r->group;
         next.snapshot = s; next.desc = r->desc; next.width = r->width; next.mode = r->mode; next.active_source = r->active_source;
@@ -2000,8 +1989,10 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
          * reflow must not discard its shared shape merely for the old revision. */
         for(i=0;i<r->count;i++)if(r->blocks[i].shaped_revision==changes->before_revision)
             r->blocks[i].shaped_revision=s->revision;
-        for (i = 0; i < changes->count; i++) {
-            size_t index = doc_render_find(r, changes->ops[i].iNodeId), j;
+        /* A whole table is one block. Reuse its index from the checks above. */
+        size_t count = paint_block == SIZE_MAX ? changes->count : 1;
+        for (i = 0; i < count; i++) {
+            size_t index = paint_block == SIZE_MAX ? doc_render_find(r, changes->ops[i].iNodeId) : paint_block, j;
             doc_render_block* block;
             /* One pass reads all final colors, including later edits in this block. */
             if (index == SIZE_MAX || index == previous) continue;

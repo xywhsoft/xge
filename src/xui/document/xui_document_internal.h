@@ -493,6 +493,21 @@ int doc_markdown_source_blocks_ordered(doc_state*, uint64_t);
 int doc_markdown_source_block_valid(doc_state*, uint64_t, uint64_t);
 int doc_schema_child(uint32_t, uint32_t);
 int doc_schema_attrs(uint32_t, const xui_doc_attributes_t*);
+/* Color-only updates can reuse geometry. Keep both comparisons in sync. */
+static inline int doc_attributes_match(const xui_doc_attributes_t* a, const xui_doc_attributes_t* b,
+    bool layout_only)
+{
+    const uint32_t ignored = layout_only ? XUI_DOC_TEXT_COLOR_EXPLICIT_ZERO |
+        XUI_DOC_BACKGROUND_COLOR_EXPLICIT_ZERO | XUI_DOC_TEXT_COLOR_CURRENT |
+        XUI_DOC_BACKGROUND_COLOR_CURRENT : 0;
+    return a->iMarks == b->iMarks && !((a->iFlags ^ b->iFlags) & ~ignored) &&
+        a->iHeadingLevel == b->iHeadingLevel && a->iAlignment == b->iAlignment &&
+        a->iRowSpan == b->iRowSpan && a->iColumnSpan == b->iColumnSpan && a->iListStart == b->iListStart &&
+        (layout_only || (a->iTextColor == b->iTextColor && a->iBackgroundColor == b->iBackgroundColor)) &&
+        a->fFontSize == b->fFontSize && a->fWidth == b->fWidth && a->fHeight == b->fHeight &&
+        a->fParagraphSpacing == b->fParagraphSpacing && !strcmp(a->sFontFamily, b->sFontFamily) &&
+        doc_language_equal(a->sLanguage, b->sLanguage);
+}
 int doc_attributes_equal(const xui_doc_attributes_t*, const xui_doc_attributes_t*);
 static inline int doc_text_color_set(const xui_doc_attributes_t* attrs)
 {

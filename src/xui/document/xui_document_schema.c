@@ -5,12 +5,7 @@
 
 int doc_attributes_equal(const xui_doc_attributes_t* a, const xui_doc_attributes_t* b)
 {
-    return a->iMarks == b->iMarks && a->iFlags == b->iFlags && a->iHeadingLevel == b->iHeadingLevel &&
-        a->iAlignment == b->iAlignment && a->iRowSpan == b->iRowSpan && a->iColumnSpan == b->iColumnSpan &&
-        a->iListStart == b->iListStart && a->iTextColor == b->iTextColor && a->iBackgroundColor == b->iBackgroundColor &&
-        a->fFontSize == b->fFontSize && a->fWidth == b->fWidth && a->fHeight == b->fHeight &&
-        a->fParagraphSpacing == b->fParagraphSpacing && !strcmp(a->sFontFamily, b->sFontFamily) &&
-        doc_language_equal(a->sLanguage, b->sLanguage);
+    return doc_attributes_match(a, b, false);
 }
 
 xui_doc_attributes_t doc_effective_text_attrs(const doc_state* state, const doc_node* node)

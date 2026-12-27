@@ -297,12 +297,12 @@ static void doc_view_changed_impl(xui_document document, xui_document_change_set
     screen_y = fmin(20, content.fH / 4);
     if (changes && (changes->flags & XUI_DOC_CHANGE_STYLE) &&
         !(changes->flags & (XUI_DOC_CHANGE_SOURCE | XUI_DOC_CHANGE_RESET)) &&
-        (!(changes->flags & XUI_DOC_CHANGE_STRUCTURE) ||
-            doc_render_inline_style_splits(changes)) &&
-        doc_render_metric_style_change(changes) &&
         !v->desc.bAutoHeight && v->scroll_y > 0 && content.fW > 0 && content.fH > 0 &&
         v->renderer->mode == XUI_DOC_VISUAL && v->renderer->count &&
         fabs(v->renderer->width - fmax(1, content.fW)) < .001 &&
+        (!(changes->flags & XUI_DOC_CHANGE_STRUCTURE) ||
+            doc_render_inline_style_splits(changes)) &&
+        doc_render_metric_style_change(changes) &&
         xuiDocumentRendererHitTest(v->renderer,
             v->scroll_x + fmin(45, content.fW / 3), v->scroll_y + screen_y,
             &visible) == XUI_OK &&
