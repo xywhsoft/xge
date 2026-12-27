@@ -182,7 +182,7 @@ int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
         b->line_count = b->line_capacity = b->box_count = b->box_capacity =
         b->paint_group_count = b->paint_group_capacity = 0;
     b->paint_seed_count = b->paint_seed_capacity = 0;
-    b->paint_seeds_unsorted = 0;
+    b->paint_seed_tail = 0;
     b->lines_sorted = 0;
     b->run_cursor = 0;
     b->measured = b->reflow = b->partial = b->line_partial = 0;
@@ -278,12 +278,34 @@ size_t doc_render_block_cache_bytes(const doc_render_block* b)
 {
     return doc_layout_cache_from(b, 0, 0, 0, 0);
 }
+static int doc_layout_seed_order(const void* a, const void* b)
+{
+    size_t x = ((const doc_render_paint_seed*)a)->first_fragment;
+    size_t y = ((const doc_render_paint_seed*)b)->first_fragment;
+    return (x > y) - (x < y);
+}
 int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
 {
     bool complete=false;int prepared=doc_layout_block_prepare(r,b,&complete,false);
     if(!complete)return prepared;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
     doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
+    /* New table spans follow cell order. Reuse the retired group storage
+     * to merge them with the previous spans before indices are published. */
+    if (b->paint_seed_tail) {
+        size_t i = b->paint_seed_tail, end = b->paint_seed_count, j = end - i;
+        doc_render_paint_seed* seeds = b->paint_seeds;
+        if (b->row_boxes && j * sizeof(*seeds) <= b->paint_group_capacity * sizeof(*b->paint_groups)) {
+            doc_render_paint_seed* tail = (void*)b->paint_groups;
+            memcpy(tail, seeds + i, j * sizeof(*tail));
+            while (j) {
+                if (i && seeds[i - 1].first_fragment > tail[j - 1].first_fragment)
+                    seeds[--end] = seeds[--i];
+                else seeds[--end] = tail[--j];
+            }
+        } else qsort(seeds, end, sizeof(*seeds), doc_layout_seed_order);
+        b->paint_seed_tail = 0;
+    }
     free(b->paint_groups);
     xuiInternalCleanupAdd(&receipt,doc_layout_variants_free(r,b->variants));b->variants=NULL;
     b->paint_groups = NULL;
@@ -1658,13 +1680,16 @@ pending_done:
 done:
     doc_layout_variant_free(r,variant);free(selected);free(forbidden);free(limits);free(widths);return result;
 }
-/* New spans normally follow the last seed. Reflow can append a missing
- * span out of order, so retain the linear lookup for those blocks. */
+/* Reflow visits disjoint spans in order. An appended seed cannot be
+ * needed later in that pass. Continuations can revisit an earlier span. */
 static size_t doc_layout_seed_start(const doc_render_block* b, size_t first)
 {
     size_t lo = 0, hi = b->paint_seed_count;
-    if (b->paint_seeds_unsorted) return 0;
-    if (hi && b->paint_seeds[hi - 1].first_fragment < first) return hi;
+    if (b->paint_seed_tail) {
+        if (!b->reflow) return 0;
+        hi = b->paint_seed_tail;
+    }
+    if (hi && b->paint_seeds[hi - 1].first_fragment < first) return b->paint_seed_count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if (b->paint_seeds[mid].first_fragment < first) lo = mid + 1;
@@ -1792,6 +1817,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         }
         for (cached = doc_layout_seed_start(block, i); cached < block->paint_seed_count; cached++) {
             const doc_render_paint_seed* saved = &block->paint_seeds[cached];
+            if (block->reflow && saved->first_fragment != i) { cached = block->paint_seed_count; break; }
             if (saved->first_fragment == i && saved->end_fragment == span_end &&
                 saved->font == run->font &&
                 saved->bidi_level == block->fragments[i].bidi_level &&
@@ -1829,8 +1855,8 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
                 block->paint_seed_count + 1, sizeof(*block->paint_seeds));
             if (result != XUI_OK) { free(saved);free(offsets);result=doc_render_work_shape_end(r,captured,result);captured=NULL;goto done; }
             memcpy(saved, widths + i - first, (span_end - i) * sizeof(*saved));
-            if (cached && block->paint_seeds[cached - 1].first_fragment > i)
-                block->paint_seeds_unsorted = 1;
+            if (cached && !block->paint_seed_tail && block->paint_seeds[cached - 1].first_fragment > i)
+                block->paint_seed_tail = cached;
             block->paint_seeds[block->paint_seed_count++] = (doc_render_paint_seed){
                 .first_fragment = i, .end_fragment = span_end, .font = run->font,
                 .vertical_marks = doc_layout_vertical_marks(run->attrs.iMarks), .widths = saved,
@@ -2262,7 +2288,7 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
     size_t old_runs = b->run_count, old_fragments = b->fragment_count;
     size_t old_line_count = b->line_count, old_last_first;
     size_t old_paint_count = b->paint_group_count, old_paint_keep = old_paint_count;
-    size_t old_seed_count = b->paint_seed_count;
+    size_t old_seed_count = b->paint_seed_count, old_seed_tail = b->paint_seed_tail;
     doc_render_paint_variant* old_variants=b->variants;
     doc_fragment* old_tail = NULL;
     size_t* old_visual = NULL;
@@ -2353,6 +2379,7 @@ abandoned:
     free(old_tail); free(old_visual); b->layout_bidi = NULL; b->layout_context = NULL;
     return XUI_ERROR_NOT_FOUND;
 rollback:
+    b->paint_seed_tail = old_seed_tail;
     while (b->paint_seed_count > old_seed_count){
         doc_render_paint_seed* seed=&b->paint_seeds[--b->paint_seed_count];
         free(seed->widths);free(seed->offsets);xuiTextShapeFree(&seed->shape);

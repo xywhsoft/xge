@@ -151,6 +151,7 @@ typedef struct doc_render_block {
     union { uint64_t line_cutoff, table_edit; }; /* Lazy code line or pending table text node. */
     double line_exact_width;
     int partial; /* Visible prefix is exact; the rest of height is estimated. */
+    int lines_sorted; /* False for overlapping cell lines or index OOM. */
     double partial_bottom; /* Exclusive bottom of committed complete lines. */
     double partial_committed_width;
     uint64_t partial_cutoff;
@@ -170,8 +171,7 @@ typedef struct doc_render_block {
     doc_render_paint_group* paint_groups; size_t paint_group_count, paint_group_capacity;
     doc_render_paint_seed* paint_seeds; size_t paint_seed_count, paint_seed_capacity;
     doc_render_paint_variant* variants;
-    int lines_sorted; /* False for overlapping cell lines or index OOM. */
-    int paint_seeds_unsorted;
+    size_t paint_seed_tail; /* First out-of-order seed, or zero if ordered. */
     doc_box* boxes; size_t box_count, box_capacity;
     size_t cache_bytes;
 } doc_render_block;

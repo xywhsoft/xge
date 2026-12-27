@@ -107,7 +107,8 @@ static void table_text_after_row_relocation(xui_context context,
     CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -bounds.tBounds.y,
         (xui_rect_t){0, 0, 160, 24}, NULL, 0) == XUI_OK);
     CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
-    CHECK(!strcmp(xuiTestSurfaceGetLastText(target), "cd"));
+    if (proxy->bRetainedText) CHECK(proxy->iTextShapeRangeDrawCount > 0);
+    else CHECK(!strcmp(xuiTestSurfaceGetLastText(target), "cd"));
     CHECK(has_fill(0x225566ff, merged.tBounds.x, merged.tBounds.y,
         merged.tBounds.width, merged.tBounds.height, bounds.tBounds.y));
     CHECK(has_fill(0x776622ff, rect.x, rect.y, rect.width, rect.height, bounds.tBounds.y));
@@ -146,7 +147,7 @@ static void table_text_after_row_relocation(xui_context context,
                 xui_doc_renderer_stats_t cold = {.iSize = sizeof(cold)};
                 CHECK(xuiDocumentRendererGetStats(fresh, &cold) == XUI_OK);
                 /* These short replacements fit in the original arrays. */
-                if (i < 3) CHECK(stats.iLayoutCacheBytes == cold.iLayoutCacheBytes);
+                if (i < (proxy->bRetainedText ? 2 : 3)) CHECK(stats.iLayoutCacheBytes == cold.iLayoutCacheBytes);
                 if (i == 4) CHECK(stats.iShapedBytes - shaped <= cold.iShapedBytes);
             }
             CHECK(xuiDocumentRendererGetNodeRect(renderer, first_text, &rect) == XUI_OK &&
@@ -163,6 +164,9 @@ static void table_text_after_row_relocation(xui_context context,
             (xui_rect_t){0, 0, 160, 160}, NULL, 0) == XUI_OK);
         CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         xuiDocumentRendererRelease(fresh);
+        /* Narrow ASCII cells wrap between cached mixed-script spans.
+         * Expanding again must still let the next edit stay local. */
+        if (proxy->bRetainedText && i == 1) CHECK(xuiDocumentRendererLayout(renderer, 88, 0, 160) == XUI_OK);
         CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK &&
             xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
     }
@@ -433,6 +437,8 @@ int main(int argc, char** argv)
     bidi_table_tail(context);
     preferred_column_widths(context);
     if (argc > 1 && !strcmp(argv[1], "span")) large_row_span(context);
+    xuiTestRecorderEnableRetainedText(&proxy);
+    table_text_after_row_relocation(context, &proxy, target);
     xuiDestroy(context);
     proxy.hooks.surfaceDestroy(&proxy.hooks, target); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Unified Document table geometry: merged spans, fractionally aligned cell paint, renderer/view rect and padded-cell hit passed");
