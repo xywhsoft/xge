@@ -4564,6 +4564,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 xuiInternalDrawRectFill(draw, rect, r->find_active_color);
         }
         {
+        bool cells_pending = false;
         size_t group_at = first_fragment < 16 ? 0 : doc_render_group_start(b, first_fragment);
         for (i = first_fragment; i < end_fragment; ) {
             doc_fragment* f = &b->fragments[i]; size_t end = i + 1;
@@ -4571,8 +4572,11 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             r->stats.iDrawFragmentsExamined++;
             while (group_at < b->paint_group_count &&
                 b->paint_groups[group_at].end_fragment <= i) group_at++;
-            if (group_at < b->paint_group_count &&
-                b->paint_groups[group_at].first_fragment == i) {
+            bool grouped = group_at < b->paint_group_count && b->paint_groups[group_at].first_fragment == i;
+            if (cells_pending && (grouped || f->run == UINT32_MAX)) {
+                xuiInternalXgeFinishTextBatch(); cells_pending = false;
+            }
+            if (grouped) {
                 const doc_render_paint_group* group = &b->paint_groups[group_at++];
                 result = doc_render_draw_paint_group(r, b, group, draw,
                     ox, top, clip);
@@ -4634,16 +4638,27 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                     paint_rect = doc_render_rect(ox + f->x, top + f->y,
                         fmax(width, run->shape.fWidth), f->height);
                 if (doc_render_visible(paint_rect, clip) && text_end > f->start) {
-                    if(!(projected) && run->shape.pPaint){
-                        result=xuiInternalXgeDrawTextShapeRange(draw,&run->shape,
-                            (int)(f->start-run->base_offset),(int)(text_end-run->base_offset),
-                            paint_rect,color,XUI_TEXT_CLIP | (0));
-                        if(result==XUI_OK){
-                            result=doc_render_run_decorations(r,run,draw,rect,color);
-                            if(result!=XUI_OK)break;
-                            i=end;continue;
+                    int from = (int)(f->start - run->base_offset), to = (int)(text_end - run->base_offset);
+                    /* Only consecutive undecorated cell text may share a batch.
+                     * Finish before a group, object, decoration or fallback. */
+                    bool retained = !projected && run->shape.pPaint;
+                    if (b->row_boxes && retained &&
+                        !(run->attrs.iMarks & (XUI_DOC_UNDERLINE | XUI_DOC_LINK | XUI_DOC_STRIKE))) {
+                        result = xuiInternalXgeDrawTextShapePart(draw, &run->shape, from, to, paint_rect,
+                            color, XUI_TEXT_CLIP, 0, NULL, 0, paint_rect, &cells_pending);
+                        if (result == XUI_OK) { i = end; continue; }
+                        if (result != XUI_ERROR_UNSUPPORTED) break;
+                    }
+                    if (cells_pending) { xuiInternalXgeFinishTextBatch(); cells_pending = false; }
+                    if (retained) {
+                        result = xuiInternalXgeDrawTextShapeRange(draw, &run->shape,
+                            from, to, paint_rect, color, XUI_TEXT_CLIP);
+                        if (result == XUI_OK) {
+                            result = doc_render_run_decorations(r, run, draw, rect, color);
+                            if (result != XUI_OK) break;
+                            i = end; continue;
                         }
-                        if(result!=XUI_ERROR_UNSUPPORTED)break;
+                        if (result != XUI_ERROR_UNSUPPORTED) break;
                     }
                     char* display = NULL; char* text = run->text + f->start - run->base_offset;
                     char terminator = run->text[text_end - run->base_offset];
@@ -4664,6 +4679,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             }
             i = end;
         }
+        if (cells_pending) xuiInternalXgeFinishTextBatch();
         }
         if (result != XUI_OK) break;
     }

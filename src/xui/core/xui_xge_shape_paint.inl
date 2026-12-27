@@ -156,6 +156,27 @@ int xuiInternalXgeTextShapeRangeMeasure(const xui_text_shape_t* shape,
     }
     size->fX=fmaxf(pen,right);size->fY=paint->run.fHeight;return XUI_OK;
 }
+/* Match XGE's snapped atlas rectangles before reusing the outer clip.
+ * Advances alone miss bearings, offsets and descenders. */
+static bool __xuiXgeInkFits(const xge_glyph_run_t* run,xui_rect_t rect,xui_rect_t clip)
+{
+    xge_rect_t viewport=xgeViewportGet();
+    if((run->iFlags & XGE_TEXT_SHAPE_RTL) || viewport.fX || viewport.fY ||
+        viewport.fW!=xgeGetWidth() || viewport.fH!=xgeGetHeight())return false;
+    float pen=floorf(rect.fX+.5f),baseline=floorf(rect.fY+run->fAscent+.5f);
+    for(int i=0;i<run->iGlyphCount;i++){
+        const xge_glyph_position_t* p=&run->pGlyphs[i];
+        xge_glyph_t glyph;
+        if(p->iItemKind!=XGE_TEXT_ITEM_GLYPH || (p->iFlags & XGE_GLYPH_POSITION_LINE_BREAK) ||
+            xgeFontGlyphAtlasGetByIndex(p->pFont,p->iGlyph,&glyph)!=XGE_OK)return false;
+        float x=floorf(pen+glyph.fOffsetX+p->fOffsetX+.5f);
+        float y=floorf(baseline+glyph.fOffsetY+p->fOffsetY+.5f);
+        if(x<clip.fX || x+glyph.iWidth>clip.fX+clip.fW ||
+            y<clip.fY || y+glyph.iHeight>clip.fY+clip.fH)return false;
+        pen+=p->fAdvanceX;
+    }
+    return true;
+}
 void xuiInternalXgeFinishTextBatch(void)
 {
     xgeFlush();
@@ -212,8 +233,11 @@ int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
             clip=(xge_rect_t){left,top,right-left,bottom-top};
         }
         if(clip.fW<=0 || clip.fH<=0){if(native!=small)xrtFree(native);return XUI_OK;}
-        xgeClipSet(clip);clipped=1;
-    }else if(!pending || !*pending)xgeFlush();
+        if(!pending || flags!=XUI_TEXT_CLIP || offset || count || !__xuiXgeInkFits(&view,rect,clip_rect)){
+            xgeClipSet(clip);clipped=1;
+        }
+    }
+    if(!clipped && (!pending || !*pending))xgeFlush();
     xgeGlyphRunDrawSpans(&view,(float)rect.fX+offset-origin,rect.fY,color,
         XGE_DRAW_SCREEN_SPACE | (offset!=0 || origin!=0?XGE_DRAW_TEXT_SUBPIXEL_X:0),native,count);
     if(flags & XUI_TEXT_UNDERLINE){
