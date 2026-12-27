@@ -284,27 +284,45 @@ static int doc_layout_seed_order(const void* a, const void* b)
     size_t y = ((const doc_render_paint_seed*)b)->first_fragment;
     return (x > y) - (x < y);
 }
+/* Newly shaped table spans follow cell order. During a width change the
+ * retired paint groups provide scratch space. An edit keeps those groups
+ * alive, so translate their one-based references as the two ranges merge. */
+static void doc_layout_merge_seeds(doc_render_block* b, doc_render_paint_seed* tail, size_t* moved)
+{
+    size_t i = b->paint_seed_tail, end = b->paint_seed_count, j = end - i;
+    doc_render_paint_seed* seeds = b->paint_seeds;
+    memcpy(tail, seeds + i, j * sizeof(*tail));
+    while (j) {
+        size_t from;
+        if (i && seeds[i - 1].first_fragment > tail[j - 1].first_fragment) {
+            from = --i;
+            seeds[--end] = seeds[from];
+        } else {
+            from = b->paint_seed_tail + --j;
+            seeds[--end] = tail[j];
+        }
+        if (moved) moved[from] = end + 1;
+    }
+    if (moved) for (size_t k = 0; k < b->paint_group_count; k++) {
+        size_t* ref = &b->paint_groups[k].shared_seed;
+        if (*ref > i) *ref = moved[*ref - 1];
+    }
+    b->paint_seed_tail = 0;
+}
 int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
 {
     bool complete=false;int prepared=doc_layout_block_prepare(r,b,&complete,false);
     if(!complete)return prepared;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
     doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
-    /* New table spans follow cell order. Reuse the retired group storage
-     * to merge them with the previous spans before indices are published. */
     if (b->paint_seed_tail) {
-        size_t i = b->paint_seed_tail, end = b->paint_seed_count, j = end - i;
-        doc_render_paint_seed* seeds = b->paint_seeds;
-        if (b->row_boxes && j * sizeof(*seeds) <= b->paint_group_capacity * sizeof(*b->paint_groups)) {
-            doc_render_paint_seed* tail = (void*)b->paint_groups;
-            memcpy(tail, seeds + i, j * sizeof(*tail));
-            while (j) {
-                if (i && seeds[i - 1].first_fragment > tail[j - 1].first_fragment)
-                    seeds[--end] = seeds[--i];
-                else seeds[--end] = tail[--j];
-            }
-        } else qsort(seeds, end, sizeof(*seeds), doc_layout_seed_order);
-        b->paint_seed_tail = 0;
+        size_t bytes = (b->paint_seed_count - b->paint_seed_tail) * sizeof(*b->paint_seeds);
+        if (b->row_boxes && bytes <= b->paint_group_capacity * sizeof(*b->paint_groups))
+            doc_layout_merge_seeds(b, (void*)b->paint_groups, NULL);
+        else {
+            qsort(b->paint_seeds, b->paint_seed_count, sizeof(*b->paint_seeds), doc_layout_seed_order);
+            b->paint_seed_tail = 0;
+        }
     }
     free(b->paint_groups);
     xuiInternalCleanupAdd(&receipt,doc_layout_variants_free(r,b->variants));b->variants=NULL;
@@ -2823,6 +2841,14 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
         if (!i || b->boxes[i - 1].table != b->node) return XUI_DOC_ERROR_STALE;
     }
     doc_box bounds = b->boxes[box];
+    if (b->paint_seed_tail) {
+        size_t bytes = (seeds - b->paint_seed_tail) * sizeof(*b->paint_seeds);
+        if (seeds > (SIZE_MAX - bytes) / sizeof(size_t)) return XUI_DOC_ERROR_STALE;
+        doc_render_paint_seed* tail = malloc(bytes + seeds * sizeof(size_t));
+        if (!tail) return XUI_DOC_ERROR_STALE;
+        doc_layout_merge_seeds(b, tail, (size_t*)((unsigned char*)tail + bytes));
+        free(tail);
+    }
     seed_first = doc_layout_seed_start(b, first); seed_end = doc_layout_seed_start(b, end);
     group_first = doc_render_group_start(b, first);
     group_end = group_first;

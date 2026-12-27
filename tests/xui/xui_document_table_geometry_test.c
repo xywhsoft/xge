@@ -43,7 +43,7 @@ static int has_fill(uint32_t color, double x, double y, double width, double hei
     return 0;
 }
 static void table_text_after_row_relocation(xui_context context,
-    xui_test_recorder_t* proxy, xui_surface target)
+    xui_test_recorder_t* proxy, xui_surface target, int edit_narrow)
 {
     xui_document document; xui_document_transaction txn;
     xui_document_snapshot snapshot; xui_document_renderer renderer;
@@ -135,7 +135,8 @@ static void table_text_after_row_relocation(xui_context context,
             xuiDocumentRendererSetSnapshot(fresh, snapshot, NULL) == XUI_OK);
         xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
         caret.iRevision = xuiDocumentGetRevision(document);
-        CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK &&
+        double edit_width = edit_narrow && i == 2 ? 88 : 160;
+        CHECK(xuiDocumentRendererLayout(renderer, edit_width, 0, 160) == XUI_OK &&
             xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
         if (i < 3) CHECK(stats.iShapedBytes > shaped && stats.iShapedBytes - shaped < 64 &&
             stats.iFragments > fragments && stats.iFragments - fragments < 8);
@@ -169,10 +170,10 @@ static void table_text_after_row_relocation(xui_context context,
         CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         xuiDocumentRendererRelease(fresh);
         /* Narrow ASCII cells wrap between cached mixed-script spans.
-         * Expanding again must still let the next edit stay local. */
+         * The next edit must stay local both before and after expanding. */
         if (proxy->bRetainedText && i == 1) CHECK(xuiDocumentRendererLayout(renderer, 88, 0, 160) == XUI_OK);
-        CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK &&
-            xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
+        if (!edit_narrow || i != 1) CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK);
+        CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
     }
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Table row index bounds drawing and text hits across merged rows");
@@ -436,13 +437,14 @@ int main(int argc, char** argv)
     CHECK(xuiSetRootWidget(context, NULL) == XUI_OK);
     xuiWidgetDestroy(view); xuiDocumentRendererRelease(renderer);
     xuiDocumentRelease(document);
-    table_text_after_row_relocation(context, &proxy, target);
+    table_text_after_row_relocation(context, &proxy, target, 0);
     nested_cells(context);
     bidi_table_tail(context);
     preferred_column_widths(context);
     if (argc > 1 && !strcmp(argv[1], "span")) large_row_span(context);
     xuiTestRecorderEnableRetainedText(&proxy);
-    table_text_after_row_relocation(context, &proxy, target);
+    table_text_after_row_relocation(context, &proxy, target, 0);
+    table_text_after_row_relocation(context, &proxy, target, 1);
     xuiDestroy(context);
     proxy.hooks.surfaceDestroy(&proxy.hooks, target); proxy.hooks.fontDestroy(&proxy.hooks, font);
     puts("Unified Document table geometry: merged spans, fractionally aligned cell paint, renderer/view rect and padded-cell hit passed");

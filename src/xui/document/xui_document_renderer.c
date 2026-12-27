@@ -1972,7 +1972,7 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
                 r->mode == XUI_DOC_VISUAL && changes->count == 1 &&
                 changes->flags == XUI_DOC_CHANGE_TEXT && op->iKind == XUI_DOC_OP_TEXT &&
                 op->iNewLength <= 16 && op->iOldLength <= 16 && !block->visual_fragments &&
-                !block->variants && !block->paint_seed_tail && block->width == r->width) {
+                !block->variants && block->width == r->width) {
                 block->table_edit = op->iNodeId;
                 block->measured = 0;
                 r->size_dirty = 1;
