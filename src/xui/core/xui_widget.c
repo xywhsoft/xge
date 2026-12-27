@@ -9508,6 +9508,7 @@ static int __xuiWidgetUpdateCacheState(xui_widget pWidget, uint32_t iStateId, ui
 	uint32_t iConsumed = pWidget->iDirtyFlags & iCacheFlags;
 	pWidget->iDirtyFlags &= ~iCacheFlags;
 	if ( pWidget->onCacheRender != NULL ) {
+		if ( iStateId == pWidget->iStateId ) pWidget->bUsesCaretBlink = false;
 		iRet = xuiInternalInvokeCacheRenderCallback(pWidget,pDraw,iStateId);
 		/* RenderPrepare walks a void, best-effort tree. Seal a callback failure
 		 * before draw cleanup or pending destruction can discard/replace it,

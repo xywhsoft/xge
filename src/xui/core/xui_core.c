@@ -1741,6 +1741,7 @@ int xuiInternalCaretBlinkVisible(xui_widget pWidget)
 	if ( !xuiInternalWidgetIsValid(pWidget) ) return 1;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( !__xuiContextValid(pContext) ) return 1;
+	pWidget->bUsesCaretBlink = true;
 	if ( pContext->pFocusWidget == pWidget && pContext->tInteractionPolicy.fCaretBlinkSeconds > 0.0f ) {
 		fRemaining = pContext->tInteractionPolicy.fCaretBlinkSeconds - pContext->fCaretBlinkElapsed;
 		if ( fRemaining < 0.001f ) fRemaining = 0.001f;
@@ -1780,7 +1781,8 @@ void xuiInternalCaretBlinkUpdate(xui_context pContext, float fDelta)
 		pContext->fCaretBlinkElapsed -= fInterval;
 		pContext->bCaretBlinkVisible = !pContext->bCaretBlinkVisible;
 	}
-	if ( bOldVisible != pContext->bCaretBlinkVisible ) {
+	if ( bOldVisible != pContext->bCaretBlinkVisible &&
+	     pContext->pFocusWidget && pContext->pFocusWidget->bUsesCaretBlink ) {
 		(void)xuiWidgetInvalidate(pContext->pFocusWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 }

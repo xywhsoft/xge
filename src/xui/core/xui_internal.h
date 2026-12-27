@@ -832,6 +832,7 @@ struct xui_widget_t {
 	int iStackingChildCount;
 	int iStackingChildCapacity;
 	int bStackingChildrenDirty;
+	bool bUsesCaretBlink; /* Current cache paint sampled the blink phase. */
 	xui_widget pDeferredDestroyNext;
 	xui_widget pStateChangeNext;
 	int iChildCount;

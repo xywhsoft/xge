@@ -71,6 +71,12 @@ static void render(xui_context ctx, xui_surface target)
     xui_rect_i_t damage = {0, 0, 640, 480}; seen_count = image_draw_count = 0;
     CHECK(xuiRender(ctx, target, &damage, 1) == XUI_OK);
 }
+static void blink(xui_test_recorder_t* proxy, xui_context ctx, xui_surface target)
+{
+    xuiTestRecorderSetClockSeconds(proxy, proxy->fClockSeconds + .54);
+    CHECK(xuiUpdate(ctx, .54f) == XUI_OK);
+    render(ctx, target);
+}
 static uint64_t insert(xui_document_transaction t, uint64_t parent, uint32_t kind,
     const char* text, uint32_t explicit_color)
 {
@@ -116,7 +122,7 @@ int main(void)
     xui_doc_renderer_stats_t shape_before = {0}, shape_after = {0};
     xui_style_desc_t type_style = {0}; uint64_t paragraph, body, image_id, version;
     int exact_before, exact_after, active; size_t i;
-    xuiTestRecorderInit(&proxy);
+    xuiTestRecorderInit(&proxy); xuiTestRecorderEnableFrameClock(&proxy, 1);
     base_text = proxy.hooks.drawText; proxy.hooks.drawText = text_draw;
     base_spans = proxy.hooks.drawTextSpans; proxy.hooks.drawTextSpans = spans_draw;
     base_fill = proxy.hooks.drawRectFill; proxy.hooks.drawRectFill = fill_draw;
@@ -248,6 +254,12 @@ int main(void)
     render(ctx, target);
     CHECK(has(properties[SELECTION].tValue.iColor) && has(properties[CARET].tValue.iColor) &&
         has(properties[FOCUS_BORDER].tValue.iColor));
+    blink(&proxy, ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && !has(properties[CARET].tValue.iColor));
+    CHECK(xuiDocumentEditorSetReadOnly(editor, 1) == XUI_OK);
+    render(ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && !has(properties[CARET].tValue.iColor));
+    blink(&proxy, ctx, target); CHECK(!seen_count);
+    CHECK(xuiDocumentEditorSetReadOnly(editor, 0) == XUI_OK);
+    render(ctx, target); CHECK(has(properties[CARET].tValue.iColor));
     shape_before.iSize = shape_after.iSize = sizeof(shape_before);
     CHECK(xuiDocumentViewGetRenderStats(editor, &shape_before) == XUI_OK);
     properties[QUOTE_BORDER].tValue.iColor = 0x773311ffu;
@@ -269,10 +281,17 @@ int main(void)
         xui_style_property_t colors[] = {color_property(names[TEXT], 0x1155ccffu), color_property(names[BORDER], 0)};
         CHECK(xuiDispatchEvent(ctx, &ime) == XUI_OK && xuiDocumentEditorIsComposing(editor));
         render(ctx, target); CHECK(has(properties[TEXT].tValue.iColor) && has(properties[BORDER].tValue.iColor));
+        blink(&proxy, ctx, target); CHECK(!seen_count);
         CHECK(xuiWidgetSetInlineStyle(editor, colors, 2) == XUI_OK);
-        render(ctx, target); CHECK(has(colors[0].tValue.iColor) && !has(properties[BORDER].tValue.iColor));
+        render(ctx, target);
+        CHECK(has(colors[0].tValue.iColor) && !has(properties[BORDER].tValue.iColor) && has(properties[CARET].tValue.iColor));
+        xui_event_t end = {.iSize = sizeof(end), .iType = XUI_EVENT_IME_COMPOSITION, .pTarget = editor};
+        CHECK(xuiDispatchEvent(ctx, &end) == XUI_OK && !xuiDocumentEditorIsComposing(editor));
+        render(ctx, target); CHECK(has(properties[CARET].tValue.iColor) && has(properties[SELECTION].tValue.iColor));
+        blink(&proxy, ctx, target); CHECK(has(colors[0].tValue.iColor) && !has(properties[CARET].tValue.iColor));
+        CHECK(xuiDispatchEvent(ctx, &ime) == XUI_OK && xuiDocumentEditorIsComposing(editor));
         CHECK(xuiDocumentEditorCancelComposition(editor) == XUI_OK);
-        render(ctx, target); CHECK(has(colors[0].tValue.iColor) && has(explicit_color));
+        render(ctx, target); CHECK(has(colors[0].tValue.iColor) && has(explicit_color) && has(properties[CARET].tValue.iColor));
         CHECK(xuiDocumentViewSetZoom(editor, 1.25f) == XUI_OK);
         render(ctx, target); CHECK(has(colors[0].tValue.iColor) && !has(properties[BORDER].tValue.iColor));
         CHECK(xuiWidgetSetInlineStyle(editor, NULL, 0) == XUI_OK && xuiDocumentViewSetZoom(editor, 1) == XUI_OK);
@@ -335,6 +354,7 @@ int main(void)
     CHECK(xuiWidgetSetRect(view, (xui_rect_t){0, 0, 640, 480}) == XUI_OK && xuiLayout(ctx) == XUI_OK);
     xuiWidgetDestroy(editor);
     CHECK(xuiStyleSetDefault(ctx, properties, 20) == XUI_OK);
+    CHECK(xuiSetFocusWidget(ctx, view) == XUI_OK);
     version = xuiDocumentGetRevision(md); render(ctx, target);
     CHECK(has(properties[LINK].tValue.iColor) && has(properties[HIGHLIGHT].tValue.iColor) &&
         has(properties[QUOTE_BORDER].tValue.iColor) &&
@@ -342,6 +362,7 @@ int main(void)
         has(properties[CODE].tValue.iColor) && has(properties[BACKGROUND].tValue.iColor) &&
         has(properties[BORDER].tValue.iColor) &&
         xuiDocumentGetRevision(md) == version);
+    blink(&proxy, ctx, target); CHECK(!seen_count);
     CHECK(xuiDocumentViewSetFindQuery(view, "mark", 4) == XUI_OK &&
         xuiDocumentViewGetFindResultCount(view, &find_count) == XUI_OK && find_count == 1);
     render(ctx, target); CHECK(has(properties[FIND_RESULT].tValue.iColor));

@@ -325,11 +325,19 @@ static void doc_editor_keep_bookmark(doc_editor_data* e, doc_editor_bookmark* b)
     }
     e->bookmark_count++; doc_editor_trim_bookmarks(e);
 }
+/* Returning to an editable caret must refresh even if blinking is disabled. */
+static int doc_editor_resume_caret(doc_editor_data* e)
+{
+    doc_editor_reset_caret_blink(e);
+    return xuiWidgetInvalidate(e->view.widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
 static int doc_editor_cancel_composition(doc_editor_data* e)
 {
     xui_context context = xuiWidgetGetContext(e->view.widget);
-    if (xuiGetFocusWidget(context) == e->view.widget)
+    if (xuiGetFocusWidget(context) == e->view.widget) {
+        if (e->composing) xuiInternalCaretBlinkReset(context);
         xuiInternalInputInvalidateImeOwner(context);
+    }
     e->composing = 0; xuiDocumentRendererRelease(e->projection); e->projection = NULL;
     return xuiWidgetInvalidate(e->view.widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
@@ -1776,7 +1784,9 @@ XUI_API int xuiDocumentEditorSetReadOnly(xui_widget w, int read_only)
         doc_editor_cancel_resize(e, 1);
         doc_editor_cancel_task_marker(e, 1);
     }
-    e->desc.bReadOnly = !!read_only; if (read_only) doc_editor_cancel_composition(e);
+    e->desc.bReadOnly = !!read_only;
+    if (read_only) doc_editor_cancel_composition(e);
+    else doc_editor_resume_caret(e);
     result = xuiWidgetSetImeMode(w, read_only ? XUI_IME_DISABLED : XUI_IME_ENABLED);
     if (result != XUI_OK && doc_editor_data_alive(w, e)) {
         e->desc.bReadOnly = old_read_only;
@@ -3304,11 +3314,12 @@ static int doc_editor_composition(doc_editor_data* e, const xui_event_t* event)
         e->composing = 0; e->projection = NULL;
         /* A native empty commit replaces its captured nonempty range. END
          * carries no replacement range, so cancellation still drops preedit. */
-        result = event->iTextSize ||
+        if (event->iTextSize ||
             ((event->iFlags & XUI_INTERNAL_IME_EDIT_TEXT_RANGE) &&
              event->bCompositionReplacementRange &&
-             event->iCompositionReplacementEnd > event->iCompositionReplacementStart) ?
-            doc_editor_replace(e, &range, event->sText, (uint64_t)event->iTextSize, DOC_EDITOR_ISOLATED) : XUI_OK;
+             event->iCompositionReplacementEnd > event->iCompositionReplacementStart))
+            result = doc_editor_replace(e, &range, event->sText, (uint64_t)event->iTextSize, DOC_EDITOR_ISOLATED);
+        else result = composing ? doc_editor_resume_caret(e) : XUI_OK;
         if (xuiInternalWidgetIsValid(w) && result != XUI_OK && epoch == e->input_epoch) {
             e->composing = composing; e->projection = projection;
         } else xuiDocumentRendererRelease(projection);
@@ -3898,8 +3909,8 @@ static int doc_editor_render(xui_widget w, xui_draw_context draw, uint32_t state
         if (result == XUI_OK) result = doc_view_paint_border(e->projection, draw, content);
     } else result = doc_view_render(w, draw, state, user);
     if (result != XUI_OK) return result;
-    if (!e->desc.bReadOnly && (xuiInternalCaretBlinkVisible(w) || e->composing) &&
-        xuiGetFocusWidget(xuiWidgetGetContext(w)) == w) {
+    if (xuiGetFocusWidget(xuiWidgetGetContext(w)) != w) return XUI_OK;
+    if (!e->desc.bReadOnly && (e->composing || xuiInternalCaretBlinkVisible(w))) {
         caret = doc_editor_caret_rect(e);
         if (caret.fH && caret.fX >= content.fX && caret.fX < content.fX + content.fW) {
             int bottom = caret.fY + caret.fH; caret.fY = caret.fY < content.fY ? content.fY : caret.fY;
@@ -3909,12 +3920,8 @@ static int doc_editor_render(xui_widget w, xui_draw_context draw, uint32_t state
                 doc_view_style_color(w, "document.caret.color", e->desc.iCaretColor));
         }
     }
-    if (xuiGetFocusWidget(xuiWidgetGetContext(w)) == w) {
-        uint32_t focus_border = doc_view_style_color(w,
-            "document.border.focus_color", 0);
-        if (focus_border) return xuiInternalDrawRectStroke(draw, content, 1, focus_border);
-    }
-    return XUI_OK;
+    uint32_t focus_border = doc_view_style_color(w, "document.border.focus_color", 0);
+    return focus_border ? xuiInternalDrawRectStroke(draw, content, 1, focus_border) : XUI_OK;
 }
 static int doc_editor_update(xui_widget w, float dt, void* user)
 {
