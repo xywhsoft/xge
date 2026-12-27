@@ -363,12 +363,28 @@ int doc_render_block_ready(const doc_render_block* block,bool managed)
         for(size_t i=0;i<variant->span_count;++i)if(!variant->spans[i].source_run){status=xuiInternalTextShapeReady(&variant->spans[i].shape,managed);if(status!=XUI_OK)return status;}
     return XUI_OK;
 }
+/* Flat directories store one byte per 64 blocks after the Fenwick tree.
+ * Only groups visited by layout can own paint or contribute a width. */
+enum { DOC_LAYOUT_GROUP = 64 };
+static unsigned char* doc_render_layout_groups(double* heights, size_t count)
+{
+    return (unsigned char*)(heights + count + 1);
+}
+static size_t doc_render_next_layout(xui_document_renderer r, size_t i)
+{
+    if (!(i % DOC_LAYOUT_GROUP) && r->heights) {
+        const unsigned char* used = doc_render_layout_groups(r->heights, r->count);
+        while (i < r->count && !used[i / DOC_LAYOUT_GROUP]) i += DOC_LAYOUT_GROUP;
+    }
+    return i;
+}
 static int doc_renderer_paint_ready(xui_document_renderer r)
 {
     xui_document_renderer root=doc_renderer_root(r);
     bool managed=root->group!=NULL;int status=r==root ? doc_render_work_ready(root):XUI_OK;
     if(status!=XUI_OK)return status;
-    if (r->blocks) for (size_t i = 0; i < r->count; i++) {
+    if (r->blocks) for (size_t i = doc_render_next_layout(r, 0);
+        i < r->count; i = doc_render_next_layout(r, i + 1)) {
         if (!r->blocks[i].cache_bytes) continue;
         status = doc_render_block_ready(&r->blocks[i], managed);
         if (status != XUI_OK) return status;
@@ -1155,9 +1171,13 @@ done:
 }
 static double* doc_render_build_heights(const doc_render_block* blocks, size_t count)
 {
-    double* heights = calloc(count + 1, sizeof(*heights)); size_t i;
+    size_t groups = (count + DOC_LAYOUT_GROUP - 1) / DOC_LAYOUT_GROUP, i;
+    double* heights = calloc(1, (count + 1) * sizeof(*heights) + groups);
     if (heights) for (i = 1; i <= count; i++) {
         size_t parent = i + (i & (~i + 1));
+        /* LIVE splices move retained rows, including evicted rows with a width. */
+        if (blocks[i - 1].measured || blocks[i - 1].width || blocks[i - 1].cache_bytes)
+            doc_render_layout_groups(heights, count)[(i - 1) / DOC_LAYOUT_GROUP] = 1;
         heights[i] += blocks[i - 1].height;
         if (parent <= count) heights[parent] += heights[i];
     }
@@ -1545,6 +1565,8 @@ static int doc_render_materialize_block(xui_document_renderer r, size_t index,
     double previous; size_t previous_bytes; int result;
     if (!b) return XUI_ERROR_NOT_FOUND;
     if (b->measured && !b->partial && !b->line_partial) return XUI_OK;
+    /* Mark before shaping: even an unsuccessful layout can retain busy paint. */
+    if (r->blocks) doc_render_layout_groups(r->heights, r->count)[index / DOC_LAYOUT_GROUP] = 1;
     previous = b->height;
     previous_bytes = b->cache_bytes;
     if (b->measured && b->partial) {
@@ -2470,12 +2492,14 @@ static int doc_impl_GetSize(xui_document_renderer r, xui_doc_rect_t* size, int* 
         return XUI_OK;
     }
     if (r->size_dirty) {
-        r->size_width = 0; r->size_exact = 1;
-        for (i = 0; i < r->count; i++) {
-            if (!r->blocks[i].measured || r->blocks[i].partial ||
-                r->blocks[i].line_partial) r->size_exact = 0;
-            if (r->blocks[i].width > r->size_width) r->size_width = r->blocks[i].width;
+        size_t exact_blocks = 0;
+        r->size_width = 0;
+        for (i = doc_render_next_layout(r, 0); i < r->count; i = doc_render_next_layout(r, i + 1)) {
+            doc_render_block* b = &r->blocks[i];
+            if (b->measured && !b->partial && !b->line_partial) exact_blocks++;
+            if (b->width > r->size_width) r->size_width = b->width;
         }
+        r->size_exact = exact_blocks == r->count;
         r->size_dirty = 0;
     }
     *size = (xui_doc_rect_t){0, 0, r->size_width, doc_render_height_before(r, r->count)};

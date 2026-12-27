@@ -1996,6 +1996,21 @@ static void source_callback_cold_height(xui_context context,
     CHECK(xuiDocumentRendererGetCaretRect(cold, &p, &a) == XUI_OK);
     CHECK(xuiDocumentRendererGetCaretRect(warm, &original, &b) == XUI_OK);
     CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
+    /* Move the only measured LIVE row past two untouched groups. Its width
+     * and busy paint must remain observable before the next layout. */
+    xui_document_prepare moved;
+    char lines[128]; int exact;
+    memset(lines, '\n', sizeof(lines));
+    patch.sText = lines; patch.iTextBytes = sizeof(lines);
+    CHECK(xuiDocumentRendererGetSize(live, &a, &exact) == XUI_OK && !exact && a.width > 0);
+    CHECK(xuiDocumentPrepareContinueSource(document, prepare, &patch, 1, &moved) == XUI_OK &&
+        xuiDocumentRendererSetSourceInput(live, moved) == XUI_OK &&
+        xuiDocumentRendererGetSize(live, &b, &exact) == XUI_OK && !exact &&
+        b.width == a.width && b.height > a.height);
+    busy_long_line = 1;
+    CHECK(xuiDocumentRendererInvalidateFonts(live) == XUI_ERROR_BUSY);
+    busy_long_line = 0;
+    xuiDocumentPrepareRelease(moved);
     xuiDocumentRendererRelease(live);
     xuiDocumentRendererRelease(fresh);
     xuiDocumentRendererRelease(cold);
