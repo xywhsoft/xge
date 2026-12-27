@@ -50,19 +50,22 @@ def save():
     (out/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
 def run(name,command):
     log=out/(name+'.log')
-    with log.open('x',encoding='utf-8') as stream:
+    # Keep diagnostics such as libpng warnings out of the acceptance markers.
+    with log.open('xb') as stream:
         try:
             result=subprocess.run([str(p) for p in command],cwd=root,env=env,
-                stdout=stream,stderr=subprocess.STDOUT,timeout=300)
-            code=result.returncode
-        except subprocess.TimeoutExpired:code=124
+                stdout=subprocess.PIPE,stderr=stream,timeout=300)
+            code,output=result.returncode,result.stdout
+        except subprocess.TimeoutExpired as error:
+            code,output=124,error.stdout or b''
+        stream.write(output)
     report['checks'].append({'name':name,'command':[str(p) for p in command],
                             'actual_exit':code,'log_sha256':sha(log)})
     save();print(name,'actual EXIT',code,flush=True)
-    text=log.read_text(encoding='utf-8',errors='replace')
     if code:
-        report['status']='failed';save();print(text[-6000:],flush=True);raise SystemExit(code)
-    return text
+        report['status']='failed';save()
+        print(log.read_text(encoding='utf-8',errors='replace')[-6000:],flush=True);raise SystemExit(code)
+    return output.decode('utf-8',errors='replace').replace('\r\n','\n')
 executable=out/('document-native-scale.exe' if windows else 'document-native-scale')
 links=[library,'-lm','-lopengl32'] if windows else [library,'-lm','-lGL','-Wl,-rpath,'+str(build)]
 run('compile',[compiler,'-std=c11','-O2','-Wall','-Wextra','-Werror','-DXGE_DLL','-DXUI_DLL',
