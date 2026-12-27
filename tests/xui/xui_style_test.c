@@ -112,7 +112,9 @@ int main(void)
 	xui_state_style_desc_t tStateStyle;
 	xui_theme_t tTheme;
 	xui_chrome_style_t tChrome;
-	xui_font pFakeFont;
+	xui_font pFont = NULL;
+	const xui_context_desc_t desc = {.iSize = sizeof(desc), .iSystemFontPolicy = XUI_SYSTEM_FONT_DISABLED};
+	const xui_system_font_desc_t font = {.iSize = sizeof(font)};
 	uint32_t iAccentProperty;
 	uint32_t iGenerationBefore;
 	uint32_t iTokenGenerationBefore;
@@ -126,7 +128,7 @@ int main(void)
 	pChild = NULL;
 	iFailed = 0;
 
-	iRet = xuiCreate(&pContext);
+	iRet = xuiCreateEx(&desc, &pContext);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pContext != NULL), "xuiCreate failed");
 	iRet = xuiSetViewportSize(pContext, 200.0f, 120.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "viewport set failed");
@@ -312,16 +314,18 @@ int main(void)
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tValue.iType == XUI_STYLE_VALUE_COLOR) &&
 	               (tValue.iColor == XUI_COLOR_RGBA(4, 5, 6, 255)), "chrome token failed");
 
-	pFakeFont = (xui_font)(uintptr_t)0x1234;
-	iRet = xuiRegisterFont(pContext, "ui", pFakeFont);
+	iRet = xuiFontLoadSystem(pContext, &pFont, &font);
+	XUI_TEST_CHECK(iRet == XUI_OK && pFont, "load font failed");
+	iRet = xuiRegisterFont(pContext, "ui", pFont);
 	XUI_TEST_CHECK(iRet == XUI_OK, "font register failed");
-	XUI_TEST_CHECK(xuiFindFont(pContext, "ui") == pFakeFont, "font find failed");
-	iRet = xuiSetDefaultFont(pContext, pFakeFont);
-	XUI_TEST_CHECK((iRet == XUI_OK) && (xuiGetDefaultFont(pContext) == pFakeFont), "default font failed");
+	XUI_TEST_CHECK(xuiFindFont(pContext, "ui") == pFont, "font find failed");
+	iRet = xuiSetDefaultFont(pContext, pFont);
+	XUI_TEST_CHECK((iRet == XUI_OK) && (xuiGetDefaultFont(pContext) == pFont), "default font failed");
 	xuiClearFonts(pContext);
 	XUI_TEST_CHECK((xuiFindFont(pContext, "ui") == NULL) && (xuiGetDefaultFont(pContext) == NULL), "font clear failed");
 
 cleanup:
+	if ( pFont && xuiFontReleaseChecked(pFont) != XUI_OK ) iFailed = 1;
 	if ( pChild != NULL ) {
 		xuiWidgetDestroy(pChild);
 	}
