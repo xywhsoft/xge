@@ -260,6 +260,19 @@ int main(void)
     blink(&proxy, ctx, target); CHECK(!seen_count);
     CHECK(xuiDocumentEditorSetReadOnly(editor, 0) == XUI_OK);
     render(ctx, target); CHECK(has(properties[CARET].tValue.iColor));
+    /* Scroll back while the caret is hidden. A partially visible caret
+     * must resume blinking even when its top lies outside the viewport. */
+    CHECK(xuiInputViewport(ctx, 640, 64) == XUI_OK && xuiLayout(ctx) == XUI_OK);
+    CHECK(xuiDocumentViewSetScroll(editor, 0, 64) == XUI_OK);
+    proxy.iFrameRequestCount = 0;
+    render(ctx, target); CHECK(!has(properties[CARET].tValue.iColor) && has(properties[FOCUS_BORDER].tValue.iColor));
+    blink(&proxy, ctx, target); CHECK(!seen_count && !proxy.iFrameRequestCount);
+    CHECK(xuiDocumentViewSetScroll(editor, 0, 5) == XUI_OK);
+    render(ctx, target); CHECK(!has(properties[CARET].tValue.iColor));
+    blink(&proxy, ctx, target); CHECK(has(properties[CARET].tValue.iColor));
+    CHECK(xuiInputViewport(ctx, 640, 480) == XUI_OK && xuiLayout(ctx) == XUI_OK);
+    CHECK(xuiDocumentViewSetScroll(editor, 0, 0) == XUI_OK);
+    render(ctx, target); CHECK(has(properties[CARET].tValue.iColor));
     shape_before.iSize = shape_after.iSize = sizeof(shape_before);
     CHECK(xuiDocumentViewGetRenderStats(editor, &shape_before) == XUI_OK);
     properties[QUOTE_BORDER].tValue.iColor = 0x773311ffu;

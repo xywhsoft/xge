@@ -3890,7 +3890,7 @@ static xui_rect_t doc_editor_ime_rect(xui_widget w, void* user)
 }
 static int doc_editor_render(xui_widget w, xui_draw_context draw, uint32_t state, void* user)
 {
-    doc_editor_data* e = doc_editor_get(w); xui_rect_t content = xuiWidgetGetContentRect(w), caret; int result;
+    doc_editor_data* e = doc_editor_get(w); xui_rect_t content = xuiWidgetGetContentRect(w); int result;
     if (!e) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
     if (e->composing && e->projection) {
@@ -3910,14 +3910,19 @@ static int doc_editor_render(xui_widget w, xui_draw_context draw, uint32_t state
     } else result = doc_view_render(w, draw, state, user);
     if (result != XUI_OK) return result;
     if (xuiGetFocusWidget(xuiWidgetGetContext(w)) != w) return XUI_OK;
-    if (!e->desc.bReadOnly && (e->composing || xuiInternalCaretBlinkVisible(w))) {
-        caret = doc_editor_caret_rect(e);
-        if (caret.fH && caret.fX >= content.fX && caret.fX < content.fX + content.fW) {
-            int bottom = caret.fY + caret.fH; caret.fY = caret.fY < content.fY ? content.fY : caret.fY;
-            if (bottom > content.fY + content.fH) bottom = content.fY + content.fH;
-            caret.fH = bottom > caret.fY ? bottom - caret.fY : 0;
-            if (caret.fH) xuiInternalDrawRectFill(draw, caret,
-                doc_view_style_color(w, "document.caret.color", e->desc.iCaretColor));
+    if (!e->desc.bReadOnly) {
+        /* Keep the next tick for hidden or unresolved carets. Once a caret
+         * is outside the viewport, scrolling will invalidate the cache. */
+        xui_rect_t caret = {0};
+        if (e->composing || w->pContext->bCaretBlinkVisible)
+            caret = doc_editor_caret_rect(e);
+        if (!caret.fH) {
+            if (!e->composing) (void)xuiInternalCaretBlinkVisible(w);
+        } else {
+            caret = xuiInternalRectIntersect(content, caret);
+            if (caret.fW && caret.fH && (e->composing || xuiInternalCaretBlinkVisible(w)))
+                xuiInternalDrawRectFill(draw, caret,
+                    doc_view_style_color(w, "document.caret.color", e->desc.iCaretColor));
         }
     }
     uint32_t focus_border = doc_view_style_color(w, "document.border.focus_color", 0);
