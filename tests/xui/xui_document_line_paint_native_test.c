@@ -135,31 +135,30 @@ static void sample_cases(xui_context context, xui_font font, const sample_t* sam
         xuiDocumentRendererRelease(r);
     }
 }
-static int separate_cells, cell_number;
+static int separate_cells, narrow_at;
 extern __typeof__(xuiInternalXgeDrawTextShapePart) __real_xuiInternalXgeDrawTextShapePart;
 int __wrap_xuiInternalXgeDrawTextShapePart(xui_draw_context d,const xui_text_shape_t* shape,int start,int end,
     xui_rect_t rect,uint32_t color,uint32_t flags,float offset,const xui_text_paint_span_t* spans,int count,
     xui_rect_t clip,bool* pending)
 {
     /* Force ink across the second cell's edge between two batchable runs. */
-    if (pending && flags == XUI_TEXT_CLIP && ++cell_number == 2) clip.fW /= 2;
+    if (pending && flags == XUI_TEXT_CLIP && --narrow_at == 0) clip.fW /= 2;
     return __real_xuiInternalXgeDrawTextShapePart(d,shape,start,end,rect,color,flags,offset,spans,count,
         clip,separate_cells?NULL:pending);
 }
-static void cell_batches(xui_context context,xui_font font,xui_surface* targets)
+static void cell_batches(xui_context context,xui_font font,xui_surface* targets,int clip_cell,const char* text)
 {
-    const char text[]="| a | a | a |\n|---|---|---|\n| a | a | a |\n| a | [a](link) | a |\n";
     xui_doc_desc_t profile={.iSize=sizeof(profile),.iProfile=XUI_DOCUMENT_MARKDOWN};
     xui_doc_renderer_desc_t desc={.iSize=sizeof(desc),.tFonts={font,font,font,font,font}};
     xui_document d;xui_document_snapshot snapshot;xui_document_renderer r;
     static unsigned char pixels[2][W*H*4];int calls[2];
-    CHECK(!xuiDocumentCreate(&profile,&d) && !xuiDocumentLoadMarkdown(d,text,sizeof(text)-1) &&
+    CHECK(!xuiDocumentCreate(&profile,&d) && !xuiDocumentLoadMarkdown(d,text,strlen(text)) &&
         !xuiDocumentAcquireSnapshot(d,&snapshot) && !xuiDocumentRendererCreate(context,&desc,&r) &&
         !xuiDocumentRendererSetSnapshot(r,snapshot,NULL) && !xuiDocumentRendererLayout(r,W,0,H));
     for(int i=1;i>=0;i--){
         xui_draw_context draw;
         CHECK(!xuiSurfaceClear(targets[i],0) && !xuiDrawBegin(targets[i],&draw));
-        cell_number=0;separate_cells=i;xgeFrameStatsReset();
+        narrow_at=clip_cell;separate_cells=i;xgeFrameStatsReset();
         CHECK(!xuiDocumentRendererDraw(r,draw,-.25,.5,(xui_rect_t){4,2,W-8,H-4},NULL,0) &&
             !xuiDrawReleaseChecked(draw) && !xuiSurfaceReadRGBA(targets[i],pixels[i],W*4));
         calls[i]=xgeFrameStatsGet().iDrawCallCount;
@@ -176,7 +175,11 @@ static int frame(void* user)
     CHECK(xuiSurfaceCreate(context, &targets[0], &surface)==XUI_OK && xuiSurfaceCreate(context, &targets[1], &surface)==XUI_OK);
     for(unsigned i=0;i<sizeof(samples)/sizeof(*samples);i++){
         CHECK(xuiContextXgeLoadFont(context, &font, samples[i].font, size, 0)==XUI_OK && xuiSetDefaultFont(context,font)==XUI_OK);
-        if(!i)cell_batches(context,font,targets);
+        if(!i){
+            cell_batches(context,font,targets,2,"| a | a | a |\n|---|---|---|\n| a | a | a |\n| a | [a](link) | a |\n");
+            cell_batches(context,font,targets,0,"| a | [a](x) | a | [a](x) |\n|---|---|---|---|\n| a | [a](x) | a | [a](x) |\n");
+            cell_batches(context,font,targets,0,"| a**a** | a**a** | a**a** |\n|---|---|---|\n| a**a** | [a](link)**a** | a**a** |\n");
+        }
         sample_cases(context, font, &samples[i], size, targets);xuiFontReleaseChecked(font);
     }
     xuiSurfaceReleaseChecked(targets[0]);xuiSurfaceReleaseChecked(targets[1]);xuiDestroy(context);

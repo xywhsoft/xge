@@ -1215,8 +1215,7 @@ static int doc_layout_paint_input(xui_document_renderer r,
             group->origin_fragment = i; group->font = run->font;
             group->vertical_marks = doc_layout_vertical_marks(run->attrs.iMarks);
         }
-        group->decorations |= run->attrs.iMarks &
-            (XUI_DOC_UNDERLINE | XUI_DOC_LINK | XUI_DOC_STRIKE);
+        group->decorations |= run->attrs.iMarks & DOC_DECORATION_MARKS;
         if(variant)memcpy(group->text+at,variant->text+variant->offsets[i-variant->first_fragment],length);
         else if (i == hyphen) group->text[at] = '-';
         else if (fragment->flags & DOC_FORMATTED)

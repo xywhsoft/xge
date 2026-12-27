@@ -77,6 +77,7 @@ typedef struct doc_hyphen_lease {
 } doc_hyphen_lease;
 int doc_context_hyphen_borrow(doc_shape_context*, uint32_t, doc_hyphen_lease*);
 void doc_context_hyphen_release(doc_hyphen_lease*);
+#define DOC_DECORATION_MARKS (XUI_DOC_UNDERLINE | XUI_DOC_LINK | XUI_DOC_STRIKE)
 typedef struct doc_render_paint_variant doc_render_paint_variant;
 typedef struct doc_render_paint_group {
     size_t first_fragment, end_fragment;
