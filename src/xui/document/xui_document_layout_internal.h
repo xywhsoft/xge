@@ -88,7 +88,8 @@ typedef struct doc_render_paint_group {
     int has_hyphen_context; /* Recipe, not a retained full-paragraph copy. */
     uint32_t context_offset, context_bytes, script;
     uint32_t* display_ends; /* Optional projected byte ends, one per fragment. */
-    uint64_t bytes;
+    uint32_t bytes; /* Shaping input is bounded by INT_MAX. */
+    uint32_t trailing_spaces; /* Collapsed fragments excluded only from painting. */
     xui_font font;
     double paint_width;
     double line_height, ascent;

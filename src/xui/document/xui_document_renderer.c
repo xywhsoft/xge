@@ -4235,13 +4235,13 @@ static int doc_render_decoration_extend(xui_draw_context draw, const xui_font_me
     return XUI_OK;
 }
 static size_t doc_render_paint_run_end(const doc_render_block* block,
-    const doc_render_paint_group* group, size_t first)
+    size_t limit, size_t first)
 {
     size_t end = block->runs[doc_fragment_paint_run(&block->fragments[first])].end_fragment;
-    return end < group->end_fragment ? end : group->end_fragment;
+    return end < limit ? end : limit;
 }
 static int doc_render_group_decorations(xui_document_renderer r,
-    const doc_render_block* block, const doc_render_paint_group* group,
+    const doc_render_block* block, const doc_render_paint_group* group, size_t limit,
     xui_draw_context draw, double ox, double top)
 {
     xui_font_metrics_t metrics = {0};
@@ -4254,8 +4254,8 @@ static int doc_render_group_decorations(xui_document_renderer r,
     baseline = floor(top + first->y + .5) + group->ascent;
     if (xuiInternalXgeFontGetMetrics(group->font, &metrics) != XUI_OK)
         memset(&metrics, 0, sizeof(metrics));
-    while (i < group->end_fragment) {
-        size_t end = doc_render_paint_run_end(block, group, i), head, tail;
+    while (i < limit) {
+        size_t end = doc_render_paint_run_end(block, limit, i), head, tail;
         const doc_fragment *a = &block->fragments[i], *z = &block->fragments[end - 1];
         const doc_render_run* run = &block->runs[doc_fragment_paint_run(a)];
         uint32_t marks = run->attrs.iMarks, color = doc_render_text_foreground(r, &run->attrs);
@@ -4315,7 +4315,8 @@ static int doc_render_group_text(const doc_render_block* block, const doc_render
     if (shape->pPaint) {
         result = xuiInternalXgeDrawTextShapeRangeSpans(draw, shape, base + start, base + end,
             rect, color, flags, offset, spans, count);
-        if (result != XUI_ERROR_UNSUPPORTED || (shape != &group->shape && !group->justified)) return result;
+        if (result != XUI_ERROR_UNSUPPORTED ||
+            (shape != &group->shape && !group->justified && !group->trailing_spaces)) return result;
     } else base = 0;
     const char* language = block->runs[doc_fragment_paint_run(&block->fragments[group->origin_fragment])].attrs.sLanguage;
     result = group->range_input && group->shared_seed ?
@@ -4347,11 +4348,12 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
     xui_rect_t rect = doc_render_rect(x, top + origin->y, group->paint_width, group->line_height);
     size_t i, at = 0, count = 0;
     int result = XUI_OK;
-    if (!group->bytes) return XUI_OK;
+    size_t limit = group->end_fragment - group->trailing_spaces;
+    if (!group->bytes || limit == group->first_fragment) return XUI_OK;
     if (!doc_render_visible(rect, clip)) return XUI_OK;
     r->stats.iDrawFragmentsExamined += 3;
     /* Paint spans in glyph order, including ink crossing style boundaries. */
-    count = (size_t)(doc_fragment_paint_run(&block->fragments[group->end_fragment - 1]) -
+    count = (size_t)(doc_fragment_paint_run(&block->fragments[limit - 1]) -
         doc_fragment_paint_run(first)) + 1;
     if (count > sizeof(small) / sizeof(small[0])) {
         spans = malloc(count * sizeof(*spans));
@@ -4359,8 +4361,8 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
     }
     size_t from = 0;
     count = 0;
-    for (i = group->first_fragment; i < group->end_fragment; ) {
-        size_t end = doc_render_paint_run_end(block, group, i);
+    for (i = group->first_fragment; i < limit; ) {
+        size_t end = doc_render_paint_run_end(block, limit, i);
         if (group->justified) {
             size_t stop = i;
             do {
@@ -4379,7 +4381,7 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
         if (length) spans[count++] = (xui_text_paint_span_t){sizeof(*spans),
             (int)at, (int)(at + length), doc_render_text_foreground(r, &run->attrs)};
         at += length; i = end;
-        if (end == group->end_fragment || (last->flags & DOC_JUSTIFY_CUT)) {
+        if (end == limit || (last->flags & DOC_JUSTIFY_CUT)) {
             if (group->justified) {
                 x = ox + left;
                 rect = doc_render_rect(x, top + origin->y, right - left, group->line_height);
@@ -4396,7 +4398,7 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
     if (!block->row_boxes || group->decorations) doc_render_finish_text(pending);
     if (spans != small) free(spans);
     if (result == XUI_OK && group->decorations)
-        result = doc_render_group_decorations(r, block, group, draw, ox, top);
+        result = doc_render_group_decorations(r, block, group, limit, draw, ox, top);
     return result;
 }
 static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double ox, double oy, xui_rect_t clip,

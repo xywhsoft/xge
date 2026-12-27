@@ -1101,7 +1101,7 @@ static int leading_overhang(xui_test_hooks hooks, const xui_text_item_t* item, x
     if (result == XUI_OK && item->iTextSize && item->sText[0] == 'X') shape->fWidth += 13;
     return result;
 }
-static void justified_rows(int retained)
+static void aligned_rows(int retained)
 {
     xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_surface target; xui_draw_context draw;
@@ -1113,25 +1113,32 @@ static void justified_rows(int retained)
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK &&
         xuiTestSurfaceCreate(&proxy, &target, 160, 120, XUI_SURFACE_USAGE_TARGET) == XUI_OK);
     static const struct row_case {
+        int alignment;
         const char *prefix, *text;
         int width, start, end;
         double caret, ink, last, wide_caret, wide_ink, wide_last;
     } cases[] = {
-        {NULL, "aaa bbb ccc ddd eee", 104, 3, 4, 41.5, 83, 49, 28, 0, 133},
-        {NULL, "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95", 32, 6, 9, 25, 25, 14, 21, 0, 42},
+        /* Align the visible words when one or both spaces fall outside the row. */
+        {1, NULL, "aaa bbb  ccc ddd", 51, 4, 7, 50, 1, 50, 73, 24, 136},
+        {2, "aaa ", "bbb  ccc ddd", 58, 0, 3, 58, 9, 58, 97, 48, 160},
+        /* Even when both spaces fit, they do not shift the visible text. */
+        {1, NULL, "aaa bbb  ccc ddd", 64, 4, 7, 56.5, 8, 56.5, 73, 24, 136},
+        {2, NULL, "aaa bbb  ccc ddd", 65, 4, 7, 65, 16, 65, 97, 48, 160},
+        {3, NULL, "aaa bbb ccc ddd eee", 104, 3, 4, 41.5, 83, 49, 28, 0, 133},
+        {3, NULL, "\xe4\xb8\xad\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88\xe6\xb5\x8b\xe8\xaf\x95", 32, 6, 9, 25, 25, 14, 21, 0, 42},
         /* Classify the base and stretch after the complete grapheme, even across styles. */
-        {NULL, "\xe4\xb8\xad\xef\xb8\x80\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88", 25, 0, 6, 18, 18, 14, 14, 0, 35},
-        {"\xe4\xb8\xad", "\xcc\x81\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88", 25, 0, 2, 18, 18, 14, 14, 0, 35},
+        {3, NULL, "\xe4\xb8\xad\xef\xb8\x80\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88", 25, 0, 6, 18, 18, 14, 14, 0, 35},
+        {3, "\xe4\xb8\xad", "\xcc\x81\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88", 25, 0, 2, 18, 18, 14, 14, 0, 35},
         /* Expand after the closing mark, even when the next ideograph is in a new run. */
-        {"\xe4\xb8\xad\xef\xbc\x8c", "\xe6\x96\x87\xe3\x80\x82\xe6\xb5\x8b\xef\xbc\x8c\xe8\xaf\x95\xe3\x80\x82",
+        {3, "\xe4\xb8\xad\xef\xbc\x8c", "\xe6\x96\x87\xe3\x80\x82\xe6\xb5\x8b\xef\xbc\x8c\xe8\xaf\x95\xe3\x80\x82",
             32, 0, 3, 25, 18, 28, 21, 0, 56},
-        {NULL, "\xe4\xb8\xad\xef\xbc\x81\xe6\x96\x87\xef\xbc\x9f\xe6\xb5\x8b\xef\xbc\x8c\xe8\xaf\x95\xe3\x80\x82",
+        {3, NULL, "\xe4\xb8\xad\xef\xbc\x81\xe6\x96\x87\xef\xbc\x9f\xe6\xb5\x8b\xef\xbc\x8c\xe8\xaf\x95\xe3\x80\x82",
             32, 3, 6, 18, 18, 28, 14, 0, 56},
         /* Prefer the ordinary word gap over the punctuation gap. */
-        {NULL, "\xe4\xb8\xad\xef\xbc\x8c\xe6\x96\x87 a \xe4\xb8\xad\xe6\x96\x87", 38, 3, 6, 14, 31, 14, 14, 42, 56},
+        {3, NULL, "\xe4\xb8\xad\xef\xbc\x8c\xe6\x96\x87 a \xe4\xb8\xad\xe6\x96\x87", 38, 3, 6, 14, 31, 14, 14, 42, 56},
         /* Both words fit. The following spaces cross the limit and hang at the break. */
-        {"aaa ", "bbb  ccc ddd", 51, 0, 3, 51, 30, 49, 49, 0, 112},
-        {"aaa ", "bbb  ccc ddd", 49, 0, 3, 49, 0, 49, 49, 0, 112}
+        {3, "aaa ", "bbb  ccc ddd", 51, 0, 3, 51, 30, 49, 49, 0, 112},
+        {3, "aaa ", "bbb  ccc ddd", 49, 0, 3, 49, 0, 49, 49, 0, 112}
     };
     for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
         const struct row_case* row = &cases[i];
@@ -1141,7 +1148,7 @@ static void justified_rows(int retained)
         uint64_t paragraph, text, count, tail;
         CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
         paragraph = add(t, 1, XUI_DOC_PARAGRAPH, NULL);
-        attrs.iAlignment = 3;
+        attrs.iAlignment = row->alignment;
         CHECK(xuiDocumentTxnSetAttributes(t, paragraph, &attrs) == XUI_OK);
         if (row->prefix) {
             uint64_t prefix = add(t, paragraph, XUI_DOC_TEXT, row->prefix);
@@ -1175,9 +1182,11 @@ static void justified_rows(int retained)
             CHECK(selected.fX + selected.fW == floor(rect.x + .5));
             xui_rect_t ink = xuiTestSurfaceGetLastTextRect(target);
             CHECK(ink.fX == (pass == 1 ? row->wide_ink : row->ink));
-            CHECK(ink.fX + ink.fW == (pass == 1 ? row->wide_last : width));
+            double edge = row->alignment == 3 ? width : floor(row->caret + .5);
+            CHECK(ink.fX + ink.fW == (pass == 1 ? row->wide_last : edge));
             range.tCaret = position(d, tail, 3);
-            CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK && fabs(rect.x - 21) < .001);
+            double tail_edge = row->alignment == 1 ? (width + 21) / 2 : row->alignment == 2 ? width : 21;
+            CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK && fabs(rect.x - tail_edge) < .001);
             range.tCaret = position(d, text, strlen(row->text));
             CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK);
             CHECK(fabs(rect.x - (pass == 1 ? row->wide_last : row->last)) < .001);
@@ -1222,7 +1231,7 @@ static void justified_rows(int retained)
     proxy.hooks.fontDestroy(&proxy.hooks, font);
     if (retained) CHECK(proxy.iTextShapeRangeDrawCount > 0 &&
         proxy.iRetainedPaintCreated == proxy.iRetainedPaintFreed);
-    puts("Justified English and Chinese rows match text, hit, caret and selection through reflow");
+    puts("Aligned English and Chinese rows match text, hit, caret and selection through reflow");
 }
 static void block_style_layout(xui_context context)
 {
@@ -3826,7 +3835,7 @@ int main(int argc, char** argv)
     range_rect_geometry(context);
     paragraph_projection_run_boundary(context);
     paragraph_projection_crlf(context);
-    justified_rows(0); justified_rows(1);
+    aligned_rows(0); aligned_rows(1);
     block_style_layout(context);
     extended_inline_layout(context, target, &proxy);
     admonition_title_layout(context, target, &proxy);
