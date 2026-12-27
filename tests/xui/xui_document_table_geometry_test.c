@@ -117,9 +117,9 @@ static void table_text_after_row_relocation(xui_context context,
     CHECK(stats.iDrawFragmentsExamined > 0 && stats.iDrawFragmentsExamined < 100);
     /* Edit the first spanning cell. Changing script and length shifts runs,
      * paint spans and the last row. A taller cell must also move later rows. */
-    const char* edits[] = {"甲X乙", "a", "a\nb\nc\nd\ne\nf", "abcdefgh ijklmn opqrstuv wxyz abc "};
+    const char* edits[] = {"ab中文cd", "甲X乙", "a", "a\nb\nc\nd\ne\nf", "abcdefgh ijklmn opqrstuv wxyz abc "};
     size_t bytes = strlen("sample");
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < 5; i++) {
         xui_document_change_set changes; xui_document_renderer fresh;
         uint64_t shaped = stats.iShapedBytes, fragments = stats.iFragments;
         xui_doc_rect_t reference;
@@ -136,16 +136,18 @@ static void table_text_after_row_relocation(xui_context context,
         caret.iRevision = xuiDocumentGetRevision(document);
         CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 160) == XUI_OK &&
             xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
-        if (i < 2) CHECK(stats.iShapedBytes > shaped && stats.iShapedBytes - shaped < 64 &&
+        if (i < 3) CHECK(stats.iShapedBytes > shaped && stats.iShapedBytes - shaped < 64 &&
             stats.iFragments > fragments && stats.iFragments - fragments < 8);
         for (int pass = 0; pass < 2; pass++) {
             double width = pass ? 168.5 : 160;
             CHECK(xuiDocumentRendererLayout(renderer, width, 0, 160) == XUI_OK &&
                 xuiDocumentRendererLayout(fresh, width, 0, 160) == XUI_OK);
-            if (i == 3 && !pass) {
+            if (!pass) {
                 xui_doc_renderer_stats_t cold = {.iSize = sizeof(cold)};
-                CHECK(xuiDocumentRendererGetStats(fresh, &cold) == XUI_OK &&
-                    stats.iShapedBytes - shaped <= cold.iShapedBytes);
+                CHECK(xuiDocumentRendererGetStats(fresh, &cold) == XUI_OK);
+                /* These short replacements fit in the original arrays. */
+                if (i < 3) CHECK(stats.iLayoutCacheBytes == cold.iLayoutCacheBytes);
+                if (i == 4) CHECK(stats.iShapedBytes - shaped <= cold.iShapedBytes);
             }
             CHECK(xuiDocumentRendererGetNodeRect(renderer, first_text, &rect) == XUI_OK &&
                 xuiDocumentRendererGetNodeRect(fresh, first_text, &reference) == XUI_OK &&

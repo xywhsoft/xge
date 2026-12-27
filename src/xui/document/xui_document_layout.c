@@ -196,16 +196,23 @@ int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
     b->cache_bytes = 0;
     return doc_layout_cleanup_end(r,&receipt);
 }
-size_t doc_render_block_cache_bytes(const doc_render_block* b)
+static size_t doc_layout_array_bytes(const doc_render_block* b)
 {
-    size_t i, bytes = b->run_capacity * sizeof(*b->runs) +
+    return b->run_capacity * sizeof(*b->runs) +
         b->fragment_capacity * sizeof(*b->fragments) +
         b->line_capacity * (sizeof(*b->lines) + (b->row_boxes ? sizeof(*b->row_boxes) : 0)) +
         b->box_capacity * sizeof(*b->boxes) +
-        b->paint_group_capacity * sizeof(*b->paint_groups);
-    bytes += b->paint_seed_capacity * sizeof(*b->paint_seeds);
-    bytes += b->visual_capacity * sizeof(*b->visual_fragments);
-    for (i = 0; i < b->run_count; i++) {
+        b->paint_group_capacity * sizeof(*b->paint_groups) +
+        b->paint_seed_capacity * sizeof(*b->paint_seeds) +
+        b->visual_capacity * sizeof(*b->visual_fragments) +
+        b->context_capacity * sizeof(*b->contexts);
+}
+/* Include the current arrays, but only payloads at or after the given indices. */
+static size_t doc_layout_cache_from(const doc_render_block* b,
+    size_t run, size_t group, size_t seed_at, size_t context_at)
+{
+    size_t i, bytes = doc_layout_array_bytes(b);
+    for (i = run; i < b->run_count; i++) {
         bytes += b->runs[i].shape.iPaintBytes;
         if (b->runs[i].text) bytes += (size_t)b->runs[i].bytes + 1;
         if (b->runs[i].shape.pClusters)
@@ -213,7 +220,7 @@ size_t doc_render_block_cache_bytes(const doc_render_block* b)
         if (b->runs[i].shape.pCarets)
             bytes += (size_t)b->runs[i].shape.iCaretCount * sizeof(*b->runs[i].shape.pCarets);
     }
-    for (i = 0; i < b->paint_group_count; i++) {
+    for (i = group; i < b->paint_group_count; i++) {
         const xui_text_shape_t* shape=&b->paint_groups[i].shape;
         bytes += (size_t)b->paint_groups[i].bytes + 1;
         bytes+=shape->iPaintBytes;
@@ -222,7 +229,7 @@ size_t doc_render_block_cache_bytes(const doc_render_block* b)
         if (b->paint_groups[i].display_ends) bytes +=
             (b->paint_groups[i].end_fragment - b->paint_groups[i].first_fragment) * sizeof(uint32_t);
     }
-    for (i = 0; i < b->paint_seed_count; i++) {
+    for (i = seed_at; i < b->paint_seed_count; i++) {
         const doc_render_paint_seed* seed=&b->paint_seeds[i];
         size_t count=seed->end_fragment-seed->first_fragment;
         bytes+=count*sizeof(double);
@@ -258,8 +265,7 @@ size_t doc_render_block_cache_bytes(const doc_render_block* b)
             bytes = retained > SIZE_MAX - bytes ? SIZE_MAX : bytes + retained;
         }
     }
-    bytes+=b->context_capacity*sizeof(*b->contexts);
-    for(i=0;i<b->context_count;i++){
+    for(i=context_at;i<b->context_count;i++){
         const doc_shape_context* context=b->contexts[i];
         bytes+=sizeof(*context)+(size_t)context->source_bytes+1;
         if(context->source_map)bytes+=((size_t)context->source_bytes+1)*sizeof(*context->source_map);
@@ -267,6 +273,10 @@ size_t doc_render_block_cache_bytes(const doc_render_block* b)
         if(context->hyphen_text)bytes+=(size_t)context->bytes+2;
     }
     return bytes;
+}
+size_t doc_render_block_cache_bytes(const doc_render_block* b)
+{
+    return doc_layout_cache_from(b, 0, 0, 0, 0);
 }
 int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
 {
@@ -2723,7 +2733,11 @@ static void doc_layout_splice(void* records, size_t stride, size_t first, size_t
 {
     unsigned char* data = records;
     size_t added = *count - previous;
-    if (first == end && !added) return;
+    if (added == end - first) {
+        if (added) memcpy(data + first * stride, data + previous * stride, added * stride);
+        *count = previous;
+        return;
+    }
     if (added) memcpy(scratch, data + previous * stride, added * stride);
     memmove(data + (first + added) * stride, data + end * stride, (previous - end) * stride);
     if (added) memcpy(data + first * stride, scratch, added * stride);
@@ -2749,9 +2763,20 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
      * run per child, without objects, explicit breaks or long-text slices. */
     uint64_t head = doc_seq_get_id(p->children, 0);
     size_t count = (size_t)doc_seq_size(p->children);
+    /* In append order, IDs increase and a simple paragraph has one run,
+     * context and box. After edits an index is only a hint. Check each ID. */
+    size_t limit = runs;
+    while (run < limit) {
+        size_t mid = run + (limit - run) / 2;
+        if (b->runs[mid].node < head) run = mid + 1;
+        else limit = mid;
+    }
+    if (run == runs || b->runs[run].node != head) run = 0;
     while (run < runs && b->runs[run].node != head) run++;
-    while (box < b->box_count && b->boxes[box].node != p->id) box++;
+    if (run < b->context_count && b->contexts[run]->node == p->id) context = run;
     while (context < b->context_count && b->contexts[context]->node != p->id) context++;
+    if (context < b->box_count && b->boxes[context].node == p->id) box = context;
+    while (box < b->box_count && b->boxes[box].node != p->id) box++;
     if (box == b->box_count || context == b->context_count || !count || count > runs - run)
         return XUI_DOC_ERROR_STALE;
     for (size_t i = 0; i < count; i++) {
@@ -2776,6 +2801,7 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     group_end = group_first;
     while (group_end < groups && b->paint_groups[group_end].first_fragment < end) group_end++;
 
+    size_t cache = b->cache_bytes - doc_layout_array_bytes(b);
     b->run_cursor = runs;
     b->lines_sorted = 0;
     int result = doc_layout_node(r, b, p->id, bounds.x, bounds.y, bounds.width, &height, NULL);
@@ -2793,7 +2819,12 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     if (!tmp) return XUI_DOC_ERROR_STALE;
     doc_render_block retired = {.runs = &b->runs[run], .run_count = count,
         .paint_groups = groups ? b->paint_groups + group_first : NULL, .paint_group_count = group_end - group_first,
-        .paint_seeds = seeds ? b->paint_seeds + seed_first : NULL, .paint_seed_count = seed_end - seed_first};
+        .paint_seeds = seeds ? b->paint_seeds + seed_first : NULL, .paint_seed_count = seed_end - seed_first,
+        .contexts = b->contexts + context, .context_count = 1};
+    /* Count the replaced paragraph before preparation consumes its shapes.
+     * The appended paragraph may have grown any of the block's arrays. */
+    cache -= doc_render_block_cache_bytes(&retired);
+    cache += doc_layout_cache_from(b, runs, groups, seeds, b->context_count - 1);
     bool done;
     result = doc_render_block_prepare(r, &retired, &done);
     if (!done || result != XUI_OK) { free(tmp); return result == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : result; }
@@ -2835,6 +2866,7 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     for (size_t i = seed_first; i < b->paint_seed_count; i++) {
         doc_render_paint_seed* seed = &b->paint_seeds[i];
         int fresh = seed->first_fragment >= previous;
+        if (!fresh && !delta) break;
         size_t shift = fresh ? first - previous : delta;
         seed->first_fragment += shift; seed->end_fragment += shift;
         if (fresh && seed->source_run) seed->source_run -= (uint32_t)(runs - run);
@@ -2842,11 +2874,13 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     for (size_t i = group_first; i < b->paint_group_count; i++) {
         doc_render_paint_group* group = &b->paint_groups[i];
         int fresh = group->first_fragment >= previous;
+        if (!fresh && !delta && !seed_delta) break;
         size_t shift = fresh ? first - previous : delta;
         group->first_fragment += shift; group->end_fragment += shift; group->origin_fragment += shift;
         if (group->shared_seed) group->shared_seed += fresh ? seed_first - seeds : seed_delta;
     }
     b->lines_sorted = 1;
+    b->cache_bytes = cache;
     *reused = previous - (end - first);
     return XUI_OK;
 }
@@ -2957,7 +2991,7 @@ finish:
     b->dpi_scale = xuiGetVirtualDpi(r->context);
     b->shaped_revision = r->snapshot->revision;
     b->measured = b->ever_measured = 1; r->stats.iMeasuredBlocks++; r->stats.iLayoutPasses++;
-    b->cache_bytes = doc_render_block_cache_bytes(b);
+    if (!reused) b->cache_bytes = doc_render_block_cache_bytes(b);
     r->stats.iFragments += b->fragment_count - reused; return XUI_OK;
 }
 
