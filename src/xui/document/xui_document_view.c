@@ -1117,6 +1117,21 @@ static int doc_view_scroll_key(doc_view_data* v, const xui_event_t* event)
         (int)XUI_EVENT_DISPATCH_STOP : XUI_OK;
 }
 static void doc_view_table_drag(doc_view_data* v, const xui_doc_cell_hit_t* hit);
+/* Affinity can change the visual caret without moving off a pressed link. */
+static int doc_view_drag_caret(doc_view_data* v, const xui_doc_position_t* hit)
+{
+    const xui_doc_position_t* caret = &v->selection.tCaret;
+    int moved = hit->iKind != caret->iKind || hit->iNodeId != caret->iNodeId ||
+        hit->iOffset != caret->iOffset;
+    if (moved || hit->iAffinity != caret->iAffinity || hit->iRevision != caret->iRevision ||
+        hit->iInputGeneration != caret->iInputGeneration) {
+        v->selection.tCaret = *hit;
+        v->pending_edit_events |= 2;
+        xuiWidgetInvalidate(v->widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
+            (v->renderer->mode == XUI_DOC_LIVE_MARKDOWN ? XUI_WIDGET_DIRTY_LAYOUT : 0));
+    }
+    return moved;
+}
 int doc_view_drag_autoscroll(doc_view_data* v, double dt)
 {
     xui_rect_t content; xui_doc_position_t hit;
@@ -1147,7 +1162,7 @@ int doc_view_drag_autoscroll(doc_view_data* v, double dt)
         return result == XUI_ERROR_NOT_FOUND ? XUI_OK : result;
     }
     result = xuiDocumentViewHitTest(v->widget, x, y, &hit);
-    if (result == XUI_OK) { v->selection.tCaret = hit; v->pending_edit_events |= 2; }
+    if (result == XUI_OK) doc_view_drag_caret(v, &hit);
     return result;
 }
 static int doc_view_rebuild_renderer(doc_view_data* v, float zoom, int prepare_old_layout)
@@ -2068,15 +2083,17 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
             return XUI_EVENT_DISPATCH_STOP;
         }
         result = doc_view_drag_hit(v, content, v->drag_pointer_x, v->drag_pointer_y, &hit);
-        if (result == XUI_OK) { v->selection.tCaret = hit; v->pending_edit_events |= 2; }
-        v->pressed_node = 0; xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
-            (v->renderer->mode == XUI_DOC_LIVE_MARKDOWN ? XUI_WIDGET_DIRTY_LAYOUT : 0)); return XUI_EVENT_DISPATCH_STOP;
+        if (!doc_view_data_alive(widget, v) || !doc_view_pointer_matches(v, event))
+            return XUI_EVENT_DISPATCH_STOP;
+        v->pressed_node = 0;
+        if (result == XUI_OK) doc_view_drag_caret(v, &hit);
+        return XUI_EVENT_DISPATCH_STOP;
     }
     if (event->iType == XUI_EVENT_POINTER_UP) {
         uint64_t pressed = v->pressed_node;
         int table_result = XUI_OK;
         double x = event->fX - world.fX, y = event->fY - world.fY;
-        if (is_base_view && event->iButton && event->iButton != XUI_POINTER_BUTTON_LEFT)
+        if (event->iButton && event->iButton != XUI_POINTER_BUTTON_LEFT)
             return XUI_OK;
         if (!doc_view_pointer_matches(v, event)) return XUI_OK;
         if (v->table_selecting && v->table_selection.iTableId) {
@@ -2092,24 +2109,13 @@ int doc_view_event(xui_widget widget, const xui_event_t* event, void* user)
                 memset(&v->table_selection, 0, sizeof(v->table_selection));
             v->pending_edit_events |= 2;
             xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-        } else if (is_base_view && v->dragging && !v->table_selecting &&
+        } else if (v->dragging && !v->table_selecting &&
             (x != v->drag_pointer_x || y != v->drag_pointer_y)) {
             /* Button-up may be the only event carrying the final drag point. */
             result = doc_view_drag_hit(v, xuiWidgetGetContentRect(widget), x, y, &hit);
             if (!doc_view_data_alive(widget, v) || !doc_view_pointer_matches(v, event))
                 return XUI_EVENT_DISPATCH_STOP;
-            if (result == XUI_OK) {
-                const xui_doc_position_t* caret = &v->selection.tCaret;
-                int moved = hit.iKind != caret->iKind || hit.iNodeId != caret->iNodeId ||
-                    hit.iOffset != caret->iOffset;
-                if (moved) pressed = 0;
-                if (moved || hit.iAffinity != caret->iAffinity) {
-                    v->selection.tCaret = hit;
-                    v->pending_edit_events |= 2;
-                    xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER |
-                        (v->renderer->mode == XUI_DOC_LIVE_MARKDOWN ? XUI_WIDGET_DIRTY_LAYOUT : 0));
-                }
-            } else pressed = 0;
+            if (result != XUI_OK || doc_view_drag_caret(v, &hit)) pressed = 0;
         }
         doc_view_cancel_pointer(v, !v->replaying_input);
         if (!doc_view_data_alive(widget, v)) return XUI_EVENT_DISPATCH_STOP;

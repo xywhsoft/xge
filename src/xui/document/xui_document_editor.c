@@ -240,6 +240,8 @@ static int doc_editor_enqueue(doc_editor_data* e, const xui_event_t* event, uint
         e->event_dragging = e->view.dragging;
     }
     if (pointer_down && e->event_pointer_active) return XUI_OK;
+    if (event->iType == XUI_EVENT_POINTER_UP && event->iButton && event->iButton != XUI_POINTER_BUTTON_LEFT)
+        return XUI_OK;
     if ((event->iType == XUI_EVENT_POINTER_MOVE ||
          event->iType == XUI_EVENT_POINTER_UP ||
          event->iType == XUI_EVENT_POINTER_CAPTURE_LOST) &&

@@ -1157,6 +1157,12 @@ static void live_markdown_scroll_case(xui_context context, int height, int long_
     xuiDocumentRelease(document);
 }
 
+static int count_drag_selection(xui_widget w, const xui_edit_event_t* event, void* user)
+{
+    (void)w;
+    if (event->iType == XUI_EDIT_EVENT_SELECTION_CHANGED) ++*(int*)user;
+    return XUI_OK;
+}
 static void drag_autoscroll_cases(xui_context context)
 {
     xui_doc_editor_desc_t editor_desc = {0}; xui_doc_view_desc_t view_desc = {0};
@@ -1182,6 +1188,27 @@ static void drag_autoscroll_cases(xui_context context)
         CHECK(xuiInputViewport(context, 180, 100) == XUI_OK);
         CHECK(xuiUpdate(context, .016f) == XUI_OK);
         CHECK(xuiDocumentViewSetScroll(widget, 0, 0) == XUI_OK);
+        /* The last drag point can arrive only on button-up. A secondary
+         * release must not end the gesture or consume the final selection. */
+        int changes = 0;
+        xui_doc_position_t end;
+        xui_event_t other = {.iSize = sizeof(other), .iType = XUI_EVENT_POINTER_UP, .pTarget = widget,
+            .fX = 50, .fY = 20, .iPointerId = 7, .iPointerType = XUI_POINTER_TYPE_MOUSE,
+            .iButton = XUI_POINTER_BUTTON_RIGHT, .iButtons = XUI_POINTER_BUTTON_LEFT};
+        CHECK(xuiEditSetEvent(widget, count_drag_selection, &changes) == XUI_OK);
+        send_pointer(context, widget, XUI_EVENT_POINTER_DOWN, 20, 20, XUI_POINTER_BUTTON_LEFT);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK && changes == 1);
+        send_pointer(context, widget, XUI_EVENT_POINTER_MOVE, 20, 20, XUI_POINTER_BUTTON_LEFT);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK && changes == 1);
+        CHECK(xuiDispatchEvent(context, &other) == XUI_OK &&
+            xuiGetPointerCaptureEx(context, 7, XUI_POINTER_TYPE_MOUSE) == widget);
+        CHECK(xuiDocumentViewHitTest(widget, 105, 47, &end) == XUI_OK);
+        send_pointer(context, widget, XUI_EVENT_POINTER_UP, 105, 47, 0);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK && changes == 2 &&
+            xuiDocumentViewGetSelection(widget, &selection) == XUI_OK &&
+            selection.tCaret.iNodeId == end.iNodeId && selection.tCaret.iOffset == end.iOffset &&
+            selection.tCaret.iAffinity == end.iAffinity);
+        CHECK(xuiEditSetEvent(widget, NULL, NULL) == XUI_OK);
         send_pointer(context, widget, XUI_EVENT_POINTER_DOWN, 20, 20, XUI_POINTER_BUTTON_LEFT);
         send_pointer(context, widget, XUI_EVENT_POINTER_MOVE, 20, 145, XUI_POINTER_BUTTON_LEFT);
         CHECK(xuiDocumentViewGetScroll(widget, &x, &after_move) == XUI_OK && after_move > 0);
