@@ -1,18 +1,20 @@
 /* Independent RTL subset origins and UBA L1 geometry, using literal glyphs. */
-static void rtl_range_cases(xui_context context,xui_font reference,float size,xui_surface* targets)
+static void rtl_range_sample(xui_context context,xui_font reference,float size,xui_surface* targets,int distant)
 {
     static const int ranges[][2]={{0,2},{0,3},{3,5},{2,5},{0,5}};
-    static const float shifts[]={0,-.25f,.25f};
+    static const float shifts[]={0,-.25f,.25f,-.051f};
     const double advances[]={size*.8,size*.25,size*.9};
-    xui_font font;xui_text_shape_t shape={0};char input[6];
+    xui_font font;xui_text_shape_t shape={0};char input[6*1024];
     xui_text_paint_span_t spans[]={{sizeof(*spans),0,2,UINT32_C(0xff2040c8)},
         {sizeof(*spans),2,3,UINT32_C(0xffc82040)},{sizeof(*spans),3,5,UINT32_C(0xff20c840)}};
-    memcpy(input,SPAN_BODY,sizeof(input));
+    /* At size 37 the last shift puts the first letter 0.001 px below a half pixel.
+     * A distant origin must not round it onto the next pixel. */
+    for(size_t i=0;i<sizeof(input);i+=6)memcpy(input+i,SPAN_BODY " ",6);
     CHECK(xuiContextXgeLoadFont(context, &font, SPAN_FONT, size, 0)==XUI_OK && __real_xuiInternalXgeTextShape(
-        &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,.sText=input,.iTextSize=5,
+        &(xui_text_item_t){.iSize=sizeof(xui_text_item_t),.pFont=font,.sText=input,.iTextSize=distant?(int)sizeof(input):5,
         .iFlags=XUI_TEXT_SHAPE_DEFAULT|XUI_TEXT_SHAPE_RTL|XUI_TEXT_SHAPE_RETAIN_PAINT},&shape)==XUI_OK && shape.pPaint);
     memset(input,0,sizeof(input));xuiFontReleaseChecked(font);
-    for(unsigned range=0;range<5;range++)for(unsigned pass=0;pass<3;pass++){
+    for(unsigned range=0;range<5;range++)for(unsigned pass=0;pass<sizeof(shifts)/sizeof(*shifts);pass++){
         int start=ranges[range][0],end=ranges[range][1];double width=0,x[3]={0};
         xui_vec2_t measured={0};xui_draw_context draw;unsigned before=shapes;
         xui_rect_t clip={11,0,W-11,H};
@@ -30,6 +32,11 @@ static void rtl_range_cases(xui_context context,xui_font reference,float size,xu
     }
     {xui_vec2_t empty={1,1};CHECK(xuiTextShapeRangeMeasure(&shape,2,2,&empty)==XUI_OK && empty.fX==0 && empty.fY>0);}
     xuiTextShapeFree(&shape);
+}
+static void rtl_range_cases(xui_context context,xui_font reference,float size,xui_surface* targets)
+{
+    rtl_range_sample(context,reference,size,targets,0);
+    rtl_range_sample(context,reference,size,targets,1);
 }
 static void rtl_mixed_cases(xui_context context,xui_font font,float size,xui_surface* targets)
 {

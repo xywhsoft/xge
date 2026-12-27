@@ -59,18 +59,18 @@ static int __xgeGlyphRunKeepEmojiPack(xge_glyph_run_backend_t* pBackend, xge_emo
 #include "xge_text_opentype.c"
 #endif
 
-static float __xgeGlyphRunLineAdvance(const xge_glyph_run_t* run, int start)
+static double __xgeGlyphRunLineAdvance(const xge_glyph_run_t* run, int start)
 {
-	float advance = 0;
+	double advance = 0;
 	while ( start < run->iGlyphCount && !(run->pGlyphs[start].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) )
-		advance += run->pGlyphs[start++].fAdvanceX;
+		advance += xgeInternalGlyphClusterAdvance(run, start, &start);
 	return advance;
 }
 static int __xgeGlyphRunVisualPositions(xge_glyph_run_t* run)
 {
-	int first = 0, rtl = (run->iFlags & XGE_TEXT_SHAPE_RTL) != 0;
+	int first = 0;
 	float width = 0;
-	if ( !rtl ) {
+	if ( !(run->iFlags & XGE_TEXT_SHAPE_RTL) ) {
 		float pen = 0; int i;
 		for ( i = 0; i < run->iGlyphCount; i++ ) {
 			run->pGlyphs[i].fVisualX = pen;
@@ -80,34 +80,34 @@ static int __xgeGlyphRunVisualPositions(xge_glyph_run_t* run)
 		return XGE_OK;
 	}
 	while ( first < run->iGlyphCount ) {
-		float total = __xgeGlyphRunLineAdvance(run, first), logical = 0;
+		/* Retain subpixel advances until each cluster has its visual origin. */
+		double remaining = __xgeGlyphRunLineAdvance(run, first);
 		int i = first;
-		if ( !isfinite(total) ) return XGE_ERROR_INVALID_STATE;
-		if ( total > width ) width = total;
+		if ( !isfinite((float)remaining) ) return XGE_ERROR_INVALID_STATE;
+		if ( remaining > width ) width = (float)remaining;
 		while ( i < run->iGlyphCount && !(run->pGlyphs[i].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) ) {
-			int finish = i + 1, j; float advance = run->pGlyphs[i].fAdvanceX, pen;
-			while ( finish < run->iGlyphCount && !(run->pGlyphs[finish].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) &&
-			        run->pGlyphs[finish].iCluster == run->pGlyphs[i].iCluster && run->pGlyphs[finish].iClusterEnd == run->pGlyphs[i].iClusterEnd )
-				advance += run->pGlyphs[finish++].fAdvanceX;
-			pen = rtl ? total - logical - advance : logical;
+			int finish, j;
+			double pen;
+			remaining -= xgeInternalGlyphClusterAdvance(run, i, &finish);
+			pen = remaining;
 			for ( j = i; j < finish; j++ ) {
 				xge_glyph_position_t* glyph = &run->pGlyphs[j]; float right;
 				xge_glyph_metrics_t metrics;
-				glyph->fVisualX = pen;
-				if ( glyph->iItemKind == XGE_TEXT_ITEM_EMOJI ) right = pen + glyph->fOffsetX + glyph->fEmojiWidth;
+				glyph->fVisualX = (float)pen;
+				if ( glyph->iItemKind == XGE_TEXT_ITEM_EMOJI ) right = (float)(pen + glyph->fOffsetX + glyph->fEmojiWidth);
 				else {
 					int result = xgeFontGlyphGetByIndex(glyph->pFont, glyph->iGlyph, &metrics);
 					if ( result != XGE_OK ) return result;
-					right = pen + glyph->fOffsetX + metrics.fX1;
+					right = (float)(pen + glyph->fOffsetX + metrics.fX1);
 				}
 				if ( right > width ) width = right;
 				pen += glyph->fAdvanceX;
 			}
-			logical += advance; i = finish;
+			i = finish;
 		}
 		first = i < run->iGlyphCount ? i + 1 : i;
 	}
-	if ( rtl ) run->fWidth = width;
+	run->fWidth = width;
 	return XGE_OK;
 }
 
@@ -423,18 +423,15 @@ int xgeGlyphRunHitTest(const xge_glyph_run_t* pRun, float fX, float fY, uint32_t
 		float nearest = INFINITY; int found = 0;
 		iLine = 0; *pCluster = (uint32_t)pRun->iTextSize; *pTrailing = 0;
 		for ( i = 0; i < pRun->iGlyphCount; i = j ) {
-			pPosition = &pRun->pGlyphs[i]; j = i + 1;
+			pPosition = &pRun->pGlyphs[i];
 			if ( pPosition->iFlags & XGE_GLYPH_POSITION_LINE_BREAK ) {
 				if ( iLine == iTargetLine ) {
 					if ( !found ) *pCluster = pPosition->iCluster;
 					return XGE_OK;
 				}
-				iLine++; continue;
+				iLine++; j = i + 1; continue;
 			}
-			fAdvance = pPosition->fAdvanceX;
-			while ( j < pRun->iGlyphCount && !(pRun->pGlyphs[j].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) &&
-			        pRun->pGlyphs[j].iCluster == pPosition->iCluster && pRun->pGlyphs[j].iClusterEnd == pPosition->iClusterEnd )
-				fAdvance += pRun->pGlyphs[j++].fAdvanceX;
+			fAdvance = xgeInternalGlyphClusterAdvance(pRun, i, &j);
 			if ( iLine == iTargetLine ) {
 				float left = pPosition->fVisualX, right = left + fAdvance;
 				float distance = fX < left ? left - fX : fX > right ? fX - right : 0;
@@ -461,13 +458,7 @@ int xgeGlyphRunHitTest(const xge_glyph_run_t* pRun, float fX, float fY, uint32_t
 			continue;
 		}
 		if ( iLine != iTargetLine ) continue;
-		fAdvance = pPosition->fAdvanceX;
-		for ( j = i + 1; j < pRun->iGlyphCount &&
-		      (pRun->pGlyphs[j].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) == 0 &&
-		      pRun->pGlyphs[j].iCluster == pPosition->iCluster &&
-		      pRun->pGlyphs[j].iClusterEnd == pPosition->iClusterEnd; j++ ) {
-			fAdvance += pRun->pGlyphs[j].fAdvanceX;
-		}
+		fAdvance = xgeInternalGlyphClusterAdvance(pRun, i, &j);
 		if ( fX <= (fPenX + fAdvance * 0.5f) ) {
 			*pCluster = pPosition->iCluster;
 			*pTrailing = 0;
@@ -592,6 +583,9 @@ static void __xgeGlyphRunDrawSpans(const xge_glyph_run_t* pRun, float fX, float 
 	float fPenY;
 	float fClusterX = 0.0f;
 	float fClusterAdvance = 0.0f, fDrawX, fOriginX;
+	double remaining = 0;
+	int next = 0;
+	int local_rtl = (iFlags & XGE_DRAW_INTERNAL_RTL_RANGE) != 0, visual;
 	xge_glyph_run_backend_t* pBackend;
 	int i;
 	int screen_space = (iFlags & XGE_DRAW_SCREEN_SPACE) != 0;
@@ -602,9 +596,11 @@ static void __xgeGlyphRunDrawSpans(const xge_glyph_run_t* pRun, float fX, float 
 		g_xge.bGraphicsRunning && xge_glScissor;
 	float left = clip_x ? floorf(g_xge.tClipRect.fX) : 0;
 	float right = clip_x ? ceilf(g_xge.tClipRect.fX + g_xge.tClipRect.fW) : 0;
-	iFlags &= ~XGE_DRAW_TEXT_SUBPIXEL_X; /* Never forward text-only flags to quads. */
+	iFlags &= ~(XGE_DRAW_TEXT_SUBPIXEL_X | XGE_DRAW_INTERNAL_RTL_RANGE); /* Never forward text-only flags to quads. */
 
 	if ( (pRun == NULL) || (pRun->pGlyphs == NULL) ) return;
+	visual = (pRun->iFlags & XGE_TEXT_SHAPE_RTL) && !local_rtl;
+	if ( local_rtl ) remaining = __xgeGlyphRunLineAdvance(pRun, 0);
 	pBackend = (xge_glyph_run_backend_t*)pRun->pBackend;
 	__xgeGlyphRunPrepareAtlas(pRun);
 	fPenX = fX;
@@ -619,19 +615,18 @@ static void __xgeGlyphRunDrawSpans(const xge_glyph_run_t* pRun, float fX, float 
 		if ( (pPosition->iFlags & XGE_GLYPH_POSITION_LINE_BREAK) != 0 ) {
 			fPenX = fX;
 			fPenY += pRun->fLineHeight;
+			next = i + 1;
 			continue;
 		}
-		if ( i == 0 || (pRun->pGlyphs[i - 1].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) != 0 ||
-		     pRun->pGlyphs[i - 1].iCluster != pPosition->iCluster ||
-		     pRun->pGlyphs[i - 1].iClusterEnd != pPosition->iClusterEnd ) {
-			int j;
-			fClusterX = (pRun->iFlags & XGE_TEXT_SHAPE_RTL) ? fOriginX + pPosition->fVisualX : fPenX;
-			fClusterAdvance = pPosition->fAdvanceX;
-			for ( j = i + 1; j < pRun->iGlyphCount && !(pRun->pGlyphs[j].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) &&
-			      pRun->pGlyphs[j].iCluster == pPosition->iCluster && pRun->pGlyphs[j].iClusterEnd == pPosition->iClusterEnd; j++ )
-				fClusterAdvance += pRun->pGlyphs[j].fAdvanceX;
+		if ( i == next ) {
+			fClusterAdvance = xgeInternalGlyphClusterAdvance(pRun, i, &next);
+			if ( local_rtl ) {
+				remaining -= fClusterAdvance;
+				fPenX = fOriginX + (float)remaining;
+			}
+			fClusterX = visual ? fOriginX + pPosition->fVisualX : fPenX;
 		}
-		fDrawX = (pRun->iFlags & XGE_TEXT_SHAPE_RTL) ? fOriginX + pPosition->fVisualX : fPenX;
+		fDrawX = visual ? fOriginX + pPosition->fVisualX : fPenX;
 #if XGE_ENABLE_EMOJI
 		if ( pPosition->iItemKind == XGE_TEXT_ITEM_EMOJI ) {
 			xge_rect_t tEmojiRect;
@@ -803,7 +798,7 @@ void xgeGlyphRunDrawDecorated(const xge_glyph_run_t* pRun, float fX, float fY, u
 		}
 		fPenX = fX;
 		fLineTop = fY;
-		fLineAdvance = __xgeGlyphRunLineAdvance(pRun, 0);
+		fLineAdvance = (float)__xgeGlyphRunLineAdvance(pRun, 0);
 		fSegmentStart = fX;
 		fSegmentEnd = fX;
 		bSegment = 0;
@@ -829,18 +824,12 @@ void xgeGlyphRunDrawDecorated(const xge_glyph_run_t* pRun, float fX, float fY, u
 				if ( i < pRun->iGlyphCount ) {
 					fPenX = fX;
 					fLineTop += pRun->fLineHeight;
-					fLineAdvance = __xgeGlyphRunLineAdvance(pRun, i + 1);
+					fLineAdvance = (float)__xgeGlyphRunLineAdvance(pRun, i + 1);
 				}
 				continue;
 			}
 			pPosition = &pRun->pGlyphs[i];
-			fAdvance = pPosition->fAdvanceX;
-			for ( iGroupEnd = i + 1; iGroupEnd < pRun->iGlyphCount &&
-			      (pRun->pGlyphs[iGroupEnd].iFlags & XGE_GLYPH_POSITION_LINE_BREAK) == 0 &&
-			      pRun->pGlyphs[iGroupEnd].iCluster == pPosition->iCluster &&
-			      pRun->pGlyphs[iGroupEnd].iClusterEnd == pPosition->iClusterEnd; iGroupEnd++ ) {
-				fAdvance += pRun->pGlyphs[iGroupEnd].fAdvanceX;
-			}
+			fAdvance = xgeInternalGlyphClusterAdvance(pRun, i, &iGroupEnd);
 			iGlyphEnd = (pPosition->iClusterEnd > pPosition->iCluster)
 				? pPosition->iClusterEnd : ((i + 1 < pRun->iGlyphCount)
 					? pRun->pGlyphs[i + 1].iCluster : (uint32_t)pRun->iTextSize);

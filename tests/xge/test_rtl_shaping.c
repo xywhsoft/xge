@@ -57,6 +57,17 @@ static void geometry(float size)
 {
     xge_font_t font={0}; xge_glyph_run_t run; float s; uint32_t at; int trailing;
     CHECK(xgeFontLoad(&font,XGE_TEST_OPENTYPE_FIXTURE,size)==XGE_OK); s=font.fScale;
+    /* Long retained RTL rows must keep the same visible origin near both ends. */
+    char text[4097];
+    for(size_t i=0;i<sizeof(text)-1;i+=4)memcpy(text+i,"\xd7\x90  ",4);
+    text[sizeof(text)-1]=0;run=shape(&font,text);
+    CHECK(run.iGlyphCount==3072);
+    double pen=0;
+    for(int i=run.iGlyphCount-1;i>=0;i--){
+        near(run.pGlyphs[i].fVisualX,(float)pen);
+        pen+=run.pGlyphs[i].fAdvanceX;
+    }
+    xgeGlyphRunFree(&run);
     run=shape(&font,HEBREW); CHECK(run.iGlyphCount==1 && run.pGlyphs[0].iGlyph==20 && run.pGlyphs[0].iClusterEnd==6 && run.iCaretCount==2);
     CHECK(run.pCarets[0].iTextOffset==2 && run.pCarets[1].iTextOffset==4);
     near(run.pCarets[0].fAdvance,200*s); near(run.pCarets[1].fAdvance,750*s); near(run.pGlyphs[0].fVisualX,0); near(run.fWidth,1000*s);

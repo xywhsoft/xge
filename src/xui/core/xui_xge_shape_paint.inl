@@ -119,42 +119,40 @@ static int __xuiXgeShapeRange(const xui_text_shape_t* shape,int start,int end,
         return XUI_ERROR_UNSUPPORTED;
     *output=paint;*first_out=first;*last_out=last;return XUI_OK;
 }
-/* Glyphs remain in logical cluster order. An RTL subset keeps the whole run's
- * visual positions, so its last cluster supplies the subset's left origin.
- * Use the cluster's first glyph, not a mark's position within that cluster. */
-static float __xuiXgeShapeRangeOrigin(const xge_glyph_run_t* run,int first,int last)
-{
-    if(!(run->iFlags & XGE_TEXT_SHAPE_RTL) || first==last ||
-        (first==0 && last==run->iGlyphCount))return 0;
-    return run->pGlyphs[__xuiXgeShapeGlyphAt(run,(int)run->pGlyphs[last-1].iCluster)].fVisualX;
-}
 int xuiInternalXgeTextShapeRangeMeasure(const xui_text_shape_t* shape,
     int start,int end,xui_vec2_t* size)
 {
-    const xui_xge_shape_paint* paint;int first,last,i,result;float pen=0,right=0;
+    const xui_xge_shape_paint* paint;int first,last,i,result,next;
+    float pen=0,right=0;double origin=0;
     if(!size)return XUI_ERROR_INVALID_ARGUMENT;
     memset(size,0,sizeof(*size));
 
     result=__xuiXgeShapeRange(shape,start,end,&paint,&first,&last);
     if(result!=XUI_OK)return result;
-    if((paint->run.iFlags & XGE_TEXT_SHAPE_RTL) && start==0 && end==paint->run.iTextSize){
+    bool rtl=(paint->run.iFlags & XGE_TEXT_SHAPE_RTL)!=0;
+    if(rtl && start==0 && end==paint->run.iTextSize){
         size->fX=paint->run.fWidth;size->fY=paint->run.fHeight;return XUI_OK;
     }
-    float origin=__xuiXgeShapeRangeOrigin(&paint->run,first,last);
+    /* Measure RTL relative to the right edge, rebasing only the final width. */
+    next=first;
     for(i=first;i<last;i++){
         const xge_glyph_position_t* glyph=&paint->run.pGlyphs[i];
-        float edge,x=(paint->run.iFlags & XGE_TEXT_SHAPE_RTL)?glyph->fVisualX-origin:pen;
-        if(glyph->iItemKind==XGE_TEXT_ITEM_EMOJI)edge=x+glyph->fOffsetX+glyph->fEmojiWidth;
+        float edge;
+        if(rtl && i==next){
+            origin-=xgeInternalGlyphClusterAdvance(&paint->run,i,&next);
+            pen=(float)origin;
+        }
+        if(glyph->iItemKind==XGE_TEXT_ITEM_EMOJI)edge=pen+glyph->fOffsetX+glyph->fEmojiWidth;
         else{
             xge_glyph_metrics_t metrics;
             result=xgeFontGlyphGetByIndex(glyph->pFont,glyph->iGlyph,&metrics);
             if(result!=XGE_OK)return result;
-            edge=x+glyph->fOffsetX+metrics.fX1;
+            edge=pen+glyph->fOffsetX+metrics.fX1;
         }
         if(edge>right)right=edge;
         pen+=glyph->fAdvanceX;
     }
-    size->fX=fmaxf(pen,right);size->fY=paint->run.fHeight;return XUI_OK;
+    size->fX=rtl?(float)(right-origin):fmaxf(pen,right);size->fY=paint->run.fHeight;return XUI_OK;
 }
 /* Match XGE's snapped atlas rectangles before reusing the outer clip.
  * Advances alone miss bearings, offsets and descenders. */
@@ -189,7 +187,7 @@ int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
     xge_text_paint_span_t small[XUI_XGE_PAINT_SPAN_STACK_CAPACITY],*native=small;
     xge_rect_t saved={0},clip;
     int first,last,i,had_clip=0,clipped=0,result;
-    float origin;
+    uint32_t draw_flags=XGE_DRAW_SCREEN_SPACE;
     if(!(offset>=-.5f && offset<=.5f) || count<0 || (count && !spans))return XUI_ERROR_INVALID_ARGUMENT;
     result=__xuiXgeShapeRange(shape,start,end,&paint,&first,&last);
     if(result!=XUI_OK)return result;
@@ -214,15 +212,17 @@ int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
         clip_rect = __xuiScaleRect(clip_rect, draw->fScale);
     }
     view=*run;view.pGlyphs+=first;view.iGlyphCount=last-first;
-    origin=__xuiXgeShapeRangeOrigin(run,first,last);
+    if(offset)draw_flags|=XGE_DRAW_TEXT_SUBPIXEL_X;
+    if((run->iFlags & XGE_TEXT_SHAPE_RTL) && (first || last!=run->iGlyphCount))
+        draw_flags|=XGE_DRAW_INTERNAL_RTL_RANGE;
     if(count>(int)(sizeof(small)/sizeof(*small))){
         if((size_t)count>SIZE_MAX/sizeof(*native))return XUI_ERROR_OUT_OF_MEMORY;
         native=xrtMalloc((size_t)count*sizeof(*native));if(!native)return XUI_ERROR_OUT_OF_MEMORY;
     }
     for(i=0;i<count;i++)native[i]=(xge_text_paint_span_t){sizeof(*native),spans[i].iStart,spans[i].iEnd,spans[i].iColor};
     /* The range view borrows glyph/font storage only for this draw. Preserve
-     * original cluster/caret offsets for colour spans, and rebase the RTL draw
-     * origin without mutating retained glyphs or snapping the shifted origin. */
+     * original cluster/caret offsets for colour spans. Compute RTL positions
+     * locally so rounding a distant paragraph origin cannot shift a row. */
     if(flags & XUI_TEXT_CLIP){
         float left,right,top,bottom;
         saved=xgeClipGet();had_clip=saved.fW>0 && saved.fH>0;
@@ -238,8 +238,7 @@ int xuiInternalXgeDrawTextShapePart(xui_draw_context draw,
         }
     }
     if(!clipped && (!pending || !*pending))xgeFlush();
-    xgeGlyphRunDrawSpans(&view,(float)rect.fX+offset-origin,rect.fY,color,
-        XGE_DRAW_SCREEN_SPACE | (offset!=0 || origin!=0?XGE_DRAW_TEXT_SUBPIXEL_X:0),native,count);
+    xgeGlyphRunDrawSpans(&view,(float)rect.fX+offset,rect.fY,color,draw_flags,native,count);
     if(flags & XUI_TEXT_UNDERLINE){
         xge_font_metrics_t metrics;float width=0;
         for(i=0;i<view.iGlyphCount;i++)width+=view.pGlyphs[i].fAdvanceX;
