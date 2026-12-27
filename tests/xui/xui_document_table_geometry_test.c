@@ -241,6 +241,7 @@ static void bidi_table_tail(xui_context context)
 static void large_row_span(xui_context context)
 {
     const uint32_t rows = 1024;
+    char body[32768]; uint64_t text_id;
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_document_renderer renderer; xui_doc_cell_hit_t hit = {0};
     xui_doc_renderer_desc_t desc = {0}; uint64_t table, row, spanning = 0, last = 0;
@@ -253,7 +254,14 @@ static void large_row_span(xui_context context)
         if (i == 0) {
             spanning = insert(txn, row, XUI_DOC_CELL, rows, 1, 0);
             insert(txn, row, XUI_DOC_CELL, 1, 1, 0);
-        } else if (i == 1) last = insert(txn, row, XUI_DOC_CELL, rows - 1, 1, 0);
+        } else if (i == 1) {
+            last = insert(txn, row, XUI_DOC_CELL, rows - 1, 1, 0);
+            uint64_t p = insert(txn, last, XUI_DOC_PARAGRAPH, 1, 1, 0);
+            for (size_t j = 0; j < sizeof(body); j += 8) memcpy(body + j, "aaa bbb ", 8);
+            xui_doc_node_desc_t text = {.iSize = sizeof(text), .iKind = XUI_DOC_TEXT,
+                .sText = body, .iTextBytes = sizeof(body)};
+            CHECK(xuiDocumentTxnInsertNode(txn, p, XUI_DOCUMENT_APPEND, &text, &text_id) == XUI_OK);
+        }
     }
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
@@ -267,6 +275,15 @@ static void large_row_span(xui_context context)
         hit.iColumn == 0 && hit.iRowSpan == rows && near(hit.tBounds.x, 0));
     CHECK(xuiDocumentRendererGetCellRect(renderer, last, &hit) == XUI_OK &&
         hit.iColumn == 1 && hit.iRowSpan == rows - 1 && near(hit.tBounds.x, 50));
+    /* One leaf can wrap across many rows and span several shaping runs. */
+    xui_doc_position_t at = {.iSize = sizeof(at), .iKind = XUI_DOC_POSITION_TEXT,
+        .iDocumentId = xuiDocumentGetIdentity(document), .iRevision = xuiDocumentGetRevision(document),
+        .iNodeId = text_id, .iOffset = sizeof(body) / 2 + 2}, found;
+    xui_doc_rect_t caret; xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+    CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK &&
+        xuiDocumentRendererHitTest(renderer, caret.x, caret.y + caret.height / 2, &found) == XUI_OK &&
+        found.iNodeId == text_id && found.iOffset == at.iOffset);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iHitFragmentsExamined < 48);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Unified Document table maximum 1024-row merged span: column occupancy and cell geometry passed");
 }

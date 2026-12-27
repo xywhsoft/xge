@@ -2888,6 +2888,25 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
             if (doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
             end = f->run == UINT32_MAX ? end - 1 : b->runs[f->run].first_fragment;
         }
+        /* Wrapped text in one leaf stays in vertical order after the cell
+         * moves. Only narrow to a confirmed row head and an interior hit.
+         * Padding, shared edges and mixed content keep the distance search. */
+        if (first < end && b->fragments[first].line_remaining < end - first &&
+            b->fragments[first].kind == XUI_DOC_TEXT && b->fragments[first].node == b->fragments[end - 1].node) {
+            const doc_fragment* f = b->fragments;
+            size_t lo = first, hi = end;
+            while (lo < hi) {
+                size_t mid = lo + (hi - lo) / 2;
+                r->stats.iHitFragmentsExamined++;
+                if (top + f[mid].y + f[mid].height < y) lo = mid + 1;
+                else hi = mid;
+            }
+            r->stats.iHitFragmentsExamined += (lo < end) + (lo > first && lo < end);
+            if (lo < end && (lo == first || f[lo - 1].line_remaining == 1) &&
+                top + f[lo].y < y && y < top + f[lo].y + f[lo].height) {
+                first = lo; end = lo + f[lo].line_remaining;
+            }
+        }
     } else if (b->box_count && b->boxes[b->box_count - 1].table) {
         /* Outside a table, preserve nearest-text hits across padded rows. */
         first = 0; end = b->fragment_count;
