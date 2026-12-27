@@ -154,7 +154,7 @@ typedef struct doc_render_block {
     int lines_sorted; /* False for overlapping cell lines or index OOM. */
     double partial_bottom; /* Exclusive bottom of committed complete lines. */
     double partial_committed_width;
-    uint64_t partial_cutoff;
+    uint64_t partial_cutoff; /* Last prefix cut, retained until reflow discards segmented paint spans. */
     doc_paragraph_projection* continuation; /* Cached Unicode break stream. */
     doc_shape_context** contexts; size_t context_count, context_capacity, context_cursor;
     doc_shape_context* layout_context; /* Borrowed while measuring one paragraph. */

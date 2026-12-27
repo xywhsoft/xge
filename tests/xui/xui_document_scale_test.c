@@ -449,6 +449,7 @@ static void paragraph_break_at_cut(xui_context context, size_t lead)
     uint64_t before = insert(t, paragraph, XUI_DOC_TEXT, text, lead);
     insert(t, paragraph, XUI_DOC_HARD_BREAK, NULL, 0);
     uint64_t after = insert(t, paragraph, XUI_DOC_TEXT, text, sizeof(text));
+    insert(t, paragraph, XUI_DOC_HARD_BREAK, NULL, 0);
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK &&
         xuiDocumentRendererCreate(context, NULL, &r) == XUI_OK &&
@@ -462,6 +463,11 @@ static void paragraph_break_at_cut(xui_context context, size_t lead)
     CHECK(xuiDocumentRendererLayout(r, 672, 0, 1000000) == XUI_OK &&
         xuiDocumentRendererGetCaretRect(r, &p, &full) == XUI_OK &&
         full.x == right.x && fabs(full.y - right.y) < .01);
+    p = position(d, after, sizeof(text) - 1);
+    CHECK(xuiDocumentRendererGetCaretRect(r, &p, &left) == XUI_OK);
+    p = position(d, paragraph, 4); p.iKind = XUI_DOC_POSITION_GAP;
+    CHECK(xuiDocumentRendererGetCaretRect(r, &p, &right) == XUI_OK &&
+        right.x == 0 && right.y > left.y);
     xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
 }
 static void paragraph_prefix_geometry(xui_context context, const char* pattern,
@@ -538,6 +544,8 @@ static void paragraph_prefix_geometry(xui_context context, const char* pattern,
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &p, &after) == XUI_OK);
     }
     CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK && exact);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
+        stats.iTextRunBytes == first_bytes + second_bytes);
     {
         xui_doc_position_t p = position(document, first_id, unit * 40);
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &p, &after) == XUI_OK &&
@@ -747,11 +755,19 @@ static void unicode_run_metrics_prefix(int retained)
         xui_document_renderer cold_full = NULL;
         CHECK(xuiDocumentRendererCreate(context, NULL, &cold_full) == XUI_OK &&
             xuiDocumentRendererSetSnapshot(cold_full, snapshot, NULL) == XUI_OK);
-        CHECK(xuiDocumentRendererLayout(cold_full, 936, 0, 1000000) == XUI_OK);
+        /* Force a direct whole-block measurement independent of continuation. */
+        CHECK(xuiDocumentRendererLayout(cold_full, 936, 0, 0) == XUI_OK &&
+            xuiDocumentRendererGetNodeRect(cold_full, paragraph, &after) == XUI_OK);
         CHECK(xuiDocumentRendererGetSize(cold_full, &size, &exact) == XUI_OK &&
             exact && fabs(size.height - full_height) < .01);
         xuiDocumentRendererRelease(cold_full);
     }
+    xui_doc_renderer_stats_t complete = {.iSize = sizeof(complete)}, resized = {.iSize = sizeof(resized)};
+    CHECK(xuiDocumentRendererGetStats(renderer, &complete) == XUI_OK &&
+        xuiDocumentRendererLayout(renderer, 720, 0, 616) == XUI_OK &&
+        xuiDocumentRendererGetCaretRect(renderer, &deep, &after) == XUI_OK &&
+        xuiDocumentRendererGetStats(renderer, &resized) == XUI_OK &&
+        resized.iTextRunBytes == complete.iTextRunBytes);
     xuiDocumentRendererRelease(renderer); xuiDocumentSnapshotRelease(snapshot);
     xuiDocumentRelease(document); xuiDestroy(context);
     proxy.hooks.fontDestroy(&proxy.hooks, font); free(text);

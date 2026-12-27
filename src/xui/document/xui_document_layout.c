@@ -32,6 +32,13 @@ static void doc_layout_projection_free(doc_paragraph_projection* projection)
     xuiInternalTextBidiFree(projection->bidi);
     memset(projection, 0, sizeof(*projection));
 }
+static void doc_layout_drop_continuation(doc_render_block* b)
+{
+    if (b->continuation) {
+        doc_layout_projection_free(b->continuation);
+        free(b->continuation); b->continuation = NULL;
+    }
+}
 static int doc_layout_reserve(const doc_render_block* block, void** data, size_t* capacity, size_t count, size_t item)
 {
     size_t n; void* p;
@@ -124,6 +131,8 @@ static int doc_layout_block_prepare(xui_document_renderer renderer,doc_render_bl
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);
     if(full){
         for(size_t i=0;i<block->run_count;++i)doc_layout_prepare_shape(renderer,&block->runs[i].shape,&receipt,&waiting);
+    }
+    if (full || (!block->partial && block->partial_cutoff)) {
         for(size_t i=0;i<block->paint_seed_count;++i)
             if(!block->paint_seeds[i].source_run)doc_layout_prepare_shape(renderer,&block->paint_seeds[i].shape,&receipt,&waiting);
     }
@@ -146,13 +155,18 @@ static void doc_layout_group_buffers(doc_render_paint_group* groups, size_t coun
 {
     for (size_t i = 0; i < count; i++) { free(groups[i].text); free(groups[i].display_ends); }
 }
+static void doc_layout_seed_buffers(doc_render_block* b)
+{
+    for (size_t i = 0; i < b->paint_seed_count; i++) {
+        free(b->paint_seeds[i].widths); free(b->paint_seeds[i].offsets);
+    }
+    b->paint_seed_count = b->paint_seed_tail = 0;
+}
 static void doc_layout_text_buffers(doc_render_block* b)
 {
     for (size_t i = 0; i < b->run_count; i++) free(b->runs[i].text);
     doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
-    for (size_t i = 0; i < b->paint_seed_count; i++) {
-        free(b->paint_seeds[i].widths); free(b->paint_seeds[i].offsets);
-    }
+    doc_layout_seed_buffers(b);
 }
 int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
 {
@@ -170,19 +184,14 @@ int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
     b->context_count=b->context_capacity=b->context_cursor=0;b->layout_context=NULL;
     b->visual_fragments = NULL; b->visual_capacity = 0;
     b->layout_bidi = NULL; b->layout_context = NULL; b->layout_error = XUI_OK;
-    if (b->continuation) {
-        doc_layout_projection_free(b->continuation);
-        free(b->continuation);
-    }
+    doc_layout_drop_continuation(b);
     b->runs = NULL; b->fragments = NULL; b->lines = NULL; b->row_boxes = NULL; b->boxes = NULL;
     b->paint_groups = NULL;
     b->paint_seeds = NULL;
-    b->continuation = NULL;
     b->run_count = b->run_capacity = b->fragment_count = b->fragment_capacity =
         b->line_count = b->line_capacity = b->box_count = b->box_capacity =
         b->paint_group_count = b->paint_group_capacity = 0;
-    b->paint_seed_count = b->paint_seed_capacity = 0;
-    b->paint_seed_tail = 0;
+    b->paint_seed_capacity = 0;
     b->lines_sorted = 0;
     b->run_cursor = 0;
     b->measured = b->reflow = b->partial = b->line_partial = 0;
@@ -315,6 +324,13 @@ int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
     if(!complete)return prepared;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
     doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
+    /* A completed prefix can reuse its runs, but full reflow shapes across
+     * the old cut points. Do not keep both sets of paint spans. */
+    if (!b->partial && b->partial_cutoff) {
+        doc_layout_seed_buffers(b);
+        free(b->paint_seeds); b->paint_seeds = NULL; b->paint_seed_capacity = 0;
+        b->partial_cutoff = 0;
+    }
     if (b->paint_seed_tail) {
         size_t bytes = (b->paint_seed_count - b->paint_seed_tail) * sizeof(*b->paint_seeds);
         if (b->row_boxes && bytes <= b->paint_group_capacity * sizeof(*b->paint_groups))
@@ -2345,7 +2361,9 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         r->desc.fParagraphGap) * r->desc.fZoom;
     while (cut_index < projection->cut_count &&
         projection->cuts[cut_index] <= current) cut_index++;
-    while (cut_index < projection->cut_count) {
+    /* A zero bottom requests the entire paragraph. Otherwise finish the
+     * final slice in place once no intermediate cut can cover the viewport. */
+    for (;;) {
         size_t chosen = cut_index;
         size_t resume_first = b->lines[b->line_count - 1].first;
         uint64_t target = current * 2;
@@ -2354,7 +2372,8 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         double shaped_height, committed;
         while (chosen + 1 < projection->cut_count &&
             projection->cuts[chosen] < target) chosen++;
-        cutoff = projection->cuts[chosen];
+        int complete = required_bottom == 0 || chosen == projection->cut_count;
+        cutoff = complete ? projection->bytes : projection->cuts[chosen];
         b->run_cursor = b->run_count;
         uint32_t alignment = doc_effective_alignment(r->snapshot->state, paragraph);
         result = doc_layout_paragraph_inlines(r, b, paragraph, projection,
@@ -2366,6 +2385,7 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         while (keep > old_paint_count &&
             b->paint_groups[keep - 1].end_fragment > resume_first) keep--;
         result = doc_layout_paint_group(r, b, resume_first, b->fragment_count, inner_width);
+        if (result == XUI_OK && complete) result = doc_layout_trailing_line(r, b, resume_first);
         if (result != XUI_OK) goto rollback;
         doc_layout_replace_paint_tail(b, keep, previous);
         b->run_cursor = 0; b->line_count--;
@@ -2374,16 +2394,28 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
             resume_first, keep, b->indent, resume_top, inner_width, alignment, 1);
         if (b->layout_error != XUI_OK) { result = b->layout_error; goto rollback; }
         if (!b->lines_sorted) goto abandoned;
-        committed = b->lines_sorted && b->line_count > 1 ?
-            b->lines[b->line_count - 1].top : 0;
-        if (committed > required_bottom) {
+        committed = complete ? shaped_height : b->lines[b->line_count - 1].top;
+        if (complete || committed > required_bottom) {
             doc_layout_replace_paint_tail(b, old_paint_keep, old_paint_count);
             if (b->box_count)
                 b->boxes[b->box_count - 1].height = committed;
-            b->partial_bottom = committed;
-            b->partial_cutoff = cutoff;
-            b->height = fmax(shaped_height,
-                shaped_height * (double)projection->bytes / (double)cutoff) + spacing;
+            if (complete) {
+                b->height = shaped_height + spacing;
+                b->partial = 0; b->partial_bottom = 0;
+                doc_layout_drop_continuation(b);
+                /* Overlapping tails can double the seed array for a few extra
+                 * bidi spans. No further spans will be appended before reflow. */
+                size_t count = b->paint_seed_count;
+                if (count >= 512 && count < b->paint_seed_capacity * 3 / 4) {
+                    void* seeds = realloc(b->paint_seeds, count * sizeof(*b->paint_seeds));
+                    if (seeds) { b->paint_seeds = seeds; b->paint_seed_capacity = count; }
+                }
+            } else {
+                b->partial_bottom = committed;
+                b->partial_cutoff = cutoff;
+                b->height = fmax(shaped_height,
+                    shaped_height * (double)projection->bytes / (double)cutoff) + spacing;
+            }
             b->cache_bytes = doc_render_block_cache_bytes(b);
             r->stats.iLayoutPasses++;
             r->stats.iFragments += b->fragment_count - old_fragments;
@@ -2392,7 +2424,6 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
         }
         current = cutoff; cut_index = chosen + 1;
     }
-    /* The caller will complete the block when no remaining cut can cover Y. */
 abandoned:
     free(old_tail); free(old_visual); b->layout_bidi = NULL; b->layout_context = NULL;
     return XUI_ERROR_NOT_FOUND;

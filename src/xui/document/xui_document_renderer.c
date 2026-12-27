@@ -1525,7 +1525,10 @@ static int doc_render_materialize_block(xui_document_renderer r, size_t index,
     if (b->measured && !b->partial && !b->line_partial) return XUI_OK;
     previous = b->height;
     previous_bytes = b->cache_bytes;
-    result = doc_layout_block(r, b, r->width, required_bottom);
+    if (b->measured && b->partial) {
+        result = doc_layout_block_extend(r, b, r->width, required_bottom);
+        if (result == XUI_ERROR_NOT_FOUND) result = doc_layout_block(r, b, r->width, 0);
+    } else result = doc_layout_block(r, b, r->width, required_bottom);
     if (result == XUI_OK && b->partial && (!r->partial_hint_valid || index < r->partial_hint)) {
         r->partial_hint = index;
         r->partial_hint_valid = 1;
@@ -1536,30 +1539,10 @@ static int doc_render_materialize_block(xui_document_renderer r, size_t index,
     doc_render_set_height(r, index, b->height - previous);
     return result;
 }
-static int doc_render_extend_partial(xui_document_renderer r, size_t index,
-    doc_render_block* b, double required_bottom)
-{
-    double previous = b->height;
-    size_t previous_bytes = b->cache_bytes;
-    int result = doc_layout_block_extend(r, b, r->width, required_bottom);
-    if (result != XUI_ERROR_NOT_FOUND) {
-        r->cache_bytes = r->cache_bytes - previous_bytes + b->cache_bytes;
-        if (result == XUI_OK) {
-            r->size_dirty = 1;
-            doc_render_set_height(r, index, b->height - previous);
-        }
-    }
-    return result;
-}
 static int doc_render_materialize_visible(xui_document_renderer r, size_t index,
     doc_render_block* b, double required_bottom)
 {
-    if (b->measured) {
-        if (!b->partial || required_bottom < b->partial_bottom) return XUI_OK;
-        int result = doc_render_extend_partial(r, index, b, required_bottom);
-        if (result != XUI_ERROR_NOT_FOUND) return result;
-        required_bottom = 0;
-    }
+    if (b->measured && (!b->partial || required_bottom < b->partial_bottom)) return XUI_OK;
     return doc_render_materialize_block(r, index, b, required_bottom);
 }
 static int doc_render_cover_line(xui_document_renderer r, size_t index,
@@ -3057,7 +3040,7 @@ static int doc_render_partial_through_object(xui_document_renderer r,
     int result;
     *covered = NULL;
     if (!b || !b->partial) return XUI_OK;
-    for (;;) {
+    do {
         size_t i;
         for (i = 0; i < b->fragment_count; i++) {
             doc_fragment* fragment = &b->fragments[i];
@@ -3067,10 +3050,10 @@ static int doc_render_partial_through_object(xui_document_renderer r,
                 return XUI_OK;
             }
         }
-        result = doc_render_extend_partial(r, index, b, b->partial_bottom + 1);
-        if (result == XUI_ERROR_NOT_FOUND) return XUI_OK;
+        result = doc_render_materialize_block(r, index, b, b->partial_bottom + 1);
         if (result != XUI_OK) return result;
-    }
+    } while (b->partial);
+    return XUI_OK;
 }
 static int doc_render_partial_through_text(xui_document_renderer r,
     size_t index, doc_render_block* b, const xui_doc_position_t* p,
@@ -3261,7 +3244,7 @@ static int doc_render_partial_through_text(xui_document_renderer r,
     node = doc_index_get(r->snapshot->state->index, p->iNodeId);
     if (!node || (node->kind != XUI_DOC_TEXT &&
         node->kind != XUI_DOC_FOOTNOTE_REF)) return XUI_OK;
-    for (;;) {
+    do {
         doc_fragment* chosen = doc_render_caret_fragment(r, b, p);
         double caret_bottom = chosen ? chosen->y + chosen->height : b->partial_bottom;
         if (chosen && p->iAffinity == XUI_DOC_AFTER &&
@@ -3273,10 +3256,10 @@ static int doc_render_partial_through_text(xui_document_renderer r,
             *covered = chosen;
             return XUI_OK;
         }
-        result = doc_render_extend_partial(r, index, b, b->partial_bottom + 1);
-        if (result == XUI_ERROR_NOT_FOUND) return XUI_OK;
+        result = doc_render_materialize_block(r, index, b, b->partial_bottom + 1);
         if (result != XUI_OK) return result;
-    }
+    } while (b->partial);
+    return XUI_OK;
 }
 static int doc_render_partial_through_range_end(xui_document_renderer r,
     size_t index, doc_render_block* b, const xui_doc_position_t* end,
