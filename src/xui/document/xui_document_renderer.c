@@ -747,15 +747,18 @@ static void doc_rows_refresh(doc_source_row* n, size_t index)
     else if (index > before) doc_rows_refresh(n->right, index - before - 1);
     doc_rows_update(n);
 }
-static void doc_rows_unmeasure(xui_document_renderer r,doc_source_row* n, double line_height)
+static int doc_rows_unmeasure(xui_document_renderer r, doc_source_row* n, double line_height)
 {
-    if (doc_rows_estimated_at(n, line_height)) return;
-    doc_rows_unmeasure(r,n->left, line_height);
-    if (n->block.cache_bytes) doc_render_block_free(r,&n->block);
-    n->block.height = line_height;
-    n->block.ever_measured = 0;
-    doc_rows_unmeasure(r,n->right, line_height);
+    if (doc_rows_estimated_at(n, line_height)) return XUI_OK;
+    int status = doc_rows_unmeasure(r, n->left, line_height);
+    if (status == XUI_OK && n->block.cache_bytes) status = doc_render_block_free(r, &n->block);
+    if (status == XUI_OK) {
+        n->block.height = line_height;
+        n->block.ever_measured = 0;
+        status = doc_rows_unmeasure(r, n->right, line_height);
+    }
     doc_rows_update(n);
+    return status;
 }
 /* Splices and directory teardown prepare all paint owners before unlinking
  * the rows. A failed build only contains fresh rows without layout storage. */
@@ -775,18 +778,21 @@ static int doc_rows_free(xui_document_renderer renderer,doc_source_row* row)
     doc_rows_dispose_structure(renderer,row,&receipt);
     return xuiInternalCleanupEnd(NULL,&receipt);
 }
-static void doc_render_release_block(xui_document_renderer r, doc_render_block* b)
+/* Cleanup can consume some shapes before returning busy. Publish the
+ * remaining bytes and invalidate exactness even when the caller will retry. */
+static int doc_render_reset_block(xui_document_renderer r, doc_render_block* b, bool reflow)
 {
     size_t bytes = b->cache_bytes;
-    (void)doc_render_block_free(r, b);
+    int status = reflow ? doc_render_block_reflow(r, b) : doc_render_block_free(r, b);
     r->cache_bytes = r->cache_bytes - bytes + b->cache_bytes;
     r->size_dirty = 1;
+    return status == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : status;
 }
 static void doc_render_evict_outside(xui_document_renderer r, doc_render_block* b, double y)
 {
     if (b->cache_bytes && (y + b->height <= r->viewport_top ||
         y >= r->viewport_top + r->viewport_height)) {
-        doc_render_release_block(r, b);
+        (void)doc_render_reset_block(r, b, false);
         r->stats.iLayoutCacheEvictions++;
     }
 }
@@ -1452,7 +1458,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
         for (i = 0; i < part.count; i++) {
             size_t index = first_abs + i;
             double previous_height = old_blocks[index].height;
-            doc_render_release_block(r, &old_blocks[index]);
+            (void)doc_render_reset_block(r, &old_blocks[index], false);
             old_blocks[index] = part.blocks[i];
             doc_render_set_height(r, index, old_blocks[index].height - previous_height);
         }
@@ -1494,7 +1500,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     /* No fallible operation remains. The shallow copies now take ownership of
      * the reused layout buffers; rebase retained row geometry in place. */
     for (i = first_abs; i < last_abs; i++)
-        doc_render_release_block(r, &old_blocks[i]);
+        (void)doc_render_reset_block(r, &old_blocks[i], false);
     if (shift) for (i = first_abs + part.count;
         i < first_abs + part.count + old_live_rows - last; i++)
         doc_render_live_shift_row(&new_blocks[i], shift);
@@ -2025,7 +2031,7 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
                 block->table_edit = op->iNodeId;
                 block->measured = 0;
                 r->size_dirty = 1;
-            } else doc_render_release_block(r, block);
+            } else (void)doc_render_reset_block(r, block, false);
         }
     }
     xuiDocumentSnapshotRetain(s); xuiDocumentSnapshotRelease(r->snapshot); r->snapshot = s;
@@ -2164,28 +2170,28 @@ static int doc_impl_SetMode(xui_document_renderer r, uint32_t mode)
     else xuiDocumentSnapshotRelease(s);
     return result;
 }
+static bool doc_render_can_reflow(xui_document_renderer r, const doc_render_block* b, float dpi)
+{
+    return r->snapshot && (b->measured || b->reflow) && (!b->partial || b->continuation) &&
+        !b->line_partial && b->shaped_revision == r->snapshot->revision &&
+        fabsf(b->dpi_scale - dpi) < .001f;
+}
 static int doc_impl_InvalidateObjects(xui_document_renderer r)
 {
     if (!r) return XUI_ERROR_INVALID_ARGUMENT;
-    r->resource_registry_generation = xuiResourceGetRegistryGeneration(r->context);
-    if (r->mode == XUI_DOC_SOURCE_TEXT) return XUI_OK;
+    uint64_t generation = xuiResourceGetRegistryGeneration(r->context);
     DOC_FOR_LAYOUT_BLOCK(r, i) {
         doc_render_block* block = &r->blocks[i];
         if (!block->object_dependent) continue;
         if (i < r->live_height_prefix) r->live_height_prefix = i;
         /* Object geometry/pixels changed, but immutable text and its fonts
          * can still seed the next layout, including a retained paragraph prefix. */
-        if (r->snapshot && (block->measured || block->reflow) &&
-            (!block->partial || block->continuation) && !block->line_partial &&
-            block->shaped_revision == r->snapshot->revision &&
-            fabsf(block->dpi_scale - xuiGetVirtualDpi(r->context)) < .001f) {
-            size_t previous_bytes = block->cache_bytes;
-            int cleanup=doc_render_block_reflow(r,block);
-            if(cleanup!=XUI_OK)return cleanup==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:cleanup;
-            r->cache_bytes = r->cache_bytes - previous_bytes + block->cache_bytes;
-        } else doc_render_release_block(r, block);
+        int status = doc_render_reset_block(r, block,
+            doc_render_can_reflow(r, block, xuiGetVirtualDpi(r->context)));
+        if (status != XUI_OK) return status;
     }
-    r->size_dirty = 1;
+    /* A busy block leaves the remaining images pending for the next refresh. */
+    r->resource_registry_generation = generation;
     return XUI_OK;
 }
 static int doc_render_live_reset_source_heights(xui_document_renderer r)
@@ -2388,8 +2394,9 @@ static int doc_impl_Layout(xui_document_renderer r, double width, double top, do
         r->live_height_prefix = 0;
         if (r->mode == XUI_DOC_SOURCE_TEXT) {
             double line_height;result=doc_render_code_line_height(r,NULL,&line_height);if(result!=XUI_OK)return result;
-            doc_rows_unmeasure(r,r->source_rows,line_height);
-            r->cache_bytes = 0;
+            result = doc_rows_unmeasure(r, r->source_rows, line_height);
+            r->cache_bytes = doc_rows_cache_bytes(r->source_rows);
+            if (result != XUI_OK) return result == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : result;
         }
         else {
             double block_top = 0, keep_top = fmax(0, r->viewport_top - 128), keep_bottom = r->viewport_top + r->viewport_height + 128;
@@ -2401,16 +2408,10 @@ static int doc_impl_Layout(xui_document_renderer r, double width, double top, do
                 if (i != next) block_top = doc_render_height_before(r, i);
                 next = i + 1;
                 double block_bottom = block_top + block->height;
-                size_t previous_bytes = block->cache_bytes;
-                if (r->viewport_height > 0 && (!block->partial || block->continuation) && !block->line_partial &&
-                    (block->measured || block->reflow) &&
-                    block_bottom >= keep_top && block_top <= keep_bottom &&
-                    block->shaped_revision == r->snapshot->revision &&
-                    fabsf(block->dpi_scale - dpi_scale) < .001f)
-                    result=doc_render_block_reflow(r,block);
-                else result=doc_render_block_free(r,block);
-                if(result!=XUI_OK)return result==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:result;
-                r->cache_bytes = r->cache_bytes - previous_bytes + block->cache_bytes;
+                bool keep = r->viewport_height > 0 && block_bottom >= keep_top && block_top <= keep_bottom &&
+                    doc_render_can_reflow(r, block, dpi_scale);
+                result = doc_render_reset_block(r, block, keep);
+                if (result != XUI_OK) return result;
                 block_top = block_bottom;
             }
             if(r->mode==XUI_DOC_LIVE_MARKDOWN){

@@ -1764,6 +1764,62 @@ int __wrap_xuiInternalTextShapeFreeOutcome(xui_text_shape_t* shape, bool* consum
     }
     return __real_xuiInternalTextShapeFreeOutcome(shape, consumed, called);
 }
+static void busy_resize(xui_context context, xui_test_recorder_t* proxy)
+{
+    xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_MARKDOWN};
+    xui_document document;
+    xui_document_snapshot snapshot;
+    char text[2048] = "![a](resize.image) short **bold** ";
+    static const char tail[] = "\n\n![b](resize.image)";
+    size_t end = sizeof(text) - sizeof(tail);
+    memset(text + strlen(text), 'A', end - strlen(text));
+    memcpy(text + end, tail, sizeof(tail));
+    CHECK(xuiDocumentCreate(&desc, &document) == XUI_OK);
+    CHECK(xuiDocumentLoadMarkdown(document, text, sizeof(text) - 1) == XUI_OK);
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+    for (uint32_t mode = XUI_DOC_VISUAL; mode <= XUI_DOC_LIVE_MARKDOWN; mode++) {
+        xui_document_renderer r;
+        xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+        xui_doc_rect_t size;
+        int exact;
+        CHECK(xuiDocumentRendererCreate(context, NULL, &r) == XUI_OK);
+        CHECK(xuiDocumentRendererSetMode(r, mode) == XUI_OK);
+        CHECK(xuiDocumentRendererSetSnapshot(r, snapshot, NULL) == XUI_OK);
+        /* A hidden viewport drops all runs, including the short ones before the busy run. */
+        CHECK(xuiDocumentRendererLayout(r, 40000, 0, 1000) == XUI_OK);
+        CHECK(xuiDocumentRendererLayout(r, 40000, 0, 0) == XUI_OK);
+        CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact);
+        busy_long_line = 1;
+        CHECK(xuiDocumentRendererLayout(r, 38000, 0, 0) == XUI_ERROR_BUSY);
+        busy_long_line = 0;
+        CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && !exact);
+        CHECK(xuiDocumentRendererGetStats(r, &stats) == XUI_OK && stats.iLayoutCacheBytes);
+        if (mode == XUI_DOC_VISUAL) {
+            /* A failed automatic refresh must retry the second image too. */
+            xui_resource_desc_t image = {.iSize = sizeof(image), .sName = "resize.image", .iKind = XUI_RESOURCE_SURFACE};
+            xui_resource resource;
+            xui_surface surface;
+            CHECK(xuiTestSurfaceCreate(proxy, &surface, 80, 200, 0) == XUI_OK);
+            image.pHandle = surface;
+            CHECK(xuiResourceSet(context, &resource, &image) == XUI_OK);
+            CHECK(xuiSurfaceReleaseChecked(surface) == XUI_OK);
+            busy_long_line = 1;
+            CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_ERROR_BUSY);
+            busy_long_line = 0;
+            CHECK(xuiDocumentRendererLayout(r, 40000, 0, 1000) == XUI_OK);
+            CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact && size.height >= 400);
+            CHECK(xuiResourceRemove(resource) == XUI_OK);
+            CHECK(xuiDocumentRendererLayout(r, 40000, 0, 0) == XUI_OK);
+        }
+        CHECK(xuiDocumentRendererLayout(r, 38000, 0, 0) == XUI_OK);
+        CHECK(xuiDocumentRendererGetStats(r, &stats) == XUI_OK && !stats.iLayoutCacheBytes);
+        CHECK(xuiDocumentRendererLayout(r, 38000, 0, 1000) == XUI_OK);
+        CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact);
+        xuiDocumentRendererRelease(r);
+    }
+    xuiDocumentSnapshotRelease(snapshot);
+    xuiDocumentRelease(document);
+}
 static void shifted_source_line_prefix(xui_context context)
 {
     static const char head[] = "one\ntwo\nthree\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n";
@@ -2397,6 +2453,7 @@ int main(void)
     unbroken_code_line(context, target, &proxy);
     protected_code_line();
     unbroken_source_line(context, target, &proxy);
+    busy_resize(context, &proxy);
     shifted_source_line_prefix(context);
     protected_source_line();
     source_callback_cold_height(context, &proxy);
