@@ -1777,7 +1777,7 @@ static void shifted_source_line_prefix(xui_context context)
     xui_document_renderer reused = NULL, fresh = NULL;
     xui_doc_position_t p, hit;
     xui_doc_rect_t a, b, size;
-    xui_doc_renderer_stats_t before = {0}, after = {0};
+    xui_doc_renderer_stats_t before = {0}, after = {0}, rebuilt = {0};
     int exact;
     CHECK(source != NULL);
     memcpy(source, head, start);
@@ -1803,7 +1803,7 @@ static void shifted_source_line_prefix(xui_context context)
     patch.sText = "X"; patch.iTextBytes = 1;
     CHECK(xuiDocumentPrepareSource(document, NULL, &patch, 1,
         &prepare) == XUI_OK);
-    before.iSize = after.iSize = sizeof(before);
+    before.iSize = after.iSize = rebuilt.iSize = sizeof(before);
     CHECK(xuiDocumentRendererGetStats(reused, &before) == XUI_OK);
     busy_long_line = 1;
     CHECK(xuiDocumentRendererSetSourceInput(reused, prepare) == XUI_ERROR_BUSY);
@@ -1821,8 +1821,10 @@ static void shifted_source_line_prefix(xui_context context)
     CHECK(xuiDocumentRendererGetCaretRect(fresh, &p, &b) == XUI_OK);
     CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
     CHECK(xuiDocumentRendererGetStats(reused, &after) == XUI_OK &&
-        after.iSourceReusedBlocks >= 1 &&
+        after.iSourceReusedBlocks - before.iSourceReusedBlocks == before.iBlocks - 1 &&
         after.iShapedBytes - before.iShapedBytes < 64);
+    CHECK(xuiDocumentRendererGetStats(fresh, &rebuilt) == XUI_OK &&
+        after.iLayoutCacheBytes == rebuilt.iLayoutCacheBytes);
     CHECK(xuiDocumentRendererHitTest(reused, a.x + .1,
         a.y + a.height / 2, &hit) == XUI_OK &&
         hit.iKind == XUI_DOC_POSITION_SOURCE &&

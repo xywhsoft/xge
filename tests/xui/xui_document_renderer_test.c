@@ -3277,7 +3277,7 @@ static void live_pending_source_scale(xui_context context)
     }
     CHECK(xuiDocumentRendererGetStats(r, &after) == XUI_OK &&
         !after.bLiveSourceFallback && after.iSourceBlocks > 1000 &&
-        after.iSourceBytesScanned - before.iSourceBytesScanned < 16000 &&
+        after.iSourceBytesScanned - before.iSourceBytesScanned <= 16 * 81 &&
         after.iSourceIncrementalUpdates - before.iSourceIncrementalUpdates == 16);
     {
         uint64_t rows = after.iSourceBlocks, scanned = after.iSourceBytesScanned;
@@ -3416,6 +3416,7 @@ static void live_pending_source_differential(xui_context context)
             xuiDocumentRendererGetStats(oracle, &stats_b) == XUI_OK &&
             !stats_a.bLiveSourceFallback && !stats_b.bLiveSourceFallback &&
             stats_a.iBlocks == stats_b.iBlocks && stats_a.iSourceBlocks == stats_b.iSourceBlocks &&
+            stats_a.iLayoutCacheBytes == stats_b.iLayoutCacheBytes &&
             xuiDocumentRendererGetSize(r, &size_a, &exact_a) == XUI_OK &&
             xuiDocumentRendererGetSize(oracle, &size_b, &exact_b) == XUI_OK &&
             fabs(size_a.width - size_b.width) < .001 && fabs(size_a.height - size_b.height) < .001 && exact_a == exact_b);

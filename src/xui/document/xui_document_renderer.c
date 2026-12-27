@@ -517,13 +517,24 @@ static int doc_rows_paint_ready(const doc_source_row* row,bool managed)
     status=doc_render_block_ready(&row->block,managed);return status!=XUI_OK ? status:doc_rows_paint_ready(row->right,managed);
 }
 
+/* Preparing a resident block can release shaped text even when another
+ * run defers cleanup. The splice will only subtract what remains. */
+static int doc_render_prepare_cached_block(xui_document_renderer r, doc_render_block* b, bool* complete)
+{
+    size_t previous = b->cache_bytes;
+    int status = doc_render_block_prepare(r, b, complete);
+    r->cache_bytes = r->cache_bytes - previous + b->cache_bytes;
+    r->size_dirty = 1;
+    return status;
+}
+
 static int doc_rows_range_prepare(xui_document_renderer renderer,doc_source_row* row,size_t first,size_t end,bool* complete)
 {
     *complete=true;if(!row || !row->cache_bytes || first>=end)return XUI_OK;
     size_t left=row->left ? row->left->count:0;
     bool a=true,b=true,c=true;xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,XUI_OK);int status;
     if(first<left){status=doc_rows_range_prepare(renderer,row->left,first,end<left ? end:left,&a);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
-    if(first<=left && end>left){status=doc_render_block_prepare(renderer,&row->block,&b);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
+    if(first<=left && end>left){status=doc_render_prepare_cached_block(renderer,&row->block,&b);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
     if(end>left+1){status=doc_rows_range_prepare(renderer,row->right,first>left+1 ? first-left-1:0,end-left-1,&c);if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);}
     doc_rows_update(row);*complete=a&&b&&c;status=xuiInternalCleanupEnd(NULL,&receipt);
     return status!=XUI_OK ? status:*complete ? XUI_OK:XUI_STATUS_DEFERRED;
@@ -536,7 +547,7 @@ static int doc_renderer_paint_prepare(xui_document_renderer renderer,bool* compl
     if(workStatus!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,workStatus);
     if(!workComplete)*complete=false;
     if(renderer->blocks)for(size_t i=0;i<renderer->count;++i){
-        bool done=false;int status=doc_render_block_prepare(renderer,&renderer->blocks[i],&done);
+        bool done=false;int status=doc_render_prepare_cached_block(renderer,&renderer->blocks[i],&done);
         if(status!=XUI_STATUS_DEFERRED)xuiInternalCleanupAdd(&receipt,status);
         if(!done)*complete=false;
     }
@@ -1177,9 +1188,9 @@ size_t doc_render_source_at(xui_document_renderer r, uint64_t offset)
     }
     return doc_render_flat_source_at(r->blocks, r->count, offset);
 }
-/* Rescan the edited lines plus context on both sides, so joining/splitting a
- * CRLF (including at EOF) cannot affect a reused line. All allocations finish
- * before changing the old directory or any of its owned layout buffers. */
+/* Include the bytes immediately before and after the edit: either can
+ * form a CRLF at a splice. Only a line-start edit needs the previous row.
+ * The row containing end already includes the unchanged terminator. */
 static int doc_render_source_splice(xui_document_renderer r, xui_document_prepare p)
 {
     struct xui_document_renderer_t part = {0};
@@ -1194,8 +1205,8 @@ static int doc_render_source_splice(xui_document_renderer r, xui_document_prepar
     if (start == end && !bytes) {
         r->stats.iSourceIncrementalUpdates++; r->stats.iSourceReusedBlocks += r->count; return XUI_OK;
     }
-    first = doc_render_source_at(r, start); if (first) first--;
-    last = doc_render_source_at(r, end) + 2; if (last > r->count) last = r->count;
+    first = doc_render_source_at(r, start ? start - 1 : 0);
+    last = doc_render_source_at(r, end) + 1;
     first_block = doc_render_block_at_index(r, first);
     last_block = doc_render_block_at_index(r, last);
     /* An empty EOF line belongs to this rebuild, never also to the suffix. */
@@ -1372,7 +1383,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     doc_render_block *new_blocks = NULL, *old_blocks = r->blocks;
     double* new_heights = NULL;
     xmap new_index = {0}; xmapiter iter; xbytesview key;
-    size_t first, last, first_abs, last_abs, new_count, i, removed_cache = 0;
+    size_t first, last, first_abs, last_abs, new_count, i;
     size_t old_count = r->count, old_live_rows = r->live_rows;
     uint64_t old_end, new_end, old_size = doc_seq_size(doc_render_source(r));
     int64_t shift; int result = XUI_ERROR_NOT_FOUND;
@@ -1381,9 +1392,9 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
         end - start > INT64_MAX || bytes > INT64_MAX || old_size > INT64_MAX ||
         doc_seq_size(doc_prepare_source_store(p)) > INT64_MAX) return result;
     shift = (int64_t)bytes - (int64_t)(end - start);
-    first = doc_render_live_row_at(r, start); if (first) first--;
-    last = doc_render_live_row_at(r, end) + 2;
-    if (last > old_live_rows) last = old_live_rows;
+    /* Use the same CRLF context as doc_render_source_splice. */
+    first = doc_render_live_row_at(r, start > r->live_start ? start - 1 : start);
+    last = doc_render_live_row_at(r, end) + 1;
     if (last < old_live_rows && r->blocks[r->live_first + last].source_start == old_size)
         last = old_live_rows;
     first_abs = r->live_first + first; last_abs = r->live_first + last;
@@ -1397,7 +1408,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     new_count = first_abs + part.count + old_count - last_abs;
     if (!part.count || new_count > 1000000) { result = XUI_DOC_ERROR_LIMIT; goto fail; }
     for(i=first_abs;i<last_abs;++i){
-        bool complete=false;int cleanup=doc_render_block_prepare(r,&old_blocks[i],&complete);
+        bool complete=false;int cleanup=doc_render_prepare_cached_block(r,&old_blocks[i],&complete);
         if(!complete){result=cleanup==XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY:cleanup;goto fail;}
     }
     if (part.count == last - first) {
@@ -1408,8 +1419,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
         for (i = 0; i < part.count; i++) {
             size_t index = first_abs + i;
             double previous_height = old_blocks[index].height;
-            removed_cache += old_blocks[index].cache_bytes;
-            doc_render_block_free(r,&old_blocks[index]);
+            doc_render_release_block(r, &old_blocks[index]);
             old_blocks[index] = part.blocks[i];
             doc_render_set_height(r, index, old_blocks[index].height - previous_height);
         }
@@ -1417,7 +1427,6 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
             doc_render_live_shift_row(&old_blocks[i], shift);
         free(part.blocks);
         r->live_end = candidate_end;
-        r->cache_bytes -= removed_cache;
         r->size_dirty = 1;
         r->stats.iSourceBytesScanned += part.stats.iSourceBytesScanned;
         r->stats.iSourceRowsCreated += part.stats.iSourceRowsCreated;
@@ -1451,10 +1460,8 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     if (result != XUI_OK) goto fail;
     /* No fallible operation remains. The shallow copies now take ownership of
      * the reused layout buffers; rebase retained row geometry in place. */
-    for (i = first_abs; i < last_abs; i++) {
-        removed_cache += old_blocks[i].cache_bytes;
-        doc_render_block_free(r,&old_blocks[i]);
-    }
+    for (i = first_abs; i < last_abs; i++)
+        doc_render_release_block(r, &old_blocks[i]);
     if (shift) for (i = first_abs + part.count;
         i < first_abs + part.count + old_live_rows - last; i++)
         doc_render_live_shift_row(&new_blocks[i], shift);
@@ -1468,7 +1475,6 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
             first_abs + part.count + (r->live_height_prefix - last_abs) : r->live_first;
     r->live_rows = first + part.count + old_live_rows - last;
     r->live_end = candidate_end;
-    r->cache_bytes -= removed_cache;
     if (r->partial_hint_valid && r->partial_hint >= last_abs)
         r->partial_hint = first_abs + part.count + (r->partial_hint - last_abs);
     r->size_dirty = 1;
