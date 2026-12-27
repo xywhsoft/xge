@@ -69,10 +69,17 @@ static size_t actualDocumentRefs(xui_document document)
     xrtownershipscope freeze={0};assert(xrtOwnershipFreezeTryBegin(&freeze));xrtownershipref ref=xuiDocumentOwnership(document);size_t count=0;
     assert(ref.Ops->Count(ref.Data,&count) && xrtOwnershipScopeEnd(&freeze));return count;
 }
-static void legacyVoidSynchronouslyCompletes(bool widgetOnly)
+static void legacyVoidSynchronouslyCompletes(bool widgetOnly, bool stopFirst)
 {
     DocUiTest test;workerSetup(&test);unsigned gone=0;xui_lifetime_link_t watch={0};
     assert(xuiContextLifetimeWatch(test.base.context,&watch,contextGone,&gone)==XUI_OK && actualDocumentRefs(test.document)==2);
+    if (stopFirst) {
+        /* A prior nonblocking close can stop the worker without joining it. */
+        doc_input_worker* worker = doc_editor_get(test.widget)->worker;
+        assert(xuiWidgetDestroyChecked(test.widget) == XUI_OK);
+        assert(worker->stopping && !doc_input_worker_finished(worker) && !gone);
+        assert(xuiContextOwnershipBusy(test.base.context));
+    }
     xthread* release=xrtThreadCreate(releaseAfterCloseStarts,NULL,0);assert(release);
     if(widgetOnly)xuiWidgetDestroy(test.widget);else xuiDestroy(test.base.context);
     atomic_store(&closeReturned,true);assert(xrtThreadWaitFor(release,5000)==XWAIT_OK);xrtThreadDestroy(release);
@@ -134,7 +141,11 @@ int main(void)
     const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK && xrtMemDebugEnable(true));
     xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
-    checkedNonblocking();legacyVoidSynchronouslyCompletes(false);legacyVoidSynchronouslyCompletes(true);exactModeScopes();
+    checkedNonblocking();
+    legacyVoidSynchronouslyCompletes(false, false);
+    legacyVoidSynchronouslyCompletes(true, false);
+    legacyVoidSynchronouslyCompletes(false, true);
+    exactModeScopes();
     xrtClearError();xrtMemDebugSnapshot(&after);assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
     puts("actual Editor worker: checked DEFERRED retains full carrier; C void Context/Widget destruction waits outside graph/mutex scopes and physically completes");return 0;
 }

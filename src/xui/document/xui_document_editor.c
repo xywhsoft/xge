@@ -4020,11 +4020,12 @@ static int doc_editor_destroy_prepare(xui_widget widget,void* raw,bool* complete
 }
 static int doc_editor_destroy_ready(xui_widget widget,const void* raw)
 {
-    (void)widget;const doc_editor_data* editor=raw;
-    /* Before the first Prepare the worker must be allowed to receive its stop
-     * request. Afterwards its real proc tail, not just a cancelled job, is the
-     * necessary module/data lifetime barrier. */
-    if(editor->worker && editor->worker->stopping && !doc_input_worker_finished(editor->worker))return XUI_ERROR_BUSY;
+    const doc_editor_data* editor=raw;
+    /* A synchronous retry must reach Prepare to join a previously stopped
+     * worker. Nonblocking callers still need the actual thread to finish. */
+    if (editor->worker && editor->worker->stopping &&
+        !xuiInternalDestroyWaitAllowed(widget->pContext) &&
+        !doc_input_worker_finished(editor->worker)) return XUI_ERROR_BUSY;
     return editor->projection ? doc_render_destroy_ready(editor->projection):XUI_OK;
 }
 static bool doc_editor_trace_ownership(xui_widget widget,const void* raw,xrtownershipvisitor visit,void* user)
