@@ -1082,7 +1082,7 @@ static void overestimated_prefix_hit(xui_context context)
     xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(document);
     free(first); free(second); free(tail);
 }
-static void renderer_cache_budget(xui_context context)
+static void renderer_cache_budget(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
     static const char line[] = "A cached Markdown paragraph with enough glyphs to exercise shaping, wrapping, and fragment storage.";
     char* source = malloc(256 * (sizeof(line) + 16));
@@ -1117,11 +1117,23 @@ static void renderer_cache_budget(xui_context context)
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 24) == XUI_OK);
         CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK);
         CHECK(size.height > 1000);
+        stats.iSize = sizeof(stats);
+        if (mode == XUI_DOC_SOURCE_TEXT) {
+            xui_draw_context draw;
+            xui_doc_range_t row = {source_position(document, sizeof(line) - 1), source_position(document, 0)};
+            uint32_t color = XUI_COLOR_RGBA(245, 20, 30, 255);
+            xuiTestSurfaceReset(target);
+            CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
+            CHECK(xuiDocumentRendererDraw(renderer, draw, -240.5, 0,
+                (xui_rect_t){0, 0, 64, 8}, &row, color) == XUI_OK);
+            CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+            CHECK(xuiTestSurfaceGetRectFillColorCount(target, color) > 0);
+            CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iDrawFragmentsExamined < 64);
+        }
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 1000000) == XUI_OK);
         CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK && exact);
         if (mode == XUI_DOC_LIVE_MARKDOWN)
             CHECK(xuiDocumentRendererGetRangeRects(renderer, &range, &tail, 1, &count) == XUI_OK && count == 1);
-        stats.iSize = sizeof(stats);
         CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
             stats.iLayoutCacheBytes > stats.iLayoutCacheBudgetBytes);
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 24) == XUI_OK);
@@ -2451,7 +2463,7 @@ int main(void)
     unbreakable_paragraph(context);
     underestimated_prefix_scroll(context);
     overestimated_prefix_hit(context);
-    renderer_cache_budget(context);
+    renderer_cache_budget(context, target, &proxy);
     long_code_block(context, target, &proxy);
     unbroken_code_line(context, target, &proxy);
     protected_code_line();

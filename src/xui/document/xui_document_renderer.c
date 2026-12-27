@@ -2656,7 +2656,7 @@ static void doc_render_line_fragments_at_x(const doc_render_block* b,
     double left, double right, size_t* first, size_t* end)
 {
     size_t low, high;
-    if (!b->line_lazy || b->line_count != 1 || *first >= *end)
+    if (b->line_count != 1 || *first >= *end)
         return;
     low = *first = doc_render_first_at_x(b, *first, *end, left, 0, NULL);
     high = *end;
@@ -4462,8 +4462,9 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         doc_box_ranges boxes;
         doc_render_visible_ranges(b, clip.fY - top - 1,
             clip.fY + clip.fH - top + 1, &first_fragment, &end_fragment, &boxes);
-        doc_render_line_fragments_at_x(b, clip.fX - ox - 1,
-            clip.fX + clip.fW - ox + 1, &first_fragment, &end_fragment);
+        double left = clip.fX - ox - 1, right = clip.fX + clip.fW - ox + 1;
+        if (b->line_lazy)
+            doc_render_line_fragments_at_x(b, left, right, &first_fragment, &end_fragment);
         for (int k = 1; k >= 0; k--) for (i = boxes.end[k]; i > boxes.first[k]; i--) {
             doc_box* box = &b->boxes[i - 1]; xui_rect_t rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);
             if (!doc_render_visible(rect, clip)) continue;
@@ -4511,13 +4512,18 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         if (b->marker_text[0]) xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=b->marker_text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, doc_render_rect(ox + fmax(0, b->indent - r->desc.fIndent * r->desc.fZoom), top, r->desc.fIndent * r->desc.fZoom, 24 * r->desc.fZoom), r->desc.iTextColor, XUI_TEXT_CLIP);
         /* If the block has fewer runs than visible fragments, check the
          * final run styles once before walking individual graphemes. */
-        size_t background_start = first_fragment;
+        size_t background_start = first_fragment, background_end = end_fragment;
         if (!intersects && !r->find_count && b->run_count < end_fragment - first_fragment) {
             for (i = 0; i < b->run_count; i++)
                 if (doc_render_text_background(r, &b->runs[i].attrs)) break;
             if (i == b->run_count) background_start = end_fragment;
         }
-        for (i = background_start; i < end_fragment; ) {
+        bool plain_source = b->source_line && !b->height_uncertain && !b->paint_group_count &&
+            !b->visual_fragments && b->line_count == 1;
+        /* Slice only backgrounds. Glyph ink can extend past the advances. */
+        if (plain_source && !b->line_lazy && background_start < background_end)
+            doc_render_line_fragments_at_x(b, left, right, &background_start, &background_end);
+        for (i = background_start; i < background_end; ) {
             size_t first, end, j;
             xui_doc_rect_t bounds;
             xui_rect_t rect;
@@ -4604,8 +4610,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 uint32_t color = doc_render_text_foreground(r, &run->attrs);
                 /* Fixed-height printable source has no direction changes,
                  * projected controls or wraps within a run. */
-                if (b->source_line && !b->height_uncertain && !b->paint_group_count &&
-                    !b->visual_fragments && b->line_count == 1) {
+                if (plain_source) {
                     end = run->end_fragment < end_fragment ? run->end_fragment : end_fragment;
                     const doc_fragment* last = &b->fragments[end - 1];
                     text_end = last->end;
