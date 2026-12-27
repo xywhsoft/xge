@@ -3459,11 +3459,24 @@ static int doc_render_fragment_range(xui_document_renderer r, const doc_fragment
     if (f->run == UINT32_MAX && (doc_selectable_object_kind(f->kind) ||
         f->kind == XUI_DOC_SOFT_BREAK || f->kind == XUI_DOC_HARD_BREAK)) {
         doc_node* object = doc_index_get(r->snapshot->state->index, f->node);
-        doc_node* parent = object ? doc_index_get(r->snapshot->state->index, object->parent) : NULL;
-        uint64_t index = parent ? doc_child_index(parent, f->node) : DOC_NONE;
-        if (index == DOC_NONE) return XUI_DOC_ERROR_SCHEMA;
-        doc_render_position(r, parent->id, index, &out->tAnchor);
-        doc_render_position(r, parent->id, index + 1, &out->tCaret);
+        if (!object) return XUI_DOC_ERROR_SCHEMA;
+        uint64_t start, end;
+        if (object->parent == DOC_ROOT && r->mode == XUI_DOC_LIVE_MARKDOWN) {
+            /* LIVE root positions are source bytes, including for standalone
+             * objects. A child index can point into an unrelated paragraph. */
+            doc_node_source_range bounds;
+            doc_node_source_range_get(r->snapshot->state, object, &bounds);
+            int result = doc_render_live_base_to_input(r, bounds.syntax_start, &start);
+            if (result == XUI_OK) result = doc_render_live_base_to_input(r, bounds.syntax_end, &end);
+            if (result != XUI_OK) return result;
+        } else {
+            doc_node* parent = doc_index_get(r->snapshot->state->index, object->parent);
+            start = parent ? doc_child_index(parent, f->node) : DOC_NONE;
+            if (start == DOC_NONE) return XUI_DOC_ERROR_SCHEMA;
+            end = start + 1;
+        }
+        doc_render_position(r, object->parent, start, &out->tAnchor);
+        doc_render_position(r, object->parent, end, &out->tCaret);
     } else {
         doc_render_position(r, f->node, f->start, &out->tAnchor);
         doc_render_position(r, f->node, f->end, &out->tCaret);

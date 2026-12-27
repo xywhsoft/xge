@@ -3121,7 +3121,7 @@ static void live_markdown(xui_context context)
 }
 static void live_pending_source(xui_context context)
 {
-    const char* source = "# Header\n\nmiddle\n\n**tail**\n";
+    const char* source = "# Header\n\nmiddle\n\n<div>body</div>\n\n**tail**\n";
     xui_doc_desc_t desc = {0}; xui_doc_txn_desc_t txn = {0};
     xui_doc_source_patch_t patch = {0};
     xui_document d; xui_document_snapshot snapshot, published;
@@ -3157,6 +3157,19 @@ static void live_pending_source(xui_context context)
         xuiDocumentRendererHitTest(r, caret.x + .1, caret.y + caret.height / 2, &hit) == XUI_OK &&
         hit.iKind == XUI_DOC_POSITION_SOURCE && hit.iInputGeneration == candidate.iInputGeneration &&
         hit.iOffset == candidate.iOffset);
+    /* The HTML block is root child 2. It must not be selected by byte 2
+     * in the heading, and its own syntax has shifted with the pending edit. */
+    xui_doc_range_t range;
+    xui_doc_rect_t rect;
+    uint64_t html = (uint64_t)(strstr(source, "<div>") - source) + 2;
+    CHECK(xuiDocumentPrepareSourcePosition(first, 2, XUI_DOC_AFTER, &range.tAnchor) == XUI_OK &&
+        xuiDocumentPrepareSourcePosition(first, 3, XUI_DOC_BEFORE, &range.tCaret) == XUI_OK &&
+        xuiDocumentRendererGetRangeRects(r, &range, &rect, 1, &count) == XUI_OK &&
+        count == 1 && rect.y < caret.y);
+    CHECK(xuiDocumentPrepareSourcePosition(first, html, XUI_DOC_AFTER, &range.tAnchor) == XUI_OK &&
+        xuiDocumentPrepareSourcePosition(first, html + 1, XUI_DOC_BEFORE, &range.tCaret) == XUI_OK &&
+        xuiDocumentRendererGetRangeRects(r, &range, &rect, 1, &count) == XUI_OK &&
+        count == 1 && rect.y > caret.y);
     CHECK(xuiDocumentSnapshotFind(snapshot, XUI_DOC_SEMANTIC, "Header", 6, NULL, &head, 1, &count) == XUI_OK && count == 1);
     CHECK(xuiDocumentRendererGetCaretRect(r, &head.tAnchor, &caret) == XUI_OK &&
         xuiDocumentRendererHitTest(r, caret.x + .1, caret.y + caret.height / 2, &hit) == XUI_OK &&
