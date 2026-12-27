@@ -2784,7 +2784,19 @@ static void doc_layout_splice(void* records, size_t stride, size_t first, size_t
         return;
     }
     if (added) memcpy(scratch, data + previous * stride, added * stride);
-    memmove(data + (first + added) * stride, data + end * stride, (previous - end) * stride);
+    unsigned char* to = data + (first + added) * stride;
+    unsigned char* from = data + end * stride;
+    size_t bytes = (previous - end) * stride;
+    /* Keep a shrinking suffix hot for the next keystroke. Large streaming
+     * moves can bypass the cache. Leave very large tables to the runtime. */
+    enum { chunk = 64 * 1024, max_cached = 4 * 1024 * 1024 };
+    if (to < from && bytes <= max_cached) {
+        while (bytes > chunk) {
+            memmove(to, from, chunk);
+            to += chunk; from += chunk; bytes -= chunk;
+        }
+    }
+    memmove(to, from, bytes);
     if (added) memcpy(data + first * stride, scratch, added * stride);
     *count = previous - (end - first) + added;
 }
