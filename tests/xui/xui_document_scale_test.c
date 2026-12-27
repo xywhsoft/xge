@@ -290,7 +290,7 @@ static void single_large_paragraph(xui_context context, xui_surface target,
     CHECK(xuiWidgetInvalidate(view, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) == XUI_OK);
     frame(context, target); warm = render_stats(view);
     CHECK(warm.iShapedBytes == first.iShapedBytes && warm.iLayoutPasses == first.iLayoutPasses);
-    CHECK(warm.iDrawFragmentsExamined - first.iDrawFragmentsExamined < 20000);
+    CHECK(warm.iDrawFragmentsExamined - first.iDrawFragmentsExamined < 1000);
     CHECK(xuiDocumentViewHitTest(view, 100, 100, &hit) == XUI_OK && hit.iNodeId == text_id);
     /* The resize cursor probes for a cell even over ordinary paragraph text. */
     xui_doc_cell_hit_t cell = {.iSize = sizeof(cell)};
@@ -1738,6 +1738,9 @@ static void unbroken_source_line(xui_context context, xui_surface target,
             (xui_rect_t){0, 0, 640, 60}, NULL, 0) == XUI_OK);
         CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         CHECK(xuiTestSurfaceGetTextDrawCount(target) > 0);
+        /* A horizontal slice spans at most two 8 KiB runs here. */
+        CHECK(xuiDocumentRendererGetStats(sparse, &stats) == XUI_OK &&
+            stats.iDrawFragmentsExamined < 16);
     }
     xuiDocumentRendererRelease(sparse);
     xuiDocumentRendererRelease(full);

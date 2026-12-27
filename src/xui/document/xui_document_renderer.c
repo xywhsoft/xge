@@ -4166,6 +4166,12 @@ uint32_t doc_render_text_foreground(const xui_document_renderer r,
     if (attrs->iFlags & XUI_DOC_TEXT_COLOR_CURRENT) return r->desc.iTextColor;
     return attrs->iMarks & XUI_DOC_LINK ? r->desc.iLinkColor : r->desc.iTextColor;
 }
+static uint32_t doc_render_text_background(xui_document_renderer r, const xui_doc_attributes_t* attrs)
+{
+    if (attrs->iFlags & XUI_DOC_BACKGROUND_COLOR_CURRENT) return doc_render_text_foreground(r, attrs);
+    if (doc_background_color_set(attrs)) return attrs->iBackgroundColor;
+    return attrs->iMarks & XUI_DOC_HIGHLIGHT ? r->desc.iHighlightColor : 0;
+}
 static int doc_render_decoration_line(xui_document_renderer r,
     xui_draw_context draw, const xui_font_metrics_t* metrics,
     double left, double right, double baseline, double height,
@@ -4503,7 +4509,15 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             }
         }
         if (b->marker_text[0]) xuiInternalDrawText(draw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=r->desc.tFonts.normal, .sText=b->marker_text, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, doc_render_rect(ox + fmax(0, b->indent - r->desc.fIndent * r->desc.fZoom), top, r->desc.fIndent * r->desc.fZoom, 24 * r->desc.fZoom), r->desc.iTextColor, XUI_TEXT_CLIP);
-        for (i = first_fragment; i < end_fragment; ) {
+        /* If the block has fewer runs than visible fragments, check the
+         * final run styles once before walking individual graphemes. */
+        size_t background_start = first_fragment;
+        if (!intersects && !r->find_count && b->run_count < end_fragment - first_fragment) {
+            for (i = 0; i < b->run_count; i++)
+                if (doc_render_text_background(r, &b->runs[i].attrs)) break;
+            if (i == b->run_count) background_start = end_fragment;
+        }
+        for (i = background_start; i < end_fragment; ) {
             size_t first, end, j;
             xui_doc_rect_t bounds;
             xui_rect_t rect;
@@ -4517,14 +4531,11 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 r->stats.iDrawFragmentsExamined++;
                 if (f->run != UINT32_MAX || f->kind == XUI_DOC_SOFT_BREAK || f->kind == XUI_DOC_HARD_BREAK) {
                     const xui_doc_attributes_t* attrs = &b->runs[f->run != UINT32_MAX ? f->run : f->break_style_run].attrs;
-                    uint32_t color = attrs->iFlags & XUI_DOC_BACKGROUND_COLOR_CURRENT ?
-                        doc_render_text_foreground(r, attrs) :
-                        doc_background_color_set(attrs) ? attrs->iBackgroundColor :
-                        attrs->iMarks & XUI_DOC_HIGHLIGHT ? r->desc.iHighlightColor : 0;
+                    uint32_t color = doc_render_text_background(r, attrs);
                     if (color) background = color;
                 }
             }
-            if (!background && !intersects && !r->find_count && end == first + 1) continue;
+            if (!background && !intersects && !r->find_count) continue;
             bounds = doc_render_grapheme_rect(b, first, end, top);
             rect = doc_render_rect(ox + bounds.x, bounds.y, bounds.width, bounds.height);
             if (!doc_render_visible(rect, clip)) continue;
@@ -4591,7 +4602,16 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 doc_render_run* run = &b->runs[f->run]; uint64_t text_end = f->end; double width = f->width;
                 int projected = !!(f->flags & DOC_FORMATTED);
                 uint32_t color = doc_render_text_foreground(r, &run->attrs);
-                while (end < end_fragment) {
+                /* Fixed-height printable source has no direction changes,
+                 * projected controls or wraps within a run. */
+                if (b->source_line && !b->height_uncertain && !b->paint_group_count &&
+                    !b->visual_fragments && b->line_count == 1) {
+                    end = run->end_fragment < end_fragment ? run->end_fragment : end_fragment;
+                    const doc_fragment* last = &b->fragments[end - 1];
+                    text_end = last->end;
+                    width = last->x + last->width - f->x;
+                    r->stats.iDrawFragmentsExamined++;
+                } else while (end < end_fragment) {
                     doc_fragment* next = &b->fragments[end];
                     if ((b->fragments[end - 1].flags & DOC_JUSTIFY_CUT) || next->run != f->run || (!doc_render_fragment_text(b, next) && !(next->flags & DOC_INVISIBLE)) ||
                         next->start != text_end || fabs(next->y - f->y) > .001 ||
