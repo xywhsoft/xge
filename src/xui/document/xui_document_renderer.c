@@ -4544,7 +4544,23 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         /* Slice only backgrounds. Glyph ink can extend past the advances. */
         if (plain_source && !b->line_lazy && background_start < background_end)
             doc_render_line_fragments_at_x(b, left, right, &background_start, &background_end);
+        /* Avoid probing each line when the visible cells contain little text. */
+        size_t next_line = b->row_boxes && (background_end - background_start) / 32 > boxes.end[1] - boxes.first[1] ?
+            background_start : SIZE_MAX;
         for (i = background_start; i < background_end; ) {
+            if (i == next_line) {
+                /* Within one text node, a neighbouring line bounds even the tallest
+                 * fragment on this line. Across cells the vertical order can reset. */
+                const doc_fragment* f = b->fragments;
+                next_line = i + f[i].line_remaining;
+                r->stats.iDrawFragmentsExamined += 1 + (i > background_start) + 2 * (next_line < background_end);
+                if ((next_line < background_end && f[next_line - 1].node == f[next_line].node &&
+                        top + f[next_line].y + f[next_line].height < clip.fY - 1) ||
+                    (i > background_start && f[i - 1].node == f[i].node &&
+                        top + f[i - 1].y > clip.fY + clip.fH + 1)) {
+                    i = next_line; continue;
+                }
+            }
             size_t first, end, j;
             xui_doc_rect_t bounds;
             xui_rect_t rect;

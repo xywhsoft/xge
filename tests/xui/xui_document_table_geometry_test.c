@@ -238,9 +238,10 @@ static void bidi_table_tail(xui_context context)
     CHECK(xuiDocumentRendererGetRangeRects(renderer, &range, NULL, 0, &count) == XUI_OK && count == 1);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
 }
-static void large_row_span(xui_context context, int mixed)
+static void large_row_span(xui_context context, xui_test_recorder_t* proxy, xui_surface target, int mixed)
 {
     const uint32_t rows = 1024;
+    const double width = mixed ? 200 : 100;
     char body[32768]; uint64_t text_id, suffix = 0;
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_document_renderer renderer; xui_doc_cell_hit_t hit = {0};
@@ -273,12 +274,12 @@ static void large_row_span(xui_context context, int mixed)
     CHECK(xuiDocumentRendererCreate(context, &desc, &renderer) == XUI_OK &&
         xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK);
     xuiDocumentSnapshotRelease(snapshot);
-    CHECK(xuiDocumentRendererLayout(renderer, 100, 0, 100) == XUI_OK);
+    CHECK(xuiDocumentRendererLayout(renderer, width, 0, 100) == XUI_OK);
     hit.iSize = sizeof(hit);
     CHECK(xuiDocumentRendererGetCellRect(renderer, spanning, &hit) == XUI_OK &&
         hit.iColumn == 0 && hit.iRowSpan == rows && near(hit.tBounds.x, 0));
     CHECK(xuiDocumentRendererGetCellRect(renderer, last, &hit) == XUI_OK &&
-        hit.iColumn == 1 && hit.iRowSpan == rows - 1 && near(hit.tBounds.x, 50));
+        hit.iColumn == 1 && hit.iRowSpan == rows - 1 && near(hit.tBounds.x, width / 2));
     /* One leaf can wrap across many rows and span several shaping runs. */
     xui_doc_position_t at = {.iSize = sizeof(at), .iKind = XUI_DOC_POSITION_TEXT,
         .iDocumentId = xuiDocumentGetIdentity(document), .iRevision = xuiDocumentGetRevision(document),
@@ -298,6 +299,19 @@ static void large_row_span(xui_context context, int mixed)
     }
     CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
         stats.iHitFragmentsExamined < (mixed ? 256u : 48u));
+    if (mixed) {
+        xui_draw_context draw;
+        xui_doc_range_t range = {.tAnchor = at, .tCaret = at};
+        range.tAnchor.iOffset = 0; range.tCaret.iOffset = sizeof(body);
+        xuiTestSurfaceReset(target);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
+        CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -caret.y,
+            (xui_rect_t){0, 0, 160, 24}, &range, 0x3467aaff) == XUI_OK);
+        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+        CHECK(xuiTestSurfaceGetRectFillColorCount(target, 0x3467aaff) == 16);
+        CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
+            stats.iDrawFragmentsExamined < sizeof(body) / 2);
+    }
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Unified Document table maximum 1024-row merged span: column occupancy and cell geometry passed");
 }
@@ -491,8 +505,8 @@ int main(int argc, char** argv)
     bidi_table_tail(context);
     preferred_column_widths(context);
     if (argc > 1 && !strcmp(argv[1], "span")) {
-        large_row_span(context, 0);
-        large_row_span(context, 1);
+        large_row_span(context, &proxy, target, 0);
+        large_row_span(context, &proxy, target, 1);
     }
     xuiTestRecorderEnableRetainedText(&proxy);
     table_text_after_row_relocation(context, &proxy, target, 0);
