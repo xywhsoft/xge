@@ -124,9 +124,15 @@ static void table_text_after_row_relocation(xui_context context,
         xui_document_change_set changes; xui_document_renderer fresh;
         uint64_t shaped = stats.iShapedBytes, fragments = stats.iFragments;
         xui_doc_rect_t reference;
-        CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
-            xuiDocumentTxnReplaceText(txn, first_text, 0, bytes, edits[i], strlen(edits[i])) == XUI_OK &&
-            xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
+        CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
+        if (i == 1) {
+            /* Replacing selected text records two operations on one leaf. */
+            xui_doc_range_t range = {.tAnchor = caret, .tCaret = caret};
+            range.tAnchor.iNodeId = range.tCaret.iNodeId = first_text;
+            range.tAnchor.iOffset = 0; range.tCaret.iOffset = bytes;
+            CHECK(xuiDocumentTxnReplaceRange(txn, &range, edits[i], strlen(edits[i]), &hit) == XUI_OK);
+        } else CHECK(xuiDocumentTxnReplaceText(txn, first_text, 0, bytes, edits[i], strlen(edits[i])) == XUI_OK);
+        CHECK(xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
         xuiDocumentTxnRelease(txn);
         bytes = strlen(edits[i]);
         CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&

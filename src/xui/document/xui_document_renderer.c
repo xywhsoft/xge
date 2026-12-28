@@ -2024,13 +2024,19 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
             /* Try one short edit per measured table. Large pastes often
              * change row height and would shape the paragraph twice. */
             if (block->row_boxes && block->measured && block->run_count >= 16 &&
-                r->mode == XUI_DOC_VISUAL && changes->count == 1 &&
-                changes->flags == XUI_DOC_CHANGE_TEXT && op->iKind == XUI_DOC_OP_TEXT &&
+                r->mode == XUI_DOC_VISUAL && changes->flags == XUI_DOC_CHANGE_TEXT &&
+                op->iKind == XUI_DOC_OP_TEXT &&
                 op->iNewLength <= 16 && op->iOldLength <= 16 && !block->visual_fragments &&
-                !block->variants && block->width == r->width) {
+                !block->variants && block->width == r->width &&
+                /* ReplaceRange emits a delete and an insert at the same caret.
+                 * Reshape the final paragraph once without changing the operation log. */
+                (changes->count == 1 || (changes->count == 2 && !i && !op->iNewLength &&
+                    op[1].iKind == XUI_DOC_OP_TEXT && op[1].iNodeId == op->iNodeId &&
+                    op[1].iOffset == op->iOffset && !op[1].iOldLength && op[1].iNewLength <= 16))) {
                 block->table_edit = op->iNodeId;
                 block->measured = 0;
                 r->size_dirty = 1;
+                break;
             } else (void)doc_render_reset_block(r, block, false);
         }
     }
