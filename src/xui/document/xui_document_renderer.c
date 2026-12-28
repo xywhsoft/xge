@@ -4470,7 +4470,10 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
     const doc_fragment* first = &block->fragments[group->first_fragment];
     const doc_fragment* origin = &block->fragments[group->origin_fragment];
     double x = ox + doc_render_group_x(block, group), left = DBL_MAX, right = -DBL_MAX;
-    xui_rect_t rect = doc_render_rect(x, top + origin->y, group->paint_width, group->line_height);
+    double y = top + origin->y;
+    if (x > clip.fX + clip.fW + 1 || x + group->paint_width < clip.fX - 1 ||
+        y > clip.fY + clip.fH + 1 || y + group->line_height < clip.fY - 1) return XUI_OK;
+    xui_rect_t rect = doc_render_rect(x, y, group->paint_width, group->line_height);
     size_t i, at = 0, count = 0;
     int result = XUI_OK;
     size_t limit = group->end_fragment - group->trailing_spaces;
@@ -4509,7 +4512,7 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
         if (end == limit || (last->flags & DOC_JUSTIFY_CUT)) {
             if (group->justified) {
                 x = ox + left;
-                rect = doc_render_rect(x, top + origin->y, right - left, group->line_height);
+                rect = doc_render_rect(x, y, right - left, group->line_height);
                 left = DBL_MAX; right = -DBL_MAX;
             }
             if (count && (!group->justified || rect.fW > 0)) {
@@ -4686,7 +4689,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         size_t group_at = first_fragment < 16 ? 0 : doc_render_group_start(b, first_fragment);
         for (i = first_fragment; i < end_fragment; ) {
             doc_fragment* f = &b->fragments[i]; size_t end = i + 1;
-            xui_rect_t rect = doc_render_rect(ox + f->x, top + f->y, f->width, f->height);
+            xui_rect_t rect;
             r->stats.iDrawFragmentsExamined++;
             while (group_at < b->paint_group_count &&
                 b->paint_groups[group_at].end_fragment <= i) group_at++;
@@ -4703,6 +4706,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 continue;
             }
             if (f->run == UINT32_MAX) {
+                rect = doc_render_rect(ox + f->x, top + f->y, f->width, f->height);
                 doc_render_finish_text(&cells_pending);
                 if (f->kind == XUI_DOC_SOFT_BREAK && doc_render_visible(rect, clip)) {
                     const doc_render_run* run = &b->runs[f->break_style_run];
