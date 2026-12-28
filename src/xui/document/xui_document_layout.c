@@ -400,7 +400,7 @@ static int doc_layout_fragment(doc_render_block* b, const doc_fragment* f)
 static int doc_layout_box(doc_render_block* b, uint64_t node, uint32_t kind, uint32_t color, double x, double y, double w, double h)
 {
     int result = doc_layout_reserve(b, (void**)&b->boxes, &b->box_capacity, b->box_count + 1, sizeof(*b->boxes));
-    if (result == XUI_OK) b->boxes[b->box_count++] = (doc_box){.node = node, .kind = kind,
+    if (result == XUI_OK) b->boxes[b->box_count++] = (doc_box){.node = node, .kind = (uint16_t)kind,
         .color = color, .x = x, .y = y, .width = w, .height = h};
     return result;
 }
@@ -2702,13 +2702,14 @@ static int doc_layout_table(xui_document_renderer r, doc_render_block* b, doc_no
         if (result != XUI_OK) goto done;
         b->boxes[b->box_count - 1].table = table->id;
         b->boxes[b->box_count - 1].row = (uint32_t)c->row;
-        b->boxes[b->box_count - 1].column = c->column;
+        b->boxes[b->box_count - 1].column = (uint16_t)c->column;
+        b->boxes[b->box_count - 1].fragment_count = (uint32_t)(c->fragment_end - c->fragment_start);
     }
     /* Cell content is contiguous in row order. Include earlier cells while
      * they span this row. Both cursors only advance, even across empty rows.
      * Nested tables share the outer block and its final coordinates. */
     size_t stride = sizeof(*b->lines) + sizeof(*b->row_boxes);
-    if (table->id == b->node && count && b->box_count <= UINT32_MAX &&
+    if (table->id == b->node && count && b->box_count <= UINT32_MAX && b->fragment_count <= UINT32_MAX &&
         rows <= SIZE_MAX / stride && (b->lines = malloc((size_t)rows * stride)) != NULL) {
         size_t first = 0, end = 0, borders = b->box_count - count;
         b->line_capacity = (size_t)rows;
@@ -2890,7 +2891,7 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
     b->lines_sorted = 0;
     int result = doc_layout_node(r, b, p->id, bounds.x, bounds.y, bounds.width, &height, NULL);
     if (result != XUI_OK) return result;
-    if (b->run_count != runs + count || b->variants || b->visual_fragments ||
+    if (b->fragment_count > UINT32_MAX || b->run_count != runs + count || b->variants || b->visual_fragments ||
         b->boxes[b->box_count - 1].height != bounds.height || b->width > r->width)
         return XUI_DOC_ERROR_STALE;
 
@@ -2937,10 +2938,23 @@ static int doc_layout_table_edit(xui_document_renderer r, doc_render_block* b, s
             b->runs[i].first_fragment += delta; b->runs[i].end_fragment += delta;
         }
         /* Row ends are nondecreasing even when cells span several rows. */
-        for (size_t i = b->line_count; i && b->lines[i - 1].end >= end; ) {
-            doc_render_line* line = &b->lines[--i];
+        size_t row = b->line_count;
+        while (row && b->lines[row - 1].end >= end) {
+            doc_render_line* line = &b->lines[--row];
             if (line->first >= end) line->first += delta;
             line->end += delta;
+        }
+        /* A spanning cell appears in multiple rows. Adjust its count once. */
+        if (row < b->line_count && b->lines[row].first <= first) {
+            const doc_table_boxes* boxes = &b->row_boxes[row];
+            size_t at = b->lines[row].first;
+            for (size_t i = boxes->first[1]; i < boxes->end[1]; i++) {
+                at += b->boxes[i].fragment_count;
+                if (at > first) {
+                    b->boxes[i].fragment_count += (uint32_t)delta;
+                    break;
+                }
+            }
         }
     }
     /* New records still refer to the appended tail. Other records after

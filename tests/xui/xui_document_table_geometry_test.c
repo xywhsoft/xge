@@ -254,6 +254,16 @@ static void large_row_span(xui_context context, xui_test_recorder_t* proxy, xui_
         row = insert(txn, table, XUI_DOC_ROW, 1, 1, 0);
         if (i == 0) {
             spanning = insert(txn, row, XUI_DOC_CELL, rows, 1, 0);
+            if (mixed) {
+                /* A hit in the other column must not walk these style changes. */
+                uint64_t p = insert(txn, spanning, XUI_DOC_PARAGRAPH, 1, 1, 0), id;
+                xui_doc_node_desc_t part = {.iSize = sizeof(part), .iKind = XUI_DOC_TEXT,
+                    .sText = "a", .iTextBytes = 1};
+                for (unsigned k = 0; k < 96; ++k) {
+                    part.tAttributes.iMarks = k & 1 ? XUI_DOC_BOLD : 0;
+                    CHECK(xuiDocumentTxnInsertNode(txn, p, XUI_DOCUMENT_APPEND, &part, &id) == XUI_OK);
+                }
+            }
             insert(txn, row, XUI_DOC_CELL, 1, 1, 0);
         } else if (i == 1) {
             last = insert(txn, row, XUI_DOC_CELL, rows - 1, 1, 0);

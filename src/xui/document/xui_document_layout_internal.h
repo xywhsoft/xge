@@ -134,7 +134,8 @@ struct doc_render_paint_variant {
 };
 typedef struct doc_box {
     uint64_t node, table;
-    uint32_t kind, color, row, column;
+    uint16_t kind, column; /* Tables have at most 1024 columns. */
+    uint32_t color, row, fragment_count; /* Only indexed outer cells own a fragment range. */
     double x, y, width, height;
 } doc_box;
 typedef struct doc_paragraph_projection doc_paragraph_projection;

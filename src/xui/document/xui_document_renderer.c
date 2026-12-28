@@ -2877,28 +2877,9 @@ static bool doc_render_cell_lines(const doc_render_block* b, double top, double 
     *begin = first; *limit = end;
     return inside;
 }
-/* Activation requires a visible fragment and excludes its bottom and right edges. */
-xui_doc_node_id doc_render_exact_node(const doc_render_block* b, double x, double y)
+static xui_doc_node_id doc_render_exact_range(const doc_render_block* b,
+    size_t first, size_t end, double x, double y)
 {
-    size_t first = 0, end = b->fragment_count;
-    if (b->lines_sorted && b->line_count) {
-        size_t line = doc_render_first_line(b, y, true);
-        if (line == b->line_count || y < b->lines[line].top) return 0;
-        first = b->lines[line].first; end = b->lines[line].end;
-        if (b->row_boxes && end - first > 64) {
-            const doc_table_boxes* row = &b->row_boxes[line];
-            /* One outer cell with no nested borders is vertically ordered. */
-            if (row->end[1] - row->first[1] == 1) {
-                size_t i = row->first[0];
-                uint64_t ignored = 0;
-                while (i < row->end[0] && b->boxes[i].kind != XUI_DOC_CELL) ++i;
-                if (i == row->end[0]) doc_render_cell_lines(b, 0, y, &first, &end, false, &ignored);
-            }
-        } else if (b->line_lazy && b->line_count == 1 && !b->visual_fragments && first < end) {
-            first = doc_render_search_x(b->fragments, NULL, first, end, x, true, NULL);
-            end = first + 1;
-        }
-    }
     size_t next = b->row_boxes && end - first > 64 ? first : SIZE_MAX;
     for (size_t i = first; i < end; ++i) {
         const doc_fragment* f = &b->fragments[i];
@@ -2913,6 +2894,40 @@ xui_doc_node_id doc_render_exact_node(const doc_render_block* b, double x, doubl
             return f->node;
     }
     return 0;
+}
+/* Activation requires a visible fragment and excludes its bottom and right edges. */
+xui_doc_node_id doc_render_exact_node(const doc_render_block* b, double x, double y)
+{
+    size_t first = 0, end = b->fragment_count;
+    if (b->lines_sorted && b->line_count) {
+        size_t line = doc_render_first_line(b, y, true);
+        if (line == b->line_count || y < b->lines[line].top) return 0;
+        first = b->lines[line].first; end = b->lines[line].end;
+        if (b->row_boxes && end - first > 64) {
+            const doc_table_boxes* row = &b->row_boxes[line];
+            /* Text can extend beyond its cell. Keep document order but
+             * search the lines of each flat cell independently. */
+            size_t i = row->first[0];
+            while (i < row->end[0] && b->boxes[i].kind != XUI_DOC_CELL) ++i;
+            if (i == row->end[0]) {
+                uint64_t ignored = 0;
+                size_t at = first;
+                for (i = row->first[1]; i < row->end[1]; ++i) {
+                    first = at;
+                    at += b->boxes[i].fragment_count;
+                    end = at;
+                    if (end - first > 64) doc_render_cell_lines(b, 0, y, &first, &end, false, &ignored);
+                    xui_doc_node_id node = doc_render_exact_range(b, first, end, x, y);
+                    if (node) return node;
+                }
+                return 0;
+            }
+        } else if (b->line_lazy && b->line_count == 1 && !b->visual_fragments && first < end) {
+            first = doc_render_search_x(b->fragments, NULL, first, end, x, true, NULL);
+            end = first + 1;
+        }
+    }
+    return doc_render_exact_range(b, first, end, x, y);
 }
 static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
     double x, double y, bool* ordered, size_t* first, size_t* end)
@@ -2933,6 +2948,12 @@ static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
             if (!ordered) return box;
             if (!best || box->width * box->height < best->width * best->height) best = box;
         }
+    }
+    if (ordered && *ordered && best) {
+        /* Row fragments and outer borders are in the same cell order. */
+        for (const doc_box* cell = b->boxes + boxes.first[1]; cell < best; ++cell)
+            *first += cell->fragment_count;
+        *end = *first + best->fragment_count;
     }
     return best;
 }
@@ -2971,19 +2992,21 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
     const doc_box* box = doc_render_cell_at(b, top, x, y, &ordered, &first, &end);
     if (box) {
         cell = box->node;
-        /* Each cell emits one contiguous range, including any nested table.
-         * Skip other cells by text run before comparing individual fragments. */
-        while (first < end) {
-            const doc_fragment* f = &b->fragments[first];
-            r->stats.iHitFragmentsExamined++;
-            if (doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
-            first = f->run == UINT32_MAX ? first + 1 : b->runs[f->run].end_fragment;
-        }
-        while (first < end) {
-            const doc_fragment* f = &b->fragments[end - 1];
-            r->stats.iHitFragmentsExamined++;
-            if (f->node == b->fragments[first].node || doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
-            end = f->run == UINT32_MAX ? end - 1 : b->runs[f->run].first_fragment;
+        if (!ordered) {
+            /* Each cell emits one contiguous range, including any nested table.
+             * Skip other cells by text run before comparing individual fragments. */
+            while (first < end) {
+                const doc_fragment* f = &b->fragments[first];
+                r->stats.iHitFragmentsExamined++;
+                if (doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
+                first = f->run == UINT32_MAX ? first + 1 : b->runs[f->run].end_fragment;
+            }
+            while (first < end) {
+                const doc_fragment* f = &b->fragments[end - 1];
+                r->stats.iHitFragmentsExamined++;
+                if (f->node == b->fragments[first].node || doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
+                end = f->run == UINT32_MAX ? end - 1 : b->runs[f->run].first_fragment;
+            }
         }
         if (first < end && b->fragments[first].line_remaining < end - first) {
             const doc_fragment* f = b->fragments;
