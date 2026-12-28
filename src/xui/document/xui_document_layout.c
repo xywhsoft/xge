@@ -2208,7 +2208,10 @@ static double doc_layout_lines(xui_document_renderer r, doc_render_block* b,
             else b->lines[b->line_count++] = (doc_render_line){first, stop, line_top, line_bottom};
         }
         top += fmax(1, ascent + descent); first = stop;
-        if (first < end && !b->source_line) top += r->desc.fLineGap * r->desc.fZoom;
+        if (first < end && !b->source_line) {
+            b->fragments[first].flags |= DOC_CONTINUED_LINE;
+            top += r->desc.fLineGap * r->desc.fZoom;
+        }
     }
     if (start == end) top += 20 * r->desc.fZoom;
     return top - y;

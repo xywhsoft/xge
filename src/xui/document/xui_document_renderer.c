@@ -2538,12 +2538,13 @@ static void doc_render_position(xui_document_renderer r, uint64_t id, uint64_t o
     }
 }
 static int doc_render_node_descends(doc_state* state, uint64_t id, uint64_t ancestor);
-static size_t doc_render_first_line(const doc_render_block* b, double y)
+static inline size_t doc_render_first_line(const doc_render_block* b, double y, bool exclude_edge)
 {
     size_t low = 0, high = b->line_count;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
-        if (b->lines[middle].bottom < y) low = middle + 1;
+        double bottom = b->lines[middle].bottom;
+        if (exclude_edge ? bottom <= y : bottom < y) low = middle + 1;
         else high = middle;
     }
     return low;
@@ -2561,7 +2562,7 @@ static double doc_render_adjacent_y(xui_document_renderer r, size_t index, doubl
     double top;
     if (!b) return -1;
     top = doc_render_height_before(r, index);
-    line = doc_render_first_line(b, y - top);
+    line = doc_render_first_line(b, y - top, false);
     if (line == b->line_count || y < top + b->lines[line].top) return -1;
     if (down ? line + 1 < b->line_count : line > 0)
         line = down ? line + 1 : line - 1;
@@ -2588,7 +2589,7 @@ static void doc_render_visible_ranges(const doc_render_block* b,
     *boxes = (doc_box_ranges){.end = {b->box_count, 0}};
     *first = 0; *end = b->fragment_count;
     if (!b->lines_sorted || !b->line_count) return;
-    begin = low = doc_render_first_line(b, first_y);
+    begin = low = doc_render_first_line(b, first_y, false);
     while (low < high) {
         size_t middle = low + (high - low) / 2;
         if (b->lines[middle].top <= last_y) low = middle + 1;
@@ -2609,7 +2610,7 @@ static void doc_render_hit_fragments(const doc_render_block* b,
     size_t line;
     *first = 0; *end = b->fragment_count;
     if (!b->lines_sorted || !b->line_count) return;
-    line = doc_render_first_line(b, y);
+    line = doc_render_first_line(b, y, false);
     if (line == b->line_count) line--;
     if (line && y < b->lines[line].top &&
         y - b->lines[line - 1].bottom < b->lines[line].top - y) line--;
@@ -2618,28 +2619,37 @@ static void doc_render_hit_fragments(const doc_render_block* b,
 /* Instantiating the plain and reordered searches separately keeps the
  * ordinary line free of permutation checks inside the binary search. */
 static inline size_t doc_render_search_x(const doc_fragment* fragments, const size_t* order,
-    size_t low, size_t end, double x, uint64_t* visits)
+    size_t low, size_t end, double x, bool exclude_edge, uint64_t* visits)
 {
     size_t high = end - 1, probes = 1;
     const doc_fragment* last = &fragments[order ? order[high] : high];
-    if (x > last->x + last->width) x = last->x + last->width;
+    if (!exclude_edge && x > last->x + last->width) x = last->x + last->width;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
         const doc_fragment* f = &fragments[order ? order[middle] : middle];
         probes++;
-        if (f->x + f->width < x) low = middle + 1;
+        double right = f->x + f->width;
+        if (exclude_edge ? right <= x : right < x) low = middle + 1;
         else high = middle;
     }
     if (visits) *visits += probes;
     return low;
+}
+/* Adjacent lines in one paragraph bound all fragments, even across style
+ * changes. At a cell boundary the vertical order can reset. */
+static inline bool doc_render_line_outside(const doc_fragment* f,
+    size_t first, size_t at, size_t next, size_t end, double top, double low, double high)
+{
+    return (next < end && (f[next].flags & DOC_CONTINUED_LINE) && top + f[next].y + f[next].height < low) ||
+        (at > first && (f[at].flags & DOC_CONTINUED_LINE) && top + f[at - 1].y > high);
 }
 static size_t doc_render_first_at_x(const doc_render_block* b,
     size_t low, size_t end, double x, int logical_hit, uint64_t* visits)
 {
     const size_t* order = b->visual_fragments;
     if (end > b->visual_capacity)
-        return doc_render_search_x(b->fragments, NULL, low, end, x, visits);
-    low = doc_render_search_x(b->fragments, order, low, end, x, visits);
+        return doc_render_search_x(b->fragments, NULL, low, end, x, false, visits);
+    low = doc_render_search_x(b->fragments, order, low, end, x, false, visits);
     if (!logical_hit) return low;
     /* At a shared edge prefer the earliest logical fragment, even when
      * trailing zero-width controls have the same advance. */
@@ -2836,6 +2846,74 @@ static size_t doc_render_row_first(const doc_render_block* block, size_t at)
 {
     return doc_render_row_start(block, 0, at, NULL);
 }
+/* In a flat cell, glyph heights vary within a line, but lines do not
+ * overlap. Keep adjacent lines at gaps and shared edges. */
+static bool doc_render_cell_lines(const doc_render_block* b, double top, double y,
+    size_t* begin, size_t* limit, bool single, uint64_t* visits)
+{
+    const doc_fragment* f = b->fragments;
+    size_t first = *begin, end = *limit;
+    size_t lo = first, hi = end;
+    /* Mixed sizes can round a shared baseline or edge in either direction. */
+    double tolerance = single ? 0 : .001;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        (*visits)++;
+        if (top + f[mid].y + f[mid].height < y - tolerance) lo = mid + 1;
+        else hi = mid;
+    }
+    *visits += (lo < end) + (lo > first);
+    bool head = lo == first || f[lo - 1].line_remaining == 1;
+    bool inside = lo < end && head && top + f[lo].y < y - tolerance &&
+        y + tolerance < top + f[lo].y + f[lo].height;
+    if (inside) first = lo;
+    else if (lo > first) first = doc_render_row_start(b, first, lo - 1, visits);
+    if (lo < end) {
+        size_t next = lo + f[lo].line_remaining;
+        if (next < end && y + tolerance >= top + f[lo].y + f[lo].height)
+            next += f[next].line_remaining;
+        end = next;
+    }
+    *begin = first; *limit = end;
+    return inside;
+}
+/* Activation requires a visible fragment and excludes its bottom and right edges. */
+xui_doc_node_id doc_render_exact_node(const doc_render_block* b, double x, double y)
+{
+    size_t first = 0, end = b->fragment_count;
+    if (b->lines_sorted && b->line_count) {
+        size_t line = doc_render_first_line(b, y, true);
+        if (line == b->line_count || y < b->lines[line].top) return 0;
+        first = b->lines[line].first; end = b->lines[line].end;
+        if (b->row_boxes && end - first > 64) {
+            const doc_table_boxes* row = &b->row_boxes[line];
+            /* One outer cell with no nested borders is vertically ordered. */
+            if (row->end[1] - row->first[1] == 1) {
+                size_t i = row->first[0];
+                uint64_t ignored = 0;
+                while (i < row->end[0] && b->boxes[i].kind != XUI_DOC_CELL) ++i;
+                if (i == row->end[0]) doc_render_cell_lines(b, 0, y, &first, &end, false, &ignored);
+            }
+        } else if (b->line_lazy && b->line_count == 1 && !b->visual_fragments && first < end) {
+            first = doc_render_search_x(b->fragments, NULL, first, end, x, true, NULL);
+            end = first + 1;
+        }
+    }
+    size_t next = b->row_boxes && end - first > 64 ? first : SIZE_MAX;
+    for (size_t i = first; i < end; ++i) {
+        const doc_fragment* f = &b->fragments[i];
+        if (i == next) {
+            next = i + f->line_remaining;
+            if (doc_render_line_outside(b->fragments, first, i, next, end, 0, y, y)) {
+                i = next - 1; continue;
+            }
+        }
+        if (!(f->flags & (DOC_INVISIBLE | DOC_LINE_CONTROL)) &&
+            x >= f->x && x < f->x + f->width && y >= f->y && y < f->y + f->height)
+            return f->node;
+    }
+    return 0;
+}
 static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
     double x, double y, bool* ordered, size_t* first, size_t* end)
 {
@@ -2907,33 +2985,11 @@ static int doc_impl_HitTest(xui_document_renderer r, double x, double y, xui_doc
             if (f->node == b->fragments[first].node || doc_render_node_descends(r->snapshot->state, f->node, cell)) break;
             end = f->run == UINT32_MAX ? end - 1 : b->runs[f->run].first_fragment;
         }
-        /* Lines in a flat cell do not overlap. Glyphs within a line can
-         * have different heights, so retain the adjacent rows at a gap or tie. */
         if (first < end && b->fragments[first].line_remaining < end - first) {
             const doc_fragment* f = b->fragments;
             bool single = f[first].kind == XUI_DOC_TEXT && f[first].node == f[end - 1].node;
             if (!ordered && !single) goto nearest;
-            size_t lo = first, hi = end;
-            /* Mixed sizes can round a shared baseline or edge in either direction. */
-            double tolerance = single ? 0 : .001;
-            while (lo < hi) {
-                size_t mid = lo + (hi - lo) / 2;
-                r->stats.iHitFragmentsExamined++;
-                if (top + f[mid].y + f[mid].height < y - tolerance) lo = mid + 1;
-                else hi = mid;
-            }
-            r->stats.iHitFragmentsExamined += (lo < end) + (lo > first);
-            bool head = lo == first || f[lo - 1].line_remaining == 1;
-            bool inside = lo < end && head && top + f[lo].y < y - tolerance &&
-                y + tolerance < top + f[lo].y + f[lo].height;
-            if (inside) first = lo;
-            else if (lo > first) first = doc_render_row_start(b, first, lo - 1, &r->stats.iHitFragmentsExamined);
-            if (lo < end) {
-                size_t next = lo + f[lo].line_remaining;
-                if (next < end && y + tolerance >= top + f[lo].y + f[lo].height)
-                    next += f[next].line_remaining;
-                end = next;
-            }
+            bool inside = doc_render_cell_lines(b, top, y, &first, &end, single, &r->stats.iHitFragmentsExamined);
             /* Keep the distance tie-break for mixed runs, gaps and shared edges. */
             if (!single || !inside) goto nearest;
         }
@@ -4549,15 +4605,10 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             background_start : SIZE_MAX;
         for (i = background_start; i < background_end; ) {
             if (i == next_line) {
-                /* Within one text node, a neighbouring line bounds even the tallest
-                 * fragment on this line. Across cells the vertical order can reset. */
-                const doc_fragment* f = b->fragments;
-                next_line = i + f[i].line_remaining;
-                r->stats.iDrawFragmentsExamined += 1 + (i > background_start) + 2 * (next_line < background_end);
-                if ((next_line < background_end && f[next_line - 1].node == f[next_line].node &&
-                        top + f[next_line].y + f[next_line].height < clip.fY - 1) ||
-                    (i > background_start && f[i - 1].node == f[i].node &&
-                        top + f[i - 1].y > clip.fY + clip.fH + 1)) {
+                next_line = i + b->fragments[i].line_remaining;
+                r->stats.iDrawFragmentsExamined += 1 + (i > background_start) + (next_line < background_end);
+                if (doc_render_line_outside(b->fragments, background_start, i, next_line, background_end,
+                        top, clip.fY - 1, clip.fY + clip.fH + 1)) {
                     i = next_line; continue;
                 }
             }

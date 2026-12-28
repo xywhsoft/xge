@@ -18,6 +18,7 @@
 #define DOC_SOFT_HYPHEN UINT32_C(0x00400000)
 #define DOC_HYPHEN_USED UINT32_C(0x00200000)
 #define DOC_CONTEXT_LAYOUT UINT32_C(0x00100000)
+#define DOC_CONTINUED_LINE UINT32_C(0x00080000)
 #define DOC_JUSTIFY_CUT UINT32_C(0x00040000)
 
 typedef struct doc_render_run {
@@ -371,6 +372,7 @@ int doc_render_cover_x(xui_document_renderer, double, double, double);
 double doc_render_height_before(xui_document_renderer, size_t);
 int doc_render_prepare_caret_viewport(xui_document_renderer, const xui_doc_position_t*, double, xui_doc_rect_t*);
 void doc_render_set_height(xui_document_renderer, size_t, double);
+xui_doc_node_id doc_render_exact_node(const doc_render_block*, double, double);
 size_t doc_render_block_at(xui_document_renderer, double);
 doc_render_block* doc_render_block_at_index(xui_document_renderer, size_t);
 size_t doc_render_source_at(xui_document_renderer, uint64_t);

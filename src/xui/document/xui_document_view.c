@@ -1804,8 +1804,7 @@ static xui_doc_node_id doc_view_activation_node(doc_view_data* v, int is_base_vi
 {
     xui_document_renderer r = v->renderer;
     xui_rect_t content;
-    const doc_render_block* block;
-    size_t index, first = 0, end, i;
+    size_t index;
     if (!is_base_view || r->mode != XUI_DOC_VISUAL) return nearest;
     content = xuiWidgetGetContentRect(v->widget);
     if (!r->count || x < content.fX || x >= content.fX + content.fW ||
@@ -1813,40 +1812,7 @@ static xui_doc_node_id doc_view_activation_node(doc_view_data* v, int is_base_vi
     x = x - content.fX + v->scroll_x;
     y = y - content.fY + v->scroll_y;
     index = doc_render_block_at(r, y);
-    block = &r->blocks[index];
-    y -= doc_render_height_before(r, index);
-    end = block->fragment_count;
-    if (block->lines_sorted && block->line_count) {
-        size_t low = 0, high = block->line_count;
-        while (low < high) {
-            size_t mid = low + (high - low) / 2;
-            if (block->lines[mid].bottom <= y) low = mid + 1;
-            else high = mid;
-        }
-        if (low == block->line_count || y < block->lines[low].top) return 0;
-        first = block->lines[low].first;
-        end = block->lines[low].end;
-    }
-    /* Lazy rows are printable ASCII, laid out as consecutive nonnegative
-     * advances. A visual-order array may mean storage order differs from X. */
-    if (block->line_lazy && block->lines_sorted && block->line_count == 1 &&
-        !block->visual_fragments) {
-        size_t high = end;
-        while (first < high) {
-            size_t mid = first + (high - first) / 2;
-            const doc_fragment* f = &block->fragments[mid];
-            if (f->x + f->width <= x) first = mid + 1;
-            else high = mid;
-        }
-        if (first < end) end = first + 1;
-    }
-    for (i = first; i < end; ++i) {
-        const doc_fragment* f = &block->fragments[i];
-        if (!(f->flags & (DOC_INVISIBLE | DOC_LINE_CONTROL)) &&
-            x >= f->x && x < f->x + f->width && y >= f->y && y < f->y + f->height)
-            return f->node;
-    }
-    return 0;
+    return doc_render_exact_node(&r->blocks[index], x, y - doc_render_height_before(r, index));
 }
 int doc_view_cursor(xui_widget widget, int x, int y, void* user)
 {

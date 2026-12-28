@@ -63,6 +63,7 @@ static void exercise(int selectable, int chord)
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK);
     document_desc.iSize = sizeof(document_desc);
     document_desc.iProfile = XUI_DOCUMENT_MARKDOWN;
+    document_desc.iMarkdownDialect = XUI_MD_GFM;
     CHECK(xuiDocumentCreate(&document_desc, &document) == XUI_OK);
     CHECK(xuiDocumentLoadMarkdown(document, source, sizeof(source) - 1) == XUI_OK);
     view_desc.iSize = sizeof(view_desc);
@@ -121,6 +122,27 @@ static void exercise(int selectable, int chord)
         expect(context, &probe, "right release after primary", 2, NULL);
     }
 
+    if (!chord) {
+        static const char table[] =
+            "| [one two three four five **six seven eight nine ten** eleven twelve "
+            "thirteen fourteen fifteen sixteen](/target) |\n| --- |\n| x |\n";
+        CHECK(xuiDocumentLoadMarkdown(document, table, sizeof(table) - 1) == XUI_OK);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK);
+        CHECK(xuiDocumentViewSetScroll(probe.view, 0, 32) == XUI_OK);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK);
+        CHECK(xuiDocumentViewHitTest(probe.view, 14, row_y, &hit) == XUI_OK);
+        probe.node = hit.iNodeId;
+        probe.calls = 0;
+        /* Nearest caret belongs to the link on both sides of its left edge. */
+        CHECK(xuiQueryCursor(context, 13, row_y) != XUI_CURSOR_HAND);
+        CHECK(xuiQueryCursor(context, 14, row_y) == XUI_CURSOR_HAND);
+        pointer(context, 1, 14, left, left);
+        pointer(context, 0, 13, left, 0);
+        expect(context, &probe, "table link released in padding", 0, NULL);
+        pointer(context, 1, 14, left, left);
+        pointer(context, 0, 14, left, 0);
+        expect(context, &probe, "wrapped table link", 1, NULL);
+    }
     xuiWidgetDestroy(probe.view);
     xuiDocumentRelease(document);
     xuiDestroy(context);
