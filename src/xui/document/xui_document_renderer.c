@@ -2689,6 +2689,14 @@ static size_t doc_render_visual_index(const doc_render_block* b, size_t at)
 {
     return at < b->visual_capacity ? b->visual_fragments[at] : at;
 }
+/* Backgrounds and activation use the advances of the visual edge fragments.
+ * Text ink may overhang them and is checked separately. */
+static inline bool doc_render_line_outside_x(const doc_render_block* b,
+    size_t first, size_t end, double left, double right)
+{
+    const doc_fragment* last = &b->fragments[doc_render_visual_index(b, end - 1)];
+    return b->fragments[doc_render_visual_index(b, first)].x > right || last->x + last->width < left;
+}
 static void doc_render_grapheme(const doc_render_block* block, size_t at,
     size_t* first, size_t* end)
 {
@@ -2886,12 +2894,13 @@ static bool doc_render_cell_lines(const doc_render_block* b, double top, double 
 static xui_doc_node_id doc_render_exact_range(const doc_render_block* b,
     size_t first, size_t end, double x, double y)
 {
-    size_t next = b->row_boxes && end - first > 64 ? first : SIZE_MAX;
+    size_t next = b->row_boxes && end - first > 2 ? first : SIZE_MAX;
     for (size_t i = first; i < end; ++i) {
         const doc_fragment* f = &b->fragments[i];
         if (i == next) {
             next = i + f->line_remaining;
-            if (doc_render_line_outside(b->fragments, first, i, next, end, 0, y, y)) {
+            if (doc_render_line_outside_x(b, i, next, x, x) ||
+                doc_render_line_outside(b->fragments, first, i, next, end, 0, y, y)) {
                 i = next - 1; continue;
             }
         }
@@ -4575,7 +4584,9 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         if (b->line_lazy)
             doc_render_line_fragments_at_x(b, left, right, &first_fragment, &end_fragment);
         for (int k = 1; k >= 0; k--) for (i = boxes.end[k]; i > boxes.first[k]; i--) {
-            doc_box* box = &b->boxes[i - 1]; xui_rect_t rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);
+            doc_box* box = &b->boxes[i - 1];
+            if (box->x > right || box->x + box->width < left) continue;
+            xui_rect_t rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);
             if (!doc_render_visible(rect, clip)) continue;
             uint32_t color = box->kind == XUI_DOC_RULE ? r->desc.iRuleColor :
                 box->kind == XUI_DOC_QUOTE ? r->desc.iQuoteBorderColor :
@@ -4611,7 +4622,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         if (r->table_selection.iTableId) {
             for (int k = 1; k >= 0; k--) for (i = boxes.end[k]; i > boxes.first[k]; i--) {
                 doc_box* box = &b->boxes[i - 1]; xui_rect_t rect;
-                if (!doc_render_cell_selected(r, box)) continue;
+                if (box->x > right || box->x + box->width < left || !doc_render_cell_selected(r, box)) continue;
                 rect = doc_render_rect(ox + box->x, top + box->y, box->width, box->height);
                 if (!doc_render_visible(rect, clip)) continue;
                 xuiInternalDrawRectFill(draw, rect, r->table_selection_color);
@@ -4629,11 +4640,13 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         }
         bool plain_source = b->source_line && !b->height_uncertain && !b->paint_group_count &&
             !b->visual_fragments && b->line_count == 1;
-        /* Slice only backgrounds. Glyph ink can extend past the advances. */
+        /* Glyph ink can extend past the advances used for backgrounds. */
         if (plain_source && !b->line_lazy && background_start < background_end)
             doc_render_line_fragments_at_x(b, left, right, &background_start, &background_end);
-        /* Avoid probing each line when the visible cells contain little text. */
-        size_t next_line = b->row_boxes && (background_end - background_start) / 32 > boxes.end[1] - boxes.first[1] ?
+        /* Short lines only justify edge probes when columns can be offscreen. */
+        bool wide_table = b->row_boxes && b->width > clip.fW;
+        size_t next_line = b->row_boxes && (wide_table ||
+            (background_end - background_start) / 32 > boxes.end[1] - boxes.first[1]) ?
             background_start : SIZE_MAX;
         for (i = background_start; i < background_end; ) {
             if (i == next_line) {
@@ -4642,6 +4655,12 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 if (doc_render_line_outside(b->fragments, background_start, i, next_line, background_end,
                         top, clip.fY - 1, clip.fY + clip.fH + 1)) {
                     i = next_line; continue;
+                }
+                if (wide_table) {
+                    r->stats.iDrawFragmentsExamined += next_line - i > 1;
+                    if (doc_render_line_outside_x(b, i, next_line, left, right)) {
+                        i = next_line; continue;
+                    }
                 }
             }
             size_t first, end, j;
@@ -4729,6 +4748,15 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 }
             } else {
                 doc_render_run* run = &b->runs[f->run]; uint64_t text_end = f->end; double width = f->width;
+                if (wide_table && !f->bidi_active && run->end_fragment - i <= f->line_remaining &&
+                    (group_at == b->paint_group_count || b->paint_groups[group_at].first_fragment >= run->end_fragment)) {
+                    /* A cached shape can extend beyond the final advance. */
+                    const doc_fragment* last = &b->fragments[run->end_fragment - 1];
+                    r->stats.iDrawFragmentsExamined += last != f;
+                    if (f->x > right || (last->x + last->width < left && f->x + run->shape.fWidth < left)) {
+                        i = run->end_fragment; continue;
+                    }
+                }
                 int projected = !!(f->flags & DOC_FORMATTED);
                 uint32_t color = doc_render_text_foreground(r, &run->attrs);
                 /* Fixed-height printable source has no direction changes,

@@ -375,6 +375,46 @@ static void nested_cells(xui_context context)
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Unified Document nested table cell bounds, off-viewport lookup and innermost hit passed");
 }
+static void wide_table_clip(xui_context context, xui_test_recorder_t* proxy, xui_surface target)
+{
+    enum { columns = 64, width = 192 };
+    xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
+    xui_document_renderer renderer; xui_draw_context draw;
+    xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+    uint64_t first = 0, last = 0;
+    CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
+        xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
+    uint64_t table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
+    uint64_t row = insert(txn, table, XUI_DOC_ROW, 1, 1, 0);
+    for (int col = 0; col < columns; col++) {
+        uint64_t cell = insert(txn, row, XUI_DOC_CELL, 1, 1, 0);
+        uint64_t p = insert(txn, cell, XUI_DOC_PARAGRAPH, 1, 1, 0);
+        xui_doc_node_desc_t text = {.iSize = sizeof(text), .iKind = XUI_DOC_TEXT,
+            .sText = col ? "abcdefghijklmnop" : "\xd7\x90\xd7\x91", .iTextBytes = col ? 16 : 4};
+        CHECK(xuiDocumentTxnInsertNode(txn, p, XUI_DOCUMENT_APPEND, &text, &last) == XUI_OK);
+        if (!col) first = last;
+    }
+    CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
+        xuiDocumentRendererCreate(context, NULL, &renderer) == XUI_OK &&
+        xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL) == XUI_OK);
+    xuiDocumentSnapshotRelease(snapshot);
+    CHECK(xuiDocumentRendererLayout(renderer, columns * width, 0, 100) == XUI_OK);
+    xui_doc_position_t start = {.iSize = sizeof(start), .iKind = XUI_DOC_POSITION_TEXT,
+        .iDocumentId = xuiDocumentGetIdentity(document), .iRevision = xuiDocumentGetRevision(document),
+        .iNodeId = first};
+    xui_doc_range_t range = {.tAnchor = start, .tCaret = start};
+    range.tCaret.iNodeId = last; range.tCaret.iOffset = 16;
+    xuiTestSurfaceReset(target);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
+    CHECK(xuiDocumentRendererDraw(renderer, draw, -(columns - 1) * width - .25, 0,
+        (xui_rect_t){0, 0, 160, 24}, &range, 0x3467aaff) == XUI_OK);
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+    CHECK(xuiTestSurfaceGetRectFillColorCount(target, 0x3467aaff) == 16 &&
+        xuiTestSurfaceGetTextDrawCount(target) == 1);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iDrawFragmentsExamined < 512);
+    xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
+}
 static void preferred_column_widths(xui_context context)
 {
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
@@ -518,6 +558,7 @@ int main(int argc, char** argv)
     xuiDocumentRelease(document);
     table_text_after_row_relocation(context, &proxy, target, 0);
     nested_cells(context);
+    wide_table_clip(context, &proxy, target);
     bidi_table_tail(context);
     preferred_column_widths(context);
     if (argc > 1 && !strcmp(argv[1], "span")) {
@@ -525,6 +566,7 @@ int main(int argc, char** argv)
         large_row_span(context, &proxy, target, 1);
     }
     xuiTestRecorderEnableRetainedText(&proxy);
+    wide_table_clip(context, &proxy, target);
     table_text_after_row_relocation(context, &proxy, target, 0);
     table_text_after_row_relocation(context, &proxy, target, 1);
     xuiDestroy(context);
