@@ -2108,6 +2108,11 @@ int main(int argc, char** argv)
     CHECK(xuiMessageListCopySelection(list) == XUI_OK);
     CHECK(!strcmp(xuiTestRecorderGetClipboardText(&proxy), selected));
 
+    /* The logical scroll retains its fraction, but hits follow the painted body. */
+    CHECK(xuiMessageListSetScroll(list, 18.25f) == XUI_OK);
+    CHECK(xuiMessageListHitNodeDocument(list, "answer", body_x + 2, body_y - 18.125, &scrolled) == XUI_ERROR_NOT_FOUND);
+    CHECK(xuiMessageListSetScroll(list, 18.75f) == XUI_OK);
+    CHECK(xuiMessageListHitNodeDocument(list, "answer", body_x + 2, body_y - 19, &scrolled) == XUI_OK);
     CHECK(xuiMessageListSetScroll(list, 18.0f) == XUI_OK);
     scroll = xuiMessageListGetScroll(list);
     CHECK(scroll > 0);

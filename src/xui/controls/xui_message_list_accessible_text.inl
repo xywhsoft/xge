@@ -245,7 +245,7 @@ static message_text_geometry message_text_geometry_get(xui_widget widget,
 	xui_rect_t world = xuiWidgetGetWorldRect(widget), content = xuiWidgetGetContentRect(widget);
 	xui_rect_t body = node->tTextRect;
 	body.fX += world.fX + content.fX;
-	body.fY += world.fY + content.fY - data->fScrollY;
+	body.fY += world.fY + content.fY - __xuiMessageScrollPixel(data->fScrollY);
 	return (message_text_geometry){body, xuiInternalRectIntersect(body,
 		__xuiMessageVisibleContent(widget, world, content))};
 }

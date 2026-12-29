@@ -855,15 +855,14 @@ static int __xuiMessageDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, 
 	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
-static int __xuiMessageDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiMessageDrawText(xui_draw_context pDraw, xui_font pFont, const char* sText,
+	xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-    xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
-    const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
-
-	if ((pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == 0) || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiMessageAlpha(iColor) == 0)) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawText(pDraw, pTextItem, tRect, iColor, iFlags);
+	if ( !pDraw || !pFont || !sText || !sText[0] || tRect.fW <= 0 || tRect.fH <= 0 ||
+	     !__xuiMessageAlpha(iColor) ) return XUI_OK;
+	xui_text_item_t tItem = {.iSize=sizeof(tItem), .pFont=pFont, .sText=sText, .iTextSize=-1,
+		.iFlags=XUI_TEXT_SHAPE_DEFAULT | (iFlags & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)};
+	return xuiInternalDrawText(pDraw, &tItem, tRect, iColor, iFlags);
 }
 
 static float __xuiMessageClamp(float fValue, float fMin, float fMax)
@@ -881,12 +880,22 @@ static xui_rect_t __xuiMessageVisibleContent(xui_widget pWidget, xui_rect_t tWor
 	return xuiInternalRectIntersect(tContent, xuiInternalWidgetVisibleWorldRect(pWidget, tWorld));
 }
 
+/* Keep the logical offset fractional for wheel deltas and scroll anchors.
+ * Project it once before translating any integer content rectangles. */
+static int __xuiMessageScrollPixel(float fScrollY)
+{
+	return (int)((double)fScrollY + 0.5);
+}
+
+static int __xuiMessagePointInRect(xui_rect_t tRect, double fX, double fY)
+{
+	return fX >= tRect.fX && fX < tRect.fX + tRect.fW && fY >= tRect.fY && fY < tRect.fY + tRect.fH;
+}
+
 static int __xuiMessageContainsVisiblePoint(xui_widget pWidget, xui_rect_t tWorld,
 	xui_rect_t tContent, double fX, double fY)
 {
-	xui_rect_t tClip = __xuiMessageVisibleContent(pWidget, tWorld, tContent);
-	return fX >= tClip.fX && fX < tClip.fX + tClip.fW &&
-		fY >= tClip.fY && fY < tClip.fY + tClip.fH;
+	return __xuiMessagePointInRect(__xuiMessageVisibleContent(pWidget, tWorld, tContent), fX, fY);
 }
 
 static int __xuiMessageFloatValid(float fValue)
@@ -1424,7 +1433,7 @@ static const char* __xuiMessageAuxiliaryTitle(xui_widget pWidget, const xui_mess
 }
 
 /* Node bottoms and selectable counts are monotone prefix indexes. */
-static int __xuiMessageLowerBoundY(const xui_message_list_data_t* pData, float fY)
+static int __xuiMessageLowerBoundY(const xui_message_list_data_t* pData, double fY)
 {
 	int iLow = 0;
 	int iHigh = pData->iLaidOutCount;
@@ -1432,7 +1441,7 @@ static int __xuiMessageLowerBoundY(const xui_message_list_data_t* pData, float f
 		int iMid = iLow + (iHigh - iLow) / 2;
 		const xui_rect_t* pRect = &pData->arrNodes[iMid].tNodeRect;
 		XUI_MESSAGE_LIST_AUDIT_STEP(HitNode);
-		if ( pRect->fY + pRect->fH < fY ) iLow = iMid + 1;
+		if ( pRect->fY + pRect->fH <= fY ) iLow = iMid + 1;
 		else iHigh = iMid;
 	}
 	return iLow;
@@ -1505,7 +1514,7 @@ static void __xuiMessageCaptureDocumentAnchor(xui_widget pWidget,
 	if ( pData->pFirstDocument == NULL || pData->iLaidOutCount == 0 ||
 	     tContent.fH <= 0 || pData->fScrollY <= 0 ) return;
 	if ( __xuiMessageShouldFollowEnd(pData) ) return;
-	iIndex = __xuiMessageLowerBoundY(pData, pData->fScrollY);
+	iIndex = __xuiMessageLowerBoundY(pData, __xuiMessageScrollPixel(pData->fScrollY));
 	if ( iIndex < 0 || iIndex >= pData->iLaidOutCount ) return;
 	pNode = &pData->arrNodes[iIndex];
 	if ( pNode->pDocumentBinding == NULL ||
@@ -1648,7 +1657,7 @@ static int __xuiMessageLayoutNodesForContent(xui_widget pWidget, xui_message_lis
 	if ( iStart >= pData->iNodeCount && !bAll && pData->fLayoutHeight == tContent.fH ) return XUI_OK;
 	if ( bUpdateScroll && pData->iLaidOutCount > 0 ) {
 		bPinEnd = __xuiMessageShouldFollowEnd(pData);
-		iAnchor = __xuiMessageLowerBoundY(pData, pData->fScrollY);
+		iAnchor = __xuiMessageLowerBoundY(pData, __xuiMessageScrollPixel(pData->fScrollY));
 		if ( iAnchor < pData->iLaidOutCount ) fAnchorOffset = pData->fScrollY - pData->arrNodes[iAnchor].tNodeRect.fY;
 		else iAnchor = -1;
 	}
@@ -1779,10 +1788,11 @@ static int __xuiMessageLayoutNodesImpl(xui_widget pWidget, xui_message_list_data
 		if ( iRet != XUI_OK ) goto cleanup;
 		if ( bAnchorChanged ) bChanged = 1;
 		iDirty = pData->iNodeCount;
-		iFirst = __xuiMessageLowerBoundY(pData, pData->fScrollY);
+		int iScroll = __xuiMessageScrollPixel(pData->fScrollY);
+		iFirst = __xuiMessageLowerBoundY(pData, iScroll);
 		for ( i = iFirst; i < pData->iNodeCount; i++ ) {
 			pNode = &pData->arrNodes[i];
-			if ( pNode->tNodeRect.fY > pData->fScrollY + tContent.fH ) break;
+			if ( pNode->tNodeRect.fY >= iScroll + tContent.fH ) break;
 			if ( pNode->pDocumentBinding == NULL ||
 			     (pNode->iType == XUI_MESSAGE_NODE_AUXILIARY &&
 			      (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED) != 0) ) continue;
@@ -1797,7 +1807,7 @@ static int __xuiMessageLayoutNodesImpl(xui_widget pWidget, xui_message_list_data
 			}
 			iRet = xuiDocumentRendererLayout(pNode->pDocumentBinding->pRenderer,
 				__xuiMessageMax(1.0f, pNode->tTextRect.fW),
-				__xuiMessageMax(0.0f, pData->fScrollY - pNode->tTextRect.fY),
+				__xuiMessageMax(0.0f, iScroll - pNode->tTextRect.fY),
 				__xuiMessageMax(0.0f, tContent.fH));
 			if ( iRet == XUI_OK ) iRet = xuiDocumentRendererGetSize(
 				pNode->pDocumentBinding->pRenderer, &tSize, &bExact);
@@ -2281,7 +2291,7 @@ static int __xuiMessageAccessibleGetDocument(xui_widget pWidget,
 	tContent = xuiWidgetGetContentRect(pWidget);
 	if ( iRet == XUI_OK ) {
 		xui_rect_t tBody = {tWorld.fX + tContent.fX + pMessage->tTextRect.fX,
-			tWorld.fY + tContent.fY + pMessage->tTextRect.fY - pData->fScrollY,
+			tWorld.fY + tContent.fY + pMessage->tTextRect.fY - __xuiMessageScrollPixel(pData->fScrollY),
 			pMessage->tTextRect.fW, pMessage->tTextRect.fH};
 		pResult->iActions |= XUI_ACCESSIBLE_ACTION_MASK(XUI_ACCESSIBLE_ACTION_SCROLL_INTO_VIEW);
 		/* The renderer may lay out objects beyond the body it can paint into. */
@@ -2414,7 +2424,7 @@ static int __xuiMessageAccessibleGet(xui_widget pWidget, int iIndex,
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tRect = pNode->tNodeRect;
 	pResult->tBounds = (xui_rect_t){tWorld.fX + tContent.fX + tRect.fX,
-		tWorld.fY + tContent.fY + tRect.fY - pData->fScrollY, tRect.fW, tRect.fH};
+		tWorld.fY + tContent.fY + tRect.fY - __xuiMessageScrollPixel(pData->fScrollY), tRect.fW, tRect.fH};
 	pResult->tBounds = xuiInternalRectIntersect(pResult->tBounds,
 		__xuiMessageVisibleContent(pWidget, tWorld, tContent));
 	if ( pResult->tBounds.fW <= 0 || pResult->tBounds.fH <= 0 )
@@ -2733,7 +2743,7 @@ static xui_rect_t __xuiMessageRevealViewport(xui_widget pHost, xui_widget pViewp
 static xui_rect_t __xuiMessageRevealWorldRect(xui_rect_t tContent, xui_doc_rect_t tTarget, float fScrollY)
 {
 	return (xui_rect_t){tContent.fX + (float)tTarget.x,
-		tContent.fY + (float)tTarget.y - fScrollY, (float)tTarget.width, (float)tTarget.height};
+		tContent.fY + tTarget.y - __xuiMessageScrollPixel(fScrollY), (float)tTarget.width, (float)tTarget.height};
 }
 
 static float __xuiMessageRevealAxis(float fScroll, float fStart, float fLength, float fViewStart, float fViewLength)
@@ -3410,27 +3420,13 @@ static int __xuiMessageNotify(xui_widget pWidget, xui_message_list_data_t* pData
 
 static int __xuiMessageGetIndexAtData(xui_widget pWidget, xui_message_list_data_t* pData, float fX, float fY)
 {
-	xui_rect_t tContent;
-	xui_rect_t tRect;
-	xui_rect_t tWorld;
-	float fLocalX;
-	float fLocalY;
-	int i;
-	if ( (pWidget == NULL) || (pData == NULL) ) return -1;
-	if ( __xuiMessageLayoutNodes(pWidget, pData) != XUI_OK ) return -1;
-	tContent = xuiWidgetGetContentRect(pWidget);
-	tWorld = xuiWidgetGetWorldRect(pWidget);
+	if ( !pWidget || !pData || __xuiMessageLayoutNodes(pWidget, pData) != XUI_OK ) return -1;
+	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget), tWorld = xuiWidgetGetWorldRect(pWidget);
 	if ( !__xuiMessageContainsVisiblePoint(pWidget, tWorld, tContent, fX, fY) ) return -1;
-	fLocalX = fX - tWorld.fX - tContent.fX;
-	fLocalY = fY - tWorld.fY - tContent.fY + pData->fScrollY;
-	i = __xuiMessageLowerBoundY(pData, fLocalY);
-	if ( i < pData->iNodeCount ) {
-		tRect = pData->arrNodes[i].tNodeRect;
-		if ( fLocalX >= tRect.fX && fLocalX <= tRect.fX + tRect.fW && fLocalY >= tRect.fY && fLocalY <= tRect.fY + tRect.fH ) {
-			return i;
-		}
-	}
-	return -1;
+	/* Nodes span the content width. LowerBoundY already excludes the bottom. */
+	double fLocalY = (double)fY - tWorld.fY - tContent.fY + __xuiMessageScrollPixel(pData->fScrollY);
+	int i = __xuiMessageLowerBoundY(pData, fLocalY);
+	return i < pData->iNodeCount && fLocalY >= pData->arrNodes[i].tNodeRect.fY ? i : -1;
 }
 
 static int __xuiMessageNodeCanSelectText(const xui_message_node_data_t* pNode)
@@ -3661,10 +3657,16 @@ static int __xuiMessageLowerBoundLineY(xui_text_layout pLayout, float fY)
 		int iMid = iLow + (iHigh - iLow) / 2;
 		XUI_MESSAGE_LIST_AUDIT_STEP(HitLine);
 		if ( xuiTextLayoutGetLine(pLayout, iMid, &tLine) != XUI_OK ) return iHigh;
-		if ( tLine.fY + tLine.fH < fY ) iLow = iMid + 1;
+		if ( xuiInternalSnapPixel(tLine.fY + tLine.fH) <= fY ) iLow = iMid + 1;
 		else iHigh = iMid;
 	}
 	return iLow;
+}
+
+/* The last insertion point may be exactly on the text's right edge. */
+static int __xuiMessageContainsCaret(xui_rect_t tText, float fX, float fY)
+{
+	return fX >= tText.fX && fX <= tText.fX + tText.fW && fY >= tText.fY && fY < tText.fY + tText.fH;
 }
 
 static int __xuiMessageHitTextOffsetLocal(xui_widget pWidget, xui_message_list_data_t* pData,
@@ -3680,10 +3682,10 @@ static int __xuiMessageHitTextOffsetLocal(xui_widget pWidget, xui_message_list_d
 	pNode = &pData->arrNodes[iIndex];
 	if ( !__xuiMessageNodeCanSelectText(pNode) ) return 0;
 	tText = pNode->tTextRect;
-	if ( fLocalX < tText.fX || fLocalX > tText.fX + tText.fW || fLocalY < tText.fY || fLocalY > tText.fY + tText.fH ) return 0;
+	if ( !__xuiMessageContainsCaret(tText, fLocalX, fLocalY) ) return 0;
 	pLayout = pNode->pTextLayout;
 	iLine = __xuiMessageLowerBoundLineY(pLayout, fLocalY - tText.fY);
-	if ( xuiTextLayoutGetLine(pLayout, iLine, &tLine) != XUI_OK || fLocalY < tText.fY + tLine.fY ) return 0;
+	if ( xuiTextLayoutGetLine(pLayout, iLine, &tLine) != XUI_OK || fLocalY < tText.fY + xuiInternalSnapPixel(tLine.fY) ) return 0;
 	if ( __xuiMessageEnsureLineCarets(pWidget, pData, pNode, pLayout, iLine, &tLine) != XUI_OK ) return 0;
 	iLow = 0;
 	iHigh = pNode->iTextCaretCount - 1;
@@ -3708,7 +3710,7 @@ static int __xuiMessageHitTextOffset(xui_widget pWidget, xui_message_list_data_t
 	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
 	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
 	if ( !__xuiMessageHitTextOffsetLocal(pWidget, pData, iIndex,
-		fX - tWorld.fX - tContent.fX, fY - tWorld.fY - tContent.fY + pData->fScrollY, pOffset) ) return 0;
+		fX - tWorld.fX - tContent.fX, fY - tWorld.fY - tContent.fY + __xuiMessageScrollPixel(pData->fScrollY), pOffset) ) return 0;
 	if ( pNodeIndex != NULL ) *pNodeIndex = iIndex;
 	return 1;
 }
@@ -3730,7 +3732,7 @@ static int __xuiMessageResolveSelectionEndpoint(xui_widget pWidget, xui_message_
 	tContent = xuiWidgetGetContentRect(pWidget);
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	fLocalX = fX - tWorld.fX - tContent.fX;
-	fLocalY = fY - tWorld.fY - tContent.fY + pData->fScrollY;
+	fLocalY = fY - tWorld.fY - tContent.fY + __xuiMessageScrollPixel(pData->fScrollY);
 	i = __xuiMessageLowerBoundY(pData, fLocalY);
 	iCount = i > 0 ? pData->arrNodes[i - 1].iSelectablePrefix : 0;
 	iBefore = __xuiMessageSelectableByCount(pData, iCount);
@@ -3739,7 +3741,7 @@ static int __xuiMessageResolveSelectionEndpoint(xui_widget pWidget, xui_message_
 	if ( iAfter >= 0 ) {
 		pNode = &pData->arrNodes[iAfter];
 		if ( fLocalY >= pNode->tNodeRect.fY &&
-		     fLocalY <= pNode->tNodeRect.fY + pNode->tNodeRect.fH ) iCandidate = iAfter;
+		     fLocalY < pNode->tNodeRect.fY + pNode->tNodeRect.fH ) iCandidate = iAfter;
 	}
 	if ( iCandidate < 0 ) {
 		if ( fLocalY < pData->arrNodes[iAnchorNode].tNodeRect.fY )
@@ -3751,10 +3753,10 @@ static int __xuiMessageResolveSelectionEndpoint(xui_widget pWidget, xui_message_
 	tText = pNode->tTextRect;
 	bStart = iCandidate < iAnchorNode ||
 		(iCandidate == iAnchorNode && (fLocalY < tText.fY ||
-		(fLocalY <= tText.fY + tText.fH && fLocalX < tText.fX)));
+		(fLocalY < tText.fY + tText.fH && fLocalX < tText.fX)));
 	*pNodeIndex = iCandidate;
 	if ( pNode->pDocumentBinding != NULL ) {
-		if ( fLocalY >= tText.fY && fLocalY <= tText.fY + tText.fH &&
+		if ( fLocalY >= tText.fY && fLocalY < tText.fY + tText.fH &&
 		     __xuiMessageHitDocument(pWidget, pData, iCandidate, fX, fY, 1,
 		         pDocumentPosition) == XUI_OK ) return 1;
 		return __xuiMessageDocumentBoundary(pNode->pDocumentBinding,
@@ -3851,11 +3853,6 @@ static int __xuiMessageSetBodySelection(xui_widget pWidget, xui_message_list_dat
 	}
 	message_text_changes_end(pWidget, pData, before, -1);
 	return bChanged;
-}
-
-static int __xuiMessagePointInRect(xui_rect_t tRect, float fX, float fY)
-{
-	return fX >= tRect.fX && fX <= tRect.fX + tRect.fW && fY >= tRect.fY && fY <= tRect.fY + tRect.fH;
 }
 
 static int __xuiMessageAppendSelectionBytes(char** ppText, int* pLength, int* pCapacity, const char* sText, int iLength)
@@ -4271,7 +4268,7 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			     (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE) != 0 &&
 			     __xuiMessagePointInRect(tHeader,
 			         pEvent->fX - tWorld.fX - tContent.fX,
-			         pEvent->fY - tWorld.fY - tContent.fY + pData->fScrollY) ) {
+			         pEvent->fY - tWorld.fY - tContent.fY + __xuiMessageScrollPixel(pData->fScrollY)) ) {
 				message_text_change_span before = message_text_changes_begin(pWidget, pData, iIndex);
 				__xuiMessageRevokeBodyText(pNode);
 				pNode->iFlags ^= XUI_MESSAGE_NODE_FLAG_COLLAPSED;
@@ -4473,7 +4470,7 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			if ( iIndex >= 0 && iIndex < pData->iNodeCount ) {
 				xui_rect_t tNode = pData->arrNodes[iIndex].tNodeRect;
 				fMenuX = tWorld.fX + tContent.fX + tNode.fX;
-				fMenuY = tWorld.fY + tContent.fY + tNode.fY - pData->fScrollY + tNode.fH;
+				fMenuY = tWorld.fY + tContent.fY + tNode.fY - __xuiMessageScrollPixel(pData->fScrollY) + tNode.fH;
 			} else {
 				fMenuX = tWorld.fX + tContent.fX;
 				fMenuY = tWorld.fY + tContent.fY;
@@ -4621,7 +4618,7 @@ static int __xuiMessageDrawWrappedText(xui_widget pWidget, xui_message_list_data
 		memset(&tLine, 0, sizeof(tLine));
 		tLine.iSize = sizeof(tLine);
 		if ( xuiTextLayoutGetLine(pLayout, iLine, &tLine) != XUI_OK ) return XUI_ERROR_INVALID_STATE;
-		if ( tRect.fY + tLine.fY > tContent.fY + tContent.fH ) break;
+		if ( tRect.fY + xuiInternalSnapPixel(tLine.fY) >= tContent.fY + tContent.fH ) break;
 		if ( tLine.iTextSize <= 0 ) continue;
 		tLineRect = xuiInternalRectFromFloatNearest(
 			tRect.fX + (bCenter ? __xuiMessageMax(0.0f,
@@ -4644,7 +4641,7 @@ static int __xuiMessageDrawWrappedText(xui_widget pWidget, xui_message_list_data
 		}
 		iRet = xuiInternalTextLayoutGetDisplayLine(pLayout, iLine, &sDisplay, &iDisplaySize);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sDisplay, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLineRect, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
+		iRet = __xuiMessageDrawText(pDraw, pFont, sDisplay, tLineRect, iColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -4663,7 +4660,7 @@ static int __xuiMessageDocumentPoint(xui_widget pWidget, xui_message_list_data_t
 	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget), tContent = xuiWidgetGetContentRect(pWidget);
 	xui_rect_t tText = pNode->tTextRect;
 	double fX = *pX - tWorld.fX - tContent.fX - tText.fX;
-	double fY = *pY - tWorld.fY - tContent.fY - tText.fY + pData->fScrollY;
+	double fY = *pY - tWorld.fY - tContent.fY - tText.fY + __xuiMessageScrollPixel(pData->fScrollY);
 	if ( bClamp ) {
 		fX = __xuiMessageClamp((float)fX, 0.0f, __xuiMessageMax(0.0f, tText.fW - 1.0f));
 		fY = __xuiMessageClamp((float)fY, 0.0f, __xuiMessageMax(0.0f, tText.fH - 1.0f));
@@ -4745,15 +4742,15 @@ static int __xuiMessageQueryCursor(xui_widget pWidget, int iX, int iY, void* pUs
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tContent = xuiWidgetGetContentRect(pWidget);
 	fLocalX = (float)iX - tWorld.fX - tContent.fX;
-	fLocalY = (float)iY - tWorld.fY - tContent.fY + pData->fScrollY;
+	fLocalY = (float)iY - tWorld.fY - tContent.fY + __xuiMessageScrollPixel(pData->fScrollY);
 	if ( pNode->iType == XUI_MESSAGE_NODE_AUXILIARY &&
 	     (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSIBLE) != 0 &&
 	     __xuiMessagePointInRect(pNode->tHeaderRect, fLocalX, fLocalY) )
 		return XUI_CURSOR_HAND;
 	/* GetIndexAtData already laid out the visible row and checked the clip. */
-	if ( !__xuiMessagePointInRect(pNode->tTextRect, fLocalX, fLocalY) ) return XUI_CURSOR_ARROW;
 	pBinding = pNode->pDocumentBinding;
 	if ( pBinding != NULL ) {
+		if ( !__xuiMessagePointInRect(pNode->tTextRect, fLocalX, fLocalY) ) return XUI_CURSOR_ARROW;
 		fLocalX -= pNode->tTextRect.fX;
 		fLocalY -= pNode->tTextRect.fY;
 		if ( __xuiMessageDocumentSync(pBinding) != XUI_OK ) return XUI_CURSOR_ARROW;
@@ -4775,7 +4772,8 @@ static int __xuiMessageQueryCursor(xui_widget pWidget, int iX, int iY, void* pUs
 		}
 		return XUI_CURSOR_IBEAM;
 	}
-	return __xuiMessageNodeCanSelectText(pNode) ? XUI_CURSOR_IBEAM : XUI_CURSOR_ARROW;
+	return __xuiMessageNodeCanSelectText(pNode) && __xuiMessageContainsCaret(pNode->tTextRect, fLocalX, fLocalY) ?
+		XUI_CURSOR_IBEAM : XUI_CURSOR_ARROW;
 }
 
 static int __xuiMessageDrawDocument(xui_message_list_data_t* pData, int iIndex,
@@ -4789,10 +4787,7 @@ static int __xuiMessageDrawDocument(xui_message_list_data_t* pData, int iIndex,
 	uint32_t iSelectionColor;
 	int iRet;
 	if ( pBinding == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	tClip.fX = __xuiMessageMax(tRect.fX, tViewport.fX);
-	tClip.fY = __xuiMessageMax(tRect.fY, tViewport.fY);
-	tClip.fW = __xuiMessageMax(0.0f, __xuiMessageMin(tRect.fX + tRect.fW, tViewport.fX + tViewport.fW) - tClip.fX);
-	tClip.fH = __xuiMessageMax(0.0f, __xuiMessageMin(tRect.fY + tRect.fH, tViewport.fY + tViewport.fH) - tClip.fY);
+	tClip = xuiInternalRectIntersect(tRect, tViewport);
 	if ( tClip.fW <= 0.0f || tClip.fH <= 0.0f ) return XUI_OK;
 	iRet = __xuiMessageDocumentSync(pBinding);
 	if ( iRet != XUI_OK ) return iRet;
@@ -4846,14 +4841,14 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 	iRet = __xuiMessageLayoutNodes(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	(void)__xuiMessageDrawFill(pDraw, tContent, tPaint.tColors.iBackgroundColor);
-	for ( i = __xuiMessageLowerBoundY(pData, pData->fScrollY); i < pData->iNodeCount; i++ ) {
+	int iScroll = __xuiMessageScrollPixel(pData->fScrollY);
+	for ( i = __xuiMessageLowerBoundY(pData, iScroll); i < pData->iNodeCount; i++ ) {
 		XUI_MESSAGE_LIST_AUDIT_STEP(RenderNode);
 		pNode = &pData->arrNodes[i];
-		if ( pNode->tNodeRect.fY > pData->fScrollY + tContent.fH ) break;
+		if ( pNode->tNodeRect.fY >= iScroll + tContent.fH ) break;
 		tNode = pNode->tNodeRect;
 		tNode.fX += tContent.fX;
-		tNode.fY += tContent.fY - pData->fScrollY;
-		if ( tNode.fY + tNode.fH < tContent.fY || tNode.fY > tContent.fY + tContent.fH ) continue;
+		tNode.fY += tContent.fY - iScroll;
 		tPublicNode = __xuiMessagePublicNode(pNode);
 		if ( pData->onRenderNode != NULL ) {
 			xui_message_node_data_t* arrNodes = pData->arrNodes;
@@ -4879,68 +4874,54 @@ static int __xuiMessageCacheRenderImpl(xui_widget pWidget, xui_draw_context pDra
 		if ( i == pData->iSelected ) (void)__xuiMessageDrawFill(pDraw, tNode, tPaint.tColors.iSelectedColor);
 		tBubble = pNode->tBubbleRect;
 		tBubble.fX += tContent.fX;
-		tBubble.fY += tContent.fY - pData->fScrollY;
+		tBubble.fY += tContent.fY - iScroll;
 		if ( pNode->iType == XUI_MESSAGE_NODE_SYSTEM ) {
 			(void)__xuiMessageDrawRectFill(pDraw, tBubble, tPaint.tColors.iSystemBubbleColor);
-			tText = pNode->tTextRect;
-			tText.fX += tContent.fX;
-			tText.fY += tContent.fY - pData->fScrollY;
-			iRet = pNode->pDocumentBinding != NULL ?
-				__xuiMessageDrawDocument(pData, i, pNode, pDraw, tText, tContent, tPaint.iTextSelectionColor) :
-				__xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTextLayout, i, tText, tPaint.tColors.iSystemTextColor, 1, tPaint.iTextSelectionColor);
-			if ( iRet != XUI_OK ) return iRet;
-			continue;
-		}
-		if ( pNode->iType == XUI_MESSAGE_NODE_AUXILIARY ) {
+			iTextColor = tPaint.tColors.iSystemTextColor;
+		} else if ( pNode->iType == XUI_MESSAGE_NODE_AUXILIARY ) {
 			(void)__xuiMessageDrawRectFill(pDraw, tBubble, tPaint.iAuxiliaryColor);
 			(void)__xuiMessageDrawRectStroke(pDraw, tBubble, 1.0f, tPaint.tColors.iBorderColor);
 			tHeader = pNode->tHeaderRect;
 			tHeader.fX += tContent.fX;
-			tHeader.fY += tContent.fY - pData->fScrollY;
+			tHeader.fY += tContent.fY - iScroll;
 			(void)__xuiMessageDrawFill(pDraw, tHeader, tPaint.iAuxiliaryHeaderColor);
-			(void)__xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=(pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED) ? ">" : "v", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, (xui_rect_t){tHeader.fX + 7.0f, tHeader.fY, 12.0f, tHeader.fH}, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			(void)__xuiMessageDrawText(pDraw, pFont, (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED) ? ">" : "v",
+				(xui_rect_t){tHeader.fX + 7, tHeader.fY, 12, tHeader.fH}, tPaint.tColors.iMetaTextColor,
+				XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			tText = (xui_rect_t){tHeader.fX + 23.0f, tHeader.fY + (tHeader.fH - pNode->tMeasuredTitle.fY) * 0.5f,
 				__xuiMessageMin(pNode->fTitleLayoutWidth, __xuiMessageMax(0.0f, tHeader.fW - 30.0f)), pNode->tMeasuredTitle.fY};
 			iRet = __xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTitleLayout, -1, tText, tPaint.tColors.iMetaTextColor, 0, tPaint.iTextSelectionColor);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( (pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED) == 0 ) {
-				tText = pNode->tTextRect;
-				tText.fX += tContent.fX;
-				tText.fY += tContent.fY - pData->fScrollY;
-				iRet = pNode->pDocumentBinding != NULL ?
-					__xuiMessageDrawDocument(pData, i, pNode, pDraw, tText, tContent, tPaint.iTextSelectionColor) :
-					__xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTextLayout, i, tText, tPaint.tColors.iOtherTextColor, 0, tPaint.iTextSelectionColor);
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			continue;
-		}
-		iBubbleColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iSelfBubbleColor : tPaint.tColors.iOtherBubbleColor;
-		iTextColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iSelfTextColor : tPaint.tColors.iOtherTextColor;
-		tAvatar.fY = tNode.fY + pData->tMetrics.fMetaHeight;
-		tAvatar.fW = pData->tMetrics.fAvatarSize;
-		tAvatar.fH = pData->tMetrics.fAvatarSize;
-		tAvatar.fX = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? (tContent.fX + tContent.fW - pData->tMetrics.fPaddingX - pData->tMetrics.fAvatarSize) : (tContent.fX + pData->tMetrics.fPaddingX);
-		iAvatarColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iAvatarSelfColor : tPaint.tColors.iAvatarOtherColor;
-		if ( __xuiMessageAlpha(iAvatarColor) != 0 ) {
-			(void)xuiInternalDrawCircleFill(pDraw, tAvatar.fX + tAvatar.fW * 0.5f, tAvatar.fY + tAvatar.fH * 0.5f, pData->tMetrics.fAvatarSize * 0.5f, iAvatarColor);
-		}
-		tMeta.fY = tNode.fY;
-		tMeta.fH = pData->tMetrics.fMetaHeight;
-		tMeta.fX = tBubble.fX;
-		tMeta.fW = tBubble.fW;
-		if ( pNode->iType == XUI_MESSAGE_NODE_SELF ) {
-			(void)__xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(pNode->sSender), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tMeta, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			if ( pNode->iFlags & XUI_MESSAGE_NODE_FLAG_COLLAPSED ) continue;
+			iTextColor = tPaint.tColors.iOtherTextColor;
 		} else {
-			(void)__xuiMessageDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=__xuiMessageText(pNode->sSender), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tMeta, tPaint.tColors.iMetaTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			iBubbleColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iSelfBubbleColor : tPaint.tColors.iOtherBubbleColor;
+			iTextColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iSelfTextColor : tPaint.tColors.iOtherTextColor;
+			tAvatar.fY = tNode.fY + pData->tMetrics.fMetaHeight;
+			tAvatar.fW = pData->tMetrics.fAvatarSize;
+			tAvatar.fH = pData->tMetrics.fAvatarSize;
+			tAvatar.fX = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? (tContent.fX + tContent.fW - pData->tMetrics.fPaddingX - pData->tMetrics.fAvatarSize) : (tContent.fX + pData->tMetrics.fPaddingX);
+			iAvatarColor = (pNode->iType == XUI_MESSAGE_NODE_SELF) ? tPaint.tColors.iAvatarSelfColor : tPaint.tColors.iAvatarOtherColor;
+			if ( __xuiMessageAlpha(iAvatarColor) != 0 ) {
+				(void)xuiInternalDrawCircleFill(pDraw, tAvatar.fX + tAvatar.fW * 0.5f, tAvatar.fY + tAvatar.fH * 0.5f, pData->tMetrics.fAvatarSize * 0.5f, iAvatarColor);
+			}
+			tMeta.fY = tNode.fY;
+			tMeta.fH = pData->tMetrics.fMetaHeight;
+			tMeta.fX = tBubble.fX;
+			tMeta.fW = tBubble.fW;
+			(void)__xuiMessageDrawText(pDraw, pFont, pNode->sSender, tMeta, tPaint.tColors.iMetaTextColor,
+				(pNode->iType == XUI_MESSAGE_NODE_SELF ? XUI_TEXT_ALIGN_RIGHT : XUI_TEXT_ALIGN_LEFT) |
+				XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			(void)__xuiMessageDrawRectFill(pDraw, tBubble, iBubbleColor);
+			(void)__xuiMessageDrawRectStroke(pDraw, tBubble, 1.0f, tPaint.tColors.iBorderColor);
 		}
-		(void)__xuiMessageDrawRectFill(pDraw, tBubble, iBubbleColor);
-		(void)__xuiMessageDrawRectStroke(pDraw, tBubble, 1.0f, tPaint.tColors.iBorderColor);
 		tText = pNode->tTextRect;
 		tText.fX += tContent.fX;
-		tText.fY += tContent.fY - pData->fScrollY;
+		tText.fY += tContent.fY - iScroll;
 		iRet = pNode->pDocumentBinding != NULL ?
 			__xuiMessageDrawDocument(pData, i, pNode, pDraw, tText, tContent, tPaint.iTextSelectionColor) :
-			__xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTextLayout, i, tText, iTextColor, 0, tPaint.iTextSelectionColor);
+			__xuiMessageDrawWrappedText(pWidget, pData, pDraw, pNode->pTextLayout, i, tText, iTextColor,
+				pNode->iType == XUI_MESSAGE_NODE_SYSTEM, tPaint.iTextSelectionColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;

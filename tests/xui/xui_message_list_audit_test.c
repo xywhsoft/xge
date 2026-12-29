@@ -854,6 +854,14 @@ cleanup:
     return iFailed;
 }
 
+static int auditFirstRow(xui_widget widget, int index, const xui_message_node_t* node,
+    xui_draw_context draw, xui_rect_t rect, int state, void* user)
+{
+    xui_rect_t* first = (xui_rect_t*)user;
+    if (!first->fH) *first = rect;
+    return 1;
+}
+
 static int auditLayouts(int iCount)
 {
     const char* sText = "hello e\xCC\x81 https://example.tests/xge/path\nsecond wrapped line";
@@ -918,6 +926,34 @@ static int auditLayouts(int iCount)
     CHECK(xuiMessageListSetScroll(pWidget, pData->arrNodes[iMid].tNodeRect.fY + 7) == XUI_OK);
     tWorld = xuiWidgetGetWorldRect(pWidget);
     tContent = xuiWidgetGetContentRect(pWidget);
+    if (iCount == 128) {
+        xui_message_node_data_t* row = &pData->arrNodes[iMid];
+        xui_text_line_t line = {0};
+        xui_rect_t painted = {0};
+        const int left = tWorld.fX + tContent.fX, top = tWorld.fY + tContent.fY;
+        int origin = row->tNodeRect.fY - 5;
+        CHECK(xuiMessageListSetScroll(pWidget, origin + 0.25f) == XUI_OK);
+        CHECK(xuiMessageListGetScroll(pWidget) == origin + 0.25f);
+        CHECK(xuiMessageListSetNodeRenderer(pWidget, auditFirstRow, &painted) == XUI_OK);
+        CHECK(__xuiMessageCacheRender(pWidget, pDraw, 0, NULL) == XUI_OK);
+        CHECK(painted.fY == tContent.fY + 5 && painted.fH == row->tNodeRect.fH);
+        CHECK(xuiMessageListGetNodeAt(pWidget, left + 1, top + 4.875f) == -1);
+        CHECK(xuiMessageListGetNodeAt(pWidget, left + 1, top + 5) == iMid);
+        CHECK(xuiTextLayoutGetLine(row->pTextLayout, 1, &line) == XUI_OK);
+        CHECK(__xuiMessageHitTextOffset(pWidget, pData, left + row->tTextRect.fX,
+            top + row->tTextRect.fY - origin + line.fY, &iNode, &iOffset));
+        CHECK(iNode == iMid && iOffset == line.iTextOffset);
+        CHECK(xuiMessageListSetScroll(pWidget, origin + 0.75f) == XUI_OK);
+        CHECK(xuiMessageListGetNodeAt(pWidget, left + 1, top + 4) == iMid);
+        CHECK(xuiMessageListSetScroll(pWidget, origin) == XUI_OK);
+        CHECK(xuiMessageListGetNodeAt(pWidget, left + 1, top + 5 + painted.fH) == -1);
+        painted = (xui_rect_t){0};
+        CHECK(xuiMessageListSetScroll(pWidget, origin + 5 + row->tNodeRect.fH) == XUI_OK);
+        CHECK(__xuiMessageCacheRender(pWidget, pDraw, 0, NULL) == XUI_OK);
+        CHECK(painted.fY == tContent.fY + pData->arrNodes[iMid + 1].tNodeRect.fY - origin - 5 - row->tNodeRect.fH);
+        CHECK(xuiMessageListSetNodeRenderer(pWidget, NULL, NULL) == XUI_OK);
+        CHECK(xuiMessageListSetScroll(pWidget, row->tNodeRect.fY + 7) == XUI_OK);
+    }
     auditResetCounts();
     for (j = 0; j < 3; j++) {
         CHECK(xuiMessageListGetNodeRect(pWidget, iCount - 1).fH > 0);
