@@ -7162,7 +7162,10 @@ static void mark_range_boundaries(void)
     xui_doc_position_t points[17], begin[4], end[4];
     const uint32_t marks[] = {XUI_DOC_BOLD, XUI_DOC_ITALIC, XUI_DOC_STRIKE, XUI_DOC_UNDERLINE};
     const unsigned length[] = {2, 0, 0, 2};
-    CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK);
+    fail_allocator allocator = {-1, 0};
+    xui_doc_desc_t desc = {.iSize = sizeof(desc), .iProfile = XUI_DOCUMENT_RICH,
+        .onAlloc = failing_alloc, .onFree = failing_free, .pAllocatorUser = &allocator};
+    CHECK(xuiDocumentCreate(&desc, &d) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     p = insert(t, 1, XUI_DOC_PARAGRAPH, NULL);
     leaf[0] = insert(t, p, XUI_DOC_TEXT, "ab");
@@ -7201,7 +7204,28 @@ static void mark_range_boundaries(void)
         CHECK(xuiDocumentSnapshotQueryMarks(s, &range, &common, &mixed) == XUI_OK);
         CHECK(common == (all & any) && mixed == (any & ~all));
     }
-    xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
+    /* Include the empty run, break and nested paragraph in a reverse selection.
+     * Reapplying a format must not allocate targets or create an undo step. */
+    xui_doc_text_style_t style = {.iSize = sizeof(style), .fFontSize = 18};
+    xui_doc_range_t range = {end[3], begin[0]};
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    CHECK(xuiDocumentTxnSetLink(t, &range, "/target", "Title") == XUI_OK);
+    CHECK(xuiDocumentTxnClearFormatting(t, &range) == XUI_OK);
+    allocator.remaining = 0;
+    CHECK(xuiDocumentTxnClearFormatting(t, &range) == XUI_OK);
+    allocator.remaining = -1;
+    CHECK(xuiDocumentTxnSetMarks(t, &range, XUI_DOC_BOLD, 0) == XUI_OK);
+    CHECK(xuiDocumentTxnSetTextStyle(t, &range, XUI_DOC_TEXT_STYLE_FONT_SIZE, &style) == XUI_OK);
+    CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
+    uint64_t revision = xuiDocumentGetRevision(d);
+    range.tAnchor.iRevision = range.tCaret.iRevision = revision;
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    allocator.remaining = 0;
+    CHECK(xuiDocumentTxnSetMarks(t, &range, XUI_DOC_BOLD, 0) == XUI_OK);
+    CHECK(xuiDocumentTxnSetTextStyle(t, &range, XUI_DOC_TEXT_STYLE_FONT_SIZE, &style) == XUI_OK);
+    CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK && xuiDocumentGetRevision(d) == revision);
+    xuiDocumentTxnRelease(t);
+    xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d); CHECK(!allocator.live);
 }
 static void heading_root_boundary_cases(void)
 {

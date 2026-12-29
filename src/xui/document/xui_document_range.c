@@ -4,6 +4,11 @@
 #include <math.h>
 
 typedef struct doc_mark_target { uint64_t id, start, end; } doc_mark_target;
+typedef struct doc_format_edit {
+    enum { DOC_FORMAT_MARKS, DOC_FORMAT_STYLE, DOC_FORMAT_CLEAR } kind;
+    uint32_t set, clear, fields;
+    const xui_doc_text_style_t* style;
+} doc_format_edit;
 typedef struct doc_mark_collect {
     doc_mark_target* targets;
     uint64_t count, capacity;
@@ -16,6 +21,7 @@ typedef struct doc_mark_collect {
     xui_doc_text_style_query_t* style;
     xui_doc_link_info_t* link;
     const doc_node* previous;
+    const doc_format_edit* edit;
 } doc_mark_collect;
 
 static int doc_inline_read_style_or_link(doc_mark_collect*, doc_state*, doc_node*, int empty);
@@ -78,6 +84,7 @@ typedef struct doc_mark_children {
     uint64_t remaining;
 } doc_mark_children;
 
+static int doc_format_needed(const doc_format_edit*, const doc_node*);
 static int doc_mark_visit(doc_state* s, doc_node* n, void* user)
 {
     doc_mark_children* siblings = user;
@@ -90,6 +97,17 @@ static int doc_mark_visit(doc_state* s, doc_node* n, void* user)
     if (doc_inline_query_kind(n, c->links)) {
         if ((left && left->offset == doc_seq_size(n->text)) || (right && !right->offset)) return XUI_OK;
         if (c->mode != DOC_COLLECT_TARGETS) return doc_inline_read(c, s, n, !n->text && n->kind == XUI_DOC_TEXT);
+        if (c->edit) {
+            /* An unchanged selection is valid even if no targets need writing. */
+            c->has_text = 1;
+            if (!n->text && n->kind == XUI_DOC_TEXT) return XUI_OK;
+            /* Style writes compare local attributes only, regardless of the parent. */
+            if (c->previous && c->previous->attrs == n->attrs) return XUI_OK;
+            if (!doc_format_needed(c->edit, n)) {
+                if (c->edit->kind == DOC_FORMAT_STYLE) c->previous = n;
+                return XUI_OK;
+            }
+        }
         if (c->count == c->capacity) {
             uint64_t capacity = c->capacity ? c->capacity * 2 : 16; doc_mark_target* targets;
             if (capacity < c->capacity || capacity > SIZE_MAX / sizeof(*targets)) return XUI_DOC_ERROR_LIMIT;
@@ -146,30 +164,34 @@ static int doc_collect_marks(doc_state* s, const xui_doc_range_t* range, int ord
     int result = doc_mark_visit(s, a, &root);
     return result == DOC_VISIT_DONE ? XUI_OK : result;
 }
-int doc_marks_range(xui_document_transaction t, const xui_doc_range_t* range, uint32_t set, uint32_t clear)
+static int doc_range_check(xui_document_transaction t, const xui_doc_range_t* range)
 {
-    doc_mark_collect c = {0}; xui_doc_range_t part = *range;
-    uint64_t i; int order, result;
-    result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) return doc_txn_fail(t, result);
-    result = doc_collect_marks(t->draft, range, order, &c);
-    part.tAnchor.iKind = part.tCaret.iKind = XUI_DOC_POSITION_TEXT;
-    for (i = c.count; i > 0 && result == XUI_OK; i--) {
-        doc_mark_target* target = &c.targets[i - 1];
-        doc_node* node = doc_index_get(t->draft->index, target->id);
-        if (node->kind != XUI_DOC_TEXT) {
-            xui_doc_attributes_t attrs = *node->attrs;
-            attrs.iMarks = (attrs.iMarks | set) & ~clear;
-            result = xuiDocumentTxnSetAttributes(t, target->id, &attrs);
-            continue;
-        }
-        part.tAnchor.iNodeId = part.tCaret.iNodeId = target->id;
-        part.tAnchor.iOffset = target->start; part.tCaret.iOffset = target->end;
-        result = xuiDocumentTxnSetMarks(t, &part, set, clear);
-        if (result != XUI_OK) break;
-    }
-    doc_free(c.targets); return result == XUI_OK ? result : doc_txn_fail(t, result);
+    if (!range || range->tAnchor.iSize != sizeof(range->tAnchor) ||
+        range->tCaret.iSize != sizeof(range->tCaret) ||
+        range->tAnchor.iDocumentId != t->document->identity ||
+        range->tCaret.iDocumentId != t->document->identity ||
+        range->tAnchor.iRevision != t->base_revision ||
+        range->tCaret.iRevision != t->base_revision)
+        return doc_txn_fail(t, XUI_DOC_ERROR_STALE);
+    if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE ||
+        range->tCaret.iKind == XUI_DOC_POSITION_SOURCE)
+        return doc_txn_fail(t, XUI_DOC_ERROR_DOMAIN);
+    return XUI_OK;
 }
+
+/* The range comparison checked both UTF-8 boundaries. Split right to left
+ * so the remaining offsets still refer to their original text. */
+static int doc_split_target(xui_document_transaction t, const doc_mark_target* target,
+    uint64_t length, uint64_t* id)
+{
+    if (target->end < length) {
+        uint64_t tail;
+        int result = doc_split_text(t, *id, target->end, &tail);
+        if (result != XUI_OK) return result;
+    }
+    return target->start ? doc_split_text(t, *id, target->start, id) : XUI_OK;
+}
+
 /* Use the same semantic collection as SetLink and QueryLink. Container GAP
  * endpoints need the selected inline atoms' sources, not the next sibling's
  * syntax or the whole paragraph's approximate source position. */
@@ -231,23 +253,14 @@ static int doc_link_range_apply(xui_document_transaction t, const xui_doc_range_
         doc_mark_target* target = &c.targets[i - 1];
         doc_node* node = doc_index_get(t->draft->index, target->id);
         xui_doc_attributes_t attrs;
-        uint64_t id = target->id, tail = 0, length;
+        uint64_t id = target->id;
         if (!node) { result = XUI_ERROR_NOT_FOUND; break; }
         if (node->kind == XUI_DOC_TEXT) {
-            length = doc_seq_size(node->text);
-            if (target->start > target->end || target->end > length ||
-                !doc_seq_boundary(node->text, target->start) || !doc_seq_boundary(node->text, target->end)) {
-                result = XUI_DOC_ERROR_UTF8; break;
-            }
             if (target->start == target->end ||
                 (!!(node->attrs->iMarks & XUI_DOC_LINK) == !!*uri &&
                  !strcmp(doc_string(node->resource), uri) &&
                  !strcmp(doc_string(node->title), *uri ? title : ""))) continue;
-            if (target->end < length) result = doc_split_text(t, id, target->end, &tail);
-            if (result == XUI_OK && target->start) {
-                result = doc_split_text(t, id, target->start, &tail);
-                if (result == XUI_OK) id = tail;
-            }
+            result = doc_split_target(t, target, doc_seq_size(node->text), &id);
         } else if (node->kind == XUI_DOC_IMAGE || node->kind == XUI_DOC_HTML) {
             /* Objects participate as complete inline atoms. Their payload is
              * never split merely to attach a surrounding hyperlink. */
@@ -285,16 +298,8 @@ XUI_API int xuiDocumentTxnSetLink(xui_document_transaction t, const xui_doc_rang
     doc_blob *uri_copy = NULL, *title_copy = NULL;
     int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
     if (result != XUI_OK) return result;
-    if (!range || range->tAnchor.iSize != sizeof(range->tAnchor) ||
-        range->tCaret.iSize != sizeof(range->tCaret) ||
-        range->tAnchor.iDocumentId != t->document->identity ||
-        range->tCaret.iDocumentId != t->document->identity ||
-        range->tAnchor.iRevision != t->base_revision ||
-        range->tCaret.iRevision != t->base_revision)
-        return doc_txn_fail(t, XUI_DOC_ERROR_STALE);
-    if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE ||
-        range->tCaret.iKind == XUI_DOC_POSITION_SOURCE)
-        return doc_txn_fail(t, XUI_DOC_ERROR_DOMAIN);
+    result = doc_range_check(t, range);
+    if (result != XUI_OK) return result;
     if (!uri) uri = "";
     if (!title) title = "";
     if ((!*uri && *title) || !doc_utf8(uri, strlen(uri)) || !doc_utf8(title, strlen(title)))
@@ -372,7 +377,8 @@ static int doc_read_range(xui_document_snapshot snapshot, const xui_doc_range_t*
     if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE) return XUI_DOC_ERROR_DOMAIN;
     c->links = c->link != NULL;
     c->mode = c->style || c->link ? DOC_READ_STYLE_OR_LINK : DOC_READ_MARKS;
-    if (!order) {
+    if (!order || (range->tAnchor.iKind == XUI_DOC_POSITION_TEXT &&
+        range->tAnchor.iNodeId == range->tCaret.iNodeId)) {
         doc_node* n = doc_inline_at_position(snapshot->state, &range->tCaret, c->links);
         if (n && doc_inline_query_kind(n, c->links)) doc_inline_read(c, snapshot->state, n, 0);
         return XUI_OK;
@@ -497,28 +503,115 @@ static int doc_read_text_style(doc_mark_collect* c, doc_state* state, const doc_
     q->iMixedFields = mixed;
     return mixed == DOC_TEXT_STYLE_FIELDS ? DOC_VISIT_DONE : XUI_OK;
 }
+static int doc_format_needed(const doc_format_edit* edit, const doc_node* node)
+{
+    const xui_doc_attributes_t* a = node->attrs;
+    if (edit->kind == DOC_FORMAT_MARKS)
+        return ((a->iMarks | edit->set) & ~edit->clear) != a->iMarks;
+    if (edit->kind == DOC_FORMAT_CLEAR)
+        return a->iMarks || doc_text_color_set(a) || (a->iFlags & XUI_DOC_TEXT_COLOR_CURRENT) ||
+            doc_background_color_set(a) || a->fFontSize || *a->sFontFamily ||
+            node->resource || node->title;
+    xui_doc_attributes_t attrs = *a;
+    doc_text_style_apply(&attrs, edit->fields, edit->style);
+    return !doc_attributes_equal(a, &attrs);
+}
+
+static int doc_format_target(xui_document_transaction t, const doc_format_edit* edit,
+    const doc_mark_target* target, const doc_node* node)
+{
+    uint64_t id = target->id;
+    int result, unlink = 0;
+    xui_doc_attributes_t attrs = *node->attrs;
+    if (edit->kind == DOC_FORMAT_MARKS) {
+        attrs.iMarks = (attrs.iMarks | edit->set) & ~edit->clear;
+    } else if (edit->kind == DOC_FORMAT_STYLE) {
+        doc_text_style_apply(&attrs, edit->fields, edit->style);
+    } else {
+        unlink = node->resource || node->title;
+        attrs.iMarks = 0;
+        attrs.iTextColor = attrs.iBackgroundColor = 0;
+        attrs.iFlags &= ~(XUI_DOC_TEXT_COLOR_EXPLICIT_ZERO | XUI_DOC_BACKGROUND_COLOR_EXPLICIT_ZERO |
+            XUI_DOC_TEXT_COLOR_CURRENT | XUI_DOC_BACKGROUND_COLOR_CURRENT);
+        attrs.fFontSize = 0; attrs.sFontFamily[0] = 0;
+    }
+    uint64_t length = doc_seq_size(node->text);
+    if (target->start || target->end < length) {
+        if (!doc_schema_attrs(node->kind, &attrs)) return doc_txn_fail(t, XUI_DOC_ERROR_SCHEMA);
+        result = doc_split_target(t, target, length, &id);
+        if (result != XUI_OK) return result;
+    }
+    result = xuiDocumentTxnSetAttributes(t, id, &attrs);
+    if (result == XUI_OK && unlink) {
+        node = doc_index_get(t->draft->index, id);
+        result = xuiDocumentTxnSetResource(t, id, "", doc_string(node->info), "");
+    }
+    return result;
+}
+
+static int doc_format_range(xui_document_transaction t, const xui_doc_range_t* range,
+    const doc_format_edit* edit)
+{
+    int order, result = doc_range_check(t, range);
+    if (result != XUI_OK) return result;
+    result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
+    if (result != XUI_OK) return doc_txn_fail(t, result);
+    if (!order) return edit->kind == DOC_FORMAT_MARKS ? XUI_OK : doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
+    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing) {
+        if (edit->kind == DOC_FORMAT_MARKS) return doc_markdown_marks(t, range, edit->set, edit->clear);
+        if (edit->kind == DOC_FORMAT_STYLE) return doc_txn_fail(t, XUI_DOC_ERROR_UNREPRESENTABLE);
+        struct xui_doc_transaction_t shadow = {0};
+        result = doc_markdown_shadow_begin(t, &shadow);
+        if (result != XUI_OK) return result;
+        result = xuiDocumentTxnClearFormatting(&shadow, range);
+        return doc_markdown_shadow_end(t, &shadow, result, NULL, NULL);
+    }
+    if (range->tAnchor.iNodeId == range->tCaret.iNodeId && range->tAnchor.iKind == XUI_DOC_POSITION_TEXT) {
+        const doc_node* node = doc_index_get(t->draft->index, range->tAnchor.iNodeId);
+        if (node->kind != XUI_DOC_TEXT)
+            return doc_txn_fail(t, edit->kind == DOC_FORMAT_MARKS ? XUI_ERROR_INVALID_ARGUMENT : XUI_ERROR_UNSUPPORTED);
+        if (!doc_format_needed(edit, node)) return XUI_OK;
+        doc_mark_target target = {node->id, order < 0 ? range->tAnchor.iOffset : range->tCaret.iOffset,
+            order < 0 ? range->tCaret.iOffset : range->tAnchor.iOffset};
+        return doc_format_target(t, edit, &target, node);
+    }
+    doc_mark_collect c = {.edit = edit};
+    result = doc_collect_marks(t->draft, range, order, &c);
+    if (result == XUI_OK && !c.has_text && edit->kind != DOC_FORMAT_MARKS) result = XUI_ERROR_UNSUPPORTED;
+    while (c.count && result == XUI_OK) {
+        const doc_mark_target* target = &c.targets[--c.count];
+        const doc_node* node = doc_index_get(t->draft->index, target->id);
+        result = node ? doc_format_target(t, edit, target, node) : XUI_ERROR_NOT_FOUND;
+    }
+    doc_free(c.targets);
+    return result == XUI_OK ? result : doc_txn_fail(t, result);
+}
+
+XUI_API int xuiDocumentTxnSetMarks(xui_document_transaction t, const xui_doc_range_t* range,
+    uint32_t set, uint32_t clear)
+{
+    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
+    if (result != XUI_OK) return result;
+    if ((set | clear) & XUI_DOC_LINK) return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
+    const doc_format_edit edit = {.kind = DOC_FORMAT_MARKS, .set = set, .clear = clear};
+    return doc_format_range(t, range, &edit);
+}
+
+XUI_API int xuiDocumentTxnClearFormatting(xui_document_transaction t, const xui_doc_range_t* range)
+{
+    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
+    if (result != XUI_OK) return result;
+    const doc_format_edit edit = {.kind = DOC_FORMAT_CLEAR};
+    return doc_format_range(t, range, &edit);
+}
+
 XUI_API int xuiDocumentTxnSetTextStyle(xui_document_transaction t, const xui_doc_range_t* range,
     uint32_t fields, const xui_doc_text_style_t* style)
 {
-    doc_mark_collect c = {0}; xui_doc_text_style_t value = {0};
-    uint64_t i; int order, result = doc_txn_check(t, XUI_DOC_SEMANTIC);
+    xui_doc_text_style_t value = {0};
+    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
     if (result != XUI_OK) return result;
     if (!doc_text_style_valid(fields, style)) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
-    if (!range || range->tAnchor.iSize != sizeof(range->tAnchor) ||
-        range->tCaret.iSize != sizeof(range->tCaret) ||
-        range->tAnchor.iDocumentId != t->document->identity ||
-        range->tCaret.iDocumentId != t->document->identity ||
-        range->tAnchor.iRevision != t->base_revision ||
-        range->tCaret.iRevision != t->base_revision)
-        return doc_txn_fail(t, XUI_DOC_ERROR_STALE);
-    if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE ||
-        range->tCaret.iKind == XUI_DOC_POSITION_SOURCE)
-        return doc_txn_fail(t, XUI_DOC_ERROR_DOMAIN);
-    result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) return doc_txn_fail(t, result);
-    if (!order) return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing)
-        return doc_txn_fail(t, XUI_DOC_ERROR_UNREPRESENTABLE);
     /* Read only selected fields: callers need not initialize unrelated ones,
      * and the input may be borrowed from a node that is about to split. */
     value.iSize = sizeof(value);
@@ -531,112 +624,8 @@ XUI_API int xuiDocumentTxnSetTextStyle(xui_document_transaction t, const xui_doc
         memcpy(value.sFontFamily, style->sFontFamily, strlen(style->sFontFamily) + 1);
     if (fields & XUI_DOC_TEXT_STYLE_LANGUAGE)
         strcpy(value.sLanguage, style->sLanguage);
-    result = doc_collect_marks(t->draft, range, order, &c);
-    if (result == XUI_OK && !c.count) result = XUI_ERROR_UNSUPPORTED;
-    for (i = c.count; i && result == XUI_OK; i--) {
-        doc_mark_target* target = &c.targets[i - 1];
-        doc_node* node = doc_index_get(t->draft->index, target->id);
-        xui_doc_attributes_t attrs;
-        uint64_t id = target->id, tail = 0, length;
-        if (!node) { result = XUI_ERROR_NOT_FOUND; break; }
-        attrs = *node->attrs; doc_text_style_apply(&attrs, fields, &value);
-        if (!doc_schema_attrs(node->kind, &attrs)) { result = XUI_DOC_ERROR_SCHEMA; break; }
-        if (doc_attributes_equal(&attrs, node->attrs)) continue;
-        if (node->kind == XUI_DOC_TEXT) {
-            length = doc_seq_size(node->text);
-            if (target->start > target->end || target->end > length ||
-                !doc_seq_boundary(node->text, target->start) ||
-                !doc_seq_boundary(node->text, target->end)) { result = XUI_DOC_ERROR_UTF8; break; }
-            if (target->start == target->end) continue;
-            if (target->end < length) result = doc_split_text(t, id, target->end, &tail);
-            if (result == XUI_OK && target->start) {
-                result = doc_split_text(t, id, target->start, &tail);
-                if (result == XUI_OK) id = tail;
-            }
-        } else if (node->kind != XUI_DOC_SOFT_BREAK && node->kind != XUI_DOC_HARD_BREAK)
-            result = XUI_ERROR_UNSUPPORTED;
-        if (result == XUI_OK) result = xuiDocumentTxnSetAttributes(t, id, &attrs);
-    }
-    doc_free(c.targets);
-    return result == XUI_OK ? result : doc_txn_fail(t, result);
-}
-
-XUI_API int xuiDocumentTxnClearFormatting(xui_document_transaction t,
-    const xui_doc_range_t* range)
-{
-    doc_mark_collect c = {0}; uint64_t i;
-    int order, result = doc_txn_check(t, XUI_DOC_SEMANTIC);
-    if (result != XUI_OK) return result;
-    if (!range || range->tAnchor.iSize != sizeof(range->tAnchor) ||
-        range->tCaret.iSize != sizeof(range->tCaret) ||
-        range->tAnchor.iDocumentId != t->document->identity ||
-        range->tCaret.iDocumentId != t->document->identity ||
-        range->tAnchor.iRevision != t->base_revision ||
-        range->tCaret.iRevision != t->base_revision)
-        return doc_txn_fail(t, XUI_DOC_ERROR_STALE);
-    if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE ||
-        range->tCaret.iKind == XUI_DOC_POSITION_SOURCE)
-        return doc_txn_fail(t, XUI_DOC_ERROR_DOMAIN);
-    result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) return doc_txn_fail(t, result);
-    if (!order) return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing) {
-        struct xui_doc_transaction_t shadow = {0};
-        result = doc_markdown_shadow_begin(t, &shadow);
-        if (result != XUI_OK) return result;
-        result = xuiDocumentTxnClearFormatting(&shadow, range);
-        return doc_markdown_shadow_end(t, &shadow, result, NULL, NULL);
-    }
-    result = doc_collect_marks(t->draft, range, order, &c);
-    if (result == XUI_OK && !c.count) result = XUI_ERROR_UNSUPPORTED;
-    /* Work backwards: a split at the selected edge must not invalidate a
-     * later target ID or offset. All mutations stay in the transaction draft. */
-    for (i = c.count; i && result == XUI_OK; i--) {
-        doc_mark_target* target = &c.targets[i - 1];
-        doc_node* node = doc_index_get(t->draft->index, target->id);
-        xui_doc_attributes_t attrs;
-        uint64_t id = target->id, tail = 0, length;
-        int had_link;
-        if (!node) { result = XUI_ERROR_NOT_FOUND; break; }
-        had_link = !!(node->attrs->iMarks & XUI_DOC_LINK) ||
-            *doc_string(node->resource) || *doc_string(node->title);
-        if (!node->attrs->iMarks && !doc_text_color_set(node->attrs) &&
-            !(node->attrs->iFlags & XUI_DOC_TEXT_COLOR_CURRENT) &&
-            !doc_background_color_set(node->attrs) && !node->attrs->fFontSize &&
-            !*node->attrs->sFontFamily && !had_link) continue;
-        if (node->kind == XUI_DOC_TEXT) {
-            length = doc_seq_size(node->text);
-            if (target->start > target->end || target->end > length ||
-                !doc_seq_boundary(node->text, target->start) ||
-                !doc_seq_boundary(node->text, target->end)) {
-                result = XUI_DOC_ERROR_UTF8; break;
-            }
-            if (target->start == target->end) continue;
-            if (target->end < length) result = doc_split_text(t, id, target->end, &tail);
-            if (result == XUI_OK && target->start) {
-                result = doc_split_text(t, id, target->start, &tail);
-                if (result == XUI_OK) id = tail;
-            }
-        } else if (node->kind != XUI_DOC_SOFT_BREAK && node->kind != XUI_DOC_HARD_BREAK)
-            result = XUI_ERROR_UNSUPPORTED;
-        if (result != XUI_OK) break;
-        node = doc_index_get(t->draft->index, id);
-        attrs = *node->attrs;
-        attrs.iMarks = 0;
-        attrs.iTextColor = attrs.iBackgroundColor = 0;
-        attrs.iFlags &= ~(XUI_DOC_TEXT_COLOR_EXPLICIT_ZERO |
-            XUI_DOC_BACKGROUND_COLOR_EXPLICIT_ZERO |
-            XUI_DOC_TEXT_COLOR_CURRENT | XUI_DOC_BACKGROUND_COLOR_CURRENT);
-        attrs.fFontSize = 0; attrs.sFontFamily[0] = 0;
-        if (!doc_attributes_equal(&attrs, node->attrs))
-            result = xuiDocumentTxnSetAttributes(t, id, &attrs);
-        if (result == XUI_OK && had_link) {
-            node = doc_index_get(t->draft->index, id);
-            result = xuiDocumentTxnSetResource(t, id, "", doc_string(node->info), "");
-        }
-    }
-    doc_free(c.targets);
-    return result == XUI_OK ? result : doc_txn_fail(t, result);
+    const doc_format_edit edit = {.kind = DOC_FORMAT_STYLE, .fields = fields, .style = &value};
+    return doc_format_range(t, range, &edit);
 }
 static int doc_inline_read_style_or_link(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
 {

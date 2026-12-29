@@ -798,9 +798,10 @@ XUI_API int xuiDocumentTxnSetResource(xui_document_transaction t, uint64_t id, c
         result = xuiDocumentTxnSetResource(&shadow, id, resource, info, title);
         return doc_markdown_shadow_end(t, &shadow, result, NULL, NULL);
     }
-    if (resource && !(r = doc_blob_new(t->draft->allocator, resource, strlen(resource)))) goto failed;
-    if (info && !(i = doc_blob_new(t->draft->allocator, info, strlen(info)))) goto failed;
-    if (title && !(l = doc_blob_new(t->draft->allocator, title, strlen(title)))) goto failed;
+    /* Match node creation: empty resource fields have no backing blob. */
+    if (resource && *resource && !(r = doc_blob_new(t->draft->allocator, resource, strlen(resource)))) goto failed;
+    if (info && *info && !(i = doc_blob_new(t->draft->allocator, info, strlen(info)))) goto failed;
+    if (title && *title && !(l = doc_blob_new(t->draft->allocator, title, strlen(title)))) goto failed;
     copy = doc_node_clone(t->draft->allocator, node);
     if (!copy) goto failed;
     doc_blob_release(copy->resource); copy->resource = r;
@@ -1136,44 +1137,6 @@ done:
     doc_node_release(node); doc_node_release(left); doc_node_release(right);
     doc_seq_release(left_text); doc_seq_release(right_text);
     return result == XUI_OK ? XUI_OK : doc_txn_fail(t, result);
-}
-XUI_API int xuiDocumentTxnSetMarks(xui_document_transaction t, const xui_doc_range_t* range, uint32_t set, uint32_t clear)
-{
-    uint64_t id, start, end, tail;
-    doc_node* node;
-    xui_doc_attributes_t attrs;
-    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
-    if (result != XUI_OK) return result;
-    if ((set | clear) & XUI_DOC_LINK) return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-    if (!range || range->tAnchor.iSize != sizeof(range->tAnchor) || range->tCaret.iSize != sizeof(range->tCaret) ||
-        range->tAnchor.iDocumentId != t->document->identity || range->tCaret.iDocumentId != t->document->identity ||
-        range->tAnchor.iRevision != t->base_revision || range->tCaret.iRevision != t->base_revision) return doc_txn_fail(t, XUI_DOC_ERROR_STALE);
-    if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE || range->tCaret.iKind == XUI_DOC_POSITION_SOURCE) return doc_txn_fail(t, XUI_DOC_ERROR_DOMAIN);
-    { int order;
-      result = doc_position_compare(t->draft, &range->tAnchor, &range->tCaret, &order);
-      if (result != XUI_OK) return doc_txn_fail(t, result);
-      if (!order) return XUI_OK; }
-    if (t->draft->profile == XUI_DOCUMENT_MARKDOWN && !t->parsing) return doc_markdown_marks(t, range, set, clear);
-    if (range->tAnchor.iNodeId != range->tCaret.iNodeId || range->tAnchor.iKind != XUI_DOC_POSITION_TEXT) return doc_marks_range(t, range, set, clear);
-    id = range->tAnchor.iNodeId; start = range->tAnchor.iOffset; end = range->tCaret.iOffset;
-    if (start > end) { uint64_t temp = start; start = end; end = temp; }
-    node = doc_index_get(t->draft->index, id);
-    if (!node || node->kind != XUI_DOC_TEXT || end > doc_seq_size(node->text)) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
-    if (!doc_seq_boundary(node->text, start) || !doc_seq_boundary(node->text, end)) return doc_txn_fail(t, XUI_DOC_ERROR_UTF8);
-    if (start == end) return XUI_OK;
-    attrs = *node->attrs; attrs.iMarks = (attrs.iMarks | set) & ~clear;
-    if (!doc_schema_attrs(node->kind, &attrs)) return doc_txn_fail(t, XUI_DOC_ERROR_SCHEMA);
-    if (attrs.iMarks == node->attrs->iMarks) return XUI_OK;
-    if (end < doc_seq_size(node->text)) {
-        result = doc_split_text(t, id, end, &tail);
-        if (result != XUI_OK) return result;
-    }
-    if (start) {
-        result = doc_split_text(t, id, start, &tail);
-        if (result != XUI_OK) return result;
-        id = tail;
-    }
-    return xuiDocumentTxnSetAttributes(t, id, &attrs);
 }
 
 #endif
