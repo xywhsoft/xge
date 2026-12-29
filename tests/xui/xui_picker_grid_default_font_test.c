@@ -232,6 +232,41 @@ static void check_combo(pixel_fixture_t* f, xui_widget grid, xui_font large)
 	popup_label = NULL;
 }
 
+static void check_cascader(pixel_fixture_t* f, xui_font large)
+{
+	const xui_style_property_t named = {.iSize = sizeof(named), .sName = "font.name",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING, .sText = "picker-small"}};
+	const xui_cascader_item_t item = {"Cascader option", 1, -1, 0, NULL};
+	const xui_cascader_desc_t desc = {.iSize = sizeof(desc), .arrItems = &item, .iItemCount = 1};
+	const xui_vec2_t limit = {240, 100};
+	xui_vec2_t small = {0}, big = {0}, measured = {0};
+	xui_widget w = NULL;
+	PIXEL_CHECK(xuiCascaderCreate(f->context, &w, &desc) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetAddChild(f->root, w) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(w, (xui_rect_t){24, 20, 190, 40}) == XUI_OK);
+	PIXEL_CHECK(xuiSetDefaultFont(f->context, f->font) == XUI_OK);
+	render(f);
+	popup_label = item.sText;
+	PIXEL_CHECK(xuiCascaderOpen(w) == XUI_OK);
+	render(f);
+	check_popup_font(f->font);
+	PIXEL_CHECK(xuiWidgetMeasureContent(w, limit, &small) == XUI_OK);
+	PIXEL_CHECK(xuiCascaderSetFont(w, large) == XUI_OK);
+	render(f);
+	check_popup_font(large);
+	PIXEL_CHECK(xuiWidgetMeasureContent(w, limit, &big) == XUI_OK && big.fY > small.fY);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, &named, 1) == XUI_OK);
+	render(f);
+	check_popup_font(f->font);
+	PIXEL_CHECK(xuiWidgetMeasureContent(w, limit, &measured) == XUI_OK && measured.fY == small.fY);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, NULL, 0) == XUI_OK);
+	render(f);
+	check_popup_font(large);
+	PIXEL_CHECK(xuiWidgetMeasureContent(w, limit, &measured) == XUI_OK && measured.fY == big.fY);
+	popup_label = NULL;
+	PIXEL_CHECK(xuiWidgetDestroyChecked(w) == XUI_OK);
+}
+
 static void check_standalone_picker(pixel_fixture_t* f, xui_font large, int date)
 {
 	xui_widget picker = NULL;
@@ -316,6 +351,7 @@ int main(void)
 			PIXEL_CHECK(xuiWidgetSetVisible(grid, 0) == XUI_OK);
 			check_standalone_picker(&f, large, 0);
 			check_standalone_picker(&f, large, 1);
+			check_cascader(&f, large);
 		} else {
 			PIXEL_CHECK(0 && "draft fixture initialization");
 		}

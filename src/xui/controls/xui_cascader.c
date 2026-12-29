@@ -333,54 +333,47 @@ static int __xuiCascaderExpandTriggerValid(int iTrigger)
 	return (iTrigger == XUI_CASCADER_EXPAND_CLICK) || (iTrigger == XUI_CASCADER_EXPAND_HOVER);
 }
 
-static int __xuiCascaderStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
+static void __xuiCascaderStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
 {
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
+	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
+	if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty) == XUI_OK &&
+	     tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR ) *pColor = tProperty.tValue.iColor;
 }
 
-static int __xuiCascaderStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
+static void __xuiCascaderStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiCascaderMetricValid(tProperty.tValue.fFloat) ) {
+	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
+	if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty) == XUI_OK &&
+	     tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT && __xuiCascaderMetricValid(tProperty.tValue.fFloat) )
 		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
 }
 
 static xui_font __xuiCascaderStyleFont(xui_widget pWidget, xui_font pBaseFont)
 {
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) return pFont;
+	if ( pWidget->iResolvedStyleCount ) {
+		xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
+		if ( xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty) == XUI_OK &&
+		     tProperty.tValue.iType == XUI_STYLE_VALUE_STRING && tProperty.tValue.sText ) {
+			xui_font pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
+			if ( pFont ) return pFont;
+		}
 	}
-	return pBaseFont;
+	return pBaseFont ? pBaseFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+}
+
+typedef struct xui_cascader_frame_t {
+	uint32_t panel, border, shadow;
+} xui_cascader_frame_t;
+
+static xui_cascader_frame_t __xuiCascaderFrame(xui_widget pWidget, const xui_cascader_data_t* pData)
+{
+	xui_cascader_frame_t frame = {pData->iPopupPanelColor, pData->iPopupBorderColor, pData->iPopupShadowColor};
+	if ( pWidget->iResolvedStyleCount ) {
+		__xuiCascaderStyleColor(pWidget, "cascader.popup.panel_color", &frame.panel);
+		__xuiCascaderStyleColor(pWidget, "cascader.popup.border_color", &frame.border);
+		__xuiCascaderStyleColor(pWidget, "cascader.popup.shadow_color", &frame.shadow);
+	}
+	return frame;
 }
 
 static void __xuiCascaderDefaults(xui_cascader_data_t* pData)
@@ -481,35 +474,36 @@ static void __xuiCascaderApplyDesc(xui_cascader_data_t* pData, const xui_cascade
 static void __xuiCascaderResolve(xui_widget pWidget, xui_cascader_data_t* pData, xui_cascader_data_t* pResolved)
 {
 	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pResolved->pFont = __xuiCascaderStyleFont(pWidget, pResolved->pFont);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.text.color", &pResolved->iTextColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.placeholder.color", &pResolved->iPlaceholderColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.background.open_color", &pResolved->iOpenBackgroundColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.border.color", &pResolved->iBorderColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.border.focus_color", &pResolved->iFocusBorderColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.arrow.color", &pResolved->iArrowColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.arrow.disabled_color", &pResolved->iDisabledArrowColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.button.color", &pResolved->iButtonColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.button.hover_color", &pResolved->iButtonHoverColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.button.open_color", &pResolved->iButtonOpenColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.panel_color", &pResolved->iPopupPanelColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.border_color", &pResolved->iPopupBorderColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.shadow_color", &pResolved->iPopupShadowColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.text_color", &pResolved->iPopupTextColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.hover_color", &pResolved->iPopupHoverColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.active_color", &pResolved->iPopupActiveColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.selected_color", &pResolved->iPopupSelectedColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.active_text_color", &pResolved->iPopupActiveTextColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.disabled_text_color", &pResolved->iPopupDisabledTextColor);
-	(void)__xuiCascaderStyleColor(pWidget, "cascader.popup.separator_color", &pResolved->iPopupSeparatorColor);
-	(void)__xuiCascaderStyleFloat(pWidget, "cascader.border.width", &pResolved->fBorderWidth);
+	pResolved->pFont = __xuiCascaderStyleFont(pWidget, pData->pFont);
+	if ( !pWidget->iResolvedStyleCount ) return;
+	__xuiCascaderStyleColor(pWidget, "cascader.text.color", &pResolved->iTextColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.placeholder.color", &pResolved->iPlaceholderColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.background.color", &pResolved->iBackgroundColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.background.hover_color", &pResolved->iHoverBackgroundColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.background.open_color", &pResolved->iOpenBackgroundColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.border.color", &pResolved->iBorderColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.border.hover_color", &pResolved->iHoverBorderColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.border.focus_color", &pResolved->iFocusBorderColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.arrow.color", &pResolved->iArrowColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.text.disabled_color", &pResolved->iDisabledTextColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.background.disabled_color", &pResolved->iDisabledBackgroundColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.arrow.disabled_color", &pResolved->iDisabledArrowColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.button.color", &pResolved->iButtonColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.button.hover_color", &pResolved->iButtonHoverColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.button.open_color", &pResolved->iButtonOpenColor);
+	xui_cascader_frame_t frame = __xuiCascaderFrame(pWidget, pData);
+	pResolved->iPopupPanelColor = frame.panel;
+	pResolved->iPopupBorderColor = frame.border;
+	pResolved->iPopupShadowColor = frame.shadow;
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.text_color", &pResolved->iPopupTextColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.hover_color", &pResolved->iPopupHoverColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.active_color", &pResolved->iPopupActiveColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.selected_color", &pResolved->iPopupSelectedColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.active_text_color", &pResolved->iPopupActiveTextColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.disabled_text_color", &pResolved->iPopupDisabledTextColor);
+	__xuiCascaderStyleColor(pWidget, "cascader.popup.separator_color", &pResolved->iPopupSeparatorColor);
+	__xuiCascaderStyleFloat(pWidget, "cascader.border.width", &pResolved->fBorderWidth);
 }
 
 static int __xuiCascaderItemEnabled(const xui_cascader_data_t* pData, int iItem)
@@ -1024,7 +1018,6 @@ static int __xuiCascaderSyncState(xui_widget pWidget, xui_cascader_data_t* pData
 static int __xuiCascaderApplyPopupStyleForLayout(xui_widget pWidget, xui_cascader_data_t* pData,
 	const xui_cascader_data_t* pLayout)
 {
-	xui_cascader_data_t tResolved;
 	xui_context pContext;
 	xui_widget pPopup;
 	xui_widget pPanel;
@@ -1034,7 +1027,7 @@ static int __xuiCascaderApplyPopupStyleForLayout(xui_widget pWidget, xui_cascade
 	pContext = xuiWidgetGetContext(pWidget);
 	pPopup = pData->pPopup;
 	pPanel = pData->pPanel;
-	__xuiCascaderResolve(pWidget, pData, &tResolved);
+	xui_cascader_frame_t frame = __xuiCascaderFrame(pWidget, pData);
 	iRet = xuiPopupSetOwner(pPopup, pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
@@ -1044,7 +1037,7 @@ static int __xuiCascaderApplyPopupStyleForLayout(xui_widget pWidget, xui_cascade
 	iRet = xuiPopupSetContentSize(pPopup, pLayout->fResolvedPopupWidth, pLayout->fResolvedPopupHeight);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
-	iRet = xuiPopupSetColors(pPopup, tResolved.iPopupPanelColor, tResolved.iPopupBorderColor, tResolved.iPopupShadowColor, XUI_COLOR_RGBA(0, 0, 0, 0));
+	iRet = xuiPopupSetColors(pPopup, frame.panel, frame.border, frame.shadow, 0u);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
 	iRet = xuiPopupSetMetrics(pPopup, 0.0f, 1.0f, 5.0f);
@@ -1832,20 +1825,18 @@ static int __xuiCascaderDrawClear(xui_draw_context pDraw, xui_rect_t r, uint32_t
 static int __xuiCascaderSyncStyle(xui_widget pWidget)
 {
 	xui_cascader_data_t* pData = __xuiCascaderGetData(pWidget);
-	xui_cascader_data_t tResolved;
 	xui_context pContext;
 	uint32_t iHash = xuiWidgetGetStyleHash(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( pData->bChildStyleSynced && pData->iChildStyleHash == iHash ) return XUI_OK;
-	__xuiCascaderResolve(pWidget, pData, &tResolved);
+	xui_cascader_frame_t frame = __xuiCascaderFrame(pWidget, pData);
 	if ( pData->pPopup != NULL ) {
 		iRet = xuiPopupSetRadius(pData->pPopup,
 			xuiInternalStyleRadius(pWidget, "cascader.popup.radius", pData->fPopupRadius));
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = xuiPopupSetColors(pData->pPopup, tResolved.iPopupPanelColor,
-			tResolved.iPopupBorderColor, tResolved.iPopupShadowColor, 0u);
+		iRet = xuiPopupSetColors(pData->pPopup, frame.panel, frame.border, frame.shadow, 0u);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiCascaderAlive(pContext, pWidget, pData) ) return XUI_OK;
 	}
@@ -2034,16 +2025,16 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 static int __xuiCascaderContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
 	xui_cascader_data_t* pData;
-	xui_cascader_data_t tResolved;
+	xui_font pFont;
 	xui_font_metrics_t tMetrics;
 
 	if ( (pWidget == NULL) || (pSize == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = (xui_cascader_data_t*)pUser;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiCascaderResolve(pWidget, pData, &tResolved);
+	pFont = __xuiCascaderStyleFont(pWidget, pData->pFont);
 	pSize->fX = 190.0f;
 	pSize->fY = 30.0f;
-	if ((tResolved.pFont != NULL) && (xuiInternalXgeFontGetMetrics(tResolved.pFont, &tMetrics) == XUI_OK) && (tMetrics.fLineHeight > 0.0f)) {
+	if ((pFont != NULL) && (xuiInternalXgeFontGetMetrics(pFont, &tMetrics) == XUI_OK) && (tMetrics.fLineHeight > 0.0f)) {
 		pSize->fY = __xuiCascaderMax(30.0f, tMetrics.fLineHeight + 12.0f);
 	}
 	pSize->fX = xuiInternalSnapSize(pSize->fX);
