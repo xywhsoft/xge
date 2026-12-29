@@ -8793,11 +8793,13 @@ static int __xuiTerminalProcessTerminate(xui_terminal_session_t* pSession)
 	iRet = XUI_OK;
 	__xuiTerminalProcessCloseConpty(pSession);
 	if ( pSession->hProcess != NULL && __xuiTerminalProcessRefreshRunning(pSession) ) {
-		if ( !TerminateProcess(pSession->hProcess, 1u) ) {
-			if ( __xuiTerminalProcessRefreshRunning(pSession) ) iRet = XUI_ERROR_BACKEND_FAILED;
-		} else {
-			(void)WaitForSingleObject(pSession->hProcess, 1000);
+		/* ConPTY can start terminating the child before its handle is signaled. */
+		BOOL requested = TerminateProcess(pSession->hProcess, 1u);
+		DWORD timeout = (requested || GetLastError() == ERROR_ACCESS_DENIED) ? 1000 : 0;
+		if ( WaitForSingleObject(pSession->hProcess, timeout) == WAIT_OBJECT_0 || requested ) {
 			pSession->bRunning = 0;
+		} else {
+			iRet = XUI_ERROR_BACKEND_FAILED;
 		}
 	}
 	__xuiTerminalProcessCloseHandles(pSession);

@@ -804,7 +804,7 @@ static int frame(void* user)
 		total += delta;
 		before = now;
 		if (after_line(screen, automatic_end)) break;
-		Sleep(1);
+		if (!delta) Sleep(1);
 	} while (GetTickCount64() < deadline);
 	elapsed = GetTickCount64() - start;
 	REQUIRE(after_line(screen, automatic_end) && now.iQueuedBytes == 0);
