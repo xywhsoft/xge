@@ -5158,6 +5158,21 @@ XUI_API xui_widget_type xuiWidgetGetType(xui_widget pWidget)
 	return pWidget->pType;
 }
 
+xui_widget_type xuiInternalWidgetMatchType(xui_widget pWidget, const char* sName)
+{
+	if ( !__xuiWidgetValid(pWidget) || !__xuiContextValid(pWidget->pContext) ) return NULL;
+	/* Names are unique within a context. Check the widget and its ancestors. */
+	for ( xui_widget_type type = pWidget->pType; __xuiWidgetTypeValid(type); type = type->pParent ) {
+		if ( __xuiStringEqual(type->sName, sName) ) return type;
+	}
+	return NULL;
+}
+
+void* xuiInternalWidgetDataAs(xui_widget pWidget, const char* sName)
+{
+	return xuiInternalWidgetMatchType(pWidget, sName) ? pWidget->pTypeData : NULL;
+}
+
 XUI_API int xuiWidgetIsType(xui_widget pWidget, xui_widget_type pType)
 {
 	xui_widget_type pScan;

@@ -124,14 +124,9 @@ static char* webview_copy_string(const char* source)
     return copy;
 }
 
-static xui_webview_data* webview_get(xui_widget widget)
+static XUI_NOINLINE xui_webview_data* webview_get(xui_widget widget)
 {
-    xui_widget_type type;
-    xui_webview_data** slot;
-    if (!widget) return NULL;
-    type = xuiWidgetFindType(xuiWidgetGetContext(widget), "webview");
-    if (!type || !xuiWidgetIsType(widget, type)) return NULL;
-    slot = xuiWidgetGetTypeData(widget);
+    xui_webview_data** slot = xuiInternalWidgetDataAs(widget, "webview");
     return slot ? *slot : NULL;
 }
 

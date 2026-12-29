@@ -330,8 +330,7 @@ XUI_API int xuiEditGetTextView(xui_widget widget,xstrview* view)
     xui_widget target=__xuiEditTarget(widget);
     if(!target || !target->pEditAdapter->getText)return XUI_OK;
 #if XUI_ENABLE_CODE_EDIT
-    xui_widget_type code=xuiWidgetFindType(xuiWidgetGetContext(target),"codeedit");
-    if(code && xuiWidgetIsType(target,code))return xuiCodeEditGetTextView(target,view);
+    if(xuiInternalWidgetMatchType(target,"codeedit"))return xuiCodeEditGetTextView(target,view);
 #endif
     const char* text=target->pEditAdapter->getText(target);
     *view=(xstrview){text,text ? strlen(text):0};return XUI_OK;

@@ -470,21 +470,10 @@ static int __xuiInputUtf8Encode(uint32_t iCodepoint, char* sText)
 	return 0;
 }
 
-static xui_input_data_t* __xuiInputGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_input_data_t* __xuiInputGetData(xui_widget pWidget)
 {
-    if(xuiInternalWidgetIsValid(pWidget) && pWidget->pContext->bCloseRequested)return NULL;
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "input");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_input_data_t*)xuiWidgetGetTypeData(pWidget);
+	xui_input_data_t* data = xuiInternalWidgetDataAs(pWidget, "input");
+	return data && !pWidget->pContext->bCloseRequested ? data : NULL;
 }
 
 static int __xuiInputAlive(xui_context pContext, xui_widget pWidget,
@@ -567,7 +556,6 @@ static xui_font __xuiInputBaseFont(xui_widget pWidget, xui_input_data_t* pData)
 static void __xuiInputResolve(xui_widget pWidget, xui_input_data_t* pData, xui_input_data_t* pResolved)
 {
 	xui_widget pParent;
-	xui_widget_type pNumericType;
 
 	*pResolved = *pData;
 	pResolved->pFont = __xuiInputBaseFont(pWidget, pData);
@@ -595,8 +583,7 @@ static void __xuiInputResolve(xui_widget pWidget, xui_input_data_t* pData, xui_i
 	/* NumericInput owns the chrome; its editor resolves inherited colors at paint
 	 * time so parent class/inline/token changes never get baked into API colors. */
 	pParent = xuiWidgetGetParent(pWidget);
-	pNumericType = xuiWidgetFindType(xuiWidgetGetContext(pWidget), "numeric_input");
-	if ( (pParent != NULL) && (pNumericType != NULL) && xuiWidgetIsType(pParent, pNumericType) ) {
+	if ( xuiInternalWidgetMatchType(pParent, "numeric_input") ) {
 		(void)__xuiInputStyleColor(pParent, "numeric_input.text.color", &pResolved->iTextColor);
 		(void)__xuiInputStyleColor(pParent, "numeric_input.text.disabled_color", &pResolved->iDisabledTextColor);
 		(void)__xuiInputStyleColor(pParent, "numeric_input.placeholder.color", &pResolved->iPlaceholderColor);

@@ -2995,23 +2995,9 @@ static void __xuiTreeViewRegisterStyleProperties(xui_context pContext, xui_widge
 	__xuiTreeViewRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_tree_view_data_t* __xuiTreeViewGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_tree_view_data_t* __xuiTreeViewGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "treeview");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_tree_view_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "treeview");
 }
 
 XUI_API xui_widget_type xuiTreeViewGetType(xui_context pContext)

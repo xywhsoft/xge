@@ -2064,23 +2064,9 @@ static void __xuiListViewRegisterStyleProperties(xui_context pContext, xui_widge
 	__xuiListViewRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_list_view_data_t* __xuiListViewGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_list_view_data_t* __xuiListViewGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "listview");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_list_view_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "listview");
 }
 
 XUI_API xui_widget_type xuiListViewGetType(xui_context pContext)

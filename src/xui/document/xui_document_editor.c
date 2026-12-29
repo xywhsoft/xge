@@ -90,11 +90,10 @@ static xui_rect_t doc_editor_caret_rect(doc_editor_data*);
 static atomic_uint_fast64_t doc_editor_sequence = 1;
 static atomic_uint_fast64_t doc_editor_clipboard_image_sequence = 1;
 static void doc_editor_break_group(doc_editor_data* e) { e->group = 0; e->group_kind = 0; }
-static doc_editor_data* doc_editor_get(xui_widget w)
+static XUI_NOINLINE doc_editor_data* doc_editor_get(xui_widget w)
 {
-    if(w && xuiInternalWidgetIsValid(w) && w->pContext->bCloseRequested)return NULL;
-    xui_widget_type type = w ? xuiWidgetFindType(xuiWidgetGetContext(w), "document-editor") : NULL;
-    return type && xuiWidgetIsType(w, type) ? xuiWidgetGetTypeData(w) : NULL;
+    doc_editor_data* data = xuiInternalWidgetDataAs(w, "document-editor");
+    return data && !w->pContext->bCloseRequested ? data : NULL;
 }
 static void doc_editor_emit_error(xui_widget widget,doc_editor_data* editor,int error)
 {

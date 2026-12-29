@@ -692,17 +692,10 @@ static int __xuiMessageDocumentSync(xui_message_document_binding_t* pBinding)
 	return iRet;
 }
 
-static xui_message_list_data_t* __xuiMessageListGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_message_list_data_t* __xuiMessageListGetData(xui_widget pWidget)
 {
-    if(xuiInternalWidgetIsValid(pWidget) && pWidget->pContext->bCloseRequested)return NULL;
-	xui_context pContext;
-	xui_widget_type pType;
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "messagelist");
-	if ( pType == NULL || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_message_list_data_t*)xuiWidgetGetTypeData(pWidget);
+	xui_message_list_data_t* data = xuiInternalWidgetDataAs(pWidget, "messagelist");
+	return data && !pWidget->pContext->bCloseRequested ? data : NULL;
 }
 
 static int __xuiMessageListAlive(xui_context pContext, xui_widget pWidget,

@@ -3548,18 +3548,10 @@ static int __xuiCodeEditDescValid(const xui_code_edit_desc_t* pDesc)
 	return 1;
 }
 
-static xui_code_edit_data_t* __xuiCodeEditGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_code_edit_data_t* __xuiCodeEditGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) || pContext->bCloseRequested ) return NULL;
-	pType = xuiWidgetFindType(pContext, "codeedit");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-    xui_code_edit_data_t* data=xuiWidgetGetTypeData(pWidget);
-    return data && data->iCacheActivity!=1 ? data:NULL;
+	xui_code_edit_data_t* data = xuiInternalWidgetDataAs(pWidget, "codeedit");
+	return data && !pWidget->pContext->bCloseRequested && data->iCacheActivity != 1 ? data : NULL;
 }
 
 static int __xuiCodeEditAlive(xui_context pContext, xui_widget pWidget,

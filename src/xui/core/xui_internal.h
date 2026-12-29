@@ -986,6 +986,11 @@ struct xui_painter_t {
 	xui_draw_context pDraw;
 };
 
+static inline int __xuiContextValid(xui_context pContext)
+{
+	return (pContext != NULL) && (pContext->iMagic == XUI_CONTEXT_MAGIC);
+}
+
 int xuiInternalContextIsValid(xui_context pContext);
 void xuiInternalOperationEnter(xui_context pContext);
 void xuiInternalOperationLeave(xui_context pContext);
@@ -1314,6 +1319,17 @@ xui_rect_t xuiInternalWindowFrameResize(xui_rect_t tRect, xui_rect_t tBounds,
 	uint32_t iEdges, float fDX, float fDY, float fMinWidth, float fMinHeight);
 
 int xuiInternalWidgetIsValid(xui_widget pWidget);
+/* Tiny typed accessors are called from many entry points. Share the name
+ * load and any state checks instead of repeating them at each call site. */
+#if defined(_MSC_VER)
+#define XUI_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define XUI_NOINLINE __attribute__((noinline))
+#else
+#define XUI_NOINLINE
+#endif
+xui_widget_type xuiInternalWidgetMatchType(xui_widget pWidget, const char* sName);
+void* xuiInternalWidgetDataAs(xui_widget pWidget, const char* sName);
 int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int bParentLocal);
 int xuiInternalWidgetEffectiveCachePolicy(xui_widget pWidget);
 int xuiInternalWidgetUsesTransientPaint(xui_widget pWidget);

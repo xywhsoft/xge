@@ -501,6 +501,26 @@ int main(int argc, char** argv)
 	tDesc.fItemHeight = 22.0f;
 	iRet = xuiListViewCreate(pContext, &pList, &tDesc);
 	XUI_TEST_CHECK(iRet == XUI_OK && pList != NULL, "listview create");
+	{
+		xui_widget_type parent = xuiListViewGetType(pContext), child, leaf;
+		xui_widget_type_desc_t type = {.iSize = sizeof(type), .sName = "test.list",
+			.pParent = parent, .iTypeDataSize = parent->iTypeDataSize};
+		xui_widget derived;
+		XUI_TEST_CHECK(xuiWidgetRegisterType(pContext, &child, &type) == XUI_OK, "list subclass");
+		type.pParent = child;
+		type.sName = "test.list.leaf";
+		XUI_TEST_CHECK(xuiWidgetRegisterType(pContext, &leaf, &type) == XUI_OK &&
+			xuiWidgetCreateTyped(pContext, leaf, &derived, &tDesc) == XUI_OK, "second-level list subclass");
+		XUI_TEST_CHECK(xuiListViewGetItemCount(derived) == 16 && xuiListViewGetSelected(derived) == 1 &&
+			xuiInternalWidgetMatchType(derived, "listview") == parent &&
+			!xuiInternalWidgetMatchType(derived, "ListView") && !xuiInternalWidgetMatchType(pList, "test.list") &&
+			xuiListViewSetSelected(pRoot, 0) == XUI_ERROR_INVALID_ARGUMENT, "only the matching type chain is accepted");
+		xui_call_scope_t scope = {0};
+		XUI_TEST_CHECK(xuiCallScopeBegin(pContext, &scope) == XUI_OK, "defer subclass destruction");
+		xuiWidgetDestroy(derived);
+		int remaining = xuiListViewGetItemCount(derived);
+		XUI_TEST_CHECK(xuiCallScopeEnd(&scope) == XUI_OK && !remaining, "pending list rejects data access");
+	}
 	tInvalidDesc = tDesc;
 	tInvalidDesc.fItemHeight = INFINITY;
 	pInvalid = (xui_widget)(void*)1;

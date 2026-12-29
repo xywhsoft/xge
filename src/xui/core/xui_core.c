@@ -207,11 +207,6 @@ static void __xuiContextDestroyIcons(xui_context pContext)
 	pContext->onDestroyIcons = NULL;
 }
 
-static int __xuiContextValid(xui_context pContext)
-{
-	return (pContext != NULL) && (pContext->iMagic == XUI_CONTEXT_MAGIC);
-}
-
 /* A retired payload keeps only the native owner, retry and observer machinery
  * live. Ordinary C operations continue checking the original Context magic. */
 #define XUI_CONTEXT_RETIRING_MAGIC 0x58554952u

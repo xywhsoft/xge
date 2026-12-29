@@ -607,21 +607,10 @@ static int __xuiTextEditUtf8Encode(uint32_t iCodepoint, char* sText)
 	return 0;
 }
 
-static xui_text_edit_data_t* __xuiTextEditGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_text_edit_data_t* __xuiTextEditGetData(xui_widget pWidget)
 {
-    if(xuiInternalWidgetIsValid(pWidget) && pWidget->pContext->bCloseRequested)return NULL;
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "textedit");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_text_edit_data_t*)xuiWidgetGetTypeData(pWidget);
+	xui_text_edit_data_t* data = xuiInternalWidgetDataAs(pWidget, "textedit");
+	return data && !pWidget->pContext->bCloseRequested ? data : NULL;
 }
 
 static int __xuiTextEditAlive(xui_context pContext, xui_widget pWidget,

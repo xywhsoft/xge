@@ -4395,23 +4395,10 @@ static void __xuiTableViewRegisterStyleProperties(xui_context pContext, xui_widg
 	__xuiTableViewRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_table_view_data_t* __xuiTableViewGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_table_view_data_t* __xuiTableViewGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) || xuiInternalContextDestroyPending(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "tableview");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_table_view_data_t*)xuiWidgetGetTypeData(pWidget);
+	xui_table_view_data_t* data = xuiInternalWidgetDataAs(pWidget, "tableview");
+	return data && !xuiInternalContextDestroyPending(pWidget->pContext) ? data : NULL;
 }
 
 XUI_API xui_widget_type xuiTableViewGetType(xui_context pContext)

@@ -80,14 +80,12 @@ static void doc_view_register_styles(xui_context context, xui_widget_type type)
     }
 }
 
-static doc_view_data* doc_view_lookup(xui_widget widget, int* is_base_view)
+static XUI_NOINLINE doc_view_data* doc_view_lookup(xui_widget widget, int* is_base_view)
 {
-    xui_widget_type type;
-    if (!widget || !xuiInternalWidgetIsValid(widget) || widget->pContext->bCloseRequested) return NULL;
-    type = xuiWidgetFindType(xuiWidgetGetContext(widget), "document-view");
-    if (!type || !xuiWidgetIsType(widget, type)) return NULL;
-    if (is_base_view) *is_base_view = xuiWidgetGetType(widget) == type;
-    return xuiWidgetGetTypeData(widget);
+    xui_widget_type type = xuiInternalWidgetMatchType(widget, "document-view");
+    if (!type || widget->pContext->bCloseRequested) return NULL;
+    if (is_base_view) *is_base_view = widget->pType == type;
+    return widget->pTypeData;
 }
 doc_view_data* doc_view_get(xui_widget widget)
 {
@@ -116,8 +114,8 @@ typedef struct doc_view_link_data {
 
 static doc_view_link_data* doc_view_links(doc_view_data* v)
 {
-    return xuiWidgetGetType(v->widget) == xuiWidgetFindType(
-        xuiWidgetGetContext(v->widget), "document-view") ? (doc_view_link_data*)v : NULL;
+    xui_widget_type type = xuiInternalWidgetMatchType(v->widget, "document-view");
+    return type && type == v->widget->pType ? (doc_view_link_data*)v : NULL;
 }
 
 static int doc_view_links_enabled(const doc_view_data* v)
