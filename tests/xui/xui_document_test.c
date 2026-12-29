@@ -2873,6 +2873,14 @@ static void table_column_widths(void)
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentAcquireSnapshot(d, &before) == XUI_OK);
     CHECK(xuiDocumentSnapshotGetTableColumnWidth(before, table, 0, &width) == XUI_OK && width == 0);
+    /* A partially edited grid must still be checked before setting widths. */
+    uint64_t row, cell;
+    CHECK(xuiDocumentSnapshotGetChild(before, table, 1, &row) == XUI_OK);
+    CHECK(xuiDocumentSnapshotGetChild(before, row, 1, &cell) == XUI_OK);
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    CHECK(xuiDocumentTxnDeleteNode(t, cell) == XUI_OK);
+    CHECK(xuiDocumentTxnSetTableColumnWidth(t, table, 0, 35) == XUI_DOC_ERROR_SCHEMA);
+    xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     CHECK(xuiDocumentTxnSetTableColumnWidth(t, table, 0, 35) == XUI_OK);
     CHECK(xuiDocumentTxnSetTableColumnWidth(t, table, 2, 20) == XUI_OK);

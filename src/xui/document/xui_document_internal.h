@@ -525,6 +525,8 @@ int doc_schema_validate_transaction(xui_document_transaction);
 int doc_schema_depth(doc_state*, uint64_t, unsigned);
 uint32_t doc_table_column_count(const doc_state*, const doc_node*);
 float doc_table_column_width(const doc_node*, uint32_t);
+int doc_table_set_column_width(xui_document_transaction, uint64_t table, uint32_t column,
+    float width, float pin_auto);
 typedef struct doc_table_cell_slot {
     uint64_t table, cell;
     uint32_t row, column, row_span, column_span, rows, columns;

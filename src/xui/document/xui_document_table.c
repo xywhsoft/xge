@@ -6,16 +6,21 @@
 typedef struct doc_grid_cell { uint64_t id; uint32_t row, column, rows, columns; } doc_grid_cell;
 typedef struct doc_grid { doc_grid_cell* cells; uint64_t count; uint32_t rows, columns; } doc_grid;
 static int doc_table_grid(xui_document_transaction, uint64_t, doc_grid*);
+static int doc_table_add_columns(const doc_state* state, const doc_sequence* cells, uint32_t* columns)
+{
+    for (; cells; cells = cells->right) {
+        if (cells->left && !doc_table_add_columns(state, cells->left, columns)) return 0;
+        doc_node* cell = doc_index_get(state->index, cells->id);
+        if (!cell || cell->kind != XUI_DOC_CELL || cell->attrs->iColumnSpan > 1024 - *columns) return 0;
+        *columns += cell->attrs->iColumnSpan;
+    }
+    return 1;
+}
 static uint32_t doc_table_row_width(const doc_state* state, const doc_node* row)
 {
-    uint64_t i; uint32_t columns = 0;
-    if (!row || row->kind != XUI_DOC_ROW) return 0;
-    for (i = 0; i < doc_seq_size(row->children); i++) {
-        doc_node* cell = doc_index_get(state->index, doc_seq_get_id(row->children, i));
-        if (!cell || cell->kind != XUI_DOC_CELL || cell->attrs->iColumnSpan > 1024 - columns) return 0;
-        columns += cell->attrs->iColumnSpan;
-    }
-    return columns;
+    uint32_t columns = 0;
+    return row && row->kind == XUI_DOC_ROW && doc_table_add_columns(state, row->children, &columns)
+        ? columns : 0;
 }
 uint32_t doc_table_column_count(const doc_state* state, const doc_node* table)
 {
@@ -59,7 +64,7 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
     const doc_table_cell_walk* walk)
 {
     doc_node* table = doc_index_get(state->index, table_id);
-    uint32_t occupied[1024] = {0}, rows, columns, r, c;
+    uint32_t occupied[1024] = {0}, rows, columns, r; /* Exclusive end row per column. */
     if (!table || table->kind != XUI_DOC_TABLE || (!out && !walk) ||
         doc_seq_size(table->children) > UINT32_MAX) return XUI_ERROR_INVALID_ARGUMENT;
     rows = (uint32_t)doc_seq_size(table->children);
@@ -70,11 +75,17 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
     r = doc_table_boundary(state, table, wanted_row, columns, -1);
     for (; r < rows && (walk ? r < walk->end_row : r <= wanted_row); r++) {
         doc_node* row = doc_index_get(state->index, doc_seq_get_id(table->children, r));
-        uint32_t column = 0; uint64_t i;
+        uint32_t column = 0; uint64_t i = 0;
         if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
-        for (i = 0; i < doc_seq_size(row->children); i++) {
+        /* On a full row each cell occupies one column and no span enters
+         * from above. Its sibling index is its grid column. */
+        if (!walk && r == wanted_row && doc_seq_size(row->children) == columns) {
+            i = wanted_id ? doc_child_index(row, wanted_id) : wanted_column;
+            column = (uint32_t)i;
+        }
+        for (; i < doc_seq_size(row->children); i++) {
             doc_node* cell; uint32_t k, w, h;
-            while (column < columns && occupied[column]) column++;
+            while (column < columns && occupied[column] > r) column++;
             /* Later cells cannot affect occupancy to the left of their origin. */
             if (column > wanted_column) break;
             cell = doc_index_get(state->index, doc_seq_get_id(row->children, i));
@@ -88,8 +99,8 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
                 return XUI_OK;
             }
             for (k = 0; k < w; k++) {
-                if (occupied[column + k]) return XUI_DOC_ERROR_SCHEMA;
-                occupied[column + k] = h;
+                if (occupied[column + k] > r) return XUI_DOC_ERROR_SCHEMA;
+                occupied[column + k] = r + h;
             }
             if (walk && r >= walk->first_row && r + h > wanted_row) {
                 doc_table_cell_slot slot = {table_id, cell->id, r, column, h, w, rows, columns};
@@ -98,7 +109,6 @@ static int doc_table_walk_cell(const doc_state* state, uint64_t table_id, uint64
             }
             column += w;
         }
-        for (c = 0; c < columns; c++) if (occupied[c]) occupied[c]--;
     }
     return walk ? XUI_OK : XUI_ERROR_NOT_FOUND;
 }
@@ -202,16 +212,33 @@ XUI_API int xuiDocumentSnapshotGetTableColumnWidth(xui_document_snapshot snapsho
 XUI_API int xuiDocumentTxnSetTableColumnWidth(xui_document_transaction t,
     xui_doc_node_id id, uint32_t column, float width)
 {
-    doc_grid grid; float widths[1024]; uint32_t i; int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
+    return doc_table_set_column_width(t, id, column, width, 0);
+}
+int doc_table_set_column_width(xui_document_transaction t, uint64_t id, uint32_t column,
+    float width, float pin_auto)
+{
+    doc_node* table; float widths[1024]; uint32_t columns, i;
+    int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
     if (result != XUI_OK) return result;
     if (t->draft->profile != XUI_DOCUMENT_RICH) return doc_txn_fail(t, XUI_DOC_ERROR_UNREPRESENTABLE);
     if (!isfinite(width) || width < 0 || width > 1000000) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
-    result = doc_table_grid(t, id, &grid); if (result != XUI_OK) return result;
-    if (column >= grid.columns) { doc_free(grid.cells); return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT); }
-    for (i = 0; i < grid.columns; i++) widths[i] = doc_table_column_width(doc_index_get(t->draft->index, id), i);
+    table = doc_index_get(t->draft->index, id);
+    /* The published grid is already rectangular. A draft with structural edits
+     * still needs full validation before a width can be applied. */
+    if (t->base && t->draft->index == t->base->index)
+        columns = doc_table_column_count(t->draft, table);
+    else {
+        doc_grid grid;
+        result = doc_table_grid(t, id, &grid); if (result != XUI_OK) return result;
+        columns = grid.columns; doc_free(grid.cells);
+    }
+    if (column >= columns) return doc_txn_fail(t, XUI_ERROR_INVALID_ARGUMENT);
+    for (i = 0; i < columns; i++) {
+        widths[i] = doc_table_column_width(table, i);
+        if (pin_auto && !widths[i]) widths[i] = pin_auto;
+    }
     widths[column] = width;
-    result = doc_table_set_widths(t, id, widths, grid.columns);
-    doc_free(grid.cells); return result;
+    return doc_table_set_widths(t, id, widths, columns);
 }
 static int doc_table_grid_state(doc_state* state, uint64_t id, doc_grid* grid,
     uint32_t first, uint32_t count_rows)

@@ -33,6 +33,7 @@ typedef struct doc_command_cache {
     int order, marks_ready, has_text, can_create_list;
     uint32_t common, mixed, list_styles; /* One bit per ORDERED/TASK combination. */
     doc_block_fields blocks;
+    doc_table_cell_slot cell; /* Caret cell on this snapshot, zero until located. */
 } doc_command_cache;
 typedef struct doc_editor_data {
     doc_view_data view;
@@ -964,54 +965,34 @@ static int doc_editor_begin(doc_editor_data* e, xui_document_transaction* t, uin
     return xuiDocumentBeginTransaction(e->view.document, &desc, t);
 }
 static int doc_editor_display_column_width(doc_editor_data* e, doc_state* state,
-    uint64_t table, uint32_t column, float* out)
+    const doc_node* node, uint32_t columns, uint32_t column, float* out)
 {
-    doc_node* node = doc_index_get(state->index, table);
-    doc_table_cell_slot first, last; xui_doc_cell_hit_t a = {0}, b = {0};
-    uint32_t columns, automatic = 0, i; double fixed = 0, width, zoom;
+    xui_doc_cell_hit_t a = {0}, b = {0};
+    uint32_t automatic = 0, i; double fixed = 0, width, zoom;
     int result;
-    if (!node || node->kind != XUI_DOC_TABLE) return XUI_ERROR_NOT_FOUND;
-    columns = doc_table_column_count(state, node);
-    if (column >= columns) return XUI_ERROR_INVALID_ARGUMENT;
-    if (doc_table_column_width(node, column) > 0) {
-        *out = doc_table_column_width(node, column); return XUI_OK;
-    }
-    for (i = 0; i < columns; i++) {
+    *out = doc_table_column_width(node, column);
+    if (*out > 0) return XUI_OK;
+    if (!node->column_widths) automatic = columns;
+    else for (i = 0; i < columns; i++) {
         float preferred = doc_table_column_width(node, i);
         if (preferred > 0) fixed += preferred;
         else automatic++;
     }
     if (!automatic) return XUI_DOC_ERROR_SCHEMA;
-    result = doc_table_cell_at(state, table, 0, 0, &first);
-    if (result == XUI_OK) result = doc_table_cell_at(state, table, 0, columns - 1, &last);
+    /* The first row covers both outer edges, even with merged cells. */
+    doc_node* row = doc_index_get(state->index, doc_seq_get_id(node->children, 0));
+    uint64_t first = doc_seq_get_id(row->children, 0);
+    uint64_t last = doc_seq_get_id(row->children, doc_seq_size(row->children) - 1);
     a.iSize = b.iSize = sizeof(a);
-    if (result == XUI_OK) result = xuiDocumentViewGetCellRect(e->view.widget, first.cell, &a);
-    if (result == XUI_OK) result = xuiDocumentViewGetCellRect(e->view.widget, last.cell, &b);
+    result = xuiDocumentViewGetCellRect(e->view.widget, first, &a);
     if (result != XUI_OK) return result;
+    if (last == first) b = a;
+    else if ((result = xuiDocumentViewGetCellRect(e->view.widget, last, &b)) != XUI_OK) return result;
     zoom = e->view.renderer->desc.fZoom;
     if (zoom <= 0) return XUI_ERROR_INVALID_STATE;
     width = ((b.tBounds.x + b.tBounds.width - a.tBounds.x) / zoom - fixed) / automatic;
     if (!isfinite(width) || width <= 0 || width > 1000000) return XUI_DOC_ERROR_SCHEMA;
     *out = (float)width; return XUI_OK;
-}
-static int doc_editor_pin_outer_auto_columns(doc_editor_data* e,
-    xui_document_transaction t, uint64_t table, uint32_t column, int pin)
-{
-    doc_node* node = doc_index_get(t->base->index, table);
-    uint32_t columns, i, automatic = UINT32_MAX; float width; int result;
-    if (!pin || !node || node->kind != XUI_DOC_TABLE) return XUI_OK;
-    columns = doc_table_column_count(t->base, node);
-    if (!columns || column != columns - 1) return XUI_OK;
-    for (i = 0; i < columns; i++) if (i != column &&
-        doc_table_column_width(node, i) == 0) { automatic = i; break; }
-    if (automatic == UINT32_MAX) return XUI_OK;
-    result = doc_editor_display_column_width(e, t->base, table, automatic, &width);
-    if (result != XUI_OK) return result;
-    for (i = 0; i < columns; i++) if (i != column && doc_table_column_width(node, i) == 0) {
-        result = xuiDocumentTxnSetTableColumnWidth(t, table, i, width);
-        if (result != XUI_OK) return result;
-    }
-    return XUI_OK;
 }
 static int doc_editor_apply_column_width(doc_editor_data* e, uint64_t table, uint32_t column,
     float width, uint64_t group, int pin_outer_auto)
@@ -1021,8 +1002,19 @@ static int doc_editor_apply_column_width(doc_editor_data* e, uint64_t table, uin
         xuiDocumentGetProfile(e->view.document) != XUI_DOCUMENT_RICH) return XUI_ERROR_UNSUPPORTED;
     after = e->view.selection;
     result = doc_editor_begin(e, &t, group); if (result != XUI_OK) return result;
-    result = doc_editor_pin_outer_auto_columns(e, t, table, column, pin_outer_auto);
-    if (result == XUI_OK) result = xuiDocumentTxnSetTableColumnWidth(t, table, column, width);
+    float automatic = 0;
+    if (pin_outer_auto && column) {
+        doc_node* node = doc_index_get(t->base->index, table);
+        uint32_t columns = doc_table_column_count(t->base, node);
+        /* Moving the outer edge freezes the other automatic columns together. */
+        if (columns && column == columns - 1) {
+            for (uint32_t i = 0; i < column; i++) if (!doc_table_column_width(node, i)) {
+                result = doc_editor_display_column_width(e, t->base, node, columns, i, &automatic);
+                break;
+            }
+        }
+    }
+    if (result == XUI_OK) result = doc_table_set_column_width(t, table, column, width, automatic);
     /* Width changes reflow cells without changing the rectangle or its endpoints. */
     if (result == XUI_OK) result = doc_editor_commit_ex(e, t, &after, DOC_EDITOR_COMMIT_KEEP_TABLE);
     xuiDocumentTxnRelease(t); return result;
@@ -1091,13 +1083,11 @@ static int doc_editor_resize_hit(doc_editor_data* e, double x, double y,
     if (!edge || edge > columns) return XUI_ERROR_NOT_FOUND;
     zoom = e->view.renderer->desc.fZoom;
     if (zoom <= 0) return XUI_ERROR_INVALID_STATE;
-    result = xuiDocumentSnapshotGetTableColumnWidth(e->view.renderer->snapshot, hit.iTableId, edge - 1, &preferred);
-    if (result != XUI_OK) return result;
+    preferred = doc_table_column_width(table, edge - 1);
     if (preferred > 0) *width = preferred;
     else {
         for (i = hit.iColumn; i < edge; i++) {
-            result = xuiDocumentSnapshotGetTableColumnWidth(e->view.renderer->snapshot, hit.iTableId, i, &preferred);
-            if (result != XUI_OK) return result;
+            preferred = doc_table_column_width(table, i);
             if (preferred > 0) fixed += preferred * zoom;
             else automatic++;
         }
@@ -2653,7 +2643,7 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
     }
     else if (command >= XUI_DOC_EDIT_TABLE_NEXT_CELL && command <= XUI_DOC_EDIT_TABLE_COLUMN_AUTO) {
         doc_state* s = e->view.renderer->snapshot->state;
-        doc_table_cell_slot slot, anchor;
+        doc_table_cell_slot local = {0}, anchor, *slot = cache ? &cache->cell : &local;
         if (e->view.renderer->mode != XUI_DOC_VISUAL || e->view.desc.bDisableSelection)
             state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
         else if (command == XUI_DOC_EDIT_TABLE_NEXT_CELL || command == XUI_DOC_EDIT_TABLE_PREVIOUS_CELL) {
@@ -2661,13 +2651,13 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
             /* Only appending at the last cell needs grid coordinates. */
             if (!doc_editor_table_neighbor(s, &e->view.selection.tCaret, forward) &&
                 (!forward || e->desc.bReadOnly || order ||
-                 doc_editor_table_context(s, &e->view.selection.tCaret, &slot) != XUI_OK ||
-                 slot.rows == UINT32_MAX)) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
-        } else if (doc_editor_table_context(s, &e->view.selection.tCaret, &slot) != XUI_OK)
+                 (!slot->cell && doc_editor_table_context(s, &e->view.selection.tCaret, slot) != XUI_OK) ||
+                 slot->rows == UINT32_MAX)) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
+        } else if (!slot->cell && doc_editor_table_context(s, &e->view.selection.tCaret, slot) != XUI_OK)
             state->iDisabledReason = XUI_ERROR_INVALID_STATE;
         else if (command >= XUI_DOC_EDIT_TABLE_COLUMN_NARROWER) {
-            doc_node* table = doc_index_get(s->index, slot.table);
-            uint32_t column = slot.column + slot.column_span - 1;
+            doc_node* table = doc_index_get(s->index, slot->table);
+            uint32_t column = slot->column + slot->column_span - 1;
             float preferred = doc_table_column_width(table, column), displayed = 0;
             if (s->profile != XUI_DOCUMENT_RICH)
                 state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
@@ -2677,7 +2667,7 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                 state->bActive = preferred == 0;
                 if (state->bActive) state->iDisabledReason = XUI_ERROR_INVALID_STATE;
             } else {
-                result = doc_editor_display_column_width(e, s, slot.table, column, &displayed);
+                result = doc_editor_display_column_width(e, s, table, slot->columns, column, &displayed);
                 if (result != XUI_OK) state->iDisabledReason = result;
                 else if ((command == XUI_DOC_EDIT_TABLE_COLUMN_NARROWER && displayed <= 24) ||
                     (command == XUI_DOC_EDIT_TABLE_COLUMN_WIDER && displayed >= 1000000))
@@ -2688,7 +2678,7 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                 state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
             else if (e->view.table_selection.iTableId) {
                 const xui_doc_table_selection_t* selected = &e->view.table_selection;
-                if (selected->iTableId != slot.table || !selected->iRows ||
+                if (selected->iTableId != slot->table || !selected->iRows ||
                     !selected->iColumns)
                     state->iDisabledReason = XUI_ERROR_INVALID_STATE;
                 else state->iDisabledReason = doc_table_can_merge(s, selected->iTableId,
@@ -2696,30 +2686,30 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
             }
             else if (!order || doc_editor_table_context(s,
                 &e->view.selection.tAnchor, &anchor) != XUI_OK ||
-                anchor.table != slot.table || anchor.cell == slot.cell)
+                anchor.table != slot->table || anchor.cell == slot->cell)
                 state->iDisabledReason = XUI_ERROR_INVALID_STATE;
             else {
-                uint32_t first_row = anchor.row < slot.row ? anchor.row : slot.row;
-                uint32_t first_column = anchor.column < slot.column ? anchor.column : slot.column;
+                uint32_t first_row = anchor.row < slot->row ? anchor.row : slot->row;
+                uint32_t first_column = anchor.column < slot->column ? anchor.column : slot->column;
                 uint32_t last_row = anchor.row + anchor.row_span;
                 uint32_t last_column = anchor.column + anchor.column_span;
-                if (slot.row + slot.row_span > last_row) last_row = slot.row + slot.row_span;
-                if (slot.column + slot.column_span > last_column)
-                    last_column = slot.column + slot.column_span;
-                state->iDisabledReason = doc_table_can_merge(s, slot.table, first_row, first_column,
+                if (slot->row + slot->row_span > last_row) last_row = slot->row + slot->row_span;
+                if (slot->column + slot->column_span > last_column)
+                    last_column = slot->column + slot->column_span;
+                state->iDisabledReason = doc_table_can_merge(s, slot->table, first_row, first_column,
                     last_row - first_row, last_column - first_column);
             }
         } else if (order) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
         else if (command == XUI_DOC_EDIT_TABLE_SPLIT_CELL && s->profile != XUI_DOCUMENT_RICH)
             state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
         else if (command == XUI_DOC_EDIT_TABLE_SPLIT_CELL &&
-            slot.row_span == 1 && slot.column_span == 1)
+            slot->row_span == 1 && slot->column_span == 1)
             state->iDisabledReason = XUI_ERROR_INVALID_STATE;
         else if ((command == XUI_DOC_EDIT_TABLE_INSERT_COLUMN_BEFORE ||
-            command == XUI_DOC_EDIT_TABLE_INSERT_COLUMN_AFTER) && slot.columns >= 1024)
+            command == XUI_DOC_EDIT_TABLE_INSERT_COLUMN_AFTER) && slot->columns >= 1024)
             state->iDisabledReason = XUI_DOC_ERROR_LIMIT;
         else if ((command == XUI_DOC_EDIT_TABLE_INSERT_ROW_BEFORE ||
-            command == XUI_DOC_EDIT_TABLE_INSERT_ROW_AFTER) && slot.rows == UINT32_MAX)
+            command == XUI_DOC_EDIT_TABLE_INSERT_ROW_AFTER) && slot->rows == UINT32_MAX)
             state->iDisabledReason = XUI_DOC_ERROR_LIMIT;
     }
     else if (mark && (e->view.renderer->mode != XUI_DOC_VISUAL || (xuiDocumentGetProfile(e->view.document) == XUI_DOCUMENT_MARKDOWN &&
@@ -3078,8 +3068,9 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, const xui_ev
         if (result != XUI_OK) return result;
         column = slot.column + slot.column_span - 1;
         if (command != XUI_DOC_EDIT_TABLE_COLUMN_AUTO) {
-            result = doc_editor_display_column_width(e,
-                e->view.renderer->snapshot->state, slot.table, column, &displayed);
+            doc_state* s = e->view.renderer->snapshot->state;
+            result = doc_editor_display_column_width(e, s, doc_index_get(s->index, slot.table),
+                slot.columns, column, &displayed);
             if (result != XUI_OK) return result;
             width = (float)fmin(1000000, fmax(24, displayed +
                 (command == XUI_DOC_EDIT_TABLE_COLUMN_WIDER ? 8 : -8)));

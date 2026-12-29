@@ -3651,6 +3651,7 @@ static void table_column_keyboard_cases(xui_context context)
         CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
         CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
         merged_text = table_cell_text(snapshot, table, 0, 0);
+        last = table_cell_text(snapshot, table, 0, 1);
         xuiDocumentSnapshotRelease(snapshot);
         desc.tView.pDocument = document;
         CHECK(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK &&
@@ -3667,6 +3668,21 @@ static void table_column_keyboard_cases(xui_context context)
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
         CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
         CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 1, &width) == XUI_OK && width == 0);
+        xuiDocumentSnapshotRelease(snapshot);
+        /* A merged cell contains one fixed and one automatic column. Moving
+         * the outer edge must freeze only the automatic one at its displayed width. */
+        CHECK(xuiDocumentEditorSetTableColumnWidth(editor, table, 0, 60) == XUI_OK);
+        select_table_text(editor, last);
+        CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_TABLE_COLUMN_WIDER) == XUI_OK);
+        CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 0, &width) == XUI_OK && width == 60);
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 1, &width) == XUI_OK && width == 120);
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 2, &width) == XUI_OK && width == 128);
+        xuiDocumentSnapshotRelease(snapshot);
+        CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
+        CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 1, &width) == XUI_OK && width == 0);
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 2, &width) == XUI_OK && width == 0);
         xuiDocumentSnapshotRelease(snapshot);
         xuiWidgetDestroy(editor); xuiDocumentRelease(document);
     }
