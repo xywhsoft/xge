@@ -4679,13 +4679,15 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
          * final run styles once before walking individual graphemes. */
         size_t background_start = first_fragment, background_end = end_fragment;
         size_t visible = end_fragment - first_fragment;
+        bool check_background = true;
         if (!finding && b->run_count < visible &&
-            (!intersects || (!b->row_boxes && (index == begin || index == last) &&
-                b->run_count <= visible / 16 && (begin == last || visible >= 32)))) {
+            (!intersects || (!b->row_boxes && b->run_count <= visible / 16 &&
+                (begin == last || visible >= 32)))) {
             for (i = 0; i < b->run_count; i++)
                 if (doc_render_text_background(r, &b->runs[i].attrs)) break;
-            if (i == b->run_count && !intersects) background_start = end_fragment;
-            else if (i == b->run_count) {
+            check_background = i < b->run_count;
+            if (!check_background && !intersects) background_start = end_fragment;
+            else if (!check_background) {
                 /* Only the selection needs a background. Keep complete boundary graphemes or bidi rows. */
                 size_t from = index == begin ? doc_render_range_edge(r, b, selected.start, 1, NULL) : 0;
                 size_t to = index == last ? doc_render_range_edge(r, b, selected.end, 0, NULL) : end_fragment;
@@ -4693,10 +4695,12 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 if (to < background_end) background_end = to;
             }
         }
-        bool plain_source = b->source_line && !b->height_uncertain && !b->paint_group_count &&
-            !b->visual_fragments && b->line_count == 1;
+        /* Only unwrapped ASCII source and code skip the break projection. */
+        bool plain_line = !b->context_count && !b->visual_fragments &&
+            !b->paint_group_count && (b->source_line || (b->fragment_count &&
+                b->fragments[0].kind == XUI_DOC_CODE_BLOCK && b->fragments[0].node == b->node));
         /* Glyph ink can extend past the advances used for backgrounds. */
-        if (plain_source && !b->line_lazy && background_start < background_end)
+        if (plain_line && !b->line_lazy && background_start < background_end)
             doc_render_line_fragments_at_x(b, left, right, &background_start, &background_end);
         /* Short lines only justify edge probes when columns can be offscreen. */
         bool wide_table = b->row_boxes && b->width > clip.fW;
@@ -4724,11 +4728,10 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             uint32_t background = 0;
             int found = 0, active = 0;
             doc_render_grapheme(b, i, &first, &end);
-            r->stats.iDrawFragmentsExamined += doc_render_grapheme_visits(b, first, end);
+            r->stats.iDrawFragmentsExamined += end - first + doc_render_grapheme_visits(b, first, end);
             i = end;
-            for (j = first; j < end; j++) {
+            if (check_background) for (j = first; j < end; j++) {
                 const doc_fragment* f = &b->fragments[j];
-                r->stats.iDrawFragmentsExamined++;
                 if (f->run != UINT32_MAX || f->kind == XUI_DOC_SOFT_BREAK || f->kind == XUI_DOC_HARD_BREAK) {
                     const xui_doc_attributes_t* attrs = &b->runs[f->run != UINT32_MAX ? f->run : f->break_style_run].attrs;
                     uint32_t color = doc_render_text_background(r, attrs);
@@ -4815,10 +4818,14 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 }
                 int projected = !!(f->flags & DOC_FORMATTED);
                 uint32_t color = doc_render_text_foreground(r, &run->attrs);
-                /* Fixed-height printable source has no direction changes,
-                 * projected controls or wraps within a run. */
-                if (plain_source) {
+                if (plain_line) {
                     end = run->end_fragment < end_fragment ? run->end_fragment : end_fragment;
+                    if (!b->line_lazy) {
+                        if (end - i > f->line_remaining) end = i + f->line_remaining;
+                        if (b->fragments[end - 1].flags & DOC_LINE_CONTROL) {
+                            end--; r->stats.iDrawFragmentsExamined++;
+                        }
+                    }
                     const doc_fragment* last = &b->fragments[end - 1];
                     text_end = last->end;
                     width = last->x + last->width - f->x;

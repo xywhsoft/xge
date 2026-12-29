@@ -1100,6 +1100,20 @@ static void overestimated_prefix_hit(xui_context context)
     xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(document);
     free(first); free(second); free(tail);
 }
+static void clipped_row_selection(xui_document_renderer renderer, xui_surface target,
+    xui_test_recorder_t* proxy, xui_doc_range_t row)
+{
+    xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+    xui_draw_context draw;
+    uint32_t color = XUI_COLOR_RGBA(245, 20, 30, 255);
+    xuiTestSurfaceReset(target);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
+    CHECK(xuiDocumentRendererDraw(renderer, draw, -240.5, 0,
+        (xui_rect_t){0, 0, 64, 8}, &row, color) == XUI_OK);
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+    CHECK(xuiTestSurfaceGetRectFillColorCount(target, color) > 0 && xuiTestSurfaceGetTextDrawCount(target) == 1);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iDrawFragmentsExamined < 64);
+}
 static void renderer_cache_budget(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
     static const char line[] = "A cached Markdown paragraph with enough glyphs to exercise shaping, wrapping, and fragment storage.";
@@ -1137,16 +1151,8 @@ static void renderer_cache_budget(xui_context context, xui_surface target, xui_t
         CHECK(size.height > 1000);
         stats.iSize = sizeof(stats);
         if (mode == XUI_DOC_SOURCE_TEXT) {
-            xui_draw_context draw;
             xui_doc_range_t row = {source_position(document, sizeof(line) - 1), source_position(document, 0)};
-            uint32_t color = XUI_COLOR_RGBA(245, 20, 30, 255);
-            xuiTestSurfaceReset(target);
-            CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
-            CHECK(xuiDocumentRendererDraw(renderer, draw, -240.5, 0,
-                (xui_rect_t){0, 0, 64, 8}, &row, color) == XUI_OK);
-            CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
-            CHECK(xuiTestSurfaceGetRectFillColorCount(target, color) > 0);
-            CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iDrawFragmentsExamined < 64);
+            clipped_row_selection(renderer, target, proxy, row);
         }
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 1000000) == XUI_OK);
         CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK && exact);
@@ -1262,7 +1268,8 @@ static void long_code_block(xui_context context, xui_surface target, xui_test_re
     CHECK(xuiDocumentRendererCreate(context, &renderer_desc, &full) == XUI_OK);
     CHECK(xuiDocumentRendererSetSnapshot(sparse, snapshot, NULL) == XUI_OK);
     CHECK(xuiDocumentRendererSetSnapshot(full, snapshot, NULL) == XUI_OK);
-    CHECK(xuiDocumentRendererLayout(sparse, 640, 0, 60) == XUI_OK);
+    break_maps = 0;
+    CHECK(xuiDocumentRendererLayout(sparse, 640, 0, 60) == XUI_OK && !break_maps);
     stats.iSize = sizeof(stats);
     CHECK(xuiDocumentRendererGetStats(sparse, &stats) == XUI_OK);
     CHECK(stats.iBlocks > 10 && stats.iMeasuredBlocks < 4 && stats.iShapedBytes < bytes / 4);
@@ -1313,6 +1320,7 @@ static void long_code_block(xui_context context, xui_surface target, xui_test_re
         CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
         CHECK(xuiTestSurfaceGetRectFillColorCount(target, selection_color) > 0);
         CHECK(xuiTestSurfaceGetTextDrawCount(target) > 0);
+        CHECK(xuiDocumentRendererGetStats(sparse, &stats) == XUI_OK && stats.iDrawFragmentsExamined < 64);
     }
     p = position(document, code, middle);
     CHECK(xuiDocumentRendererGetCaretRect(sparse, &p, &a) == XUI_OK);
@@ -1578,6 +1586,19 @@ static void unbroken_code_line(xui_context context, xui_surface target,
         CHECK(xuiDocumentRendererGetCaretRect(full, &p, &b) == XUI_OK);
         CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
     }
+    /* Shrinking below the slice threshold must not restore full-row scans. */
+    CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
+    CHECK(xuiDocumentTxnReplaceText(txn, code, 0, bytes + 3, text, 4096) == XUI_OK);
+    CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK);
+    xuiDocumentTxnRelease(txn);
+    xuiDocumentSnapshotRelease(snapshot);
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+    CHECK(xuiDocumentRendererSetSnapshot(full, snapshot, NULL) == XUI_OK);
+    break_maps = 0;
+    CHECK(xuiDocumentRendererLayout(full, 640, 0, 60) == XUI_OK && !break_maps);
+    all.tAnchor = position(document, code, 4096);
+    all.tCaret = position(document, code, 0);
+    clipped_row_selection(full, target, proxy, all);
     xuiDocumentRendererRelease(sparse);
     xuiDocumentRendererRelease(full);
     xuiDocumentRendererRelease(cold);
@@ -1595,14 +1616,16 @@ static int protected_whole_shape(xui_test_hooks proxy, const xui_text_item_t* pT
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
     uint32_t flags = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iFlags : 0;
 
-    CHECK(bytes == 16 * 1024 && (unsigned char)text[0] == 0xd8);
+    /* A code line can include one SHY. Its visible RTL span must stay whole. */
+    CHECK((bytes == 16 * 1024 || (bytes == 16 * 1024 + 2 && !memcmp(text + 8192, "\xc2\xad", 2))) &&
+        (unsigned char)text[0] == 0xd8);
     protected_shape_calls++;
     if (flags & XUI_TEXT_SHAPE_RTL) protected_rtl_calls++;
     return protected_shape(proxy, pTextItem, shape);
 }
-static void protected_code_line(void)
+static void protected_code_line(int soft_hyphen)
 {
-    const size_t bytes = 16 * 1024;
+    const size_t bytes = 16 * 1024 + 2 * soft_hyphen;
     char* text = malloc(bytes + 1);
     xui_document document = NULL;
     xui_document_transaction txn = NULL;
@@ -1612,7 +1635,9 @@ static void protected_code_line(void)
     xui_test_recorder_t proxy;
     xui_context context;
     size_t i;
-    xuiTestRecorderInit(&proxy);protected_shape=proxy.hooks.textShape;
+    xuiTestRecorderInit(&proxy);
+    if (soft_hyphen) xuiTestRecorderEnableRetainedText(&proxy);
+    protected_shape = proxy.hooks.textShape;
     proxy.hooks.textShape=protected_whole_shape;
     protected_shape_calls=protected_rtl_calls=0;
     xui_font font=NULL;
@@ -1624,6 +1649,7 @@ static void protected_code_line(void)
         text[i] = (char)0xd8;
         text[i + 1] = (char)0xa8;
     }
+    if (soft_hyphen) memcpy(text + 8192, "\xc2\xad", 2);
     text[bytes] = 0;
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
@@ -1643,8 +1669,8 @@ static void protected_code_line(void)
     xuiDocumentRelease(document);
     free(text);
     xuiDestroy(context);
-    printf("Protected non-ASCII code shaping remains whole-line: %u passes, %u RTL, no artificial chunks\n",
-        protected_shape_calls,protected_rtl_calls);
+    printf("Protected non-ASCII code shaping (SHY=%d): %u passes, %u RTL, no artificial chunks\n",
+        soft_hyphen, protected_shape_calls, protected_rtl_calls);
 }
 static void unbroken_source_line(xui_context context, xui_surface target,
     xui_test_recorder_t* proxy)
@@ -2484,7 +2510,8 @@ int main(void)
     renderer_cache_budget(context, target, &proxy);
     long_code_block(context, target, &proxy);
     unbroken_code_line(context, target, &proxy);
-    protected_code_line();
+    protected_code_line(0);
+    protected_code_line(1);
     unbroken_source_line(context, target, &proxy);
     busy_resize(context, &proxy);
     shifted_source_line_prefix(context);

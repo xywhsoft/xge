@@ -572,6 +572,8 @@ static int doc_layout_run(xui_document_renderer r, doc_render_block* b, doc_node
                 cluster->iTextEnd == cluster->iTextStart + 1 &&
                 cluster->iTextEnd < (int)bytes && run->text[cluster->iTextEnd] == '\n'))
                 f.flags |= DOC_FORCED_BREAK;
+            if (run->text[cluster->iTextStart] == '\n' && cluster->iTextEnd == cluster->iTextStart + 1)
+                f.flags |= DOC_LINE_CONTROL;
             f.width = 0;
         }
         result = doc_layout_fragment(b, &f);
@@ -1735,7 +1737,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
     doc_render_paint_group* pending = NULL;
     uint32_t previous_run = UINT32_MAX;
     size_t i, runs = 0, spans = 0, fragments = end - first;
-    int iteration, result = XUI_OK, projected = 0, has_hyphen = 0, any_shared = 0;
+    int iteration, result = XUI_OK, projected = 0, can_hyphenate = 0, any_shared = 0;
     if (first >= end) return XUI_OK;
     block->fragments[first].flags &= ~DOC_CONTEXT_LAYOUT;
     if (block->layout_bidi) {
@@ -1756,7 +1758,9 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
     for (i = first; i < end; i++) {
         const doc_fragment* fragment = &block->fragments[i];
         if (fragment->flags & DOC_FORMATTED) projected = 1;
-        if (fragment->flags & DOC_SOFT_HYPHEN) has_hyphen = 1;
+        /* Unwrapped rows never insert a discretionary hyphen. Keep its deletion
+         * in the shaping projection, but skip probing alternate line endings. */
+        if (fragment->flags & DOC_SOFT_HYPHEN) can_hyphenate = width != DBL_MAX;
         const doc_render_run* run;
         size_t length;
         if (fragment->run == UINT32_MAX && fragment->kind != XUI_DOC_SOFT_BREAK) {
@@ -1793,21 +1797,21 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
      * candidate widths below to distinguish their displayed advances. */
     int simple = runs == 1 && !projected && !block->layout_bidi &&
         (!block->layout_context || !block->layout_context->scripts);
-    if (simple && !has_hyphen && doc_layout_line_stop(block, first, end, width, 1, NULL, first, NULL) == end)
+    if (simple && !can_hyphenate && doc_layout_line_stop(block, first, end, width, 1, NULL, first, NULL) == end)
         return XUI_OK;
     widths = calloc(fragments, sizeof(*widths));
     next_widths = calloc(fragments, sizeof(*next_widths));
     cuts = calloc(fragments, sizeof(*cuts));
     next_cuts = calloc(fragments, sizeof(*next_cuts));
     if (!widths || !next_widths || !cuts || !next_cuts) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }
-    if (has_hyphen) {
+    if (can_hyphenate) {
         plan_context.renderer = r; plan_context.block = block; plan_context.base = first;
         plan_context.scratch = calloc(fragments, sizeof(*plan_context.scratch));
         if (!plan_context.scratch) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }
         contextual = &plan_context;
     }
     for (i = first; i < end; i++) widths[i - first] = block->fragments[i].width;
-    if (simple && has_hyphen && doc_layout_line_stop(block, first, end, width, 1, widths, first, NULL) == end)
+    if (simple && can_hyphenate && doc_layout_line_stop(block, first, end, width, 1, widths, first, NULL) == end)
         goto done;
     /* A deleted, unselected SHY belongs to the base displayed span. Rows
      * selecting it still build their own insertion variant in shape_lines. */
@@ -1895,7 +1899,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         i = span_end; spans++;
     }
     if (!spans) goto done;
-    if(has_hyphen && any_shared && block->layout_context){
+    if (can_hyphenate && any_shared && block->layout_context) {
         result=doc_layout_variant_lines(r,block,first,end,width,shared,plan_context.scratch,cuts);
         if(result!=XUI_ERROR_NOT_FOUND)goto done;
         result=XUI_OK;
@@ -1992,7 +1996,18 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
 {
     size_t i; uint64_t bytes = 0, at = 0; char* text; unsigned char* map;
     int result, previous_join = 0;
-    if(start>=b->fragment_count)return XUI_OK;
+    if (start >= b->fragment_count) return XUI_OK;
+    /* In unwrapped ASCII, doc_layout_run already handles each isolated LF.
+     * CRLF still needs the shared grapheme and break map. */
+    if (b->run_count == 1 && (b->source_line ||
+        (b->fragments[start].kind == XUI_DOC_CODE_BLOCK && b->fragments[start].node == b->node))) {
+        const doc_render_run* run = b->runs;
+        for (i = 0; i < run->bytes; i++) {
+            unsigned char c = run->text[i];
+            if ((c < 32 && c != '\n') || c > 126) break;
+        }
+        if (i == run->bytes) return XUI_OK;
+    }
     for (i = start; i < b->fragment_count; i++) bytes += b->fragments[i].run != UINT32_MAX ? b->fragments[i].end - b->fragments[i].start : 3;
     if (bytes > INT_MAX) return XUI_DOC_ERROR_LIMIT;
     text = calloc((size_t)bytes + 1, 2);
@@ -2020,22 +2035,6 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
         previous_join = doc_layout_break_flags(b, f, map, begin, at, bytes, previous_join, *bidi);
     }
     free(text); return result;
-}
-/* Nonwrapping SOURCE/code rows still need grapheme endpoints. Printable
- * ASCII rows, including their horizontal continuation path, have no
- * interior grapheme boundaries and retain the allocation-free fast path. */
-static int doc_layout_row_graphemes(xui_document_renderer r, doc_render_block* block, xui_text_bidi* bidi)
-{
-    size_t i;
-    for (i = 0; i < block->run_count; i++) {
-        const doc_render_run* run = &block->runs[i];
-        uint64_t byte;
-        for (byte = 0; byte < run->bytes; byte++)
-            if ((unsigned char)run->text[byte] >= 0x80 ||
-                (unsigned char)run->text[byte] < 32)
-                return doc_layout_breaks(r, block, 0, bidi);
-    }
-    return XUI_OK;
 }
 static double doc_layout_align_wrap(doc_render_block* b, size_t first, size_t end,
     double spare, size_t paint, int justify)
@@ -2736,6 +2735,7 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
 {
     doc_node* n = doc_index_get(r->snapshot->state->index, id); uint64_t i; int result = XUI_OK;
     size_t first = b->fragment_count, paint_at = b->paint_group_count; double h = 0;
+    if (b->code_slice && (!n || n->kind != XUI_DOC_CODE_BLOCK)) return XUI_DOC_ERROR_STALE;
     if (!n) return XUI_ERROR_NOT_FOUND;
     if (n->kind == XUI_DOC_TABLE) return doc_layout_table(r, b, n, x, y, width, height);
     if (n->kind == XUI_DOC_RULE) { *height = 16 * r->desc.fZoom; return doc_layout_box(b, id, n->kind, r->desc.iBorderColor, x, y + *height / 2, width, 1); }
@@ -2771,12 +2771,14 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
             n->attrs->iBackgroundColor, x, y, width, h);
     } else if (doc_text_kind(n->kind)) {
         xui_text_bidi bidi = NULL;
-        result = doc_layout_inline(r, b, n, 0, width);
+        bool more_slices = b->code_slice && !b->slice_last;
+        result = b->code_slice ? doc_layout_run(r, b, n, 0, NULL, b->text_end - b->text_start,
+            b->text_start, NULL) : doc_layout_inline(r, b, n, 0, width);
         if (result == XUI_OK) result = doc_layout_breaks(r, b, first, &bidi);
         b->layout_bidi = bidi;
         if (result == XUI_OK && (bidi || (b->layout_context && b->layout_context->scripts))) result = doc_layout_paint_group(r, b, first,
             b->fragment_count, n->kind == XUI_DOC_CODE_BLOCK ? DBL_MAX : width);
-        if (result == XUI_OK) result = doc_layout_trailing_line(r, b, first);
+        if (result == XUI_OK && !more_slices) result = doc_layout_trailing_line(r, b, first);
         if (result == XUI_OK) {
             h = doc_layout_lines(r, b, first, paint_at, x + (n->kind == XUI_DOC_CODE_BLOCK ? 8 : 0),
                 y, width, 0, n->kind != XUI_DOC_CODE_BLOCK);
@@ -2784,7 +2786,12 @@ static int doc_layout_node(xui_document_renderer r, doc_render_block* b, uint64_
         }
         b->layout_bidi = NULL; b->layout_context = NULL; xuiInternalTextBidiFree(bidi);
         if (result != XUI_OK) return result;
-        if (n->kind == XUI_DOC_CODE_BLOCK) result = doc_layout_box(b, id, n->kind, r->desc.iCodeBackground, x, y, width, h);
+        if (n->kind == XUI_DOC_CODE_BLOCK) {
+            /* Only the final slice owns the trailing empty row and paragraph spacing. */
+            if (more_slices) h += r->desc.fLineGap * r->desc.fZoom;
+            result = doc_layout_box(b, id, n->kind, r->desc.iCodeBackground, x, y, width, h);
+            if (more_slices) { *height = h; return result; }
+        }
     } else {
         double indent = n->kind == XUI_DOC_QUOTE || n->kind == XUI_DOC_LIST_ITEM ? r->desc.fIndent * r->desc.fZoom : 0;
         for (i = 0; i < doc_seq_size(n->children); i++) {
@@ -3036,30 +3043,11 @@ int doc_layout_block(xui_document_renderer r, doc_render_block* b, double width,
         f.node = quote->id; f.kind = XUI_DOC_QUOTE; f.run = UINT32_MAX;
         f.x = b->indent; f.height = b->height; f.baseline = f.height * .8;
         result = doc_layout_fragment(b, &f);
-    } else if (b->code_slice) {
-        doc_node* node = doc_index_get(r->snapshot->state->index, b->node);
-        uint64_t bytes = b->text_end - b->text_start;
-        double inner_width = fmax(1, width - b->indent), h, line_gap;
-        if (!node || node->kind != XUI_DOC_CODE_BLOCK) return XUI_DOC_ERROR_STALE;
-        result = doc_layout_run(r, b, node, 0, NULL, bytes, b->text_start, NULL);
-        if (result == XUI_OK) result = doc_layout_row_graphemes(r, b, &row_bidi);
-        b->layout_bidi = row_bidi;
-        if (result == XUI_OK && (row_bidi || (b->layout_context && b->layout_context->scripts))) result = doc_layout_paint_group(r, b, 0, b->fragment_count, DBL_MAX);
-        if (result == XUI_OK && b->slice_last) result = doc_layout_trailing_line(r, b, 0);
-        if (result == XUI_OK) {
-            h = doc_layout_lines(r, b, 0, 0, b->indent + 8, 0, inner_width, 0, 0);
-            line_gap = b->slice_last ? 0 : r->desc.fLineGap * r->desc.fZoom;
-            result = doc_layout_box(b, node->id, node->kind, r->desc.iCodeBackground,
-                b->indent, 0, inner_width, h + line_gap);
-            b->height = h + line_gap + (b->slice_last ?
-                ((node->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) || node->attrs->fParagraphSpacing > 0 ?
-                    node->attrs->fParagraphSpacing : r->desc.fParagraphGap) * r->desc.fZoom : 0);
-        }
     } else if (b->source_line) {
         doc_node source_node = {0}; uint64_t bytes = b->source_end - b->source_start;
         source_node.id = DOC_ROOT; source_node.kind = XUI_DOC_TEXT; source_node.attrs = &doc_source_line_attrs;
         result = doc_layout_run(r, b, &source_node, 0, NULL, bytes, b->source_start, NULL);
-        if (result == XUI_OK) result = doc_layout_row_graphemes(r, b, &row_bidi);
+        if (result == XUI_OK) result = doc_layout_breaks(r, b, 0, &row_bidi);
         b->layout_bidi = row_bidi;
         if (result == XUI_OK && (row_bidi || (b->layout_context && b->layout_context->scripts))) result = doc_layout_paint_group(r, b, 0, b->fragment_count, DBL_MAX);
         if (result == XUI_OK) result = doc_layout_trailing_line(r, b, 0);
