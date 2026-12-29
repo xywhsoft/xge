@@ -2967,7 +2967,7 @@ xui_doc_node_id doc_render_exact_node(const doc_render_block* b, double x, doubl
             const doc_table_boxes* row = &b->row_boxes[line];
             /* Text can extend beyond its cell. Keep document order but
              * search the lines of each flat cell independently. */
-            size_t i = row->first[0];
+            size_t i = b->has_nested_table ? row->first[0] : row->end[0];
             while (i < row->end[0] && b->boxes[i].kind != XUI_DOC_CELL) ++i;
             if (i == row->end[0]) {
                 uint64_t ignored = 0;
@@ -3002,8 +3002,23 @@ static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
     if (!b->box_count || (b->box_count == 1 && b->boxes[0].kind != XUI_DOC_CELL)) return NULL;
     /* Include both sides of a shared border before testing the exact bounds. */
     doc_render_visible_ranges(b, y - top - .001, y - top + .001, first, end, &boxes);
-    for (int k = 0; k < 2; k++) {
-        for (size_t i = boxes.first[k]; i < boxes.end[k]; i++) {
+    /* An indexed flat table has only paragraph and decoration boxes in range zero. */
+    int start = boxes.end[1] && !b->has_nested_table ? 1 : 0;
+    for (int k = start; k < 2; k++) {
+        size_t begin = boxes.first[k], limit = boxes.end[k];
+        /* Only the outer cells of a single row are ordered horizontally.
+         * Nested tables and ranges spanning rows still need the full overlap test. */
+        if (k && limit - begin > 16 && b->boxes[begin].row == b->boxes[limit - 1].row) {
+            size_t high = limit;
+            while (begin < high) {
+                size_t mid = begin + (high - begin) / 2;
+                const doc_box* cell = &b->boxes[mid];
+                if (cell->x + cell->width <= x) begin = mid + 1;
+                else high = mid;
+            }
+            if (begin < limit) limit = begin + 1;
+        }
+        for (size_t i = begin; i < limit; i++) {
             const doc_box* box = &b->boxes[i];
             if (box->kind != XUI_DOC_CELL) continue;
             /* The first range contains nested cells, or the entire unindexed table. */
@@ -3016,9 +3031,14 @@ static const doc_box* doc_render_cell_at(const doc_render_block* b, double top,
     }
     if (ordered && *ordered && best) {
         /* Row fragments and outer borders are in the same cell order. */
-        for (const doc_box* cell = b->boxes + boxes.first[1]; cell < best; ++cell)
-            *first += cell->fragment_count;
-        *end = *first + best->fragment_count;
+        const doc_box *left = b->boxes + boxes.first[1], *right = b->boxes + boxes.end[1];
+        if (best - left < right - best) {
+            for (; left < best; ++left) *first += left->fragment_count;
+            *end = *first + best->fragment_count;
+        } else {
+            for (const doc_box* cell = best + 1; cell < right; ++cell) *end -= cell->fragment_count;
+            *first = *end - best->fragment_count;
+        }
     }
     return best;
 }

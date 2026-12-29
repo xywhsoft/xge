@@ -2545,6 +2545,7 @@ static int doc_layout_table(xui_document_renderer r, doc_render_block* b, doc_no
     /* Cell fragments are relocated after row heights and spans are known.
      * Their provisional line coordinates cannot serve as a visual Y index. */
     b->lines_sorted = 0;
+    b->has_nested_table = table->id != b->node;
     if (rows > SIZE_MAX / sizeof(double) - 1) return XUI_DOC_ERROR_LIMIT;
     heights = calloc((size_t)rows + 1, sizeof(*heights)); tops = calloc((size_t)rows + 1, sizeof(*tops));
     if (!heights || !tops) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }

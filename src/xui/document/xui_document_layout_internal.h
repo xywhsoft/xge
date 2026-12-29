@@ -144,6 +144,7 @@ typedef struct doc_render_block {
     double indent, height, width;
     float dpi_scale;
     char marker_text[32];
+    bool has_nested_table; /* Only meaningful with the outer table row index. */
     xui_font admonition_font; /* Resolved while measuring a decorative quote title. */
     int measured, ever_measured, virtual_gap, source_line, code_slice, slice_last, reflow;
     int admonition_title;

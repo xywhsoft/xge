@@ -380,7 +380,7 @@ static void wide_table_clip(xui_context context, xui_test_recorder_t* proxy, xui
     xui_document document; xui_document_transaction txn; xui_document_snapshot snapshot;
     xui_document_renderer renderer; xui_draw_context draw;
     xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
-    uint64_t first = 0, last = 0;
+    uint64_t first = 0, last = 0, nodes[columns];
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     uint64_t table = insert(txn, 1, XUI_DOC_TABLE, 1, 1, 0);
@@ -391,6 +391,7 @@ static void wide_table_clip(xui_context context, xui_test_recorder_t* proxy, xui
         xui_doc_node_desc_t text = {.iSize = sizeof(text), .iKind = XUI_DOC_TEXT,
             .sText = col ? "abcdefghijklmnop" : "\xd7\x90\xd7\x91", .iTextBytes = col ? 16 : 4};
         CHECK(xuiDocumentTxnInsertNode(txn, p, XUI_DOCUMENT_APPEND, &text, &last) == XUI_OK);
+        nodes[col] = last;
         if (!col) first = last;
     }
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
@@ -402,6 +403,14 @@ static void wide_table_clip(xui_context context, xui_test_recorder_t* proxy, xui
     xui_doc_position_t start = {.iSize = sizeof(start), .iKind = XUI_DOC_POSITION_TEXT,
         .iDocumentId = xuiDocumentGetIdentity(document), .iRevision = xuiDocumentGetRevision(document),
         .iNodeId = first};
+    for (int col = 0; col < columns; ++col) {
+        xui_doc_cell_hit_t cell = {.iSize = sizeof(cell)};
+        xui_doc_position_t hit = {.iSize = sizeof(hit)};
+        CHECK(xuiDocumentRendererHitTestCell(renderer, col * width, 12, &cell) == XUI_OK &&
+            cell.iColumn == (uint32_t)col);
+        CHECK(xuiDocumentRendererHitTest(renderer, col * width + 15, 12, &hit) == XUI_OK &&
+            hit.iNodeId == nodes[col]);
+    }
     xui_doc_range_t range = {.tAnchor = start, .tCaret = start};
     range.tCaret.iNodeId = last; range.tCaret.iOffset = 16;
     xuiTestSurfaceReset(target);
