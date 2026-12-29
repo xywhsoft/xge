@@ -338,7 +338,14 @@ struct xui_document_renderer_t {
     uint64_t find_count, find_active;
     uint32_t find_result_color, find_active_color;
     size_t live_height_prefix; /* LIVE visual blocks before this index have exact heights. */
+    uint64_t layout_revision; /* Last snapshot that could change geometry. */
 };
+/* Revisions advance on Undo/Redo too. A run shaped since the last layout
+ * change stays valid through any number of paint-only snapshots. */
+static inline bool doc_render_shape_current(xui_document_renderer r, const doc_render_block* b)
+{
+    return b->shaped_revision >= r->layout_revision;
+}
 int doc_render_reserve(void**, size_t*, size_t, size_t);
 /* Shared effective font/foreground rules for layout and text attributes. */
 int doc_layout_text_font(xui_document_renderer,const xui_doc_attributes_t*,uint32_t,xui_font*);

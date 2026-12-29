@@ -2317,7 +2317,7 @@ int doc_layout_block_extend(xui_document_renderer r, doc_render_block* b,
     if (!b->partial || !projection || !paragraph || !b->lines_sorted ||
         old_line_count < 2 ||
         projection->bytes <= current || b->reflow ||
-        b->shaped_revision != r->snapshot->revision) return XUI_ERROR_NOT_FOUND;
+        !doc_render_shape_current(r, b)) return XUI_ERROR_NOT_FOUND;
     old_last_first = b->lines[old_line_count - 1].first;
     old_last_line = b->lines[old_line_count - 1];
     old_tail = malloc((old_fragments - old_last_first) * sizeof(*old_tail));
@@ -2527,7 +2527,7 @@ int doc_layout_line_extend(xui_document_renderer r, doc_render_block* b,
     uint64_t cutoff;
     double exact_width, old_width, inner_width, line_height;
     int result = XUI_OK;
-    if (!b->line_partial || b->shaped_revision != r->snapshot->revision)
+    if (!b->line_partial || !doc_render_shape_current(r, b))
         return XUI_ERROR_NOT_FOUND;
     if (required_x <= b->line_exact_width &&
         required_offset <= b->line_cutoff) return XUI_OK;

@@ -1107,13 +1107,34 @@ static int leading_overhang(xui_test_hooks hooks, const xui_text_item_t* item, x
     if (result == XUI_OK && item->iTextSize && item->sText[0] == 'X') shape->fWidth += 13;
     return result;
 }
+static void renderer_accept_change(xui_document document, xui_document_renderer renderer,
+    xui_document_change_set changes)
+{
+    xui_document_snapshot snapshot;
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
+        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK);
+    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
+}
+static xui_draw_text_shape_range_spans_proc aligned_draw_spans;
+static uint32_t aligned_last_color;
+static int aligned_record_spans(xui_test_hooks hooks, xui_draw_context draw,
+    const xui_text_shape_t* shape, int start, int end, xui_rect_t rect, uint32_t color,
+    uint32_t flags, float offset, const xui_text_paint_span_t* spans, int count)
+{
+    /* The generic recorder only stores the fallback, not the per-span foreground. */
+    aligned_last_color = count ? spans[count - 1].iColor : color;
+    return aligned_draw_spans(hooks, draw, shape, start, end, rect, color, flags, offset, spans, count);
+}
 static void aligned_rows(int retained)
 {
     xui_test_recorder_t proxy; xui_context context; xui_font font;
     xui_surface target; xui_draw_context draw;
     xuiTestRecorderInit(&proxy);
-    if (retained) xuiTestRecorderEnableRetainedText(&proxy);
-    else { paragraph_base_shape = proxy.hooks.textShape; proxy.hooks.textShape = leading_overhang; }
+    if (retained) {
+        xuiTestRecorderEnableRetainedText(&proxy);
+        aligned_draw_spans = proxy.hooks.drawTextShapeRangeSpans;
+        proxy.hooks.drawTextShapeRangeSpans = aligned_record_spans;
+    } else { paragraph_base_shape = proxy.hooks.textShape; proxy.hooks.textShape = leading_overhang; }
     CHECK(xuiTestCreate(&proxy.hooks, NULL, &context) == XUI_OK);
     CHECK(proxy.hooks.fontLoadFile(&proxy.hooks, &font, "test.ttf", 14, 0) == XUI_OK);
     CHECK(xuiSetDefaultFont(context, font) == XUI_OK &&
@@ -1208,6 +1229,7 @@ static void aligned_rows(int retained)
     /* At a continuation boundary the old last row is kept for rollback.
      * Its replacement must paint the same word gaps as a full layout. */
     {
+        const uint32_t color = XUI_COLOR_RGBA(36, 72, 120, 255);
         char text[32769]; xui_document d; xui_document_transaction t;
         xui_document_snapshot s; xui_document_renderer r;
         xui_doc_attributes_t attrs = {.iAlignment = 3};
@@ -1224,17 +1246,29 @@ static void aligned_rows(int retained)
         CHECK(xuiDocumentRendererSetSnapshot(r, s, NULL) == XUI_OK);
         for (int full = 0; full < 2; full++) {
             CHECK(xuiDocumentRendererLayout(r, 61, 0, full ? 1000000 : 120) == XUI_OK);
+            if (!full) {
+                /* A color change must preserve the prefix for the next two cuts. */
+                xui_document_change_set changes;
+                xui_doc_attributes_t ink = {.iTextColor = color};
+                CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK &&
+                    xuiDocumentTxnSetAttributes(t, id, &ink) == XUI_OK &&
+                    xuiDocumentTxnCommit(t, &changes) == XUI_OK);
+                xuiDocumentTxnRelease(t);
+                renderer_accept_change(d, r, changes);
+            }
             for (int cut = 8192; cut <= 16384; cut *= 2) {
                 xui_doc_position_t pos = position(d, id, cut - 4);
                 xui_doc_rect_t caret, size; int exact;
                 CHECK(xuiDocumentRendererGetCaretRect(r, &pos, &caret) == XUI_OK && caret.x == 40);
                 CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact == full);
                 CHECK(size.width == (retained ? 61 : 74));
+                aligned_last_color = 0;
                 CHECK(proxy.hooks.drawBegin(&proxy.hooks, &draw, target) == XUI_OK);
                 CHECK(xuiDocumentRendererDraw(r, draw, 0, -caret.y, (xui_rect_t){0, 0, 160, 10}, NULL, 0) == XUI_OK);
                 CHECK(proxy.hooks.drawEnd(&proxy.hooks, draw) == XUI_OK);
                 xui_rect_t ink = xuiTestSurfaceGetLastTextRect(target);
-                CHECK(ink.fX == caret.x && ink.fX + ink.fW == 61);
+                CHECK(ink.fX == caret.x && ink.fX + ink.fW == 61 &&
+                    (retained ? aligned_last_color : xuiTestSurfaceGetLastTextColor(target)) == color);
             }
         }
         xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
@@ -1308,14 +1342,6 @@ static void extended_inline_layout(xui_context context, xui_surface target, xui_
         xuiTestSurfaceGetRectFillColorCount(target, highlight) > 0);
     xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
     puts("Extended inline rendering: raised/lowered script carets and themed highlight background passed");
-}
-static void renderer_accept_change(xui_document document, xui_document_renderer renderer,
-    xui_document_change_set changes)
-{
-    xui_document_snapshot snapshot;
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
 }
 static void admonition_title_layout(xui_context context, xui_surface target,
     xui_test_recorder_t* proxy)
@@ -2514,6 +2540,8 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     paragraph = add(txn, 1, XUI_DOC_PARAGRAPH, NULL);
+    add(txn, paragraph, XUI_DOC_TEXT, "Unchanged");
+    paragraph = add(txn, 1, XUI_DOC_PARAGRAPH, NULL);
     text_node = add(txn, paragraph, XUI_DOC_TEXT, "Color-only updates keep ");
     tail = add(txn, paragraph, XUI_DOC_TEXT, ending);
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
@@ -2527,6 +2555,13 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
     CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret_before) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &before) == XUI_OK &&
         before.iShapedBytes > 0);
+    /* Measure the same width change before editing: the recorder can reshape
+     * a joined line even when both underlying text runs are reused. */
+    CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 200) == XUI_OK &&
+        xuiDocumentRendererGetStats(renderer, &after) == XUI_OK);
+    uint64_t rewrap = after.iShapedBytes - before.iShapedBytes;
+    CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK &&
+        xuiDocumentRendererGetStats(renderer, &before) == XUI_OK);
     range.tAnchor = position(document, text_node, 0);
     range.tCaret = position(document, tail, strlen(ending));
     style.iSize = sizeof(style); style.iTextColor = foreground;
@@ -2604,6 +2639,10 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
         proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetLastTextColor(target) == inherited_foreground &&
         xuiTestSurfaceGetRectFillColorCount(target, paragraph_background) > 0);
+    /* Both paragraphs should rewrap at the same cost after successive color changes. */
+    CHECK(xuiDocumentRendererLayout(renderer, 160, 0, 200) == XUI_OK &&
+        xuiDocumentRendererGetStats(renderer, &after) == XUI_OK &&
+        after.iShapedBytes - before.iShapedBytes <= rewrap);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Renderer paint-only text, paragraph and inherited colors retain shaping and refresh pixels");
 }

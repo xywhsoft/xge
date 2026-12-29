@@ -1985,6 +1985,15 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
             }
         }
     }
+    if (rebuild) paint_only = 0;
+    /* A color update retains all shapes. For a local edit, only its block
+     * can discard paint. SetSnapshot preflights untracked replacements on entry. */
+    if (changes && !paint_only) {
+        int status = !rebuild && common_block != SIZE_MAX ?
+            doc_render_block_ready(&r->blocks[common_block], r->group != NULL) :
+            doc_renderer_paint_ready(r);
+        if (status != XUI_OK) return status;
+    }
     if (rebuild) {
         struct xui_document_renderer_t next = {0}; int result;
         next.lifecycle=doc_renderer_root(r); next.context = r->context; next.group = r->group;
@@ -2039,7 +2048,7 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
                 /* Interleaved edits may return to this block. Preview snapshots
                  * can share a revision, so only skip a proven promotion. */
                 if (s->revision != changes->before_revision && block->shaped_revision == s->revision) continue;
-                if (block->shaped_revision == changes->before_revision) block->shaped_revision = s->revision;
+                if (doc_render_shape_current(r, block)) block->shaped_revision = s->revision;
                 for (j = 0; j < block->run_count; j++) {
                     doc_render_run* run = &block->runs[j];
                     doc_node* node = doc_index_get(s->state->index, run->node);
@@ -2072,13 +2081,8 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
                 break;
             } else (void)doc_render_reset_block(r, block, false);
         }
-        /* Preserve shapes for a later width-only reflow, including untouched blocks. */
-        if (paint_only) {
-            DOC_FOR_LAYOUT_BLOCK(r, j)
-                if (r->blocks[j].shaped_revision == changes->before_revision)
-                    r->blocks[j].shaped_revision = s->revision;
-        }
     }
+    if (!paint_only) r->layout_revision = s->revision;
     xuiDocumentSnapshotRetain(s); xuiDocumentSnapshotRelease(r->snapshot); r->snapshot = s;
     xuiDocumentPrepareRelease(r->input); r->input = NULL;
     return XUI_OK;
@@ -2181,7 +2185,7 @@ static int doc_impl_SetMode(xui_document_renderer r, uint32_t mode)
 static bool doc_render_can_reflow(xui_document_renderer r, const doc_render_block* b, float dpi)
 {
     return r->snapshot && (b->measured || b->reflow) && (!b->partial || b->continuation) &&
-        !b->line_partial && b->shaped_revision == r->snapshot->revision &&
+        !b->line_partial && doc_render_shape_current(r, b) &&
         fabsf(b->dpi_scale - dpi) < .001f;
 }
 static int doc_impl_InvalidateObjects(xui_document_renderer r)
@@ -4980,7 +4984,7 @@ static int doc_renderer_call_end(doc_renderer_call_t* call,int status)
 }
 XUI_API int xuiDocumentRendererSetSnapshot(xui_document_renderer r, xui_document_snapshot s, xui_document_change_set changes)
 {
-    doc_renderer_call_t call={0};int status=doc_renderer_call_begin(r,&call,false,true);
+    doc_renderer_call_t call={0};int status=doc_renderer_call_begin(r,&call,false,!changes);
     if(status==XUI_OK)status=doc_impl_SetSnapshot(r,s,changes);
     return doc_renderer_call_end(&call,status);
 }
