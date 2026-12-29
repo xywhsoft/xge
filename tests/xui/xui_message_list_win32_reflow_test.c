@@ -307,10 +307,12 @@ int main(void)
 {
 	char name[64], dll[MAX_PATH];
 	DWORD result = 2;
-	HMODULE module = GetModuleHandleW(L"xge.dll");
-	DWORD length = module ? GetModuleFileNameA(module, dll, sizeof(dll)) : 0;
+	HMODULE module = NULL;
+	if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+	        (LPCWSTR)&xuiMessageListCreate, &module)) return 2;
+	DWORD length = GetModuleFileNameA(module, dll, sizeof(dll));
 	if (!length || length >= sizeof(dll)) return 2;
-	printf("Loaded DLL: %s\n", dll);
+	printf("MessageList module: %s\n", dll);
 	HDESK original = GetThreadDesktop(GetCurrentThreadId());
 	snprintf(name, sizeof(name), "XUI-MessageList-Reflow-%lu", GetCurrentProcessId());
 	HDESK desktop = CreateDesktopA(name, NULL, NULL, 0, GENERIC_ALL, NULL);

@@ -1660,10 +1660,12 @@ int main(int argc, char** argv)
 	else REQUIRE(argc == 1);
 	if (mode == BODY_GEOMETRY || mode == BODY_TEXT) {
 		char dll[MAX_PATH];
-		HMODULE module = GetModuleHandleW(L"xge.dll");
-		DWORD length = module ? GetModuleFileNameA(module, dll, sizeof(dll)) : 0;
+		HMODULE module = NULL;
+		if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		        (LPCWSTR)&xuiMessageListCreate, &module)) return 2;
+		DWORD length = GetModuleFileNameA(module, dll, sizeof(dll));
 		REQUIRE(length && length < sizeof(dll));
-		printf("Loaded DLL: %s\n", dll);
+		printf("MessageList module: %s\n", dll);
 	}
 	rows = calloc((size_t)row_count, sizeof(*rows));
 	REQUIRE(rows);
