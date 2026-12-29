@@ -2253,6 +2253,15 @@ static void renderer_size_after_edits(xui_context context)
             xuiDocumentRendererGetStats(r, &stats) == XUI_OK && stats.iShapedBytes == shaped);
     }
     CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && !exact && size.width == 56);
+    /* Revisit an evicted widest line after two resizes. Its old width is
+     * provisional until the entire document has reflowed. */
+    CHECK(xuiDocumentRendererLayout(r, 100, 0, line / 2) == XUI_OK &&
+        xuiDocumentRendererLayout(r, 28, 0, line / 2) == XUI_OK &&
+        xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && !exact && size.width == 56);
+    CHECK(xuiDocumentRendererLayout(r, 28, 0, 10000) == XUI_OK &&
+        xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact && size.width == 28);
+    CHECK(xuiDocumentRendererLayout(r, 200, 0, 10000) == XUI_OK &&
+        xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact && size.width == 56);
     xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
 }
 static void renderer_inline_style_split_cache(xui_context context)

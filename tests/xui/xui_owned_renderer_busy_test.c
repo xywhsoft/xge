@@ -28,12 +28,36 @@ static void rendererBusyPayload(bool oom,bool lateFailure)
     assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK && p.fontDrops==1);
     assert(xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
 }
+static void rendererBusyDefaultFont(void)
+{
+    LayoutProvider p={0};xui_font font;layoutSetup(&p,&font);
+    xui_font next=fontCreate(p.group,&p.fontDrops,XUI_OK);
+    xui_document_renderer renderer=NULL;
+    xui_document document=rendererDocument();xui_document_snapshot snapshot=NULL;
+    assert(xuiSetDefaultFont(p.context,font)==XUI_OK && xuiDocumentRendererCreate(p.context,NULL,&renderer)==XUI_OK);
+    assert(xuiDocumentAcquireSnapshot(document,&snapshot)==XUI_OK && xuiDocumentRendererSetSnapshot(renderer,snapshot,NULL)==XUI_OK);
+    assert(xuiDocumentRendererLayout(renderer,220,0,400)==XUI_OK && p.shapes>1);
+    assert(xuiSetDefaultFont(p.context,next)==XUI_OK);
+    size_t before=refs(xuiFontOwnership(next));
+    /* The first paint drop makes the next one busy after the font was admitted. */
+    p.dropMakesBusy=true;
+    assert(xuiDocumentRendererInvalidateFonts(renderer)==XUI_ERROR_BUSY);
+    assert(!p.ready && refs(xuiFontOwnership(next))==before);
+    p.ready=true;
+    assert(xuiDocumentRendererInvalidateFonts(renderer)==XUI_OK && refs(xuiFontOwnership(next))==before+1);
+    assert(xuiDocumentRendererReleaseChecked(renderer)==XUI_OK && p.paintDrops==p.shapes);
+    xuiDocumentSnapshotRelease(snapshot);xuiDocumentRelease(document);
+    assert(xuiDestroyChecked(p.context)==XUI_OK && xuiFontReleaseChecked(font)==XUI_OK &&
+        xuiFontReleaseChecked(next)==XUI_OK && p.fontDrops==2);
+    assert(xuiInternalGroupReleaseChecked(p.group)==XUI_OK && drop(&p.owner));
+}
 int main(void)
 {
     const xge_host_xrt_contract_t contract=XGE_HOST_XRT_LOCAL_CONTRACT_INIT;
     assert(xgeHostXrtBind(&contract,resolve,NULL,NULL)==XGE_HOST_XRT_OK && xrtMemDebugEnable(true));
     xmemdebugsnapshot before,after;xrtMemDebugSnapshot(&before);
     rendererBusyPayload(true,false);rendererBusyPayload(false,false);rendererBusyPayload(false,true);
+    rendererBusyDefaultFont();
     xrtClearError();xrtMemDebugSnapshot(&after);assert(before.LiveCount==after.LiveCount && before.LiveBytes==after.LiveBytes);
     puts("renderer: successful busy paint, post-producer OOM, late wait and consuming NULL failure preserve all real carriers");return 0;
 }
