@@ -93,8 +93,7 @@ XUI_API int xuiDocumentEditorSetupToolbar(xui_widget editor, xui_widget toolbar,
 XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
 {
     xui_context context;
-    doc_command_batch batch = {0};
-    int i, count, result;
+    int i, count, result, want_blocks = 0;
     if (!doc_toolbar_valid(editor, toolbar)) return XUI_ERROR_INVALID_ARGUMENT;
     context = xuiWidgetGetContext(editor);
     count = xuiToolbarGetItemCount(toolbar);
@@ -102,7 +101,7 @@ XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
         const xui_toolbar_item_t* item = xuiToolbarGetItem(toolbar, i);
         if (item && item->iType != XUI_TOOLBAR_ITEM_SEPARATOR &&
             item->iValue >= XUI_DOC_EDIT_PARAGRAPH && item->iValue <= XUI_DOC_EDIT_ALIGN_JUSTIFY) {
-            batch.want_blocks = 1; break;
+            want_blocks = 1; break;
         }
     }
     for (i = 0; i < count; i++) {
@@ -115,7 +114,7 @@ XUI_API int xuiDocumentEditorSyncToolbar(xui_widget editor, xui_widget toolbar)
         command = doc_toolbar_lookup((uint32_t)item->iValue);
         if (!command) continue;
         state.iSize = sizeof(state);
-        result = doc_editor_query_item(editor, command->command, &state, &batch);
+        result = doc_editor_query_item(editor, command->command, &state, want_blocks);
         if (result != XUI_OK) return result;
         tooltip = xuiTranslate(context, command->text_id);
         item = xuiToolbarGetItem(toolbar, i);

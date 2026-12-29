@@ -4500,6 +4500,14 @@ static void document_toolbar_cases(xui_context context)
         xuiToolbarIsItemEnabled(toolbar, undo) &&
         xuiToolbarIsItemEnabled(toolbar, bold) &&
         !xuiToolbarGetItemChecked(toolbar, bold));
+    /* The same caret and revision can have different pending marks. */
+    xui_doc_range_t caret = {selection.tCaret, selection.tCaret};
+    CHECK(xuiDocumentViewSetSelection(editor, &caret) == XUI_OK &&
+        xuiDocumentEditorExecuteToolbarItem(editor, toolbar, bold) == XUI_OK &&
+        xuiToolbarGetItemChecked(toolbar, bold) &&
+        xuiDocumentEditorExecuteToolbarItem(editor, toolbar, bold) == XUI_OK &&
+        !xuiToolbarGetItemChecked(toolbar, bold) &&
+        xuiDocumentGetRevision(document) == caret.tCaret.iRevision);
     /* An empty heading contributes block styles even without a marked leaf. */
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_SELECT_ALL) == XUI_OK &&
         xuiDocumentEditorSyncToolbar(editor, toolbar) == XUI_OK &&
