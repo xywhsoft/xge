@@ -2199,7 +2199,7 @@ static void renderer_size_after_edits(xui_context context)
 {
     xui_document d; xui_document_transaction t; xui_document_change_set changes;
     xui_document_snapshot s; xui_document_renderer r;
-    xui_doc_renderer_desc_t desc = {.iSize = sizeof(desc), .iLayoutCacheBudgetBytes = 1024};
+    xui_doc_renderer_desc_t desc = {.iSize = sizeof(desc), .iLayoutCacheBudgetBytes = 1024, .fParagraphGap = 1e-6f};
     xui_doc_rect_t size; int exact; uint64_t widest[2] = {0};
     CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     for (int i = 0; i < 129; i++) {
@@ -2230,8 +2230,29 @@ static void renderer_size_after_edits(xui_context context)
             xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact &&
             size.width == (pass == 0 ? 84 : pass == 2 ? 28 : 56));
     }
-    CHECK(xuiDocumentRendererLayout(r, 200, 0, 100) == XUI_OK &&
-        xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && !exact && size.width == 56);
+    /* Keep one visible line over budget. Refill the emptied middle group,
+     * then evict it in either direction without a size query in between. */
+    xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
+    double line = size.height / 129;
+    CHECK(xuiDocumentRendererLayout(r, 200, line / 4, line / 2) == XUI_OK &&
+        xuiDocumentRendererGetStats(r, &stats) == XUI_OK && stats.iLayoutCacheBytes > stats.iLayoutCacheBudgetBytes);
+    const int rows[] = {64, 128, 64, 0, 64, 128};
+    for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); i++) {
+        double top = (rows[i] + .25) * line;
+        uint64_t evictions = stats.iLayoutCacheEvictions;
+        CHECK(xuiDocumentRendererLayout(r, 200, top, line / 2) == XUI_OK &&
+            xuiDocumentRendererGetStats(r, &stats) == XUI_OK && stats.iLayoutCacheEvictions == evictions + 1);
+    }
+    /* A fractional paragraph gap must not cause reverse trimming to drop
+     * a line that layout just kept at the viewport boundary. */
+    for (int i = 127; i >= 120; i--) {
+        CHECK(xuiDocumentRendererLayout(r, 200, i * line, line) == XUI_OK &&
+            xuiDocumentRendererGetStats(r, &stats) == XUI_OK);
+        uint64_t shaped = stats.iShapedBytes;
+        CHECK(xuiDocumentRendererLayout(r, 200, i * line, line) == XUI_OK &&
+            xuiDocumentRendererGetStats(r, &stats) == XUI_OK && stats.iShapedBytes == shaped);
+    }
+    CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && !exact && size.width == 56);
     xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
 }
 static void renderer_inline_style_split_cache(xui_context context)

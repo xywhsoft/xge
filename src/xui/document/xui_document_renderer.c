@@ -366,7 +366,7 @@ int doc_render_block_ready(const doc_render_block* block,bool managed)
 /* The height tree is followed by a maximum width and a state byte per
  * group. Zero still marks groups that have never owned a layout. */
 enum { DOC_LAYOUT_GROUP = 64 };
-enum { DOC_GROUP_DIRTY = 1, DOC_GROUP_EXACT, DOC_GROUP_PARTIAL };
+enum { DOC_GROUP_DIRTY = 1, DOC_GROUP_EXACT = 2, DOC_GROUP_PARTIAL = 4, DOC_GROUP_UNCACHED = 8 };
 static size_t doc_render_group_count(size_t count)
 {
     return (count + DOC_LAYOUT_GROUP - 1) / DOC_LAYOUT_GROUP;
@@ -802,12 +802,38 @@ static int doc_render_reset_block(xui_document_renderer r, doc_render_block* b, 
     doc_render_dirty_size(r, b);
     return status == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : status;
 }
+static void doc_render_evict(xui_document_renderer r, doc_render_block* b)
+{
+    (void)doc_render_reset_block(r, b, false);
+    r->stats.iLayoutCacheEvictions++;
+}
 static void doc_render_evict_outside(xui_document_renderer r, doc_render_block* b, double y)
 {
     if (b->cache_bytes && (y + b->height <= r->viewport_top ||
-        y >= r->viewport_top + r->viewport_height)) {
-        (void)doc_render_reset_block(r, b, false);
-        r->stats.iLayoutCacheEvictions++;
+        y >= r->viewport_top + r->viewport_height)) doc_render_evict(r, b);
+}
+/* A group may still own busy paint after an eviction. Only a complete
+ * pass can certify that it has no cached blocks. Shaping clears that hint. */
+static void doc_render_trim_blocks(xui_document_renderer r, uint64_t limit,
+    int reverse, size_t first_visible, size_t visible_end)
+{
+    size_t groups = doc_render_group_count(r->count);
+    unsigned char* state = doc_render_layout_groups(r->heights, r->count);
+    for (size_t step = 0; step < groups; step++) {
+        size_t g = reverse ? groups - 1 - step : step;
+        if (!state[g] || (state[g] & DOC_GROUP_UNCACHED)) continue;
+        bool empty = true;
+        size_t first = g * DOC_LAYOUT_GROUP, end = first + DOC_LAYOUT_GROUP;
+        if (end > r->count) end = r->count;
+        for (size_t j = 0; j < end - first; j++) {
+            size_t index = reverse ? end - 1 - j : first + j;
+            doc_render_block* b = &r->blocks[index];
+            if (!b->cache_bytes) continue;
+            if (index < first_visible || index >= visible_end) doc_render_evict(r, b);
+            if (r->cache_bytes <= limit) return;
+            if (b->cache_bytes) empty = false;
+        }
+        if (empty) state[g] |= DOC_GROUP_UNCACHED;
     }
 }
 static void doc_rows_trim_cache(xui_document_renderer r, doc_source_row* n, double y, int reverse)
@@ -2413,7 +2439,7 @@ static int doc_impl_GetActiveSourceRange(xui_document_renderer r, uint64_t* star
 }
 static int doc_impl_Layout(xui_document_renderer r, double width, double top, double height)
 {
-    size_t i, start, visible_bytes = 0; double y; int result, reverse;
+    size_t i, start, first_visible = 0, visible_end = 0, visible_bytes = 0; double y; int result, reverse;
     if (!r || !r->snapshot || !isfinite(width) || !isfinite(top) || !isfinite(height) || width <= 0 || top < 0 || height < 0) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_render_refresh_resources(r); if (result != XUI_OK) return result;
     if (fabs(r->width - width) > .001) {
@@ -2468,27 +2494,22 @@ static int doc_impl_Layout(xui_document_renderer r, double width, double top, do
         result = doc_render_materialize_visible(r, i, block,
             top + height + 128 - y);
         if (result != XUI_OK) return result;
-        if (y + block->height > top && y < top + height) visible_bytes += block->cache_bytes;
+        /* Reuse these exact boundaries when trimming. Summing heights in
+         * reverse can put a fractional line on the other side of the edge. */
+        if (y + block->height > top && y < top + height) {
+            if (!visible_end) first_visible = i;
+            visible_end = i + 1;
+            visible_bytes += block->cache_bytes;
+        }
         y += block->height;
     }
-    if (r->cache_bytes > r->desc.iLayoutCacheBudgetBytes && r->cache_bytes > visible_bytes) {
+    uint64_t limit = r->desc.iLayoutCacheBudgetBytes;
+    if (visible_bytes > limit) limit = visible_bytes;
+    if (r->cache_bytes > limit) {
         if (r->mode == XUI_DOC_SOURCE_TEXT)
             doc_rows_trim_cache(r, r->source_rows, 0, reverse);
-        else if (reverse) {
-            double y = doc_render_height_before(r, r->count);
-            for (i = r->count; i && r->cache_bytes > r->desc.iLayoutCacheBudgetBytes; i--) {
-                doc_render_block* b = &r->blocks[i - 1];
-                y -= b->height;
-                doc_render_evict_outside(r, b, y);
-            }
-        } else {
-            double y = 0;
-            for (i = 0; i < r->count && r->cache_bytes > r->desc.iLayoutCacheBudgetBytes; i++) {
-                doc_render_block* b = &r->blocks[i];
-                doc_render_evict_outside(r, b, y);
-                y += b->height;
-            }
-        }
+        else
+            doc_render_trim_blocks(r, limit, reverse, first_visible, visible_end);
     }
     return XUI_OK;
 }
@@ -2536,18 +2557,19 @@ static int doc_impl_GetSize(xui_document_renderer r, xui_doc_rect_t* size, int* 
         r->size_width = 0; r->size_exact = 1;
         for (size_t g = 0; g < groups; g++) {
             if (!state[g]) { r->size_exact = 0; continue; }
-            if (state[g] == DOC_GROUP_DIRTY) {
+            if (state[g] & DOC_GROUP_DIRTY) {
                 size_t end = (g + 1) * DOC_LAYOUT_GROUP;
                 if (end > r->count) end = r->count;
-                state[g] = DOC_GROUP_EXACT;
+                unsigned char size_state = DOC_GROUP_EXACT;
                 widths[g] = 0;
                 for (size_t i = g * DOC_LAYOUT_GROUP; i < end; i++) {
                     const doc_render_block* b = &r->blocks[i];
-                    if (!b->measured || b->partial || b->line_partial) state[g] = DOC_GROUP_PARTIAL;
+                    if (!b->measured || b->partial || b->line_partial) size_state = DOC_GROUP_PARTIAL;
                     if (b->width > widths[g]) widths[g] = b->width;
                 }
+                state[g] = (state[g] & DOC_GROUP_UNCACHED) | size_state;
             }
-            if (state[g] != DOC_GROUP_EXACT) r->size_exact = 0;
+            if (!(state[g] & DOC_GROUP_EXACT)) r->size_exact = 0;
             if (widths[g] > r->size_width) r->size_width = widths[g];
         }
         r->size_dirty = 0;
