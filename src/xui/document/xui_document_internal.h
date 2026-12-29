@@ -636,6 +636,9 @@ static inline void doc_read_block_fields(doc_block_fields* fields, const doc_sta
     fields->headings |= 1u << (n->kind == XUI_DOC_HEADING ? n->attrs->iHeadingLevel : 0);
     if (s) fields->alignments |= 1u << doc_effective_alignment(s, n);
 }
+/* The caller clears the query and initializes both size fields. */
+int doc_query_text_style(xui_document_snapshot, const xui_doc_range_t*, const int*,
+    xui_doc_text_style_query_t*);
 int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, const int*,
     uint32_t*, uint32_t*, int*, doc_block_fields*);
 int doc_quote_range_can(doc_state*, const xui_doc_range_t*);

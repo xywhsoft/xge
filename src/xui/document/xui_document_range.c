@@ -9,22 +9,24 @@ typedef struct doc_mark_collect {
     uint64_t count, capacity;
     int links;
     /* Readers fold each leaf in place. Only edits need stable target IDs. */
-    int reading, presence_only, has_text;
-    uint32_t common, mixed;
+    enum { DOC_COLLECT_TARGETS, DOC_READ_MARKS, DOC_READ_STYLE_OR_LINK } mode;
+    int presence_only, has_text;
+    uint32_t common, any;
     doc_block_fields* blocks;
     xui_doc_text_style_query_t* style;
     xui_doc_link_info_t* link;
+    const doc_node* previous;
 } doc_mark_collect;
 
-static void doc_inline_read_style_or_link(doc_mark_collect*, doc_state*, doc_node*, int empty);
-static inline void doc_inline_read(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
+static int doc_inline_read_style_or_link(doc_mark_collect*, doc_state*, doc_node*, int empty);
+static inline int doc_inline_read(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
 {
-    if (c->style || c->link) { doc_inline_read_style_or_link(c, state, n, empty); return; }
+    if (c->mode == DOC_READ_STYLE_OR_LINK) return doc_inline_read_style_or_link(c, state, n, empty);
     uint32_t marks = n->attrs->iMarks;
-    if (!c->count++) c->common = marks;
-    c->mixed |= c->common ^ marks;
+    c->any |= marks;
     c->common &= marks;
     c->has_text |= !empty;
+    return c->presence_only && c->has_text ? DOC_VISIT_DONE : XUI_OK;
 }
 
 static int doc_inline_query_kind(const doc_node* node, int links)
@@ -87,10 +89,7 @@ static int doc_mark_visit(doc_state* s, doc_node* n, void* user)
     siblings->left = NULL;
     if (doc_inline_query_kind(n, c->links)) {
         if ((left && left->offset == doc_seq_size(n->text)) || (right && !right->offset)) return XUI_OK;
-        if (c->reading) {
-            doc_inline_read(c, s, n, !n->text && n->kind == XUI_DOC_TEXT);
-            return c->presence_only && c->has_text ? DOC_VISIT_DONE : XUI_OK;
-        }
+        if (c->mode != DOC_COLLECT_TARGETS) return doc_inline_read(c, s, n, !n->text && n->kind == XUI_DOC_TEXT);
         if (c->count == c->capacity) {
             uint64_t capacity = c->capacity ? c->capacity * 2 : 16; doc_mark_target* targets;
             if (capacity < c->capacity || capacity > SIZE_MAX / sizeof(*targets)) return XUI_DOC_ERROR_LIMIT;
@@ -372,21 +371,22 @@ static int doc_read_range(xui_document_snapshot snapshot, const xui_doc_range_t*
     }
     if (range->tAnchor.iKind == XUI_DOC_POSITION_SOURCE) return XUI_DOC_ERROR_DOMAIN;
     c->links = c->link != NULL;
+    c->mode = c->style || c->link ? DOC_READ_STYLE_OR_LINK : DOC_READ_MARKS;
     if (!order) {
         doc_node* n = doc_inline_at_position(snapshot->state, &range->tCaret, c->links);
         if (n && doc_inline_query_kind(n, c->links)) doc_inline_read(c, snapshot->state, n, 0);
         return XUI_OK;
     }
-    c->reading = 1;
     return doc_collect_marks(snapshot->state, range, order, c);
 }
 int doc_query_marks(xui_document_snapshot snapshot, const xui_doc_range_t* range,
     const int* known_order, uint32_t* common, uint32_t* mixed, int* has_text, doc_block_fields* blocks)
 {
-    doc_mark_collect c = {.presence_only = !common};
+    doc_mark_collect c = {.presence_only = !common, .common = UINT32_MAX};
     if (blocks && snapshot->state->profile == XUI_DOCUMENT_RICH) c.blocks = blocks;
     int result = doc_read_range(snapshot, range, known_order, &c);
-    if (common) { *common = c.common; *mixed = c.mixed; }
+    /* An empty range leaves any at zero, so neither result has set bits. */
+    if (common) { *common = c.any & c.common; *mixed = c.any & ~c.common; }
     if (has_text) *has_text = c.has_text;
     return result;
 }
@@ -403,12 +403,13 @@ XUI_API int xuiDocumentSnapshotQueryLink(xui_document_snapshot snapshot, const x
     memset(out, 0, sizeof(*out)); out->iSize = sizeof(*out);
     return doc_read_range(snapshot, range, NULL, &c);
 }
+enum {
+    DOC_TEXT_STYLE_FIELDS = XUI_DOC_TEXT_STYLE_COLOR | XUI_DOC_TEXT_STYLE_BACKGROUND |
+        XUI_DOC_TEXT_STYLE_FONT_SIZE | XUI_DOC_TEXT_STYLE_FONT_FAMILY | XUI_DOC_TEXT_STYLE_LANGUAGE
+};
 int doc_text_style_valid(uint32_t fields, const xui_doc_text_style_t* style)
 {
-    if (!style || style->iSize != sizeof(*style) || !fields ||
-        fields & ~(XUI_DOC_TEXT_STYLE_COLOR | XUI_DOC_TEXT_STYLE_BACKGROUND |
-            XUI_DOC_TEXT_STYLE_FONT_SIZE | XUI_DOC_TEXT_STYLE_FONT_FAMILY |
-            XUI_DOC_TEXT_STYLE_LANGUAGE)) return 0;
+    if (!style || style->iSize != sizeof(*style) || !fields || (fields & ~DOC_TEXT_STYLE_FIELDS)) return 0;
     if (style->iExplicitFields & fields &
         ~(XUI_DOC_TEXT_STYLE_COLOR | XUI_DOC_TEXT_STYLE_BACKGROUND)) return 0;
     if (style->iCurrentColorFields &
@@ -457,48 +458,44 @@ static void doc_text_style_apply(xui_doc_attributes_t* attrs, uint32_t fields,
         memcpy(attrs->sFontFamily, style->sFontFamily, bytes);
     }
 }
-static void doc_text_style_read(xui_doc_text_style_t* style,
-    const doc_state* state, const doc_node* node)
+static int doc_read_text_style(doc_mark_collect* c, doc_state* state, const doc_node* n)
 {
-    xui_doc_attributes_t attrs = doc_effective_text_attrs(state, node);
-    memset(style, 0, sizeof(*style));
-    style->iSize = sizeof(*style);
-    if (attrs.iFlags & XUI_DOC_TEXT_COLOR_CURRENT)
-        style->iCurrentColorFields |= XUI_DOC_TEXT_STYLE_COLOR;
-    else {
-        style->iTextColor = attrs.iTextColor;
-        if (doc_text_color_set(&attrs)) style->iExplicitFields |= XUI_DOC_TEXT_STYLE_COLOR;
+    /* Siblings with identical local attributes inherit the same style. */
+    if (c->previous && c->previous->parent == n->parent && c->previous->attrs == n->attrs)
+        return XUI_OK;
+    c->previous = n;
+    xui_doc_attributes_t attrs = doc_effective_text_attrs(state, n);
+    xui_doc_text_style_query_t* q = c->style;
+    xui_doc_text_style_t* first = &q->tStyle;
+    uint32_t current = 0, literal = 0;
+    if (attrs.iFlags & XUI_DOC_TEXT_COLOR_CURRENT) {
+        current |= XUI_DOC_TEXT_STYLE_COLOR;
+        attrs.iTextColor = 0;
+    } else if (doc_text_color_set(&attrs)) literal |= XUI_DOC_TEXT_STYLE_COLOR;
+    if (attrs.iFlags & XUI_DOC_BACKGROUND_COLOR_CURRENT) {
+        current |= XUI_DOC_TEXT_STYLE_BACKGROUND;
+        attrs.iBackgroundColor = 0;
+    } else if (doc_background_color_set(&attrs)) literal |= XUI_DOC_TEXT_STYLE_BACKGROUND;
+    if (!q->bHasText) {
+        q->bHasText = 1;
+        first->iCurrentColorFields = current;
+        first->iExplicitFields = literal;
+        first->iTextColor = attrs.iTextColor;
+        first->iBackgroundColor = attrs.iBackgroundColor;
+        first->fFontSize = attrs.fFontSize;
+        strcpy(first->sFontFamily, attrs.sFontFamily);
+        strcpy(first->sLanguage, doc_language(attrs.sLanguage));
+        return XUI_OK;
     }
-    if (attrs.iFlags & XUI_DOC_BACKGROUND_COLOR_CURRENT)
-        style->iCurrentColorFields |= XUI_DOC_TEXT_STYLE_BACKGROUND;
-    else {
-        style->iBackgroundColor = attrs.iBackgroundColor;
-        if (doc_background_color_set(&attrs)) style->iExplicitFields |= XUI_DOC_TEXT_STYLE_BACKGROUND;
-    }
-    style->fFontSize = attrs.fFontSize;
-    memcpy(style->sFontFamily, attrs.sFontFamily, strlen(attrs.sFontFamily) + 1);
-    strcpy(style->sLanguage, doc_language(attrs.sLanguage));
-}
-static uint32_t doc_text_style_differences(const xui_doc_text_style_t* a,
-    const xui_doc_text_style_t* b)
-{
-    uint32_t mixed = 0;
-    if (a->iTextColor != b->iTextColor ||
-        !!(a->iCurrentColorFields & XUI_DOC_TEXT_STYLE_COLOR) !=
-            !!(b->iCurrentColorFields & XUI_DOC_TEXT_STYLE_COLOR) ||
-        !!(a->iExplicitFields & XUI_DOC_TEXT_STYLE_COLOR) !=
-            !!(b->iExplicitFields & XUI_DOC_TEXT_STYLE_COLOR))
-        mixed |= XUI_DOC_TEXT_STYLE_COLOR;
-    if (a->iBackgroundColor != b->iBackgroundColor ||
-        !!(a->iCurrentColorFields & XUI_DOC_TEXT_STYLE_BACKGROUND) !=
-            !!(b->iCurrentColorFields & XUI_DOC_TEXT_STYLE_BACKGROUND) ||
-        !!(a->iExplicitFields & XUI_DOC_TEXT_STYLE_BACKGROUND) !=
-            !!(b->iExplicitFields & XUI_DOC_TEXT_STYLE_BACKGROUND))
-        mixed |= XUI_DOC_TEXT_STYLE_BACKGROUND;
-    if (a->fFontSize != b->fFontSize) mixed |= XUI_DOC_TEXT_STYLE_FONT_SIZE;
-    if (strcmp(a->sFontFamily, b->sFontFamily)) mixed |= XUI_DOC_TEXT_STYLE_FONT_FAMILY;
-    if (!doc_language_equal(a->sLanguage, b->sLanguage)) mixed |= XUI_DOC_TEXT_STYLE_LANGUAGE;
-    return mixed;
+    uint32_t mixed = q->iMixedFields | (first->iCurrentColorFields ^ current) |
+        (first->iExplicitFields ^ literal);
+    if (first->iTextColor != attrs.iTextColor) mixed |= XUI_DOC_TEXT_STYLE_COLOR;
+    if (first->iBackgroundColor != attrs.iBackgroundColor) mixed |= XUI_DOC_TEXT_STYLE_BACKGROUND;
+    if (first->fFontSize != attrs.fFontSize) mixed |= XUI_DOC_TEXT_STYLE_FONT_SIZE;
+    if (strcmp(first->sFontFamily, attrs.sFontFamily)) mixed |= XUI_DOC_TEXT_STYLE_FONT_FAMILY;
+    if (!doc_language_equal(first->sLanguage, attrs.sLanguage)) mixed |= XUI_DOC_TEXT_STYLE_LANGUAGE;
+    q->iMixedFields = mixed;
+    return mixed == DOC_TEXT_STYLE_FIELDS ? DOC_VISIT_DONE : XUI_OK;
 }
 XUI_API int xuiDocumentTxnSetTextStyle(xui_document_transaction t, const xui_doc_range_t* range,
     uint32_t fields, const xui_doc_text_style_t* style)
@@ -641,43 +638,39 @@ XUI_API int xuiDocumentTxnClearFormatting(xui_document_transaction t,
     doc_free(c.targets);
     return result == XUI_OK ? result : doc_txn_fail(t, result);
 }
-static void doc_inline_read_style_or_link(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
+static int doc_inline_read_style_or_link(doc_mark_collect* c, doc_state* state, doc_node* n, int empty)
 {
     /* Interior empty text contributes marks, but no text style or link.
      * A collapsed caret still inherits all three from its adjacent run. */
-    if (empty) return;
-    if (c->style) {
-        xui_doc_text_style_t current;
-        if (!c->style->bHasText) {
-            doc_text_style_read(&c->style->tStyle, state, n);
-            c->style->bHasText = 1;
-        } else {
-            doc_text_style_read(&current, state, n);
-            c->style->iMixedFields |= doc_text_style_differences(&c->style->tStyle, &current);
-        }
-    } else {
-        xui_doc_link_info_t* out = c->link;
-        int linked = !!(n->attrs->iMarks & XUI_DOC_LINK);
-        if (out->bMixed && !out->bLinked) return;
-        const char* uri = doc_string(n->kind == XUI_DOC_IMAGE ? n->link_target : n->resource);
-        const char* title = doc_string(n->kind == XUI_DOC_IMAGE ? n->link_title : n->title);
-        if (!c->count++) {
-            out->bLinked = linked;
-            if (linked) { out->sUri = uri; out->sTitle = title; }
-        } else if (linked != out->bLinked || (linked && !out->bMixed &&
-            (strcmp(uri, out->sUri) || strcmp(title, out->sTitle)))) {
-            out->bMixed = 1; out->bLinked &= linked;
-            out->sUri = out->sTitle = NULL;
-        }
+    if (empty) return XUI_OK;
+    if (c->style) return doc_read_text_style(c, state, n);
+    xui_doc_link_info_t* out = c->link;
+    int linked = !!(n->attrs->iMarks & XUI_DOC_LINK);
+    const char* uri = doc_string(n->kind == XUI_DOC_IMAGE ? n->link_target : n->resource);
+    const char* title = doc_string(n->kind == XUI_DOC_IMAGE ? n->link_title : n->title);
+    if (!c->count++) {
+        out->bLinked = linked;
+        if (linked) { out->sUri = uri; out->sTitle = title; }
+    } else if (linked != out->bLinked || (linked && !out->bMixed &&
+        (strcmp(uri, out->sUri) || strcmp(title, out->sTitle)))) {
+        out->bMixed = 1; out->bLinked &= linked;
+        out->sUri = out->sTitle = NULL;
+        if (!out->bLinked) return DOC_VISIT_DONE;
     }
+    return XUI_OK;
+}
+int doc_query_text_style(xui_document_snapshot snapshot, const xui_doc_range_t* range,
+    const int* known_order, xui_doc_text_style_query_t* out)
+{
+    doc_mark_collect c = {.style = out};
+    return doc_read_range(snapshot, range, known_order, &c);
 }
 XUI_API int xuiDocumentSnapshotQueryTextStyle(xui_document_snapshot snapshot, const xui_doc_range_t* range,
     xui_doc_text_style_query_t* out)
 {
-    doc_mark_collect c = {.style = out};
     if (!snapshot || !range || !out || out->iSize != sizeof(*out)) return XUI_ERROR_INVALID_ARGUMENT;
     memset(out, 0, sizeof(*out)); out->iSize = sizeof(*out); out->tStyle.iSize = sizeof(out->tStyle);
-    return doc_read_range(snapshot, range, NULL, &c);
+    return doc_query_text_style(snapshot, range, NULL, out);
 }
 typedef struct doc_plain { char* text; uint64_t size, capacity; int error; } doc_plain;
 static void doc_plain_append(doc_plain* b, const char* s, uint64_t size)

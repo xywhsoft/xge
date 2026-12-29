@@ -996,12 +996,21 @@ static void text_style_editor_cases(xui_context context)
     CHECK(xuiDocumentSnapshotFind(snapshot, XUI_DOC_SEMANTIC, "bc", 2,
         NULL, &selection, 1, &found) == XUI_OK && found == 1);
     xuiDocumentSnapshotRelease(snapshot);
+    selection = (xui_doc_range_t){selection.tCaret, selection.tAnchor};
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
+    state.iSize = sizeof(state);
+    CHECK(xuiDocumentEditorQueryTextStyle(editor, &state) == XUI_OK &&
+        state.tQuery.bHasText && !state.tQuery.tStyle.fFontSize);
     style.iSize = sizeof(style); style.iTextColor = 0x335577ffu;
     style.iBackgroundColor = 0xffeeddffu; style.fFontSize = 24;
     strcpy(style.sFontFamily, "Test family");
     CHECK(xuiDocumentEditorSetTextStyle(editor, 15, &style) == XUI_OK);
-    state.iSize = sizeof(state);
+    int order;
+    CHECK(xuiDocumentViewGetSelection(editor, &selection) == XUI_OK &&
+        xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK);
+    CHECK(xuiDocumentSnapshotComparePositions(snapshot, &selection.tAnchor,
+        &selection.tCaret, &order) == XUI_OK && order > 0);
+    xuiDocumentSnapshotRelease(snapshot);
     CHECK(xuiDocumentEditorQueryTextStyle(editor, &state) == XUI_OK &&
         state.bEnabled && state.tQuery.bHasText && !state.tQuery.iMixedFields &&
         state.tQuery.tStyle.iTextColor == style.iTextColor &&
@@ -1018,12 +1027,17 @@ static void text_style_editor_cases(xui_context context)
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
     CHECK(xuiDocumentEditorQueryTextStyle(editor, &state) == XUI_OK &&
         state.bEnabled && state.tQuery.iMixedFields == 15);
+    state.tQuery.iMixedFields = 0;
+    CHECK(xuiDocumentEditorQueryTextStyle(editor, &state) == XUI_OK &&
+        state.tQuery.iMixedFields == 15);
     CHECK(xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK);
     CHECK(xuiDocumentSnapshotFind(snapshot, XUI_DOC_SEMANTIC, "a", 1,
         NULL, &selection, 1, &found) == XUI_OK && found == 1);
     xuiDocumentSnapshotRelease(snapshot);
     selection.tAnchor = selection.tCaret;
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
+    CHECK(xuiDocumentEditorQueryTextStyle(editor, &state) == XUI_OK &&
+        !state.tQuery.iMixedFields && !state.tQuery.tStyle.fFontSize);
     style.iTextColor = 0xaa4422ffu; style.fFontSize = 18;
     CHECK(xuiDocumentEditorSetTextStyle(editor,
         XUI_DOC_TEXT_STYLE_COLOR | XUI_DOC_TEXT_STYLE_FONT_SIZE, &style) == XUI_OK);

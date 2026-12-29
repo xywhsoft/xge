@@ -78,6 +78,7 @@ typedef struct doc_editor_data {
     double vertical_goal_x, vertical_layout_width;
     int vertical_goal_active;
     doc_command_cache commands;
+    xui_doc_text_style_query_t queried_style; /* Zero iSize invalidates the value without clearing its strings. */
 } doc_editor_data;
 static void doc_editor_retire_inputs(doc_editor_data*);
 static void doc_editor_forget_input(doc_editor_data*);
@@ -487,6 +488,18 @@ static int doc_editor_commit_ex(doc_editor_data* e, xui_document_transaction t, 
 static int doc_editor_commit(doc_editor_data* e, xui_document_transaction t, const xui_doc_range_t* after)
 {
     return doc_editor_commit_ex(e, t, after, DOC_EDITOR_COMMIT_REVEAL);
+}
+static int doc_editor_commit_mapped(doc_editor_data* e, xui_document_transaction t)
+{
+    struct xui_doc_change_set_t changes = {0};
+    xui_doc_range_t after; int mapping, result;
+    changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
+    changes.before_revision = changes.after_revision = t->base_revision;
+    changes.ops = t->ops; changes.count = t->count;
+    result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
+    if (result == XUI_OK)
+        result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);
+    return result == XUI_OK ? doc_editor_commit(e, t, &after) : result;
 }
 static void doc_editor_retire_inputs(doc_editor_data* e)
 {
@@ -1367,7 +1380,7 @@ static int doc_editor_inline_format_available(doc_editor_data* e, int order)
 }
 static int doc_editor_set_marks(doc_editor_data* e, uint32_t set, uint32_t clear)
 {
-    xui_document_transaction t = NULL; xui_doc_range_t after; int order, result;
+    xui_document_transaction t = NULL; int order, result;
     if ((set | clear) & XUI_DOC_LINK) return XUI_ERROR_UNSUPPORTED;
     if (doc_editor_blocked(e)) return XUI_DOC_ERROR_BUSY;
     if (e->desc.bReadOnly || e->view.renderer->mode != XUI_DOC_VISUAL) return XUI_ERROR_UNSUPPORTED;
@@ -1383,15 +1396,8 @@ static int doc_editor_set_marks(doc_editor_data* e, uint32_t set, uint32_t clear
         e->pending_set = (e->pending_set | set) & ~clear; e->pending_clear = (e->pending_clear | clear) & ~set; e->has_pending_marks = 1; return XUI_OK;
     }
     result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
-    after = e->view.selection; result = xuiDocumentTxnSetMarks(t, &after, set, clear);
-    if (result == XUI_OK) {
-        struct xui_doc_change_set_t changes = {0}; int mapping;
-        changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
-        changes.before_revision = changes.after_revision = t->base_revision; changes.ops = t->ops; changes.count = t->count;
-        result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
-        if (result == XUI_OK) result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);
-        if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-    }
+    result = xuiDocumentTxnSetMarks(t, &e->view.selection, set, clear);
+    if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
     xuiDocumentTxnRelease(t); return result;
 }
 XUI_API int xuiDocumentEditorSetMarks(xui_widget w, uint32_t set, uint32_t clear)
@@ -1420,6 +1426,26 @@ static void doc_editor_style_overlay(xui_doc_text_style_t* target, uint32_t fiel
         memcpy(target->sFontFamily, value->sFontFamily, bytes);
     }
 }
+static int doc_editor_selection_order(doc_editor_data* e, int* order, doc_command_cache** out)
+{
+    xui_document_renderer r = e->view.renderer;
+    doc_command_cache* cache = out && !e->input && !r->input && r->mode == XUI_DOC_VISUAL ?
+        &e->commands : NULL;
+    if (out) *out = cache;
+    if (cache && r->snapshot &&
+        cache->selection.tAnchor.iDocumentId == r->snapshot->identity &&
+        cache->selection.tAnchor.iRevision == r->snapshot->revision &&
+        !memcmp(&cache->selection, &e->view.selection, sizeof(cache->selection))) {
+        *order = cache->order;
+        return XUI_OK;
+    }
+    int result = doc_render_compare(r, &e->view.selection.tAnchor, &e->view.selection.tCaret, order);
+    if (result == XUI_OK && cache) {
+        *cache = (doc_command_cache){.selection = e->view.selection, .order = *order};
+        e->queried_style.iSize = 0;
+    }
+    return result;
+}
 XUI_API int xuiDocumentEditorQueryTextStyle(xui_widget w, xui_doc_editor_text_style_state_t* state)
 {
     doc_editor_data* e = doc_editor_get(w); int result, order;
@@ -1436,10 +1462,16 @@ XUI_API int xuiDocumentEditorQueryTextStyle(xui_widget w, xui_doc_editor_text_st
     else if (e->view.document->state->profile != XUI_DOCUMENT_RICH)
         state->iDisabledReason = XUI_DOC_ERROR_UNREPRESENTABLE;
     if (state->iDisabledReason) return XUI_OK;
-    result = xuiDocumentSnapshotQueryTextStyle(e->view.renderer->snapshot, &e->view.selection, &state->tQuery);
+    doc_command_cache* cache;
+    result = doc_editor_selection_order(e, &order, &cache);
     if (result != XUI_OK) return result;
-    result = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor, &e->view.selection.tCaret, &order);
-    if (result != XUI_OK) return result;
+    if (cache && e->queried_style.iSize) state->tQuery = e->queried_style;
+    else {
+        result = doc_query_text_style(e->view.renderer->snapshot, &e->view.selection,
+            e->view.renderer->input ? NULL : &order, &state->tQuery);
+        if (result != XUI_OK) return result;
+        if (cache) e->queried_style = state->tQuery;
+    }
     if (!order && e->pending_clear_format) {
         char language[256];
         strcpy(language, state->tQuery.tStyle.sLanguage);
@@ -1461,7 +1493,7 @@ XUI_API int xuiDocumentEditorSetTextStyle(xui_widget w, uint32_t fields,
     const xui_doc_text_style_t* style)
 {
     doc_editor_data* e = doc_editor_get(w); xui_document_transaction t = NULL;
-    xui_doc_range_t after; int result, order;
+    int result, order;
     if (!e || !doc_text_style_valid(fields, style)) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_editor_api_busy(e) || doc_editor_blocked(e)) return XUI_DOC_ERROR_BUSY;
     if (e->desc.bReadOnly || e->view.renderer->mode != XUI_DOC_VISUAL) return XUI_ERROR_UNSUPPORTED;
@@ -1476,17 +1508,8 @@ XUI_API int xuiDocumentEditorSetTextStyle(xui_widget w, uint32_t fields,
         return XUI_OK;
     }
     result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
-    after = e->view.selection;
-    result = xuiDocumentTxnSetTextStyle(t, &after, fields, style);
-    if (result == XUI_OK) {
-        struct xui_doc_change_set_t changes = {0}; int mapping;
-        changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
-        changes.before_revision = changes.after_revision = t->base_revision;
-        changes.ops = t->ops; changes.count = t->count;
-        result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
-        if (result == XUI_OK) result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);
-        if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-    }
+    result = xuiDocumentTxnSetTextStyle(t, &e->view.selection, fields, style);
+    if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
     xuiDocumentTxnRelease(t); return result;
 }
 XUI_API int xuiDocumentEditorInsertLink(xui_widget w, const char* label, uint64_t label_bytes,
@@ -1510,7 +1533,7 @@ XUI_API int xuiDocumentEditorInsertLink(xui_widget w, const char* label, uint64_
 XUI_API int xuiDocumentEditorSetLink(xui_widget w, const char* uri, const char* title)
 {
     doc_editor_data* e = doc_editor_get(w); xui_document_transaction t = NULL;
-    xui_doc_range_t after; int order, result;
+    int order, result;
     if (!e) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_editor_api_busy(e) || doc_editor_blocked(e)) return XUI_DOC_ERROR_BUSY;
     if (e->desc.bReadOnly || e->view.renderer->mode != XUI_DOC_VISUAL) return XUI_ERROR_UNSUPPORTED;
@@ -1520,16 +1543,8 @@ XUI_API int xuiDocumentEditorSetLink(xui_widget w, const char* uri, const char* 
     if (!order) return uri && *uri ? xuiDocumentEditorInsertLink(w, uri, strlen(uri), uri, title) : XUI_ERROR_UNSUPPORTED;
     doc_editor_break_group(e);
     result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
-    after = e->view.selection; result = xuiDocumentTxnSetLink(t, &after, uri, title);
-    if (result == XUI_OK) {
-        struct xui_doc_change_set_t changes = {0}; int mapping;
-        changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
-        changes.before_revision = changes.after_revision = t->base_revision;
-        changes.ops = t->ops; changes.count = t->count;
-        result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
-        if (result == XUI_OK) result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);
-        if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-    }
+    result = xuiDocumentTxnSetLink(t, &e->view.selection, uri, title);
+    if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
     xuiDocumentTxnRelease(t); return result;
 }
 XUI_API int xuiDocumentEditorInsertImage(xui_widget w, const xui_doc_image_desc_t* image)
@@ -1596,27 +1611,15 @@ XUI_API int xuiDocumentEditorSetCodeBlockLanguage(xui_widget w,
     xui_doc_node_id code_id, const char* language)
 {
     doc_editor_data* e = doc_editor_get(w); xui_document_transaction t = NULL;
-    xui_doc_range_t after; int mapping, result;
+    int result;
     if (!e || !code_id) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_editor_api_busy(e) || doc_editor_blocked(e)) return XUI_DOC_ERROR_BUSY;
     if (e->desc.bReadOnly || e->view.renderer->mode != XUI_DOC_VISUAL) return XUI_ERROR_UNSUPPORTED;
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
     doc_editor_cancel_composition(e); doc_editor_break_group(e);
     result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
-    after = e->view.selection;
     result = xuiDocumentTxnSetCodeBlockLanguage(t, code_id, language);
-    if (result == XUI_OK) {
-        struct xui_doc_change_set_t changes = {0};
-        changes.before = t->base; changes.after = t->draft;
-        changes.identity = t->document->identity;
-        changes.before_revision = changes.after_revision = t->base_revision;
-        changes.ops = t->ops; changes.count = t->count;
-        result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor,
-            &after.tAnchor, &mapping);
-        if (result == XUI_OK) result = xuiDocumentMapPosition(&changes,
-            &e->view.selection.tCaret, &after.tCaret, &mapping);
-        if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-    }
+    if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
     xuiDocumentTxnRelease(t); return result;
 }
 XUI_API int xuiDocumentEditorInsertRule(xui_widget w)
@@ -1720,31 +1723,22 @@ XUI_API int xuiDocumentEditorUpdateImage(xui_widget w, xui_doc_node_id image_id,
     const xui_doc_image_desc_t* image)
 {
     doc_editor_data* e = doc_editor_get(w); xui_document_transaction t = NULL;
-    xui_doc_range_t after; int mapping, result;
+    int result;
     if (!e || !image) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_editor_api_busy(e) || doc_editor_blocked(e)) return XUI_DOC_ERROR_BUSY;
     if (e->desc.bReadOnly || e->view.renderer->mode != XUI_DOC_VISUAL) return XUI_ERROR_UNSUPPORTED;
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
     doc_editor_cancel_composition(e); doc_editor_break_group(e);
     result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
-    after = e->view.selection;
     result = xuiDocumentTxnUpdateImage(t, image_id, image);
-    if (result == XUI_OK) {
-        struct xui_doc_change_set_t changes = {0};
-        changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
-        changes.before_revision = changes.after_revision = t->base_revision;
-        changes.ops = t->ops; changes.count = t->count;
-        result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
-        if (result == XUI_OK) result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);
-        if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-    }
+    if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
     xuiDocumentTxnRelease(t); return result;
 }
 XUI_API int xuiDocumentEditorUpdateObjectSource(xui_widget w,
     xui_doc_node_id object_id, const char* utf8, uint64_t bytes)
 {
     doc_editor_data* e = doc_editor_get(w); xui_document_transaction t = NULL;
-    doc_node* object; xui_doc_range_t after; int mapping, result;
+    doc_node* object; int result;
     if (!e || !object_id || (!utf8 && bytes) || bytes >= SIZE_MAX ||
         !doc_utf8(utf8, bytes) || (bytes && memchr(utf8, 0, (size_t)bytes)))
         return XUI_ERROR_INVALID_ARGUMENT;
@@ -1758,18 +1752,9 @@ XUI_API int xuiDocumentEditorUpdateObjectSource(xui_widget w,
         object->kind != XUI_DOC_HTML && object->kind != XUI_DOC_CODE_BLOCK)) {
         xuiDocumentTxnRelease(t); return XUI_ERROR_INVALID_ARGUMENT;
     }
-    after = e->view.selection;
     result = xuiDocumentTxnReplaceText(t, object_id, 0, doc_seq_size(object->text),
         utf8 ? utf8 : "", bytes);
-    if (result == XUI_OK) {
-        struct xui_doc_change_set_t changes = {0};
-        changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
-        changes.before_revision = changes.after_revision = t->base_revision;
-        changes.ops = t->ops; changes.count = t->count;
-        result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
-        if (result == XUI_OK) result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);
-        if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-    }
+    if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
     xuiDocumentTxnRelease(t); return result;
 }
 XUI_API int xuiDocumentEditorSetReadOnly(xui_widget w, int read_only)
@@ -1849,21 +1834,14 @@ XUI_API int xuiDocumentEditorReplaceAllEx(xui_widget w,
     const char* replacement, uint64_t replacement_bytes, uint32_t flags,
     const xui_doc_range_t* scope, uint64_t* replaced)
 {
-    doc_editor_data* e = doc_editor_get(w); xui_document_transaction t = NULL; xui_doc_range_t after; uint64_t count; int result, mapping;
+    doc_editor_data* e = doc_editor_get(w); xui_document_transaction t = NULL; uint64_t count; int result;
     if (replaced) *replaced = 0;
     if (!e || !replaced) return XUI_ERROR_INVALID_ARGUMENT;
     if (doc_editor_api_busy(e) || doc_editor_blocked(e)) return XUI_DOC_ERROR_BUSY;
     doc_editor_break_group(e); doc_editor_cancel_composition(e); result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
     result = xuiDocumentTxnReplaceAllEx(t, pattern, pattern_bytes,
         replacement, replacement_bytes, flags, scope, &count);
-    if (result == XUI_OK) {
-        struct xui_doc_change_set_t changes = {0};
-        changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
-        changes.before_revision = changes.after_revision = t->base_revision; changes.ops = t->ops; changes.count = t->count;
-        result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
-        if (result == XUI_OK) result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);
-        if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-    }
+    if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
     if (result == XUI_OK) *replaced = count;
     xuiDocumentTxnRelease(t); return result;
 }
@@ -2599,18 +2577,9 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
     int order, result;
     memset(state, 0, sizeof(*state)); state->iSize = sizeof(*state);
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
-    doc_command_cache* cache = !spacing && !e->input && !e->view.renderer->input &&
-        e->view.renderer->mode == XUI_DOC_VISUAL ? &e->commands : NULL;
-    if (cache && e->view.renderer->snapshot &&
-        cache->selection.tAnchor.iDocumentId == e->view.renderer->snapshot->identity &&
-        cache->selection.tAnchor.iRevision == e->view.renderer->snapshot->revision &&
-        !memcmp(&cache->selection, &e->view.selection, sizeof(cache->selection))) {
-        order = cache->order;
-    } else {
-        result = doc_render_compare(e->view.renderer, &e->view.selection.tAnchor, &e->view.selection.tCaret, &order);
-        if (result != XUI_OK) return result;
-        if (cache) *cache = (doc_command_cache){.selection = e->view.selection, .order = order};
-    }
+    doc_command_cache* cache = NULL;
+    result = doc_editor_selection_order(e, &order, spacing ? NULL : &cache);
+    if (result != XUI_OK) return result;
     state->bEnabled = 1;
     if (doc_editor_blocked(e) && command != XUI_DOC_EDIT_COPY && command != XUI_DOC_EDIT_SELECT_ALL) state->iDisabledReason = XUI_DOC_ERROR_BUSY;
     else if (command < XUI_DOC_EDIT_UNDO || command > XUI_DOC_EDIT_TOGGLE_TASK) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
@@ -3099,7 +3068,6 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, const xui_ev
     switch (command) {
     case XUI_DOC_EDIT_CLEAR_FORMATTING: {
         xui_doc_command_state_t state = {0}; xui_document_transaction t = NULL;
-        xui_doc_range_t after; struct xui_doc_change_set_t changes = {0}; int mapping;
         result = doc_editor_query_command(e, command, &state);
         if (result != XUI_OK) return result;
         if (!state.bEnabled) return state.iDisabledReason;
@@ -3116,17 +3084,7 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, const xui_ev
         }
         result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
         result = xuiDocumentTxnClearFormatting(t, &e->view.selection);
-        if (result == XUI_OK) {
-            changes.before = t->base; changes.after = t->draft;
-            changes.identity = t->document->identity;
-            changes.before_revision = changes.after_revision = t->base_revision;
-            changes.ops = t->ops; changes.count = t->count;
-            result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor,
-                &after.tAnchor, &mapping);
-            if (result == XUI_OK) result = xuiDocumentMapPosition(&changes,
-                &e->view.selection.tCaret, &after.tCaret, &mapping);
-            if (result == XUI_OK) result = doc_editor_commit(e, t, &after);
-        }
+        if (result == XUI_OK) result = doc_editor_commit_mapped(e, t);
         xuiDocumentTxnRelease(t);
         if (result == XUI_OK && xuiInternalWidgetIsValid(w)) {
             e->has_pending_marks = e->pending_clear_format = 0;
