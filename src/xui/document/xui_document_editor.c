@@ -3321,7 +3321,7 @@ static int doc_editor_composition(doc_editor_data* e, const xui_event_t* event)
         result = doc_render_set_web_provider(renderer, e->view.renderer->web_provider,
             doc_view_web_objects_changed, e->view.widget);
 #endif
-    if (result == XUI_OK) result = xuiDocumentRendererSetMode(renderer, e->view.renderer->mode);
+    if (result == XUI_OK) result = doc_render_set_mode(renderer, e->view.renderer->mode, &caret);
     if (result == XUI_OK) result = xuiDocumentRendererSetSnapshot(renderer, snapshot, NULL);
     if (result == XUI_OK && preview) result = xuiDocumentRendererSetSourceInput(renderer, preview);
     if (result == XUI_OK && e->view.renderer->mode == XUI_DOC_LIVE_MARKDOWN) result = xuiDocumentRendererSetActivePosition(renderer, &caret);

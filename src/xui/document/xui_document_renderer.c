@@ -449,7 +449,6 @@ XUI_API bool xuiDocumentRendererTraceOwnership(xui_document_renderer r,xrtowners
 
 static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s, xui_document_change_set changes);
 static int doc_impl_SetSourceInput(xui_document_renderer r, xui_document_prepare p);
-static int doc_impl_SetMode(xui_document_renderer r, uint32_t mode);
 static int doc_impl_InvalidateObjects(xui_document_renderer r);
 static int doc_impl_InvalidateFonts(xui_document_renderer r);
 static int doc_impl_SetActivePosition(xui_document_renderer r, const xui_doc_position_t* p);
@@ -1342,42 +1341,31 @@ static int doc_render_collect_live(xui_document_renderer r)
 {
     doc_state* s = r->snapshot->state; doc_node* root = doc_index_get(s->index, DOC_ROOT);
     uint64_t count = doc_seq_size(root->children), size = doc_seq_size(s->source);
-    uint64_t input_size = doc_seq_size(doc_render_source(r)), i, active = 0, previous_end = 0;
-    doc_live_partition* starts = NULL; int result = XUI_OK, fallback = 0;
+    uint64_t input_size = doc_seq_size(doc_render_source(r)), i, active = 0;
+    doc_live_partition* starts = NULL; int result = XUI_OK, ordered = 1;
     if (count > SIZE_MAX / sizeof(*starts) - 1 || size >= SIZE_MAX || input_size >= SIZE_MAX) return XUI_DOC_ERROR_LIMIT;
-    starts = calloc((size_t)count + 1, sizeof(*starts));
-    if (!starts) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }
-    for (i = 0; i < count; i++) {
-        doc_node* n = doc_index_get(s->index, doc_seq_get_id(root->children, i)); uint64_t start;
-        doc_node_source_range range; doc_node_source_range_get(s, n, &range);
-        if (range.syntax_start == DOC_NONE || range.syntax_end == DOC_NONE || range.syntax_start > range.syntax_end || range.syntax_end > size) { fallback = 1; break; }
-        start = range.syntax_start;
-        starts[i] = (doc_live_partition){start, range.syntax_end, n->id};
-    }
-    if (!fallback && count) {
-        qsort(starts, (size_t)count, sizeof(*starts), doc_live_order);
-        for (i = 0; i < count; i++) {
-            if (i && (starts[i].start <= starts[i - 1].start || starts[i].start < previous_end)) { fallback = 1; break; }
-            previous_end = starts[i].end;
-        }
-        starts[0].start = 0;
-    }
-    starts[count].start = size;
     r->active_source = r->active_source < input_size ? r->active_source : input_size;
-    if (!fallback && count && r->input && !r->live_pending_full) {
-        for (i = 0; i < count && starts[i].node != r->live_active_node; i++) {}
-        if (i == count || starts[i + 1].start != r->live_base_end ||
-            starts[i].start > r->live_end || r->live_end > input_size) fallback = 1;
-        else active = i;
+    if (r->live_pending_full || !count) goto source;
+    starts = malloc(((size_t)count + 1) * sizeof(*starts));
+    if (!starts) return XUI_ERROR_OUT_OF_MEMORY;
+    for (i = 0; i < count; i++) {
+        doc_node* n = doc_index_get(s->index, doc_seq_get_id(root->children, i));
+        doc_node_source_range range; doc_node_source_range_get(s, n, &range);
+        if (range.syntax_start == DOC_NONE || range.syntax_end == DOC_NONE ||
+            range.syntax_start > range.syntax_end || range.syntax_end > size) goto source;
+        if (i && range.syntax_start < starts[i - 1].start) ordered = 0;
+        starts[i] = (doc_live_partition){range.syntax_start, range.syntax_end, n->id};
     }
-    r->live_fallback = fallback || r->live_pending_full;
-    if (r->live_fallback || !count) {
-        r->live_pending_full = !!r->input;
-        r->live_start = 0; r->live_end = input_size;
-        result = doc_render_collect_source_range(r, 0, input_size); goto done;
+    /* Footnotes can be stored in a different order from their definitions. */
+    if (!ordered) qsort(starts, (size_t)count, sizeof(*starts), doc_live_order);
+    for (i = 0; i < count; i++) {
+        if (i && (starts[i].start <= starts[i - 1].start || starts[i].start < starts[i - 1].end)) goto source;
+        if (r->input ? starts[i].node == r->live_active_node : starts[i].start <= r->active_source) active = i;
     }
+    starts[0].start = 0; starts[count].start = size;
+    if (r->input && (starts[active].node != r->live_active_node || starts[active + 1].start != r->live_base_end ||
+        starts[active].start > r->live_end || r->live_end > input_size)) goto source;
     if (!r->input) {
-        for (i = 1; i < count; i++) if (starts[i].start <= r->active_source) active = i;
         r->live_end = starts[active + 1].start;
         r->live_base_end = r->live_end;
         r->live_active_node = starts[active].node;
@@ -1401,8 +1389,13 @@ static int doc_render_collect_live(xui_document_renderer r)
             }
         }
     }
-done:
     free(starts); return result;
+source:
+    free(starts);
+    r->live_fallback = count != 0 || r->live_pending_full;
+    r->live_pending_full = !!r->input;
+    r->live_start = 0; r->live_end = input_size;
+    return doc_render_collect_source_range(r, 0, input_size);
 }
 int doc_render_live_partition(xui_document_renderer r, uint64_t offset,
     uint64_t* node, uint64_t* first, uint64_t* last)
@@ -1980,16 +1973,17 @@ XUI_API int xuiDocumentRendererReleaseChecked(xui_document_renderer r)
 XUI_API void xuiDocumentRendererRelease(xui_document_renderer r)
 {if(r)(void)xuiDocumentRendererReleaseChecked(r);}
 /* Build the next directory without disturbing the active snapshot. The
- * caller supplies the snapshot, optional input and any LIVE partition. */
+ * caller can override the mode and caret together for a new projection. */
 static int doc_render_build_directory(xui_document_renderer r, xui_document_renderer next)
 {
     int result;
     next->lifecycle = doc_renderer_root(r); next->context = r->context; next->group = r->group;
-    next->width = r->width; next->mode = r->mode; next->active_source = r->active_source;
+    next->width = r->width;
+    if (!next->mode) { next->mode = r->mode; next->active_source = r->active_source; }
     if (!xrtMapInit(&next->block_index, sizeof(size_t))) return XUI_ERROR_OUT_OF_MEMORY;
-    if (r->mode == XUI_DOC_SOURCE_TEXT)
+    if (next->mode == XUI_DOC_SOURCE_TEXT)
         return doc_render_collect_source_range(next, 0, doc_seq_size(doc_render_source(next)));
-    if (r->mode == XUI_DOC_LIVE_MARKDOWN) result = doc_render_collect_live(next);
+    if (next->mode == XUI_DOC_LIVE_MARKDOWN) result = doc_render_collect_live(next);
     else {
         result = doc_render_collect(next, DOC_ROOT, 0);
         if (result == XUI_OK) result = doc_render_empty_tail(next);
@@ -2010,6 +2004,7 @@ static int doc_render_install_directory(xui_document_renderer r, xui_document_re
     r->source_height_hint = next->source_height_hint;
     r->source_height_hint_valid = next->source_height_hint_valid;
     r->has_named_images = next->has_named_images;
+    r->mode = next->mode;
     r->active_source = next->active_source; r->live_start = next->live_start; r->live_end = next->live_end;
     r->live_active_node = next->live_active_node; r->live_base_end = next->live_base_end;
     r->live_first = next->live_first; r->live_rows = next->live_rows;
@@ -2160,12 +2155,12 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
     xuiDocumentPrepareRelease(r->input); r->input = NULL;
     return XUI_OK;
 }
-static int doc_render_set_live_input(xui_document_renderer r, xui_document_prepare p, int force_full)
+static int doc_render_set_live_input(xui_document_renderer r, xui_document_prepare p)
 {
     struct xui_document_renderer_t next = {0};
     uint64_t start, end, bytes, candidate_end = r->live_end;
     uint64_t source_size = doc_seq_size(doc_prepare_source_store(p));
-    int full = force_full || r->live_pending_full || r->live_fallback;
+    int full = r->live_pending_full || r->live_fallback;
     int result;
     if (!full) {
         if (!doc_prepare_source_delta(p, r->input, &start, &end, &bytes) ||
@@ -2199,7 +2194,7 @@ static int doc_impl_SetSourceInput(xui_document_renderer r, xui_document_prepare
     if (r->input == p) return XUI_OK;
     info.iSize = sizeof(info); result = xuiDocumentPrepareGetInfo(p, &info); if (result != XUI_OK) return result;
     if (info.iDocumentId != r->snapshot->identity || info.iBaseRevision != r->snapshot->revision) return XUI_DOC_ERROR_STALE;
-    if (r->mode == XUI_DOC_LIVE_MARKDOWN) return doc_render_set_live_input(r, p, 0);
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN) return doc_render_set_live_input(r, p);
     result = doc_render_source_splice(r, p);
     if (result == XUI_ERROR_NOT_FOUND) {
         next.snapshot = r->snapshot; next.input = p;
@@ -2208,20 +2203,30 @@ static int doc_impl_SetSourceInput(xui_document_renderer r, xui_document_prepare
     if (result != XUI_OK) return result;
     xuiDocumentPrepareRetain(p); xuiDocumentPrepareRelease(r->input); r->input = p; return XUI_OK;
 }
-static int doc_impl_SetMode(xui_document_renderer r, uint32_t mode)
+/* Keep the current projection visible until its replacement is ready. A
+ * caret leaving the edited partition needs the full pending source. */
+static int doc_render_reproject(xui_document_renderer r, uint32_t mode, uint64_t offset)
 {
-    xui_document_snapshot s; uint32_t previous; int result;
-    if (!r || (mode != XUI_DOC_VISUAL && mode != XUI_DOC_SOURCE_TEXT && mode != XUI_DOC_LIVE_MARKDOWN)) return XUI_ERROR_INVALID_ARGUMENT;
+    struct xui_document_renderer_t next = {.snapshot = r->snapshot, .mode = mode, .active_source = offset};
+    if (r->input) {
+        next.input = r->input; next.live_pending_full = 1;
+        next.live_active_node = r->live_active_node; next.live_base_end = r->live_base_end;
+    }
+    int result = doc_render_rebuild_directory(r, &next);
+    if (result == XUI_OK && !r->input) r->layout_revision = r->snapshot->revision;
+    return result;
+}
+static int doc_impl_SetMode(xui_document_renderer r, uint32_t mode, const xui_doc_position_t* caret)
+{
+    if (mode != XUI_DOC_VISUAL && mode != XUI_DOC_SOURCE_TEXT && mode != XUI_DOC_LIVE_MARKDOWN) return XUI_ERROR_INVALID_ARGUMENT;
     if (r->mode == mode) return XUI_OK;
     if (r->input) return XUI_DOC_ERROR_BUSY;
     if (mode != XUI_DOC_VISUAL && r->snapshot && r->snapshot->state->profile != XUI_DOCUMENT_MARKDOWN) return XUI_ERROR_UNSUPPORTED;
-    previous = r->mode; r->mode = mode;
-    if (!r->snapshot) return XUI_OK;
-    s = r->snapshot; r->snapshot = NULL;
-    result = doc_impl_SetSnapshot(r, s, NULL);
-    if (result != XUI_OK) { r->snapshot = s; r->mode = previous; }
-    else xuiDocumentSnapshotRelease(s);
-    return result;
+    uint64_t offset = mode == XUI_DOC_LIVE_MARKDOWN && caret && caret->iKind == XUI_DOC_POSITION_SOURCE ?
+        caret->iOffset : r->active_source;
+    if (r->snapshot) return doc_render_reproject(r, mode, offset);
+    r->mode = mode; r->active_source = offset;
+    return XUI_OK;
 }
 static bool doc_render_can_reflow(xui_document_renderer r, const doc_render_block* b, float dpi)
 {
@@ -2378,7 +2383,7 @@ static int doc_render_refresh_resources(xui_document_renderer r)
 }
 static int doc_impl_SetActivePosition(xui_document_renderer r, const xui_doc_position_t* p)
 {
-    xui_document_snapshot s; uint64_t offset, previous; int mapping, result;
+    uint64_t offset; int mapping, result;
     if (!r || !r->snapshot || !p) return XUI_ERROR_INVALID_ARGUMENT;
     if (r->mode != XUI_DOC_LIVE_MARKDOWN) return XUI_ERROR_UNSUPPORTED;
     result = r->input ? doc_render_live_position_source(r, p, &offset) :
@@ -2387,17 +2392,7 @@ static int doc_impl_SetActivePosition(xui_document_renderer r, const xui_doc_pos
     if (offset >= r->live_start && (offset < r->live_end || (offset == r->live_end && offset == doc_seq_size(doc_render_source(r))))) {
         r->active_source = offset; return XUI_OK;
     }
-    previous = r->active_source; r->active_source = offset;
-    if (r->input) {
-        result = doc_render_set_live_input(r, r->input, 1);
-        if (result != XUI_OK) r->active_source = previous;
-        return result;
-    }
-    s = r->snapshot; r->snapshot = NULL;
-    result = doc_impl_SetSnapshot(r, s, NULL);
-    if (result != XUI_OK) { r->snapshot = s; r->active_source = previous; }
-    else xuiDocumentSnapshotRelease(s);
-    return result;
+    return doc_render_reproject(r, r->mode, offset);
 }
 static int doc_impl_GetActiveSourceRange(xui_document_renderer r, uint64_t* start, uint64_t* end)
 {
@@ -5024,11 +5019,15 @@ XUI_API int xuiDocumentRendererSetSourceInput(xui_document_renderer r, xui_docum
     if(status==XUI_OK)status=doc_impl_SetSourceInput(r,p);
     return doc_renderer_call_end(&call,status);
 }
-XUI_API int xuiDocumentRendererSetMode(xui_document_renderer r, uint32_t mode)
+int doc_render_set_mode(xui_document_renderer r, uint32_t mode, const xui_doc_position_t* caret)
 {
     doc_renderer_call_t call={0};int status=doc_renderer_call_begin(r,&call,false,true);
-    if(status==XUI_OK)status=doc_impl_SetMode(r,mode);
+    if(status==XUI_OK)status=doc_impl_SetMode(r,mode,caret);
     return doc_renderer_call_end(&call,status);
+}
+XUI_API int xuiDocumentRendererSetMode(xui_document_renderer r, uint32_t mode)
+{
+    return doc_render_set_mode(r, mode, NULL);
 }
 XUI_API int xuiDocumentRendererInvalidateObjects(xui_document_renderer r)
 {

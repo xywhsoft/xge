@@ -390,6 +390,7 @@ int doc_render_inline_style_splits(xui_document_change_set);
 int doc_render_metric_style_change(xui_document_change_set);
 int doc_render_materialize(xui_document_renderer, size_t);
 doc_sequence* doc_render_source(xui_document_renderer);
+int doc_render_set_mode(xui_document_renderer, uint32_t, const xui_doc_position_t*);
 int doc_render_live_partition(xui_document_renderer, uint64_t, uint64_t*, uint64_t*, uint64_t*);
 int doc_render_live_base_to_input(xui_document_renderer, uint64_t, uint64_t*);
 int doc_render_live_text_edge(xui_document_renderer, xui_doc_node_id, uint64_t,

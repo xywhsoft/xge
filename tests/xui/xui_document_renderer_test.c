@@ -3269,6 +3269,28 @@ static void live_markdown(xui_context context)
     }
     p = position(d, 1, 2); p.iKind = XUI_DOC_POSITION_SOURCE;
     CHECK(xuiDocumentRendererGetCaretRect(r, &p, &caret) == XUI_OK); /* Inactive heading. */
+    {
+        xui_doc_view_desc_t vd = {.iSize = sizeof(vd), .pDocument = d};
+        xui_doc_range_t selection = {.tAnchor = p, .tCaret = p}, mapped;
+        xui_widget view; xui_doc_rect_t bounds; int exact;
+        selection.tCaret.iOffset = strlen(source) - 3;
+        CHECK(xuiDocumentViewCreate(context, &vd, &view) == XUI_OK);
+        for (i = 0; i < 2; i++) {
+            CHECK(xuiDocumentViewSetMode(view, i ? XUI_DOC_SOURCE_TEXT : XUI_DOC_VISUAL) == XUI_OK &&
+                xuiDocumentViewSetSelection(view, &selection) == XUI_OK &&
+                xuiDocumentViewGetRenderStats(view, &stats) == XUI_OK);
+            /* Enter LIVE at the caret even when the anchor is in another block. */
+            uint64_t scanned = stats.iSourceBytesScanned;
+            CHECK(xuiDocumentViewSetMode(view, XUI_DOC_LIVE_MARKDOWN) == XUI_OK &&
+                xuiDocumentViewGetSelection(view, &mapped) == XUI_OK &&
+                mapped.tAnchor.iOffset == selection.tAnchor.iOffset && mapped.tCaret.iOffset == selection.tCaret.iOffset &&
+                xuiDocumentViewGetContentSize(view, &bounds, &exact) == XUI_OK &&
+                xuiDocumentViewGetRenderStats(view, &stats) == XUI_OK && !stats.bLiveSourceFallback &&
+                stats.iSourceBytesScanned - scanned <= strlen(i ? "# Heading\r\n\r\n" : "Tail\r\n"));
+            selection.tAnchor = mapped.tCaret; selection.tCaret = mapped.tAnchor;
+        }
+        xuiWidgetDestroy(view);
+    }
     CHECK(xuiDocumentGetRevision(d) == revision);
     xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(snapshot); xuiDocumentRelease(d);
     CHECK(xuiDocumentCreate(&desc, &d) == XUI_OK); CHECK(xuiDocumentLoadMarkdown(d, "---\n\nbody\n", 10) == XUI_OK);

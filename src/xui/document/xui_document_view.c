@@ -1328,7 +1328,7 @@ XUI_API int xuiDocumentViewSetMode(xui_widget widget, uint32_t mode)
         scope_result = doc_view_map_range(v, mode, &mapped_scope);
     }
     same_text_domain = v->renderer->mode != XUI_DOC_VISUAL && mode != XUI_DOC_VISUAL;
-    result = xuiDocumentRendererSetMode(v->renderer, mode);
+    result = doc_render_set_mode(v->renderer, mode, &mapped.tCaret);
     if (result != XUI_OK) return result;
     doc_view_clear_link(v);
     if (scope_result == XUI_OK) {
