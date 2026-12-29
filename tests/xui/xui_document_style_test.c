@@ -377,7 +377,7 @@ int main(void)
     xuiDocumentRelease(other);
 
     {
-        const char* source = "[link](/go) ==mark==\n\n> quote\n\n```\ncode\n```\n\n---\n";
+        const char* source = "[link](/go) ==mark==\n\n> quote\n\n&fjlig;\n\n```\ncode\n```\n\n---\n";
         md_desc.iSize = sizeof(md_desc); md_desc.iProfile = XUI_DOCUMENT_MARKDOWN;
         md_desc.iMarkdownDialect = XUI_MD_EXTENDED;
         CHECK(xuiDocumentCreate(&md_desc, &md) == XUI_OK);
@@ -406,6 +406,9 @@ int main(void)
     CHECK(xuiDocumentViewSetMode(view, XUI_DOC_LIVE_MARKDOWN) == XUI_OK &&
         xuiDocumentViewGetFindResultCount(view, &find_count) == XUI_OK && find_count == 1);
     render(ctx, target); CHECK(has(properties[FIND_RESULT].tValue.iColor));
+    /* Both displayed letters share one source token in an inactive LIVE block. */
+    CHECK(xuiDocumentViewSetFindQuery(view, "&fjlig;", 7) == XUI_OK);
+    render(ctx, target); CHECK(count_color(properties[FIND_RESULT].tValue.iColor) == 2);
     CHECK(xuiDocumentViewSetMode(view, XUI_DOC_SOURCE_TEXT) == XUI_OK);
     CHECK(xuiDocumentViewSetFindQuery(view, "==", 2) == XUI_OK &&
         xuiDocumentViewGetFindResultCount(view, &find_count) == XUI_OK && find_count == 2);

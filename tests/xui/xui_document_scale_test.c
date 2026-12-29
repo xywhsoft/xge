@@ -163,6 +163,15 @@ static void many_paragraphs(xui_context context, xui_surface target)
         warm.iDrawFragmentsExamined < 2 * first.iDrawFragmentsExamined + 2 * COLUMNS);
     selection.tAnchor = selection.tCaret;
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
+    /* Matches confined to the last paragraph must not scan the visible text. */
+    selection.tAnchor = position(document, bodies[PARAGRAPHS - 1], 0);
+    selection.tCaret = position(document, bodies[PARAGRAPHS - 1], COLUMNS);
+    CHECK(xuiDocumentViewSetFindScope(editor, &selection) == XUI_OK &&
+        xuiDocumentViewSetFindQuery(editor, "benchmark", 9) == XUI_OK &&
+        xuiDocumentViewGetFindResultCount(editor, &count) == XUI_OK && count == 1);
+    frame(context, target);
+    CHECK(render_stats(editor).iDrawFragmentsExamined - warm.iDrawFragmentsExamined == first.iDrawFragmentsExamined);
+    CHECK(xuiDocumentViewClearFind(editor) == XUI_OK);
     CHECK(xuiDocumentViewSetScroll(editor, 0, size.height * .50) == XUI_OK);
     frame(context, target); middle = render_stats(editor);
     CHECK(middle.iMeasuredBlocks > first.iMeasuredBlocks && middle.iMeasuredBlocks < 300);

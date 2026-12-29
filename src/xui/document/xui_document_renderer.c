@@ -3727,6 +3727,11 @@ static int doc_render_order_selection(xui_document_renderer r, const xui_doc_ran
         range->tCaret.iKind == XUI_DOC_POSITION_SOURCE;
     return XUI_OK;
 }
+static bool doc_render_live_text(xui_document_renderer r, const doc_fragment* f)
+{
+    return r->mode == XUI_DOC_LIVE_MARKDOWN && f->node != DOC_ROOT &&
+        f->run != UINT32_MAX && doc_text_kind(f->kind);
+}
 static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
     doc_render_selection* selection)
 {
@@ -3749,8 +3754,7 @@ static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
         }
         return selection->included;
     }
-    if (r->mode == XUI_DOC_LIVE_MARKDOWN && f->node != DOC_ROOT &&
-        f->run != UINT32_MAX && doc_text_kind(f->kind)) {
+    if (doc_render_live_text(r, f)) {
         uint64_t start, end;
         /* Intersect the source coverage, not the caret positions: two
          * glyphs from one character reference can have the same caret offset. */
@@ -4258,6 +4262,7 @@ static uint64_t doc_render_find_hit(xui_document_renderer r, const doc_fragment*
 {
     uint64_t low = 0, high = r->find_count;
     if (!fragment->end) return DOC_NONE;
+    bool projected = doc_render_live_text(r, fragment);
     /* Consecutive text fragments share the same lower bound until a match
      * ends in this leaf. Seek again after a jump or a LIVE source mapping. */
     if (cursor->node == fragment->node && cursor->end == fragment->start) {
@@ -4266,19 +4271,32 @@ static uint64_t doc_render_find_hit(xui_document_renderer r, const doc_fragment*
             r->find_matches[low].tCaret.iOffset <= fragment->start) low++;
     } else {
         xui_doc_position_t start; int order;
-        doc_render_position(r, fragment->node, fragment->start, &start);
+        if (projected) {
+            /* Every glyph from an expanded entity can match the same source bytes. */
+            start.iKind = XUI_DOC_POSITION_SOURCE;
+            if (doc_render_live_text_edge(r, fragment->node, fragment->start,
+                    XUI_DOC_AFTER, &start.iOffset) != XUI_OK) return DOC_NONE;
+        } else doc_render_position(r, fragment->node, fragment->start, &start);
         while (low < high) {
             uint64_t mid = low + (high - low) / 2;
-            if (doc_render_compare(r, &r->find_matches[mid].tCaret, &start, &order) != XUI_OK) return DOC_NONE;
+            const xui_doc_position_t* end = &r->find_matches[mid].tCaret;
+            if (start.iKind == XUI_DOC_POSITION_SOURCE) order = end->iOffset > start.iOffset;
+            else if (doc_render_compare(r, end, &start, &order) != XUI_OK) return DOC_NONE;
             if (order <= 0) low = mid + 1; else high = mid;
         }
     }
-    cursor->node = fragment->run != UINT32_MAX && r->mode != XUI_DOC_LIVE_MARKDOWN ? fragment->node : 0;
+    cursor->node = fragment->run != UINT32_MAX && !projected ? fragment->node : 0;
     cursor->end = fragment->end;
     if (low < r->find_count && (cursor->index != low || !cursor->match.start))
         (void)doc_render_order_selection(r, &r->find_matches[low], &cursor->match);
     cursor->index = low;
-    return low < r->find_count && doc_render_selected(r, fragment, &cursor->match) ? low : DOC_NONE;
+    if (low == r->find_count || !cursor->match.start) return DOC_NONE;
+    if (projected) {
+        uint64_t end;
+        return doc_render_live_text_edge(r, fragment->node, fragment->end, XUI_DOC_BEFORE, &end) == XUI_OK &&
+            cursor->match.start->iOffset < end ? low : DOC_NONE;
+    }
+    return doc_render_selected(r, fragment, &cursor->match) ? low : DOC_NONE;
 }
 static int doc_render_cell_selected(const xui_document_renderer r, const doc_box* box)
 {
@@ -4579,12 +4597,21 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
     doc_render_find_cursor find = {0};
     (void)doc_render_order_selection(r, selection, &selected);
     size_t begin = 0, last = r->count ? r->count - 1 : 0;
+    size_t hit_first = 0, hit_last = last;
     bool text_range = selected.start && last && doc_render_selection_bounds(r, &selected, &begin, &last);
+    if (r->find_count && r->find_matches && hit_last) {
+        /* Find results are ordered. Skip blocks outside their combined range. */
+        doc_render_selection hits = {.start = &r->find_matches[0].tAnchor,
+            .end = &r->find_matches[r->find_count - 1].tCaret, .source = r->mode != XUI_DOC_VISUAL};
+        if (!hits.source || hits.start->iOffset < hits.end->iOffset)
+            doc_render_selection_bounds(r, &hits, &hit_first, &hit_last);
+    }
     index = doc_render_block_at(r, fmax(0, clip.fY - oy));
     for (; index < r->count; index++) {
         doc_render_block* b; size_t first_fragment, end_fragment;
         int intersects = selected.start && index >= begin && index <= last;
         bool interior = text_range && index > begin && index < last;
+        bool finding = r->find_count && index >= hit_first && index <= hit_last;
         double top = oy + doc_render_height_before(r, index);
         if (top > clip.fY + clip.fH) break;
         b = doc_render_block_at_index(r, index);
@@ -4652,7 +4679,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
          * final run styles once before walking individual graphemes. */
         size_t background_start = first_fragment, background_end = end_fragment;
         size_t visible = end_fragment - first_fragment;
-        if (!r->find_count && b->run_count < visible &&
+        if (!finding && b->run_count < visible &&
             (!intersects || (!b->row_boxes && (index == begin || index == last) &&
                 b->run_count <= visible / 16 && (begin == last || visible >= 32)))) {
             for (i = 0; i < b->run_count; i++)
@@ -4708,11 +4735,11 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                     if (color) background = color;
                 }
             }
-            if (!background && !intersects && !r->find_count) continue;
+            if (!background && !intersects && !finding) continue;
             bounds = doc_render_grapheme_rect(b, first, end, top);
             rect = doc_render_rect(ox + bounds.x, bounds.y, bounds.width, bounds.height);
             if (!doc_render_visible(rect, clip)) continue;
-            if (r->find_count && r->find_matches) {
+            if (finding && r->find_matches) {
                 r->stats.iDrawFragmentsExamined += end - first;
                 for (j = first; j < end; j++) {
                     uint64_t hit = doc_render_find_hit(r, &b->fragments[j], &find);
