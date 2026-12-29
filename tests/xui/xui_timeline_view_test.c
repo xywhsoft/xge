@@ -1365,6 +1365,19 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK &&
 		xuiTimeLineViewGetSelectionCount(pTimeline) == XUI_TIMELINE_SELECTION_CAPACITY,
 		"selection reaches exact capacity");
+	iSelectionChangedBefore = tData.iSelectionChanged;
+	iRet = xuiTimeLineViewSelectRange(pTimeline, 0, XUI_TIMELINE_SELECTION_CAPACITY - 1, 0, 0, 1);
+	XUI_TEST_CHECK(iRet == XUI_OK && tData.iSelectionChanged == iSelectionChangedBefore,
+		"reversed full selection is a no-op");
+	iRet = xuiTimeLineViewSelectRange(pTimeline, 0, XUI_TIMELINE_SELECTION_CAPACITY, 0, 63, 1);
+	XUI_TEST_CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY && tData.iSelectionChanged == iSelectionChangedBefore &&
+		!xuiTimeLineViewIsFrameSelected(pTimeline, 0, XUI_TIMELINE_SELECTION_CAPACITY),
+		"partial overlap beyond capacity leaves selection intact");
+	iRet = xuiTimeLineViewSelectFrame(pTimeline, 0, 64, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSelectRange(pTimeline, 0, 65, 0, 63, 1);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewGetSelection(pTimeline, XUI_TIMELINE_SELECTION_CAPACITY - 1, &tSelection);
+	XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iLayer == 0 && tSelection.iFrame == 64 &&
+		tData.iSelectionChanged == iSelectionChangedBefore + 2, "overlap appends the missing frame in order");
 	iRet = xuiTimeLineViewSelectFrame(pTimeline, 1, 0, 1);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_OUT_OF_MEMORY &&
 		xuiTimeLineViewGetSelectionCount(pTimeline) == XUI_TIMELINE_SELECTION_CAPACITY &&
@@ -1498,6 +1511,17 @@ int main(int argc, char** argv)
 			tData.iSelectionChanged - iSelectionChangedBefore);
 		iReleaseFailures++;
 	}
+	/* Extending a Ctrl drag across cells already in the requested state must
+	 * not publish the restored snapshot as a second selection change. */
+	iSelectionChangedBefore = tData.iSelectionChanged;
+	iRet = __xuiTimelineTestDrag(pContext, 195, 338, 225, 338, XUI_MOD_CTRL);
+	XUI_TEST_CHECK(iRet == XUI_OK && tData.iSelectionChanged == iSelectionChangedBefore + 1 &&
+		xuiTimeLineViewGetSelectionCount(pScratch) == 7 && xuiTimeLineViewIsFrameSelected(pScratch, 0, 2),
+		"Ctrl drag across selected frames adds only the anchor");
+	iRet = __xuiTimelineTestDrag(pContext, 195, 338, 185, 338, XUI_MOD_CTRL);
+	XUI_TEST_CHECK(iRet == XUI_OK && tData.iSelectionChanged == iSelectionChangedBefore + 2 &&
+		xuiTimeLineViewGetSelectionCount(pScratch) == 6 && !xuiTimeLineViewIsFrameSelected(pScratch, 0, 2),
+		"Ctrl drag across unselected frames removes only the anchor");
 	{
 		int iTrimResult = XUI_ERROR_INVALID_STATE;
 		iRet = xuiTimeLineViewSetCurrentFrame(pScratch, 3);
