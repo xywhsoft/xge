@@ -27,6 +27,17 @@ static void* textMalloc(size_t iSize)
 	printf("text scale failure at line %d: %s\n", __LINE__, #expr); \
 	iFailed = 1; goto cleanup; } } while ( 0 )
 
+/* Stack fixtures own their source buffers and have no Context handles. */
+static void textFixtureClear(xui_text_layout layout)
+{
+	bool complete;
+	layout->bOwnedText = true;
+	if ( __xuiTextLayoutPayloadClear(NULL, &layout->active, &complete, NULL) != XUI_OK || !complete ) abort();
+	xrtFree(layout->pScratch);
+	layout->pScratch = NULL;
+	layout->iScratchCapacity = 0;
+}
+
 static int textScale(int iCount, int iPattern, int bBaseline)
 {
 	struct xui_text_layout_t tLayout;
@@ -80,7 +91,7 @@ static int textScale(int iCount, int iPattern, int bBaseline)
 		CHECK(g_tWork.iIndexBuildSteps == (unsigned long long)2 * iCount);
 	}
 cleanup:
-	__xuiTextLayoutClear(&tLayout);
+	textFixtureClear(&tLayout);
 	return !iFailed;
 }
 
@@ -173,8 +184,8 @@ static int textRangeRegression(void)
 	CHECK(__xuiTextBuildClusterIndex(&tLayout) == XUI_OK);
 cleanup:
 	g_bFailMalloc = 0;
-	__xuiTextLayoutClear(&tLayout);
-	__xuiTextLayoutClear(&tLayout);
+	textFixtureClear(&tLayout);
+	textFixtureClear(&tLayout);
 	return !iFailed;
 }
 
@@ -267,12 +278,12 @@ static int textLayoutDifferential(void)
 		CHECK(tIndexed.iLineCount == tLegacy.iLineCount && tIndexed.bTruncated == tLegacy.bTruncated);
 		CHECK(tIndexed.tSize.fX == tLegacy.tSize.fX && tIndexed.tSize.fY == tLegacy.tSize.fY);
 		CHECK(memcmp(tIndexed.pLines, tLegacy.pLines, (size_t)tIndexed.iLineCount * sizeof(xui_text_line_t)) == 0);
-		__xuiTextLayoutClear(&tIndexed);
-		__xuiTextLayoutClear(&tLegacy);
+		textFixtureClear(&tIndexed);
+		textFixtureClear(&tLegacy);
 	}
 cleanup:
-	__xuiTextLayoutClear(&tIndexed);
-	__xuiTextLayoutClear(&tLegacy);
+	textFixtureClear(&tIndexed);
+	textFixtureClear(&tLegacy);
 	return !iFailed;
 }
 

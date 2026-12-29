@@ -74,7 +74,7 @@ static int draw_fixture_toast(xui_toast toast, xui_draw_context draw, const char
     }
     model->iActiveCount = 1;
     model->tColors.iTextColor = model->tColors.iMutedTextColor = color;
-    int status = __xuiToastRender(NULL, draw, 0, &view);
+    int status = __xuiToastRender(model->arrWidgets[0], draw, 0, &view);
     *item = saved;
     model->iActiveCount = active;
     return status;

@@ -2336,10 +2336,9 @@ int xuiInternalTextLayoutNextCaret(xui_text_layout pLayout, int iOffset, int iLi
 	return XUI_OK;
 }
 
-static int __xuiTextLayoutPixelLineRect(xui_rect_t tRect, float fOffsetY,
+static int __xuiTextLayoutPixelLineRect(xui_rect_t tRect, double fTop,
 	const xui_text_line_t* pLine, uint32_t iFlags, xui_rect_t* pLineRect)
 {
-	double fTop;
 	double fBottom;
 	double fClipTop;
 	double fClipBottom;
@@ -2348,7 +2347,6 @@ static int __xuiTextLayoutPixelLineRect(xui_rect_t tRect, float fOffsetY,
 	int iBottom;
 
 	if ( pLine == NULL || pLineRect == NULL ) return 0;
-	fTop = (double)tRect.fY + (double)fOffsetY + (double)pLine->fY;
 	fBottom = fTop + (double)pLine->fH;
 	if ( !isfinite(fTop) || !isfinite(fBottom) || fBottom <= fTop ) return 0;
 	if ( (iFlags & XUI_TEXT_CLIP) != 0 ) {
@@ -2399,20 +2397,33 @@ static int __xuiTextLayoutDrawBody(xui_text_layout pLayout, xui_surface pTarget,
 	iMergedFlags = __xuiTextMergeFlags(pLayout->tDesc.iFlags, iFlags);
 	iLineFlags = (iMergedFlags & (XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_CLIP | XUI_TEXT_UNDERLINE | XUI_TEXT_RTL)) | XUI_TEXT_ALIGN_TOP;
 	fOffsetY = __xuiTextVerticalOffset(pLayout, tRect, iMergedFlags);
-	for ( i = 0; i < pLayout->iLineCount; i++ ) {
+	double fOrigin = (double)tRect.fY + fOffsetY;
+	int bClip = (iMergedFlags & XUI_TEXT_CLIP) != 0;
+	i = 0;
+	/* Fixed line height and nonnegative gaps keep both edges ordered.
+	 * Center and bottom alignment can put the first visible row far below row zero. */
+	if ( bClip && fOffsetY < 0 ) {
+		int end = pLayout->iLineCount;
+		while ( i < end ) {
+			int mid = i + (end - i) / 2;
+			pLine = &pLayout->pLines[mid];
+			if ( fOrigin + pLine->fY + pLine->fH <= tRect.fY ) i = mid + 1;
+			else end = mid;
+		}
+	}
+	for ( ; i < pLayout->iLineCount; i++ ) {
 		const char* sDisplay;
 		int iDisplaySize;
 		pLine = &pLayout->pLines[i];
-		if ( pLine->iTextSize <= 0 ) {
-			continue;
-		}
+		double fTop = fOrigin + pLine->fY;
+		if ( bClip && fTop >= (double)tRect.fY + tRect.fH ) break;
+		if ( pLine->iTextSize <= 0 ||
+		     !__xuiTextLayoutPixelLineRect(tRect, fTop, pLine, iMergedFlags, &tLineRect) ) continue;
 		iRet = __xuiTextLayoutDisplayLine(pLayout, pLine, &sDisplay, &iDisplaySize);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
 		if ( bSkipEmptyDisplay && iDisplaySize <= 0 ) continue;
-		if ( !__xuiTextLayoutPixelLineRect(tRect, fOffsetY, pLine,
-		     iMergedFlags, &tLineRect) ) continue;
 		memset(&tItem, 0, sizeof(tItem));
 		tItem.iSize = sizeof(tItem);
 		tItem.pFont = pLayout->tDesc.pFont;

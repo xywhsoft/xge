@@ -112,6 +112,20 @@ int main(void)
 	tDrawRect = xuiTestSurfaceGetLastTextRect(pTarget);
 	CHECK(tDrawRect.fY == 1 && tDrawRect.fH == 3);
 	CHECK(tState.iLastTextDrawSize == 1);
+	/* Five 2px lines separated by 3px gaps. Centering clips both edges. */
+	tDesc.iFlags = XUI_TEXT_CLIP;
+	tDesc.sText = "a\nbb\nccc\ndddd\neeeee";
+	CHECK(xuiTextLayoutReset(pLayout, &tDesc) == XUI_OK);
+	for ( i = 0; i < 3; i++ ) {
+		static const uint32_t align[] = {XUI_TEXT_ALIGN_TOP, XUI_TEXT_ALIGN_MIDDLE, XUI_TEXT_ALIGN_BOTTOM};
+		int before = xuiTestSurfaceGetTextDrawCount(pTarget);
+		CHECK(xuiTextLayoutDraw(pLayout, pTarget, (xui_rect_t){0, 3, 16, 10},
+			XUI_COLOR_WHITE, align[i]) == XUI_OK);
+		CHECK(xuiTestSurfaceGetTextDrawCount(pTarget) - before == (i == 1 ? 3 : 2));
+		CHECK(tState.iLastTextDrawSize == (i == 0 ? 2 : i == 1 ? 4 : 5));
+		tDrawRect = xuiTestSurfaceGetLastTextRect(pTarget);
+		CHECK(tDrawRect.fY == (i == 0 ? 8 : i == 1 ? 12 : 11) && tDrawRect.fH == (i == 1 ? 1 : 2));
+	}
 	tState.hooks.surfaceDestroy(&tState.hooks, pTarget);
 	pTarget = NULL;
 	for ( iMode = 0; iMode < 2; iMode++ ) {
