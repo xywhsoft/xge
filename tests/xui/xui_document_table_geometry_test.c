@@ -315,19 +315,18 @@ static void large_row_span(xui_context context, xui_test_recorder_t* proxy, xui_
     }
     CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
         stats.iHitFragmentsExamined < (mixed ? 256u : 48u));
-    if (mixed) {
-        xui_draw_context draw;
-        xui_doc_range_t range = {.tAnchor = at, .tCaret = at};
-        range.tAnchor.iOffset = 0; range.tCaret.iOffset = sizeof(body);
-        xuiTestSurfaceReset(target);
-        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
-        CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -caret.y,
-            (xui_rect_t){0, 0, 160, 24}, &range, 0x3467aaff) == XUI_OK);
-        CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
-        CHECK(xuiTestSurfaceGetRectFillColorCount(target, 0x3467aaff) == 16);
-        CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
-            stats.iDrawFragmentsExamined < sizeof(body) / 2);
-    }
+    /* Keep partially visible rows at both edges without walking the whole cell. */
+    xui_draw_context draw;
+    xui_doc_range_t range = {.tAnchor = at, .tCaret = at};
+    range.tAnchor.iOffset = 0; range.tCaret.iOffset = sizeof(body);
+    xuiTestSurfaceReset(target);
+    CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
+    CHECK(xuiDocumentRendererDraw(renderer, draw, 0, -caret.y,
+        (xui_rect_t){0, 0, 160, 24}, mixed ? &range : NULL, 0x3467aaff) == XUI_OK);
+    CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
+    CHECK(xuiTestSurfaceGetRectFillColorCount(target, 0x3467aaff) == (mixed ? 16 : 0) &&
+        xuiTestSurfaceGetTextDrawCount(target) == (mixed ? 2 : 3));
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iDrawFragmentsExamined < 512);
     xuiDocumentRendererRelease(renderer); xuiDocumentRelease(document);
     puts("Unified Document table maximum 1024-row merged span: column occupancy and cell geometry passed");
 }

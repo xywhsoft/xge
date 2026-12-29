@@ -2889,6 +2889,22 @@ static bool doc_render_cell_lines(const doc_render_block* b, double top, double 
     *begin = first; *limit = end;
     return inside;
 }
+/* Within a single run the rows stay ordered, even in a nested table.
+ * Keep boundary rows intact: a neighbouring style may share their ink. */
+static size_t doc_render_skip_rows(const doc_render_block* b, size_t i,
+    double low, double high, uint64_t* visits)
+{
+    const doc_fragment* f = &b->fragments[i];
+    if (f->run == UINT32_MAX) return i;
+    size_t end = b->runs[f->run].end_fragment;
+    if (end - i <= 128 || end - i <= f->line_remaining) return i;
+    (*visits)++;
+    if (f->y + f->height < low)
+        doc_render_cell_lines(b, 0, low, &i, &end, false, visits);
+    else if (f->y > high && i && (f->flags & DOC_CONTINUED_LINE) && f[-1].y > high)
+        i = doc_render_row_start(b, i, end - 1, visits);
+    return i;
+}
 static xui_doc_node_id doc_render_exact_range(const doc_render_block* b,
     size_t first, size_t end, double x, double y)
 {
@@ -4693,19 +4709,15 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 if (to < background_end) background_end = to;
             }
         }
-        /* Unwrapped ASCII can have a break map (tabs or CRLF) without a
-         * script change or hidden text. Keep the original shaped run. */
-        bool plain_line = (b->source_line || (b->fragment_count &&
-            b->fragments[0].kind == XUI_DOC_CODE_BLOCK && b->fragments[0].node == b->node)) &&
-            !b->visual_fragments && !b->paint_group_count &&
-            (!b->context_count || (!b->contexts[0]->scripts && !b->contexts[0]->source_map));
         /* Clip backgrounds by line advance. Glyph ink may extend past it. */
         bool wide_table = b->row_boxes && b->width > clip.fW;
+        bool tall_table = b->row_boxes && visible / 128 > boxes.end[1] - boxes.first[1];
         size_t span = background_end > background_start ? background_end - background_start : 0;
         bool clip_lines = span >= 16 && !b->line_lazy && !b->visual_fragments && (left > 0 || b->width > right);
         bool check_rows = b->row_boxes && (wide_table || span / 32 > boxes.end[1] - boxes.first[1]);
         for (size_t row = background_start, next; row < background_end; row = next) {
-            i = row;
+            i = tall_table ? doc_render_skip_rows(b, row, clip.fY - top - 1,
+                clip.fY + clip.fH - top + 1, &r->stats.iDrawFragmentsExamined) : row;
             next = background_end;
             if (clip_lines || check_rows) {
                 size_t tail = i + b->fragments[i].line_remaining;
@@ -4771,6 +4783,11 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         bool cells_pending = false;
         size_t group_at = first_fragment < 16 ? 0 : doc_render_group_start(b, first_fragment);
         for (i = first_fragment; i < end_fragment; ) {
+            if (tall_table) {
+                size_t at = doc_render_skip_rows(b, i, clip.fY - top - 1,
+                    clip.fY + clip.fH - top + 1, &r->stats.iDrawFragmentsExamined);
+                if (at != i) { i = at; group_at = doc_render_group_start(b, i); }
+            }
             doc_fragment* f = &b->fragments[i]; size_t end = i + 1;
             xui_rect_t rect;
             r->stats.iDrawFragmentsExamined++;
@@ -4812,8 +4829,9 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 }
             } else {
                 doc_render_run* run = &b->runs[f->run]; uint64_t text_end = f->end; double width = f->width;
-                if (wide_table && !f->bidi_active && run->end_fragment - i <= f->line_remaining &&
-                    (group_at == b->paint_group_count || b->paint_groups[group_at].first_fragment >= run->end_fragment)) {
+                bool linear = !f->bidi_active &&
+                    (group_at == b->paint_group_count || b->paint_groups[group_at].first_fragment >= run->end_fragment);
+                if (wide_table && linear && run->end_fragment - i <= f->line_remaining) {
                     /* A cached shape can extend beyond the final advance. */
                     const doc_fragment* last = &b->fragments[run->end_fragment - 1];
                     r->stats.iDrawFragmentsExamined += last != f;
@@ -4823,7 +4841,8 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 }
                 int projected = !!(f->flags & DOC_FORMATTED);
                 uint32_t color = doc_render_text_foreground(r, &run->attrs);
-                if (plain_line) {
+                /* Only projection and justification can split a linear run within a row. */
+                if (linear && !run->split_paint) {
                     end = run->end_fragment < end_fragment ? run->end_fragment : end_fragment;
                     if (!b->line_lazy) {
                         if (end - i > f->line_remaining) end = i + f->line_remaining;

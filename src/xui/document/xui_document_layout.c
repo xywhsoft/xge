@@ -492,6 +492,7 @@ static int doc_layout_run(xui_document_renderer r, doc_render_block* b, doc_node
         if(result!=XUI_OK)return result;
         if (font != run->font || !doc_language_equal(attrs.sLanguage, run->attrs.sLanguage)) return XUI_DOC_ERROR_STALE;
         run->attrs = attrs;
+        run->split_paint = false;
     } else {
         result = doc_layout_reserve(b, (void**)&b->runs, &b->run_capacity, b->run_count + 1, sizeof(*b->runs));
         if (result != XUI_OK) return result;
@@ -731,6 +732,7 @@ static int doc_layout_break_flags(doc_render_block* block, doc_fragment* f,
 
         if (hidden) {
             f->flags |= DOC_FORMATTED;
+            block->runs[f->run].split_paint = true;
             if (hidden == end - begin) {
                 f->flags |= DOC_INVISIBLE; f->width = 0;
                 if (map[end] & XUI_LB_SOFT_HYPHEN) f->flags |= DOC_SOFT_HYPHEN;
@@ -1999,9 +2001,8 @@ static int doc_layout_breaks(xui_document_renderer r, doc_render_block* b, size_
     if (start >= b->fragment_count) return XUI_OK;
     /* In unwrapped ASCII, doc_layout_run already handles each isolated LF.
      * CRLF still needs the shared grapheme and break map. */
-    if (b->run_count == 1 && (b->source_line ||
-        (b->fragments[start].kind == XUI_DOC_CODE_BLOCK && b->fragments[start].node == b->node))) {
-        const doc_render_run* run = b->runs;
+    if (b->source_line || b->fragments[start].kind == XUI_DOC_CODE_BLOCK) {
+        const doc_render_run* run = &b->runs[b->fragments[start].run];
         for (i = 0; i < run->bytes; i++) {
             unsigned char c = run->text[i];
             if ((c < 32 && c != '\n') || c > 126) break;
@@ -2089,6 +2090,7 @@ static double doc_layout_align_wrap(doc_render_block* b, size_t first, size_t en
             }
         }
         f->flags |= DOC_JUSTIFY_CUT;
+        if (f->run != UINT32_MAX) b->runs[f->run].split_paint = true;
     }
     return spare;
 }

@@ -1106,6 +1106,8 @@ static void clipped_row_selection(xui_document_renderer renderer, xui_surface ta
     xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
     xui_draw_context draw;
     uint32_t color = XUI_COLOR_RGBA(245, 20, 30, 255);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK);
+    uint64_t before = stats.iDrawFragmentsExamined;
     xuiTestSurfaceReset(target);
     CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
     CHECK(xuiDocumentRendererDraw(renderer, draw, -240.5, y,
@@ -1115,7 +1117,7 @@ static void clipped_row_selection(xui_document_renderer renderer, xui_surface ta
     CHECK(xuiTestSurfaceGetRectFillColorCount(target, color) == 10 * rows &&
         xuiTestSurfaceGetTextDrawCount(target) == rows);
     CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
-        stats.iDrawFragmentsExamined < 32 + 32 * (uint64_t)rows);
+        stats.iDrawFragmentsExamined - before < 32 + 32 * (uint64_t)rows);
 }
 static void renderer_cache_budget(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
@@ -1596,19 +1598,27 @@ static void unbroken_code_line(xui_context context, xui_surface target,
         CHECK(xuiDocumentRendererGetCaretRect(full, &p, &b) == XUI_OK);
         CHECK(fabs(a.x - b.x) < .01 && fabs(a.y - b.y) < .01);
     }
-    /* Shrinking below the slice threshold must not restore full-row scans. */
-    CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
-    CHECK(xuiDocumentTxnReplaceText(txn, code, 0, bytes + 3, text, 4096) == XUI_OK);
-    CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK);
-    xuiDocumentTxnRelease(txn);
-    xuiDocumentSnapshotRelease(snapshot);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
-    CHECK(xuiDocumentRendererSetSnapshot(full, snapshot, NULL) == XUI_OK);
-    break_maps = 0;
-    CHECK(xuiDocumentRendererLayout(full, 640, 0, 60) == XUI_OK && !break_maps);
-    all.tAnchor = position(document, code, 4096);
-    all.tCaret = position(document, code, 0);
-    clipped_row_selection(full, target, proxy, all, 0, 1);
+    /* Shrink below the slice threshold, then move the same line into a cell.
+     * Neither layout should need a break map or a full-row paint scan. */
+    for (int nested = 0; nested < 2; nested++) {
+        CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
+        if (nested) {
+            uint64_t table = insert(txn, 1, XUI_DOC_TABLE, NULL, 0);
+            uint64_t row = insert(txn, table, XUI_DOC_ROW, NULL, 0);
+            uint64_t cell_id = insert(txn, row, XUI_DOC_CELL, NULL, 0);
+            CHECK(xuiDocumentTxnMoveNode(txn, code, cell_id, 0) == XUI_OK);
+        } else CHECK(xuiDocumentTxnReplaceText(txn, code, 0, bytes + 3, text, 4096) == XUI_OK);
+        CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK);
+        xuiDocumentTxnRelease(txn);
+        xuiDocumentSnapshotRelease(snapshot);
+        CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
+        CHECK(xuiDocumentRendererSetSnapshot(full, snapshot, NULL) == XUI_OK);
+        break_maps = 0;
+        CHECK(xuiDocumentRendererLayout(full, 640, 0, 60) == XUI_OK && !break_maps);
+        all.tAnchor = position(document, code, 4096);
+        all.tCaret = position(document, code, 0);
+        clipped_row_selection(full, target, proxy, all, 0, 1);
+    }
     xuiDocumentRendererRelease(sparse);
     xuiDocumentRendererRelease(full);
     xuiDocumentRendererRelease(cold);
