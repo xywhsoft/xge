@@ -316,11 +316,25 @@ static void single_large_paragraph(xui_context context, xui_surface target,
     after_hit = render_stats(view);
     CHECK(after_hit.iHitFragmentsExamined - warm.iHitFragmentsExamined < 16 &&
         after_hit.iShapedBytes == warm.iShapedBytes && after_hit.iLayoutPasses == warm.iLayoutPasses);
-    CHECK(xuiDocumentViewSetFindQuery(view, "styled", 6) == XUI_OK);
+    /* Select a later match before collecting thousands of results. */
+    uint64_t at = 20 * (sizeof(pattern) - 1) + 6;
+    xui_doc_range_t match = {position(document, text_id, at), position(document, text_id, at + 6)};
+    int active;
+    CHECK(xuiDocumentViewSetSelection(view, &match) == XUI_OK &&
+        xuiDocumentViewSetFindQuery(view, "styled", 6) == XUI_OK &&
+        xuiDocumentViewGetFindResult(view, 20, &match, &active) == XUI_OK && active);
     position_compares = 0;
     frame(context, target);
     CHECK(render_stats(view).iDrawFragmentsExamined > warm.iDrawFragmentsExamined);
     CHECK(position_compares < 1000);
+    /* Scoping the query to the active match must bound background work. */
+    uint64_t drawn = render_stats(view).iDrawFragmentsExamined;
+    CHECK(xuiDocumentViewSetFindScope(view, &match) == XUI_OK &&
+        xuiDocumentViewGetFindResult(view, 0, &match, &active) == XUI_OK && active);
+    frame(context, target);
+    uint64_t visits = render_stats(view).iDrawFragmentsExamined - drawn;
+    uint64_t plain = warm.iDrawFragmentsExamined - first.iDrawFragmentsExamined;
+    CHECK(visits > plain && visits <= plain + 32);
     CHECK(xuiDocumentViewClearFind(view) == XUI_OK);
     CHECK(xuiInputViewport(context, 520, 640) == XUI_OK);
     CHECK(xuiWidgetSetRect(view, (xui_rect_t){0, 0, 520, 616}) == XUI_OK);
