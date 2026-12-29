@@ -87,6 +87,19 @@ int main(void)
     assert(xuiDocumentSnapshotFindEx(snapshot, XUI_DOC_SEMANTIC,
         "need.e", 6, XUI_DOC_FIND_REGEX, NULL, &regex_prefix, 1, &total) == XUI_OK &&
         total == 20 && regex_prefix.tAnchor.iNodeId == nodes[0] && regex_prefix.tCaret.iOffset == 6);
+    assert(xuiDocumentSnapshotFindEx(snapshot, XUI_DOC_SEMANTIC,
+        "$", 1, XUI_DOC_FIND_REGEX, &prefix, &regex_prefix, 1, &total) == XUI_OK && total == 1);
+    assert(regex_prefix.tAnchor.iNodeId == nodes[0] && regex_prefix.tAnchor.iOffset == 6);
+    assert(regex_prefix.tAnchor.iAffinity == XUI_DOC_AFTER &&
+        !memcmp(&regex_prefix.tAnchor, &regex_prefix.tCaret, sizeof(regex_prefix.tAnchor)));
+    xui_doc_range_t across[19];
+    assert(xuiDocumentSnapshotFind(snapshot, XUI_DOC_SEMANTIC,
+        "e\nn", 3, NULL, across, 19, &total) == XUI_OK && total == 19);
+    for (size_t i = 0; i < 19; ++i) {
+        assert(across[i].tAnchor.iNodeId == nodes[i] && across[i].tAnchor.iOffset == 5);
+        assert(across[i].tCaret.iNodeId == nodes[i + 1] && across[i].tCaret.iOffset == 1);
+        assert(across[i].tAnchor.iAffinity == XUI_DOC_AFTER && across[i].tCaret.iAffinity == XUI_DOC_BEFORE);
+    }
     xui_document_matches matches = NULL;
     assert(xuiDocumentSnapshotFindOwned(snapshot, XUI_DOC_SEMANTIC,
         "NEEDLE", 6, XUI_DOC_FIND_IGNORE_CASE | XUI_DOC_FIND_WHOLE_WORD, NULL, &matches) == XUI_OK);

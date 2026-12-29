@@ -564,7 +564,7 @@ static void doc_accessible_projection_free(doc_plain_projection* p)
 }
 static int doc_accessible_projection_append(doc_plain_projection* p,
     doc_sequence* source, const char* bytes, uint64_t length,
-    xui_doc_position_t first, xui_doc_position_t last, int literal)
+    doc_plain_point first, doc_plain_point last, int literal)
 {
     doc_plain_span* span; char* grown_text;
     if (!length) return XUI_OK;
@@ -601,10 +601,9 @@ static int doc_accessible_projection_append(doc_plain_projection* p,
     return XUI_OK;
 }
 static int doc_accessible_edge(doc_plain_projection* p, doc_node* node,
-    int end, xui_doc_position_t* out)
+    int end, doc_plain_point* out)
 {
     uint64_t count = doc_seq_size(node->children);
-    *out = p->origin;
     if (doc_accessible_text_leaf(node->kind) ||
         node->kind == XUI_DOC_FRONT_MATTER) {
         out->iNodeId = node->id; out->iKind = XUI_DOC_POSITION_TEXT;
@@ -627,14 +626,13 @@ static int doc_accessible_edge(doc_plain_projection* p, doc_node* node,
         out->iNodeId = node->id; out->iKind = XUI_DOC_POSITION_GAP;
         out->iOffset = 0;
     }
-    out->iAffinity = end ? XUI_DOC_BEFORE : XUI_DOC_AFTER;
     return XUI_OK;
 }
 static int doc_accessible_projection_emit(doc_plain_projection* p,
     doc_node* node, doc_node* parent, uint64_t index)
 {
     uint64_t i, count = doc_seq_size(node->children);
-    xui_doc_position_t first = p->origin, last = p->origin;
+    doc_plain_point first = {0}, last = {0};
     if (doc_accessible_text_leaf(node->kind) ||
         node->kind == XUI_DOC_FRONT_MATTER) {
         first.iNodeId = last.iNodeId = node->id;

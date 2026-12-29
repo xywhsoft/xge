@@ -294,9 +294,15 @@ static int doc_text_visible_clip(doc_view_data* view, double* left, double* top,
     return *right > *left && *bottom > *top;
 }
 
+static const doc_plain_span* doc_text_separator(const doc_plain_projection* p, uint64_t at)
+{
+    if (!p->count) return NULL;
+    const doc_plain_span* span = &p->spans[doc_plain_span_index(p, at, 0)];
+    return span->start == at && !span->literal ? span : NULL;
+}
+
 static int doc_text_visible_join(const doc_plain_projection* p, uint64_t end, uint64_t start)
 {
-    uint64_t lo = 0, hi = p->count;
     if (start <= end) return 1;
     if (p->origin.iKind == XUI_DOC_POSITION_SOURCE) {
         if (start - end == 1) return p->text[end] == '\n' || p->text[end] == '\r';
@@ -305,12 +311,8 @@ static int doc_text_visible_join(const doc_plain_projection* p, uint64_t end, ui
     if (start - end != 1) return 0;
     /* Structural tabs/newlines have no box. Keep one between visible
      * neighbours, but do not bridge any missing text or append a separator. */
-    while (lo < hi) {
-        uint64_t mid = lo + (hi - lo) / 2;
-        if (p->spans[mid].start < end) lo = mid + 1;
-        else hi = mid;
-    }
-    return lo < p->count && p->spans[lo].start == end && p->spans[lo].length == 1 && !p->spans[lo].literal;
+    const doc_plain_span* span = doc_text_separator(p, end);
+    return span && span->length == 1;
 }
 
 static int doc_text_visible(doc_view_data* view, uint64_t after, uint64_t* first, uint64_t* last)

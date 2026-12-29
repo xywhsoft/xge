@@ -90,7 +90,7 @@ static int doc_text_row_source_edge(doc_view_data* view, const xui_doc_range_t* 
 static int doc_text_line_span(doc_view_data* view, uint64_t at, uint64_t* first, uint64_t* last)
 {
     doc_plain_projection* p = &view->edit_projection;
-    xui_doc_range_t row, mapped, candidate; uint64_t i, a, b; int result;
+    xui_doc_range_t row, mapped, candidate; uint64_t a, b; int result;
     if (!p->bytes) { *first = *last = 0; return XUI_OK; }
     if (at == p->bytes) at = doc_text_scalar_before(p, at);
     result = doc_text_row_query(view, at, &row);
@@ -103,17 +103,17 @@ static int doc_text_line_span(doc_view_data* view, uint64_t at, uint64_t* first,
     if (p->origin.iKind != XUI_DOC_POSITION_SOURCE) {
         /* A synthetic paragraph/cell separator has structural endpoints. A
          * hard break followed by an empty row must keep those two rows apart. */
-        for (i = 0; i < p->count; i++) {
-            const doc_plain_span* span = &p->spans[i]; int order;
-            if (span->start < b) continue;
-            if (span->start > b || span->literal) break;
-            result = doc_position_compare(p->state, &span->first, &row.tCaret, &order);
+        const doc_plain_span* span = doc_text_separator(p, b);
+        if (span) {
+            int order;
+            xui_doc_position_t edge = doc_plain_position(p, &span->first);
+            result = doc_position_compare(p->state, &edge, &row.tCaret, &order);
             if (result != XUI_OK) return result;
-            if (order) break;
-            result = doc_text_row_query(view, b, &candidate);
-            if (result != XUI_OK) return result;
-            if (doc_text_same_row(&row, &candidate)) b += span->length;
-            break;
+            if (!order) {
+                result = doc_text_row_query(view, b, &candidate);
+                if (result != XUI_OK) return result;
+                if (doc_text_same_row(&row, &candidate)) b += span->length;
+            }
         }
     } else if (view->renderer->mode == XUI_DOC_LIVE_MARKDOWN &&
         !doc_text_live_source_active(view, at)) {

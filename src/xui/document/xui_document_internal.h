@@ -646,9 +646,14 @@ int doc_txn_source_patch(xui_document_transaction, uint64_t, uint64_t, const cha
 int doc_position_valid(doc_state*, const xui_doc_position_t*);
 int doc_position_compare(doc_state*, const xui_doc_position_t*, const xui_doc_position_t*, int*);
 int doc_marks_range(xui_document_transaction, const xui_doc_range_t*, uint32_t, uint32_t);
+/* All projected endpoints share the origin's document and revision. */
+typedef struct doc_plain_point {
+    uint64_t iNodeId, iOffset;
+    uint32_t iKind;
+} doc_plain_point;
 typedef struct doc_plain_span {
     uint64_t start, length;
-    xui_doc_position_t first, last;
+    doc_plain_point first, last;
     int literal;
 } doc_plain_span;
 typedef struct doc_plain_projection {
@@ -660,6 +665,23 @@ typedef struct doc_plain_projection {
     xui_doc_position_t origin;
     int error, ordered_starts;
 } doc_plain_projection;
+static inline xui_doc_position_t doc_plain_position(const doc_plain_projection* p, const doc_plain_point* point)
+{
+    xui_doc_position_t result = p->origin;
+    result.iNodeId = point->iNodeId; result.iOffset = point->iOffset; result.iKind = point->iKind;
+    return result;
+}
+/* Spans cover consecutive bytes. Search from a known lower bound,
+ * or from zero for independent lookups. */
+static inline uint64_t doc_plain_span_index(const doc_plain_projection* p, uint64_t byte, uint64_t lo)
+{
+    uint64_t hi = p->count;
+    while (lo + 1 < hi) {
+        uint64_t mid = lo + (hi - lo) / 2;
+        if (p->spans[mid].start <= byte) lo = mid; else hi = mid;
+    }
+    return lo;
+}
 int doc_plain_project(xui_document_snapshot, uint32_t, doc_plain_projection*);
 void doc_plain_projection_free(doc_plain_projection*);
 int doc_plain_project_position(const doc_plain_projection*, const xui_doc_position_t*, uint64_t*);
