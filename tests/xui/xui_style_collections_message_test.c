@@ -64,6 +64,15 @@ int main(void)
         collectionInline(w,keys[i].sKey,COLOR_C); collectionRender();
         if(!collectionSeen(COLOR_C)) fprintf(stderr,"not rendered: %s\n",keys[i].sKey);
         CHECK(collectionSeen(COLOR_C)); CHECK(collectionSeen(0xe37b21ffu));
+        /* Documents inherit the same text style as their plain row. */
+        for(int row=0;row<4;row++) {
+            xui_message_document_binding_t binding={.pList=w,.iIndex=row};
+            xui_doc_renderer_desc_t renderer;
+            __xuiMessageDocumentRendererDesc(&binding,d,&renderer);
+            const char* key=row==0?"messagelist.text.self_color":
+                row==2?"messagelist.text.system_color":"messagelist.text.other_color";
+            CHECK((renderer.iTextColor==COLOR_C)==(strcmp(keys[i].sKey,key)==0));
+        }
         collectionInline(w,keys[i].sKey,0); collectionRender(); CHECK(!collectionSeen(COLOR_C));
         CHECK(collectionSeen(0xe37b21ffu));
     }
