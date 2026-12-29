@@ -1101,18 +1101,21 @@ static void overestimated_prefix_hit(xui_context context)
     free(first); free(second); free(tail);
 }
 static void clipped_row_selection(xui_document_renderer renderer, xui_surface target,
-    xui_test_recorder_t* proxy, xui_doc_range_t row)
+    xui_test_recorder_t* proxy, xui_doc_range_t selection, double y, int rows)
 {
     xui_doc_renderer_stats_t stats = {.iSize = sizeof(stats)};
     xui_draw_context draw;
     uint32_t color = XUI_COLOR_RGBA(245, 20, 30, 255);
     xuiTestSurfaceReset(target);
     CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK);
-    CHECK(xuiDocumentRendererDraw(renderer, draw, -240.5, 0,
-        (xui_rect_t){0, 0, 64, 8}, &row, color) == XUI_OK);
+    CHECK(xuiDocumentRendererDraw(renderer, draw, -240.5, y,
+        (xui_rect_t){0, 0, 64, rows * 16 - 8}, &selection, color) == XUI_OK);
     CHECK(proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK);
-    CHECK(xuiTestSurfaceGetRectFillColorCount(target, color) > 0 && xuiTestSurfaceGetTextDrawCount(target) == 1);
-    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK && stats.iDrawFragmentsExamined < 64);
+    /* At seven pixels per glyph both partially clipped edges must survive. */
+    CHECK(xuiTestSurfaceGetRectFillColorCount(target, color) == 10 * rows &&
+        xuiTestSurfaceGetTextDrawCount(target) == rows);
+    CHECK(xuiDocumentRendererGetStats(renderer, &stats) == XUI_OK &&
+        stats.iDrawFragmentsExamined < 32 + 32 * (uint64_t)rows);
 }
 static void renderer_cache_budget(xui_context context, xui_surface target, xui_test_recorder_t* proxy)
 {
@@ -1152,7 +1155,7 @@ static void renderer_cache_budget(xui_context context, xui_surface target, xui_t
         stats.iSize = sizeof(stats);
         if (mode == XUI_DOC_SOURCE_TEXT) {
             xui_doc_range_t row = {source_position(document, sizeof(line) - 1), source_position(document, 0)};
-            clipped_row_selection(renderer, target, proxy, row);
+            clipped_row_selection(renderer, target, proxy, row, 0, 1);
         }
         CHECK(xuiDocumentRendererLayout(renderer, 640, 0, 1000000) == XUI_OK);
         CHECK(xuiDocumentRendererGetSize(renderer, &size, &exact) == XUI_OK && exact);
@@ -1261,6 +1264,9 @@ static void long_code_block(xui_context context, xui_surface target, xui_test_re
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     code = insert(txn, 1, XUI_DOC_CODE_BLOCK, text, bytes);
+    /* Exercise both a tab and CRLF on the second slice without moving later offsets. */
+    size_t eol = (size_t)(strchr(text + first_boundary, '\n') - text);
+    CHECK(xuiDocumentTxnReplaceText(txn, code, eol - 2, eol, "\t\r", 2) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn); txn = NULL;
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
     renderer_desc.iSize = sizeof(renderer_desc); renderer_desc.fLineGap = 2;
@@ -1311,6 +1317,10 @@ static void long_code_block(xui_context context, xui_surface target, xui_test_re
         CHECK(xuiDocumentRendererGetCaretRect(sparse, &before, &before_rect) == XUI_OK);
         CHECK(xuiDocumentRendererGetCaretRect(sparse, &after, &after_rect) == XUI_OK);
         CHECK(after_rect.y > before_rect.y);
+        /* Reverse selection over six horizontally scrolled rows across the slice cut. */
+        selection.tAnchor = position(document, code, bytes);
+        selection.tCaret = position(document, code, 0);
+        clipped_row_selection(full, target, proxy, selection, 48 - after_rect.y, 6);
         selection.tAnchor = position(document, code, first_boundary - 2);
         selection.tCaret = position(document, code, first_boundary + 2);
         xuiTestSurfaceReset(target);
@@ -1598,7 +1608,7 @@ static void unbroken_code_line(xui_context context, xui_surface target,
     CHECK(xuiDocumentRendererLayout(full, 640, 0, 60) == XUI_OK && !break_maps);
     all.tAnchor = position(document, code, 4096);
     all.tCaret = position(document, code, 0);
-    clipped_row_selection(full, target, proxy, all);
+    clipped_row_selection(full, target, proxy, all, 0, 1);
     xuiDocumentRendererRelease(sparse);
     xuiDocumentRendererRelease(full);
     xuiDocumentRendererRelease(cold);

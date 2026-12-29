@@ -2668,20 +2668,18 @@ static size_t doc_render_first_at_x(const doc_render_block* b,
     }
     return best;
 }
-static void doc_render_line_fragments_at_x(const doc_render_block* b,
+/* Logical and visual order coincide here. Adjacent advances share an edge,
+ * so the first right edge past the clip also bounds its last visible fragment. */
+static uint64_t doc_render_line_fragments_at_x(const doc_render_block* b,
     double left, double right, size_t* first, size_t* end)
 {
-    size_t low, high;
-    if (b->line_count != 1 || *first >= *end)
-        return;
-    low = *first = doc_render_first_at_x(b, *first, *end, left, 0, NULL);
-    high = *end;
-    while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        if (b->fragments[middle].x <= right) low = middle + 1;
-        else high = middle;
-    }
-    *end = low > *first ? low : *first + 1;
+    const doc_fragment* f = b->fragments;
+    uint64_t probes = 2;
+    if (f[*first].x < left)
+        *first = doc_render_search_x(f, NULL, *first, *end, left, false, &probes);
+    if (f[*end - 1].x > right)
+        *end = doc_render_search_x(f, NULL, *first, *end, right, true, &probes) + 1;
+    return probes;
 }
 /* Cells following the last reordered row, including empty cells, may
  * extend past the permutation. Their logical order is already visual. */
@@ -4626,7 +4624,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         doc_render_visible_ranges(b, clip.fY - top - 1,
             clip.fY + clip.fH - top + 1, &first_fragment, &end_fragment, &boxes);
         double left = clip.fX - ox - 1, right = clip.fX + clip.fW - ox + 1;
-        if (b->line_lazy)
+        if (b->line_lazy && first_fragment < end_fragment)
             doc_render_line_fragments_at_x(b, left, right, &first_fragment, &end_fragment);
         for (int k = 1; k >= 0; k--) for (i = boxes.end[k]; i > boxes.first[k]; i--) {
             doc_box* box = &b->boxes[i - 1];
@@ -4695,71 +4693,78 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 if (to < background_end) background_end = to;
             }
         }
-        /* Only unwrapped ASCII source and code skip the break projection. */
-        bool plain_line = !b->context_count && !b->visual_fragments &&
-            !b->paint_group_count && (b->source_line || (b->fragment_count &&
-                b->fragments[0].kind == XUI_DOC_CODE_BLOCK && b->fragments[0].node == b->node));
-        /* Glyph ink can extend past the advances used for backgrounds. */
-        if (plain_line && !b->line_lazy && background_start < background_end)
-            doc_render_line_fragments_at_x(b, left, right, &background_start, &background_end);
-        /* Short lines only justify edge probes when columns can be offscreen. */
+        /* Unwrapped ASCII can have a break map (tabs or CRLF) without a
+         * script change or hidden text. Keep the original shaped run. */
+        bool plain_line = (b->source_line || (b->fragment_count &&
+            b->fragments[0].kind == XUI_DOC_CODE_BLOCK && b->fragments[0].node == b->node)) &&
+            !b->visual_fragments && !b->paint_group_count &&
+            (!b->context_count || (!b->contexts[0]->scripts && !b->contexts[0]->source_map));
+        /* Clip backgrounds by line advance. Glyph ink may extend past it. */
         bool wide_table = b->row_boxes && b->width > clip.fW;
-        size_t next_line = b->row_boxes && (wide_table ||
-            (background_end - background_start) / 32 > boxes.end[1] - boxes.first[1]) ?
-            background_start : SIZE_MAX;
-        for (i = background_start; i < background_end; ) {
-            if (i == next_line) {
-                next_line = i + b->fragments[i].line_remaining;
-                r->stats.iDrawFragmentsExamined += 1 + (i > background_start) + (next_line < background_end);
-                if (doc_render_line_outside(b->fragments, background_start, i, next_line, background_end,
-                        top, clip.fY - 1, clip.fY + clip.fH + 1)) {
-                    i = next_line; continue;
-                }
+        size_t span = background_end > background_start ? background_end - background_start : 0;
+        bool clip_lines = span >= 16 && !b->line_lazy && !b->visual_fragments && (left > 0 || b->width > right);
+        bool check_rows = b->row_boxes && (wide_table || span / 32 > boxes.end[1] - boxes.first[1]);
+        for (size_t row = background_start, next; row < background_end; row = next) {
+            i = row;
+            next = background_end;
+            if (clip_lines || check_rows) {
+                size_t tail = i + b->fragments[i].line_remaining;
+                r->stats.iDrawFragmentsExamined++;
+                if (tail < next) next = tail;
+            }
+            if (check_rows) {
+                r->stats.iDrawFragmentsExamined += (i > background_start) + (next < background_end);
+                if (doc_render_line_outside(b->fragments, background_start, i, next, background_end,
+                        top, clip.fY - 1, clip.fY + clip.fH + 1)) continue;
                 if (wide_table) {
-                    r->stats.iDrawFragmentsExamined += next_line - i > 1;
-                    if (doc_render_line_outside_x(b, i, next_line, left, right)) {
-                        i = next_line; continue;
+                    r->stats.iDrawFragmentsExamined += next - i > 1;
+                    if (doc_render_line_outside_x(b, i, next, left, right)) continue;
+                }
+            }
+            size_t stop = next;
+            if (clip_lines && stop - i >= 16)
+                r->stats.iDrawFragmentsExamined += doc_render_line_fragments_at_x(b, left, right, &i, &stop);
+            while (i < stop) {
+                size_t first = i, end = i + 1, j;
+                xui_doc_rect_t bounds;
+                xui_rect_t rect;
+                uint32_t background = 0;
+                int found = 0, active = 0;
+                if (b->fragments[i].flags & DOC_GRAPHEME_MEMBER)
+                    doc_render_grapheme(b, i, &first, &end);
+                r->stats.iDrawFragmentsExamined += end - first + doc_render_grapheme_visits(b, first, end);
+                i = end;
+                if (check_background) for (j = first; j < end; j++) {
+                    const doc_fragment* f = &b->fragments[j];
+                    if (f->run != UINT32_MAX || f->kind == XUI_DOC_SOFT_BREAK || f->kind == XUI_DOC_HARD_BREAK) {
+                        const xui_doc_attributes_t* attrs = &b->runs[f->run != UINT32_MAX ? f->run : f->break_style_run].attrs;
+                        uint32_t color = doc_render_text_background(r, attrs);
+                        if (color) background = color;
                     }
                 }
-            }
-            size_t first, end, j;
-            xui_doc_rect_t bounds;
-            xui_rect_t rect;
-            uint32_t background = 0;
-            int found = 0, active = 0;
-            doc_render_grapheme(b, i, &first, &end);
-            r->stats.iDrawFragmentsExamined += end - first + doc_render_grapheme_visits(b, first, end);
-            i = end;
-            if (check_background) for (j = first; j < end; j++) {
-                const doc_fragment* f = &b->fragments[j];
-                if (f->run != UINT32_MAX || f->kind == XUI_DOC_SOFT_BREAK || f->kind == XUI_DOC_HARD_BREAK) {
-                    const xui_doc_attributes_t* attrs = &b->runs[f->run != UINT32_MAX ? f->run : f->break_style_run].attrs;
-                    uint32_t color = doc_render_text_background(r, attrs);
-                    if (color) background = color;
-                }
-            }
-            if (!background && !intersects && !finding) continue;
-            bounds = doc_render_grapheme_rect(b, first, end, top);
-            rect = doc_render_rect(ox + bounds.x, bounds.y, bounds.width, bounds.height);
-            if (!doc_render_visible(rect, clip)) continue;
-            if (finding && r->find_matches) {
-                r->stats.iDrawFragmentsExamined += end - first;
-                for (j = first; j < end; j++) {
-                    uint64_t hit = doc_render_find_hit(r, &b->fragments[j], &find);
-                    if (hit != DOC_NONE) {
-                        found = 1;
-                        if (hit == r->find_active) active = 1;
+                if (!background && !intersects && !finding) continue;
+                bounds = doc_render_grapheme_rect(b, first, end, top);
+                rect = doc_render_rect(ox + bounds.x, bounds.y, bounds.width, bounds.height);
+                if (!doc_render_visible(rect, clip)) continue;
+                if (finding && r->find_matches) {
+                    r->stats.iDrawFragmentsExamined += end - first;
+                    for (j = first; j < end; j++) {
+                        uint64_t hit = doc_render_find_hit(r, &b->fragments[j], &find);
+                        if (hit != DOC_NONE) {
+                            found = 1;
+                            if (hit == r->find_active) active = 1;
+                        }
                     }
                 }
+                if (background) xuiInternalDrawRectFill(draw, rect, background);
+                if (found)
+                    xuiInternalDrawRectFill(draw, rect, r->find_result_color);
+                if (intersects && ((interior && b->fragments[first].run != UINT32_MAX) ||
+                        doc_render_grapheme_selected(r, b, first, end, &selected)))
+                    xuiInternalDrawRectFill(draw, rect, selection_color);
+                if (active)
+                    xuiInternalDrawRectFill(draw, rect, r->find_active_color);
             }
-            if (background) xuiInternalDrawRectFill(draw, rect, background);
-            if (found)
-                xuiInternalDrawRectFill(draw, rect, r->find_result_color);
-            if (intersects && ((interior && b->fragments[first].run != UINT32_MAX) ||
-                    doc_render_grapheme_selected(r, b, first, end, &selected)))
-                xuiInternalDrawRectFill(draw, rect, selection_color);
-            if (active)
-                xuiInternalDrawRectFill(draw, rect, r->find_active_color);
         }
         {
         /* Adjacent cell text can share a batch until an object, decoration or fallback. */
@@ -4822,7 +4827,7 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                     end = run->end_fragment < end_fragment ? run->end_fragment : end_fragment;
                     if (!b->line_lazy) {
                         if (end - i > f->line_remaining) end = i + f->line_remaining;
-                        if (b->fragments[end - 1].flags & DOC_LINE_CONTROL) {
+                        while (end > i + 1 && (b->fragments[end - 1].flags & DOC_LINE_CONTROL)) {
                             end--; r->stats.iDrawFragmentsExamined++;
                         }
                     }
