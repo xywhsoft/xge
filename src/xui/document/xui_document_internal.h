@@ -637,9 +637,7 @@ int doc_query_marks(xui_document_snapshot, const xui_doc_range_t*, const int*,
 int doc_quote_range_can(doc_state*, const xui_doc_range_t*);
 int doc_move_block_range_can(doc_state*, const xui_doc_range_t*, int down);
 int doc_list_create_range_can(doc_state*, const xui_doc_range_t*, uint32_t, uint64_t);
-int doc_list_style_range_can(doc_state*, const xui_doc_range_t*, uint32_t, uint64_t,
-    int*, int*);
-int doc_unlist_range_can(doc_state*, const xui_doc_range_t*);
+int doc_list_query_styles(doc_state*, const xui_doc_range_t*, uint32_t*);
 int doc_list_range_can(doc_state*, const xui_doc_range_t*, int);
 int doc_txn_source(xui_document_transaction, uint64_t, uint64_t, const char*, uint64_t);
 int doc_txn_source_patch(xui_document_transaction, uint64_t, uint64_t, const char*, uint64_t, int);

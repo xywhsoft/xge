@@ -1447,15 +1447,12 @@ typedef struct doc_list_edit_plan {
     uint64_t list, parent, list_index, first, last, count;
     int list_gap, reverse;
 } doc_list_edit_plan;
-static int doc_command_list_edit_plan(doc_state* s, const xui_doc_range_t* range,
-    doc_list_edit_plan* plan)
+static int doc_command_single_list(doc_state* s, const xui_doc_range_t* range,
+    int order, doc_node* a, doc_node* b, doc_list_edit_plan* plan)
 {
-    doc_node *a, *b, *list, *parent; int order, result;
+    doc_node *list, *parent;
     memset(plan, 0, sizeof(*plan));
-    if (!s || !range) return XUI_ERROR_INVALID_ARGUMENT;
-    result = doc_position_compare(s, &range->tAnchor, &range->tCaret, &order);
-    if (result != XUI_OK) return result;
-    if (order && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
+    if (order && a && range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP &&
         range->tAnchor.iNodeId == range->tCaret.iNodeId) {
         doc_node* gap_parent = doc_index_get(s->index, range->tAnchor.iNodeId);
@@ -1472,8 +1469,6 @@ static int doc_command_list_edit_plan(doc_state* s, const xui_doc_range_t* range
             if (i == end) return XUI_ERROR_UNSUPPORTED;
         }
     }
-    a = doc_command_list_item(s, &range->tAnchor);
-    b = doc_command_list_item(s, &range->tCaret);
     if (range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP &&
         range->tAnchor.iNodeId == range->tCaret.iNodeId) {
@@ -1506,13 +1501,41 @@ static int doc_command_list_edit_plan(doc_state* s, const xui_doc_range_t* range
     return XUI_OK;
 }
 typedef struct doc_list_cross_groups {
-    uint64_t* lists;
+    doc_sequence* children;
     uint64_t count, first_item, last_item;
     uint64_t parent, parent_start, parent_end;
     int reverse, parent_gap;
 } doc_list_cross_groups;
-static int doc_command_list_cross_groups(doc_state* s, const xui_doc_range_t* range,
-    doc_list_cross_groups* groups)
+/* A style is a combination of ORDERED on the list and TASK on the
+ * item. Seeing both item kinds settles the entire selected slice. */
+static int doc_list_read_item(doc_state* s, doc_node* item, void* user)
+{
+    uint32_t* kinds = user;
+    *kinds |= 1u << (item->attrs->iFlags & XUI_DOC_TASK);
+    return *kinds == (1u | (1u << XUI_DOC_TASK)) ? DOC_VISIT_DONE : XUI_OK;
+}
+static int doc_command_list_check(doc_state* s, doc_node* list, uint64_t first, uint64_t last,
+    uint32_t flags, uint64_t start, uint32_t* styles)
+{
+    if ((flags & XUI_DOC_TASK) && s->profile == XUI_DOCUMENT_MARKDOWN &&
+        s->dialect == XUI_MD_COMMONMARK) return XUI_DOC_ERROR_UNREPRESENTABLE;
+    if ((flags & XUI_DOC_ORDERED) && start > UINT64_MAX - (last - first))
+        return XUI_DOC_ERROR_LIMIT;
+    if (last + 1 < doc_seq_size(list->children) && (list->attrs->iFlags & XUI_DOC_ORDERED) &&
+        list->attrs->iListStart > UINT64_MAX - last - 1)
+        return XUI_DOC_ERROR_LIMIT;
+    if (styles) {
+        uint32_t kinds = 0;
+        doc_visit_children(s, list->children, first, last + 1, doc_list_read_item, &kinds);
+        *styles |= kinds << (list->attrs->iFlags & XUI_DOC_ORDERED);
+    }
+    return XUI_OK;
+}
+/* A list item and every legal list parent accept the same block kinds.
+ * Unlisting therefore needs only the same range and suffix checks. */
+static int doc_command_list_plan(doc_state* s, const xui_doc_range_t* range,
+    uint32_t flags, uint64_t number, doc_list_edit_plan* plan, doc_list_cross_groups* groups,
+    uint32_t* styles)
 {
     doc_node *a, *b, *first, *last, *first_list, *last_list, *parent, *list;
     uint64_t start, end, i; int order, result;
@@ -1520,9 +1543,14 @@ static int doc_command_list_cross_groups(doc_state* s, const xui_doc_range_t* ra
     if (!s || !range) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_position_compare(s, &range->tAnchor, &range->tCaret, &order);
     if (result != XUI_OK) return result;
-    if (!order) return XUI_ERROR_UNSUPPORTED;
     a = doc_command_list_item(s, &range->tAnchor);
     b = doc_command_list_item(s, &range->tCaret);
+    result = doc_command_single_list(s, range, order, a, b, plan);
+    if (result == XUI_OK)
+        return doc_command_list_check(s, doc_index_get(s->index, plan->list),
+            plan->first, plan->last, flags, number, styles);
+    if (result != XUI_ERROR_UNSUPPORTED || !order) return result;
+    result = XUI_OK;
     if (range->tAnchor.iKind == XUI_DOC_POSITION_GAP &&
         range->tCaret.iKind == XUI_DOC_POSITION_GAP &&
         range->tAnchor.iNodeId == range->tCaret.iNodeId) {
@@ -1534,9 +1562,6 @@ static int doc_command_list_cross_groups(doc_state* s, const xui_doc_range_t* ra
         if (start > end || end >= doc_seq_size(parent->children))
             return XUI_ERROR_UNSUPPORTED;
         groups->parent_gap = 1;
-        groups->parent = parent->id;
-        groups->parent_start = start;
-        groups->parent_end = end + 1;
     } else {
         if (!a || !b || a->parent == b->parent) return XUI_ERROR_UNSUPPORTED;
         first = order < 0 ? a : b; last = order < 0 ? b : a;
@@ -1557,30 +1582,28 @@ static int doc_command_list_cross_groups(doc_state* s, const xui_doc_range_t* ra
             return XUI_DOC_ERROR_SCHEMA;
     }
     groups->parent = parent->id;
+    groups->children = parent->children;
+    groups->parent_start = start;
+    groups->parent_end = end + 1;
     groups->count = end - start + 1;
-    if (groups->count > SIZE_MAX / sizeof(*groups->lists)) return XUI_DOC_ERROR_LIMIT;
-    groups->lists = doc_alloc(s->allocator,
-        (size_t)groups->count * sizeof(*groups->lists));
-    if (!groups->lists) return XUI_ERROR_OUT_OF_MEMORY;
-    for (i = 0; i < groups->count; i++) {
-        list = doc_index_get(s->index, doc_seq_get_id(parent->children, start + i));
-        if (!list || list->kind != XUI_DOC_LIST || !doc_seq_size(list->children)) {
-            doc_free(groups->lists); groups->lists = NULL;
-            return XUI_ERROR_UNSUPPORTED;
-        }
-        groups->lists[i] = list->id;
-    }
-    if (groups->parent_gap) {
-        list = doc_index_get(s->index, groups->lists[groups->count - 1]);
-        groups->last_item = doc_seq_size(list->children) - 1;
-    }
     groups->reverse = order > 0;
-    return XUI_OK;
+    for (i = start; i <= end; i++) {
+        list = doc_index_get(s->index, doc_seq_get_id(parent->children, i));
+        if (!list || list->kind != XUI_DOC_LIST || !doc_seq_size(list->children))
+            return XUI_ERROR_UNSUPPORTED;
+        if (i == end && groups->parent_gap) groups->last_item = doc_seq_size(list->children) - 1;
+        if (result == XUI_OK)
+            result = doc_command_list_check(s, list, i == start ? groups->first_item : 0,
+                i == end ? groups->last_item : doc_seq_size(list->children) - 1,
+                flags, number, styles);
+    }
+    return result;
 }
 static void doc_command_list_group_range(doc_state* s, const xui_doc_range_t* range,
     const doc_list_cross_groups* groups, uint64_t index, xui_doc_range_t* part)
 {
-    doc_node* list = doc_index_get(s->index, groups->lists[index]);
+    doc_node* list = doc_index_get(s->index,
+        doc_seq_get_id(groups->children, groups->parent_start + index));
     uint64_t first = index ? 0 : groups->first_item;
     uint64_t end = index + 1 == groups->count ?
         groups->last_item + 1 : doc_seq_size(list->children);
@@ -1589,105 +1612,17 @@ static void doc_command_list_group_range(doc_state* s, const xui_doc_range_t* ra
     part->tAnchor.iNodeId = part->tCaret.iNodeId = list->id;
     part->tAnchor.iOffset = first; part->tCaret.iOffset = end;
 }
-static int doc_command_list_style_validate(doc_state* s, const doc_list_edit_plan* plan,
-    uint32_t flags, uint64_t start)
-{
-    doc_node* list; uint64_t suffix;
-    if (flags & ~(XUI_DOC_ORDERED | XUI_DOC_TASK) ||
-        ((flags & XUI_DOC_ORDERED) ? !start : !!start)) return XUI_ERROR_INVALID_ARGUMENT;
-    if ((flags & XUI_DOC_TASK) && s->profile == XUI_DOCUMENT_MARKDOWN &&
-        s->dialect == XUI_MD_COMMONMARK) return XUI_DOC_ERROR_UNREPRESENTABLE;
-    if ((flags & XUI_DOC_ORDERED) && start > UINT64_MAX - (plan->last - plan->first))
-        return XUI_DOC_ERROR_LIMIT;
-    list = doc_index_get(s->index, plan->list);
-    suffix = plan->count - plan->last - 1;
-    if (suffix && (list->attrs->iFlags & XUI_DOC_ORDERED) &&
-        list->attrs->iListStart > UINT64_MAX - plan->last - 1)
-        return XUI_DOC_ERROR_LIMIT;
-    return XUI_OK;
-}
-int doc_list_style_range_can(doc_state* s, const xui_doc_range_t* range,
-    uint32_t flags, uint64_t start, int* active, int* mixed)
+int doc_list_query_styles(doc_state* s, const xui_doc_range_t* range, uint32_t* styles)
 {
     doc_list_edit_plan plan; doc_list_cross_groups groups;
-    doc_node* list; uint64_t i, matches = 0;
-    int result;
-    if (active) *active = 0;
-    if (mixed) *mixed = 0;
-    result = doc_command_list_edit_plan(s, range, &plan);
-    if (result == XUI_ERROR_UNSUPPORTED) {
-        int any = 0, all = 1;
-        result = doc_command_list_cross_groups(s, range, &groups);
-        if (result != XUI_OK) return result;
-        for (i = 0; i < groups.count; i++) {
-            xui_doc_range_t part; int group_active = 0, group_mixed = 0;
-            doc_command_list_group_range(s, range, &groups, i, &part);
-            result = doc_list_style_range_can(s, &part, flags, start,
-                &group_active, &group_mixed);
-            if (result != XUI_OK) break;
-            any |= group_active || group_mixed;
-            all &= group_active;
-        }
-        doc_free(groups.lists);
-        if (result == XUI_OK) {
-            if (active) *active = all;
-            if (mixed) *mixed = any && !all;
-        }
-        return result;
-    }
-    if (result != XUI_OK) return result;
-    result = doc_command_list_style_validate(s, &plan, flags, start);
-    if (result != XUI_OK) return result;
-    list = doc_index_get(s->index, plan.list);
-    for (i = plan.first; i <= plan.last; i++) {
-        doc_node* item = doc_index_get(s->index, doc_seq_get_id(list->children, i));
-        if (!!(list->attrs->iFlags & XUI_DOC_ORDERED) == !!(flags & XUI_DOC_ORDERED) &&
-            !!(item->attrs->iFlags & XUI_DOC_TASK) == !!(flags & XUI_DOC_TASK))
-            matches++;
-    }
-    if (active) *active = matches == plan.last - plan.first + 1;
-    if (mixed) *mixed = matches && matches < plan.last - plan.first + 1;
-    return XUI_OK;
-}
-int doc_unlist_range_can(doc_state* s, const xui_doc_range_t* range)
-{
-    doc_list_edit_plan plan; doc_list_cross_groups groups;
-    doc_node *list, *parent, *item, *child;
-    uint64_t i, j; int result = doc_command_list_edit_plan(s, range, &plan);
-    if (result == XUI_ERROR_UNSUPPORTED) {
-        result = doc_command_list_cross_groups(s, range, &groups);
-        if (result != XUI_OK) return result;
-        for (i = 0; i < groups.count; i++) {
-            xui_doc_range_t part;
-            doc_command_list_group_range(s, range, &groups, i, &part);
-            result = doc_unlist_range_can(s, &part);
-            if (result != XUI_OK) break;
-        }
-        doc_free(groups.lists); return result;
-    }
-    if (result != XUI_OK) return result;
-    list = doc_index_get(s->index, plan.list);
-    parent = doc_index_get(s->index, plan.parent);
-    if (plan.last + 1 < plan.count && (list->attrs->iFlags & XUI_DOC_ORDERED) &&
-        list->attrs->iListStart > UINT64_MAX - plan.last - 1) return XUI_DOC_ERROR_LIMIT;
-    for (i = plan.first; i <= plan.last; i++) {
-        item = doc_index_get(s->index, doc_seq_get_id(list->children, i));
-        if (!doc_seq_size(item->children) && s->profile != XUI_DOCUMENT_MARKDOWN &&
-            !doc_schema_child(parent->kind, XUI_DOC_PARAGRAPH))
-            return XUI_DOC_ERROR_UNREPRESENTABLE;
-        for (j = 0; j < doc_seq_size(item->children); j++) {
-            child = doc_index_get(s->index, doc_seq_get_id(item->children, j));
-            if (!child || !doc_schema_child(parent->kind, child->kind))
-                return XUI_ERROR_UNSUPPORTED;
-        }
-    }
-    return XUI_OK;
+    if (styles) *styles = 0;
+    return doc_command_list_plan(s, range, 0, 0, &plan, &groups, styles);
 }
 XUI_API int xuiDocumentTxnSetListStyleRange(xui_document_transaction t,
     const xui_doc_range_t* range, uint32_t flags, uint64_t start,
     xui_doc_range_t* after)
 {
-    doc_list_edit_plan plan; xui_doc_node_desc_t desc = {0};
+    doc_list_edit_plan plan; doc_list_cross_groups groups; xui_doc_node_desc_t desc = {0};
     doc_node* list; xui_doc_attributes_t attrs;
     uint64_t target, tail = 0, i, selected, suffix; int result;
     result = doc_txn_check(t, XUI_DOC_SEMANTIC); if (result != XUI_OK) return result;
@@ -1703,13 +1638,12 @@ XUI_API int xuiDocumentTxnSetListStyleRange(xui_document_transaction t,
         result = xuiDocumentTxnSetListStyleRange(&shadow, range, flags, start, &mapped);
         return doc_markdown_shadow_end_range(t, &shadow, result, &mapped, after);
     }
-    result = doc_command_list_edit_plan(t->draft, range, &plan);
-    if (result == XUI_ERROR_UNSUPPORTED) {
-        doc_list_cross_groups groups; uint64_t group;
-        result = doc_command_list_cross_groups(t->draft, range, &groups);
-        if (result != XUI_OK) return doc_txn_fail(t, result);
-        result = doc_list_style_range_can(t->draft, range, flags, start, NULL, NULL);
-        if (result != XUI_OK) { doc_free(groups.lists); return doc_txn_fail(t, result); }
+    result = doc_command_list_plan(t->draft, range, flags, start, &plan, &groups, NULL);
+    if (result != XUI_OK) return doc_txn_fail(t, result);
+    if (groups.count) {
+        uint64_t group;
+        /* Edits can move the following lists. Keep their original ranks. */
+        doc_seq_retain(groups.children);
         *after = *range;
         for (group = 0; group < groups.count; group++) {
             xui_doc_range_t part, mapped;
@@ -1717,11 +1651,9 @@ XUI_API int xuiDocumentTxnSetListStyleRange(xui_document_transaction t,
             result = xuiDocumentTxnSetListStyleRange(t, &part, flags, start, &mapped);
             if (result != XUI_OK) break;
         }
-        doc_free(groups.lists);
+        doc_seq_release(groups.children);
         return result == XUI_OK ? XUI_OK : doc_txn_fail(t, result);
     }
-    if (result == XUI_OK) result = doc_command_list_style_validate(t->draft, &plan, flags, start);
-    if (result != XUI_OK) return doc_txn_fail(t, result);
     list = doc_index_get(t->draft->index, plan.list);
     selected = plan.last - plan.first + 1;
     suffix = plan.count - plan.last - 1;
@@ -1785,7 +1717,7 @@ XUI_API int xuiDocumentTxnSetListStyleRange(xui_document_transaction t,
 XUI_API int xuiDocumentTxnUnlistRange(xui_document_transaction t,
     const xui_doc_range_t* range, xui_doc_range_t* after)
 {
-    doc_list_edit_plan plan; xui_doc_node_desc_t desc = {0};
+    doc_list_edit_plan plan; doc_list_cross_groups groups; xui_doc_node_desc_t desc = {0};
     doc_node *list, *item; uint64_t tail = 0, i, insert_at, selected, moved;
     int result = doc_txn_check(t, XUI_DOC_SEMANTIC);
     if (result != XUI_OK) return result;
@@ -1799,18 +1731,16 @@ XUI_API int xuiDocumentTxnUnlistRange(xui_document_transaction t,
         result = xuiDocumentTxnUnlistRange(&shadow, range, &mapped);
         return doc_markdown_shadow_end_range(t, &shadow, result, &mapped, after);
     }
-    result = doc_command_list_edit_plan(t->draft, range, &plan);
-    if (result == XUI_ERROR_UNSUPPORTED) {
-        doc_list_cross_groups groups; uint64_t group, first_id, last_id, successor = 0;
+    result = doc_command_list_plan(t->draft, range, 0, 0, &plan, &groups, NULL);
+    if (result != XUI_OK) return doc_txn_fail(t, result);
+    if (groups.count) {
+        uint64_t group, first_id, last_id, successor = 0;
         uint64_t next[2] = {0}, previous[2] = {0};
-        result = doc_command_list_cross_groups(t->draft, range, &groups);
-        if (result != XUI_OK) return doc_txn_fail(t, result);
-        result = doc_unlist_range_can(t->draft, range);
-        if (result != XUI_OK) { doc_free(groups.lists); return doc_txn_fail(t, result); }
+        doc_seq_retain(groups.children);
         first_id = doc_seq_get_id(doc_index_get(t->draft->index,
-            groups.lists[0])->children, groups.first_item);
+            doc_seq_get_id(groups.children, groups.parent_start))->children, groups.first_item);
         last_id = doc_seq_get_id(doc_index_get(t->draft->index,
-            groups.lists[groups.count - 1])->children, groups.last_item);
+            doc_seq_get_id(groups.children, groups.parent_end - 1))->children, groups.last_item);
         if (groups.parent_gap) {
             doc_node* parent = doc_index_get(t->draft->index, groups.parent);
             if (groups.parent_end < doc_seq_size(parent->children))
@@ -1882,11 +1812,9 @@ XUI_API int xuiDocumentTxnUnlistRange(xui_document_transaction t,
         }
         after->tAnchor.iAffinity = range->tAnchor.iAffinity;
         after->tCaret.iAffinity = range->tCaret.iAffinity;
-        doc_free(groups.lists);
+        doc_seq_release(groups.children);
         return result == XUI_OK ? XUI_OK : doc_txn_fail(t, result);
     }
-    if (result == XUI_OK) result = doc_unlist_range_can(t->draft, range);
-    if (result != XUI_OK) return doc_txn_fail(t, result);
     list = doc_index_get(t->draft->index, plan.list);
     selected = plan.last - plan.first + 1;
     *after = *range;

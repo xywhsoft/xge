@@ -6536,11 +6536,14 @@ static void list_parent_gap_editor_cases(xui_context context)
 {
     const char* original = "- alpha\n- beta\n1. gamma\n2. delta\n";
     xui_doc_desc_t md = {0}; xui_doc_editor_desc_t ed = {0};
-    xui_document d; xui_document_snapshot snap; xui_widget editor;
+    xui_document d; xui_document_snapshot snap; xui_widget editor, toolbar;
+    editor_fail_allocator allocator = {-1, 0};
+    xui_toolbar_desc_t tb = {.iSize = sizeof(tb)};
     xui_doc_range_t range; xui_doc_command_state_t state = {0};
     xui_doc_node_info_t info = {0}; uint64_t found;
     md.iSize = sizeof(md); md.iProfile = XUI_DOCUMENT_MARKDOWN;
     md.iMarkdownDialect = XUI_MD_GFM;
+    md.onAlloc = editor_failing_alloc; md.onFree = editor_failing_free; md.pAllocatorUser = &allocator;
     CHECK(xuiDocumentCreate(&md, &d) == XUI_OK &&
         xuiDocumentLoadMarkdown(d, original, strlen(original)) == XUI_OK);
     ed.iSize = sizeof(ed); ed.tView.iSize = sizeof(ed.tView);
@@ -6557,8 +6560,16 @@ static void list_parent_gap_editor_cases(xui_context context)
     range.tCaret = range.tAnchor; range.tCaret.iOffset = 2;
     CHECK(xuiDocumentViewSetSelection(editor, &range) == XUI_OK);
     state.iSize = sizeof(state); info.iSize = sizeof(info);
+    CHECK(xuiToolbarCreate(context, &toolbar, &tb) == XUI_OK);
+    allocator.remaining = 0;
+    CHECK(xuiDocumentEditorSetupToolbar(editor, toolbar, XUI_DOC_TOOLBAR_LISTS) == XUI_OK &&
+        xuiToolbarGetItemChecked(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_BULLET_LIST)) &&
+        xuiToolbarGetItemChecked(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_NUMBER_LIST)) &&
+        !xuiToolbarGetItemChecked(toolbar, document_toolbar_item(toolbar, XUI_DOC_EDIT_TASK_LIST)));
     CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_TASK_LIST, &state) == XUI_OK &&
-        state.bEnabled && !state.bActive);
+        state.bEnabled && !state.bActive && !state.bMixed);
+    allocator.remaining = -1;
+    xuiWidgetDestroy(toolbar);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_TASK_LIST) == XUI_OK);
     CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_TASK_LIST, &state) == XUI_OK &&
         state.bEnabled && state.bActive);
@@ -6574,7 +6585,7 @@ static void list_parent_gap_editor_cases(xui_context context)
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
     CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_UNDO) == XUI_OK);
     source(d, original);
-    xuiWidgetDestroy(editor); xuiDocumentRelease(d);
+    xuiWidgetDestroy(editor); xuiDocumentRelease(d); CHECK(!allocator.live);
     puts("DocumentEditor whole-list parent gap: style toggle, mapped selection and Undo passed");
 }
 static void move_block_editor_cases(xui_context context)

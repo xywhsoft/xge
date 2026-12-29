@@ -9,7 +9,7 @@ typedef struct doc_accessible_cache doc_accessible_cache;
 typedef struct doc_command_batch {
     xui_doc_range_t selection;
     int order, marks_ready, has_text, can_create_list, want_blocks;
-    uint32_t common, mixed;
+    uint32_t common, mixed, list_styles; /* One bit per ORDERED/TASK combination. */
     doc_block_fields blocks;
 } doc_command_batch;
 int doc_editor_query_item(xui_widget, uint32_t, xui_doc_command_state_t*, doc_command_batch*);

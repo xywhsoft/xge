@@ -2777,13 +2777,20 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         else if (!batch || !batch->can_create_list) {
             doc_state* s = e->view.renderer->snapshot->state;
             uint64_t start = flags & XUI_DOC_ORDERED ? 1 : 0;
-            result = doc_list_style_range_can(s, &e->view.selection, flags, start, &state->bActive, &state->bMixed);
+            uint32_t styles = batch ? batch->list_styles : 0;
+            if ((flags & XUI_DOC_TASK) && s->profile == XUI_DOCUMENT_MARKDOWN && s->dialect == XUI_MD_COMMONMARK)
+                result = XUI_DOC_ERROR_UNREPRESENTABLE;
+            else result = styles ? XUI_OK : doc_list_query_styles(s, &e->view.selection, &styles);
             if (result == XUI_ERROR_UNSUPPORTED) {
                 result = doc_list_create_range_can(s, &e->view.selection, flags, start);
                 /* New rich lists share the same block checks. Markdown can forbid tasks. */
                 if (batch && result == XUI_OK && s->profile == XUI_DOCUMENT_RICH) batch->can_create_list = 1;
-            } else if (result == XUI_OK && state->bActive)
-                result = doc_unlist_range_can(s, &e->view.selection);
+            } else if (result == XUI_OK) {
+                uint32_t bit = 1u << flags;
+                if (batch) batch->list_styles = styles;
+                state->bActive = styles == bit;
+                state->bMixed = !state->bActive && (styles & bit);
+            }
             state->iDisabledReason = result;
         }
     }
@@ -3162,8 +3169,7 @@ static int doc_editor_execute(doc_editor_data* e, uint32_t command, const xui_ev
         range = e->view.selection;
         doc_editor_break_group(e);
         result = doc_editor_begin(e, &t, 0); if (result != XUI_OK) return result;
-        in_list = doc_list_style_range_can(t->draft, &range, flags,
-            flags & XUI_DOC_ORDERED ? 1 : 0, NULL, NULL) == XUI_OK;
+        in_list = doc_list_query_styles(t->draft, &range, NULL) == XUI_OK;
         if (in_list && state.bActive)
             result = xuiDocumentTxnUnlistRange(t, &range, &after);
         else if (in_list)
