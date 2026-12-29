@@ -675,22 +675,18 @@ static bool selection_container(const native_node* node, int role)
 static int is_radio_group(xui_widget widget)
 {
 #if XUI_ENABLE_RADIO_GROUP
-    if (widget) {
-        xui_widget_type type = xuiWidgetFindType(xuiWidgetGetContext(widget), "radiogroup");
-        return type && xuiWidgetIsType(widget, type);
-    }
+    return xuiInternalWidgetMatchType(widget, "radiogroup") != NULL;
 #else
     (void)widget;
-#endif
     return 0;
+#endif
 }
 
 static bool menu_bar_root(const native_node* node, int role)
 {
 #if XUI_ENABLE_MENUBAR
     if (!node->host && node->id == 1 && node->widget && role == XUI_ACCESSIBLE_ROLE_MENU) {
-        xui_widget_type type = xuiWidgetFindType(node->widget->pContext, "menubar");
-        return type && xuiWidgetIsType(node->widget, type);
+        return xuiInternalWidgetMatchType(node->widget, "menubar") != NULL;
     }
 #else
     (void)node;
@@ -773,8 +769,7 @@ static bool default_combo_expansion(const native_node* node, const xui_accessibl
     xui_widget widget = node->widget;
     if (a->iRole == XUI_ACCESSIBLE_ROLE_COMBOBOX && node->id == 1 && widget &&
         !xuiInternalAccessibilityHasNodeProvider(widget)) {
-        xui_widget_type type = xuiWidgetFindType(widget->pContext, "combobox");
-        return type && xuiWidgetIsType(widget, type);
+        return xuiInternalWidgetMatchType(widget, "combobox") != NULL;
     }
 #else
     (void)node; (void)a;
@@ -808,8 +803,7 @@ static bool check_card_toggle(const native_node* node, const xui_accessible_node
     xui_widget widget = node->widget;
     if (a->iRole == XUI_ACCESSIBLE_ROLE_CHECKBOX && node->id == 1 && widget &&
         !xuiInternalAccessibilityHasNodeProvider(widget)) {
-        xui_widget_type type = xuiWidgetFindType(widget->pContext, "checkcard");
-        return type && xuiWidgetIsType(widget, type);
+        return xuiInternalWidgetMatchType(widget, "checkcard") != NULL;
     }
 #else
     (void)node; (void)a;

@@ -112,21 +112,10 @@ static int __xuiHyperlinkTextSet(xui_hyperlink_data_t* pData, const char* sText)
 	return XUI_OK;
 }
 
-static xui_hyperlink_data_t* __xuiHyperlinkGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_hyperlink_data_t* __xuiHyperlinkGetData(xui_widget pWidget)
 {
-    if(xuiInternalWidgetIsValid(pWidget) && pWidget->pContext->bCloseRequested)return NULL;
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "hyperlink");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_hyperlink_data_t*)xuiWidgetGetTypeData(pWidget);
+	xui_hyperlink_data_t* data = xuiInternalWidgetDataAs(pWidget, "hyperlink");
+	return data && !pWidget->pContext->bCloseRequested ? data : NULL;
 }
 
 static int __xuiHyperlinkQueryCursor(xui_widget pWidget, int iX, int iY, void* pUser)

@@ -203,23 +203,9 @@ static float __xuiTabsClampFloat(float fValue, float fMin, float fMax)
 	return fValue;
 }
 
-static xui_tabs_data_t* __xuiTabsGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_tabs_data_t* __xuiTabsGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "tabs");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_tabs_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "tabs");
 }
 
 static int __xuiTabsWidgetAlive(xui_widget pWidget, xui_tabs_data_t* pData)

@@ -67,21 +67,9 @@ static int __xuiScrollViewDescValid(const xui_scroll_view_desc_t* pDesc)
 	       isfinite(pDesc->fViewportHeight) && pDesc->fViewportHeight >= 0.0f && pDesc->fViewportHeight <= XUI_LAYOUT_UNBOUNDED;
 }
 
-static xui_scroll_view_data_t* __xuiScrollViewGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_scroll_view_data_t* __xuiScrollViewGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "scrollview");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_scroll_view_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "scrollview");
 }
 
 static int __xuiScrollViewPreparePaint(xui_widget pWidget)

@@ -173,23 +173,9 @@ static int __xuiCarouselContainsWidget(xui_widget pCarousel, xui_widget pWidget)
 	return 0;
 }
 
-static xui_carousel_data_t* __xuiCarouselGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_carousel_data_t* __xuiCarouselGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "carousel");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_carousel_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "carousel");
 }
 
 static int __xuiCarouselWidgetAlive(xui_widget pWidget, xui_carousel_data_t* pData)

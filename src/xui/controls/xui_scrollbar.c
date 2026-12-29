@@ -224,21 +224,9 @@ static int __xuiScrollBarColorAlpha(uint32_t iColor)
 	return (int)(iColor & 0xffu);
 }
 
-static xui_scrollbar_data_t* __xuiScrollBarGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_scrollbar_data_t* __xuiScrollBarGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "scrollbar");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_scrollbar_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "scrollbar");
 }
 
 static int __xuiScrollBarDataAlive(xui_widget pWidget, const xui_scrollbar_data_t* pData)

@@ -338,23 +338,9 @@ static void __xuiInventorySafeCopy(char* sDst, int iCapacity, const char* sSrc)
 	xuiInternalUtf8TrimIncomplete(sDst);
 }
 
-static xui_inventory_grid_data_t* __xuiInventoryGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_inventory_grid_data_t* __xuiInventoryGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "inventorygrid");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_inventory_grid_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "inventorygrid");
 }
 
 static int __xuiInventoryWidgetAlive(xui_widget pWidget)

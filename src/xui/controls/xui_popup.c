@@ -241,23 +241,9 @@ static int __xuiPopupRectSame(xui_rect_t tA, xui_rect_t tB)
 		tA.fW == tB.fW && tA.fH == tB.fH;
 }
 
-static xui_popup_data_t* __xuiPopupGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_popup_data_t* __xuiPopupGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "popup");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_popup_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "popup");
 }
 
 static int __xuiPopupRectContains(xui_rect_t tRect, float fX, float fY)

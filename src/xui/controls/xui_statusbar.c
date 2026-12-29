@@ -1532,16 +1532,9 @@ static void __xuiStatusBarDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	}
 }
 
-static xui_statusbar_data_t* __xuiStatusBarGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_statusbar_data_t* __xuiStatusBarGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "statusbar");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_statusbar_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "statusbar");
 }
 
 static void __xuiStatusBarRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)

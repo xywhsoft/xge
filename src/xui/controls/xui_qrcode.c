@@ -175,20 +175,9 @@ static void __xuiQrCodeResolve(xui_widget pWidget, const xui_qrcode_data_t* pDat
 	(void)__xuiQrCodeStyleFloat(pWidget, "qrcode.icon_size", &pResolved->fIconSize);
 }
 
-static xui_qrcode_data_t* __xuiQrCodeGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_qrcode_data_t* __xuiQrCodeGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "qrcode");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_qrcode_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "qrcode");
 }
 
 static int __xuiQrCodeReadSurfaceGeneration(xui_widget pWidget, xui_surface pSurface,

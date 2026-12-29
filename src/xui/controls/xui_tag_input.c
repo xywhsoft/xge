@@ -1769,20 +1769,9 @@ static void __xuiTagInputRegisterStyleProperties(xui_context pContext, xui_widge
 	__xuiTagInputRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_tag_input_data_t* __xuiTagInputGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_tag_input_data_t* __xuiTagInputGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "taginput");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_tag_input_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "taginput");
 }
 
 XUI_API xui_widget_type xuiTagInputGetType(xui_context pContext)

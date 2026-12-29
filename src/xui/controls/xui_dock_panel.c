@@ -7032,16 +7032,9 @@ static int __xuiDockDestroyPrepare(xui_widget widget,void* raw,bool* complete)
     xrtSetErrorTake(first);return status;
 }
 
-static xui_dock_panel_data_t* __xuiDockPanelGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_dock_panel_data_t* __xuiDockPanelGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "dockpanel");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_dock_panel_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "dockpanel");
 }
 
 static int __xuiDockPanelQueryCursor(xui_widget pWidget, int iX, int iY, void* pUser)

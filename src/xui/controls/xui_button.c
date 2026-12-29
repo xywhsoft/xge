@@ -266,21 +266,9 @@ static int __xuiButtonTextSet(xui_button_data_t* pData, const char* sText)
 	return XUI_OK;
 }
 
-static xui_button_data_t* __xuiButtonGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_button_data_t* __xuiButtonGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "button");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_button_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "button");
 }
 
 static int __xuiButtonStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

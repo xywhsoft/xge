@@ -2035,18 +2035,13 @@ static void __xuiMenuBarDestroy(xui_widget pWidget, void* pTypeData, void* pUser
 	if ( pData != NULL ) memset(pData, 0, sizeof(*pData));
 }
 
-static xui_menubar_data_t* __xuiMenuBarGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_menubar_data_t* __xuiMenuBarGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "menubar");
-	if ( pType == NULL ) pType = xuiWidgetFindType(pContext, "menuBar");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_menubar_data_t*)xuiWidgetGetTypeData(pWidget);
+	xui_menubar_data_t* data = xuiInternalWidgetDataAs(pWidget, "menubar");
+	if ( data != NULL ) return data;
+	/* The legacy spelling only applies when the canonical type is absent. */
+	data = xuiInternalWidgetDataAs(pWidget, "menuBar");
+	return data && !xuiWidgetFindType(pWidget->pContext, "menubar") ? data : NULL;
 }
 
 static void __xuiMenuBarRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)

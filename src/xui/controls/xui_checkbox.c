@@ -165,19 +165,9 @@ static int __xuiCheckBoxTextSet(xui_checkbox_data_t* pData, const char* sText)
 	return XUI_OK;
 }
 
-static xui_checkbox_data_t* __xuiCheckBoxGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_checkbox_data_t* __xuiCheckBoxGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "checkbox");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_checkbox_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "checkbox");
 }
 
 static int __xuiCheckBoxDataAlive(xui_widget pWidget, const xui_checkbox_data_t* pData)

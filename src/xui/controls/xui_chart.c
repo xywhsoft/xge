@@ -430,20 +430,9 @@ static void __xuiChartSetFixedString(char* sDst, int iCapacity, const char* sTex
 	}
 }
 
-static xui_chart_data_t* __xuiChartGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_chart_data_t* __xuiChartGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "chart");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_chart_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "chart");
 }
 
 static int __xuiChartStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

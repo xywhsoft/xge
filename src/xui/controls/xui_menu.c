@@ -2352,21 +2352,9 @@ static void __xuiMenuDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	}
 }
 
-static xui_menu_data_t* __xuiMenuGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_menu_data_t* __xuiMenuGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "menu");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_menu_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "menu");
 }
 
 static int __xuiMenuCreatePopup(xui_widget pWidget, xui_menu_data_t* pData, const xui_menu_desc_t* pDesc)

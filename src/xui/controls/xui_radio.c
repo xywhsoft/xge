@@ -186,19 +186,9 @@ static int __xuiRadioTextSet(xui_radio_data_t* pData, const char* sText)
 	return XUI_OK;
 }
 
-static xui_radio_data_t* __xuiRadioGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_radio_data_t* __xuiRadioGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "radio");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_radio_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "radio");
 }
 
 static int __xuiRadioDataAlive(xui_widget pWidget, const xui_radio_data_t* pData)
@@ -207,19 +197,9 @@ static int __xuiRadioDataAlive(xui_widget pWidget, const xui_radio_data_t* pData
 }
 
 #if XUI_ENABLE_RADIO_GROUP
-static xui_radio_group_data_t* __xuiRadioGroupGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_radio_group_data_t* __xuiRadioGroupGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "radiogroup");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_radio_group_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "radiogroup");
 }
 
 static int __xuiRadioGroupDataAlive(xui_widget pWidget, const xui_radio_group_data_t* pData)
@@ -1515,23 +1495,14 @@ XUI_API uint32_t xuiRadioGetState(xui_widget pWidget)
 }
 
 #if XUI_ENABLE_RADIO_GROUP
-static int __xuiRadioGroupIsOption(xui_widget pWidget)
-{
-	xui_widget_type pCheckCardType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return 0;
-	if ( __xuiRadioGetData(pWidget) != NULL ) return 1;
-	pCheckCardType = xuiWidgetFindType(xuiWidgetGetContext(pWidget), "checkcard");
-	return (pCheckCardType != NULL) && xuiWidgetIsType(pWidget, pCheckCardType);
-}
-
 static int __xuiRadioGroupIsCheckCard(xui_widget pWidget)
 {
-	xui_widget_type pCheckCardType;
+	return xuiInternalWidgetMatchType(pWidget, "checkcard") != NULL;
+}
 
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return 0;
-	pCheckCardType = xuiWidgetFindType(xuiWidgetGetContext(pWidget), "checkcard");
-	return (pCheckCardType != NULL) && xuiWidgetIsType(pWidget, pCheckCardType);
+static int __xuiRadioGroupIsOption(xui_widget pWidget)
+{
+	return __xuiRadioGetData(pWidget) != NULL || __xuiRadioGroupIsCheckCard(pWidget);
 }
 
 static int __xuiRadioGroupSetOptionChecked(xui_widget pOption, int bChecked, int bNotify)

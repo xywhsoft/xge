@@ -2642,16 +2642,9 @@ static void __xuiCascaderRegisterStyleProperties(xui_context pContext, xui_widge
 	__xuiCascaderRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, layoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_cascader_data_t* __xuiCascaderGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_cascader_data_t* __xuiCascaderGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "cascader");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_cascader_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "cascader");
 }
 
 static int __xuiCascaderAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

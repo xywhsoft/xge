@@ -3212,16 +3212,9 @@ static void __xuiTimeLineDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	}
 }
 
-static xui_timeline_view_data_t* __xuiTimeLineViewGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_timeline_view_data_t* __xuiTimeLineViewGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "timelineview");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_timeline_view_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "timelineview");
 }
 
 XUI_API xui_widget_type xuiTimeLineViewGetType(xui_context pContext)

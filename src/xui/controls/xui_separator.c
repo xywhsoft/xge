@@ -68,23 +68,9 @@ static int __xuiSeparatorDescValid(const xui_separator_desc_t* pDesc)
 	return 1;
 }
 
-static xui_separator_data_t* __xuiSeparatorGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_separator_data_t* __xuiSeparatorGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "separator");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_separator_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "separator");
 }
 
 static int __xuiSeparatorStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

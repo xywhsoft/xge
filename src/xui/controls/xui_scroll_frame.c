@@ -170,21 +170,9 @@ static int __xuiScrollFrameNeedBar(int iPolicy, float fContent, float fViewport)
 	return fContent > (fViewport + 0.01f);
 }
 
-static xui_scroll_frame_data_t* __xuiScrollFrameGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_scroll_frame_data_t* __xuiScrollFrameGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "scrollframe");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_scroll_frame_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "scrollframe");
 }
 
 static int __xuiScrollFrameDataAlive(xui_widget pWidget,

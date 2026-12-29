@@ -221,20 +221,9 @@ static int __xuiStepBarSetTitlesData(xui_step_bar_data_t* pData,
 	return XUI_OK;
 }
 
-static xui_step_bar_data_t* __xuiStepBarGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_step_bar_data_t* __xuiStepBarGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "stepbar");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_step_bar_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "stepbar");
 }
 
 static int __xuiStepBarStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

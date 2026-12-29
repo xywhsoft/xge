@@ -2077,20 +2077,9 @@ static void __xuiComboBoxRegisterStyleProperties(xui_context pContext, xui_widge
 	__xuiComboBoxRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_combobox_data_t* __xuiComboBoxGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_combobox_data_t* __xuiComboBoxGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "combobox");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_combobox_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "combobox");
 }
 
 static int __xuiComboBoxAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

@@ -160,23 +160,9 @@ static void __xuiAccordionSetTitle(xui_accordion_section_t* pSection, const char
 		sizeof(pSection->sTitle), sTitle);
 }
 
-static xui_accordion_data_t* __xuiAccordionGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_accordion_data_t* __xuiAccordionGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "accordion");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_accordion_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "accordion");
 }
 
 static int __xuiAccordionStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

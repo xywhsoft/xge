@@ -2046,16 +2046,9 @@ static void __xuiToolbarSurfaceSlots(xui_widget widget,void* raw,xui_surface_slo
     *slots=(xui_surface_slot_array_t){data->arrItems,XUI_TOOLBAR_ITEM_CAPACITY,sizeof(data->arrItems[0]),offsets,1};
 }
 
-static xui_toolbar_data_t* __xuiToolbarGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_toolbar_data_t* __xuiToolbarGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "toolbar");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_toolbar_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "toolbar");
 }
 
 static void __xuiToolbarRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)

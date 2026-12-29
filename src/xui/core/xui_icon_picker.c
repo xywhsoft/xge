@@ -2203,16 +2203,9 @@ static void __xuiIconPickerDestroy(xui_widget pWidget, void* pTypeData, void* pU
 	memset(pData, 0, sizeof(*pData));
 }
 
-static xui_icon_picker_data_t* __xuiIconPickerGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_icon_picker_data_t* __xuiIconPickerGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "iconpicker");
-	if ( pType == NULL || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_icon_picker_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "iconpicker");
 }
 
 static xui_icon_picker_data_t* __xuiIconPickerAccessibleGrid(xui_widget pViewport, xui_widget pWidget)

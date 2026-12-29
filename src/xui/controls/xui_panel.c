@@ -119,23 +119,9 @@ static int __xuiPanelDescValid(const xui_panel_desc_t* pDesc)
 	return 1;
 }
 
-static xui_panel_data_t* __xuiPanelGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_panel_data_t* __xuiPanelGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "panel");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_panel_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "panel");
 }
 
 static int __xuiPanelStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

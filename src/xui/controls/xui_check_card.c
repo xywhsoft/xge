@@ -75,17 +75,9 @@ static int __xuiCheckCardAlpha(uint32_t iColor)
 	return (int)(iColor & 0xffu);
 }
 
-static xui_check_card_data_t* __xuiCheckCardGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_check_card_data_t* __xuiCheckCardGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "checkcard");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_check_card_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "checkcard");
 }
 
 static int __xuiCheckCardDataAlive(xui_widget pWidget, const xui_check_card_data_t* pData)
@@ -95,14 +87,8 @@ static int __xuiCheckCardDataAlive(xui_widget pWidget, const xui_check_card_data
 
 static int __xuiCheckCardIsRadioGroup(xui_widget pWidget, xui_widget pGroup)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) || !xuiInternalWidgetIsValid(pGroup) ) return 0;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) || xuiWidgetGetContext(pGroup) != pContext ) return 0;
-	pType = xuiWidgetFindType(pContext, "radiogroup");
-	return (pType != NULL) && xuiWidgetIsType(pGroup, pType);
+	return xuiInternalWidgetMatchType(pGroup, "radiogroup") != NULL &&
+	       xuiWidgetGetContext(pWidget) == pGroup->pContext;
 }
 
 static xui_widget __xuiCheckCardResolveRadioGroup(xui_widget pWidget)

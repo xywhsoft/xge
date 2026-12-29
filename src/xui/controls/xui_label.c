@@ -100,21 +100,10 @@ static int __xuiLabelTextSet(xui_label_data_t* pData, const char* sText)
 	return XUI_OK;
 }
 
-static xui_label_data_t* __xuiLabelGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_label_data_t* __xuiLabelGetData(xui_widget pWidget)
 {
-    if(xuiInternalWidgetIsValid(pWidget) && pWidget->pContext->bCloseRequested)return NULL;
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "label");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_label_data_t*)xuiWidgetGetTypeData(pWidget);
+	xui_label_data_t* data = xuiInternalWidgetDataAs(pWidget, "label");
+	return data && !pWidget->pContext->bCloseRequested ? data : NULL;
 }
 
 static int __xuiLabelStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

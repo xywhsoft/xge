@@ -7446,17 +7446,9 @@ XUI_API int xuiTerminalCreate(xui_context pContext, xui_widget* ppWidget, const 
 	return xuiWidgetCreateTyped(pContext, pType, ppWidget, pDesc);
 }
 
-static xui_terminal_data_t* __xuiTerminalGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_terminal_data_t* __xuiTerminalGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "terminal");
-	if ( pType == NULL || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_terminal_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "terminal");
 }
 
 static int __xuiTerminalQueryCursor(xui_widget pWidget, int iX, int iY, void* pUser)

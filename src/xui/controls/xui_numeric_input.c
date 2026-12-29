@@ -212,20 +212,9 @@ static int __xuiNumericInputContainsWidget(xui_widget pNumeric, xui_widget pWidg
 	return 0;
 }
 
-static xui_numeric_input_data_t* __xuiNumericInputGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_numeric_input_data_t* __xuiNumericInputGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "numeric_input");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_numeric_input_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "numeric_input");
 }
 
 static int __xuiNumericInputAlive(xui_context pContext, xui_widget pWidget,

@@ -162,23 +162,9 @@ static int __xuiVirtualJoystickRectValid(xui_rect_t tRect)
 	return (tRect.fW > 0.0f) && (tRect.fH > 0.0f);
 }
 
-static xui_virtual_joystick_data_t* __xuiVirtualJoystickGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_virtual_joystick_data_t* __xuiVirtualJoystickGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "virtual_joystick");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_virtual_joystick_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "virtual_joystick");
 }
 
 static int __xuiVirtualJoystickWidgetAlive(xui_widget pWidget, xui_virtual_joystick_data_t* pData)

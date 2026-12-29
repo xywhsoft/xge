@@ -166,20 +166,9 @@ static float __xuiSliderValueWithDelta(const xui_slider_data_t* pData, double fD
 		pData->fMax, fDelta);
 }
 
-static xui_slider_data_t* __xuiSliderGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_slider_data_t* __xuiSliderGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "slider");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_slider_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "slider");
 }
 
 static int __xuiSliderDataAlive(xui_widget pWidget, const xui_slider_data_t* pData)

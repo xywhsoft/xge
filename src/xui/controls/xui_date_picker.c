@@ -3886,16 +3886,9 @@ static void __xuiDatePickerRegisterStyleProperties(xui_context pContext, xui_wid
 	__xuiDatePickerRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_date_picker_data_t* __xuiDatePickerGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_date_picker_data_t* __xuiDatePickerGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "datepicker");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_date_picker_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "datepicker");
 }
 
 static int __xuiDatePickerAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

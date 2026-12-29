@@ -184,20 +184,9 @@ static int __xuiProgressDescValid(const xui_progress_desc_t* pDesc)
 	return 1;
 }
 
-static xui_progress_data_t* __xuiProgressGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_progress_data_t* __xuiProgressGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "progress");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_progress_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "progress");
 }
 
 static int __xuiProgressStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)

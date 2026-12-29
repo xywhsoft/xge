@@ -192,20 +192,9 @@ static void __xuiPageCopyText(char* sDst, int iCapacity, const char* sText, cons
 		(sValue != NULL) ? sValue : "");
 }
 
-static xui_page_data_t* __xuiPageGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_page_data_t* __xuiPageGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "page");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_page_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "page");
 }
 
 static int __xuiPageWidgetAlive(xui_widget pWidget, xui_page_data_t* pData)

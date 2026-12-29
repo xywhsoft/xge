@@ -180,20 +180,9 @@ static float __xuiRangeSliderPageStep(const xui_range_slider_data_t* pData)
 		pData->fPageStep, 0.10) : 1.0f;
 }
 
-static xui_range_slider_data_t* __xuiRangeSliderGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_range_slider_data_t* __xuiRangeSliderGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "rangeslider");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_range_slider_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "rangeslider");
 }
 
 static int __xuiRangeSliderDataAlive(xui_widget pWidget,

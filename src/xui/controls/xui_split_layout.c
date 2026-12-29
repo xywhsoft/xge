@@ -147,23 +147,9 @@ static int __xuiSplitLayoutAlpha(uint32_t iColor)
 	return (int)(iColor & 0xffu);
 }
 
-static xui_split_layout_data_t* __xuiSplitLayoutGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_split_layout_data_t* __xuiSplitLayoutGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "splitlayout");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_split_layout_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "splitlayout");
 }
 
 static int __xuiSplitLayoutWidgetAlive(xui_widget pWidget)

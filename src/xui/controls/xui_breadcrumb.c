@@ -306,17 +306,9 @@ static int __xuiBreadcrumbItemsEqual(const xui_breadcrumb_data_t* pData,
 	return 1;
 }
 
-static xui_breadcrumb_data_t* __xuiBreadcrumbGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_breadcrumb_data_t* __xuiBreadcrumbGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "breadcrumb");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_breadcrumb_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "breadcrumb");
 }
 
 static int __xuiBreadcrumbWidgetAlive(xui_widget pWidget, const xui_breadcrumb_data_t* pData)

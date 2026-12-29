@@ -101,23 +101,9 @@ static int __xuiImageDescValid(const xui_image_desc_t* pDesc)
 	return 1;
 }
 
-static xui_image_data_t* __xuiImageGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_image_data_t* __xuiImageGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "image");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_image_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "image");
 }
 
 static xui_vec2_t __xuiImageNaturalSize(xui_widget pWidget, xui_surface pSurface);

@@ -236,23 +236,9 @@ static int __xuiWindowDescValid(const xui_window_desc_t* pDesc)
 	return 1;
 }
 
-static xui_window_data_t* __xuiWindowGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_window_data_t* __xuiWindowGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return NULL;
-	}
-	pType = xuiWidgetFindType(pContext, "window");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_window_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "window");
 }
 
 static int __xuiWindowDataAlive(xui_widget pWidget, const xui_window_data_t* pExpected)

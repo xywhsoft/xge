@@ -2850,20 +2850,9 @@ static void __xuiColorPickerRegisterStyleProperties(xui_context pContext, xui_wi
 	__xuiColorPickerRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
 }
 
-static xui_color_picker_data_t* __xuiColorPickerGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_color_picker_data_t* __xuiColorPickerGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return NULL;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	pType = xuiWidgetFindType(pContext, "colorpicker");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) {
-		return NULL;
-	}
-	return (xui_color_picker_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "colorpicker");
 }
 
 enum { XUI_COLOR_PICKER_ACCESSIBLE_PALETTE = 128 };

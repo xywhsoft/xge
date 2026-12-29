@@ -114,17 +114,9 @@ static int __xuiCanvasRectValid(const xui_rect_t* pRect)
 	return pRect != NULL && pRect->fW >= 0 && pRect->fH >= 0;
 }
 
-static xui_canvas_data_t* __xuiCanvasGetData(xui_widget pWidget)
+static XUI_NOINLINE xui_canvas_data_t* __xuiCanvasGetData(xui_widget pWidget)
 {
-	xui_context pContext;
-	xui_widget_type pType;
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) return NULL;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
-	pType = xuiWidgetFindType(pContext, "canvas");
-	if ( (pType == NULL) || !xuiWidgetIsType(pWidget, pType) ) return NULL;
-	return (xui_canvas_data_t*)xuiWidgetGetTypeData(pWidget);
+	return xuiInternalWidgetDataAs(pWidget, "canvas");
 }
 
 static int __xuiCanvasNoDraw(xui_widget pWidget)
