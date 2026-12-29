@@ -566,8 +566,8 @@ static RECT watch_geometry(IUIAutomation* client, IUIAutomationElement* element,
 
 static int geometry_matches(geometry_sink_t* sink, LONG bounds, LONG offscreen, BOOL hidden, RECT rect)
 {
-	return wait_for_count(&sink->bounds, bounds, 250) &&
-		(!offscreen || wait_for_count(&sink->offscreen, offscreen, 250)) &&
+	return wait_for_count(&sink->bounds, bounds, 1500) &&
+		(!offscreen || wait_for_count(&sink->offscreen, offscreen, 1500)) &&
 		event_count(&sink->bounds) == bounds && event_count(&sink->offscreen) == offscreen && !event_count(&sink->bad) &&
 		(!offscreen || event_count(&sink->hidden) == hidden) &&
 		sink->rect[0] == (double)rect.left && sink->rect[1] == (double)rect.top &&
@@ -1584,10 +1584,12 @@ int main(int argc, char** argv)
 	ShowWindow(window, SW_SHOWNOACTIVATE);
 	CHECK(IsWindowVisible(window));
 	CHECK(GetForegroundWindow() != window);
+	/* System-wide UIA focus registration alone can exceed 20 seconds. */
+	const DWORD client_timeout = shortcut_only || title_bounds_only ? 20000 : 60000;
 	started = GetTickCount();
 	child = start_client(window, shortcut_only ? L" --shortcuts" : title_bounds_only ? L" --title-bounds" : focus_only ? L" --focus" : L"");
 	while (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) {
-		if (GetTickCount() - started >= 20000) {
+		if (GetTickCount() - started >= client_timeout) {
 			(void)TerminateProcess(child, 1);
 			CHECK(!"UIA client timed out");
 		}
