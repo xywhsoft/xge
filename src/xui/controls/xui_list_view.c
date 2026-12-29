@@ -29,6 +29,18 @@ typedef struct xui_list_view_double_click_t {
 	bool bPending;
 } xui_list_view_double_click_t;
 
+typedef struct xui_list_view_metrics_t {
+	float height, padding, border;
+} xui_list_view_metrics_t;
+
+typedef struct xui_list_view_colors_t {
+	uint32_t background, border, focus, row, hover, selected, text, disabledText, selectedText;
+} xui_list_view_colors_t;
+
+typedef struct xui_list_view_scroll_colors_t {
+	uint32_t track, thumb, hover, active, focus, disabled;
+} xui_list_view_scroll_colors_t;
+
 typedef struct xui_list_view_data_t {
 	xui_widget pFrame;
 	xui_widget pViewport;
@@ -70,27 +82,9 @@ typedef struct xui_list_view_data_t {
 #if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
 	bool bCheckList;
 #endif
-	float fBaseItemHeight;
-	float fBasePadding;
-	float fBaseBorderWidth;
-	float fItemHeight;
-	float fPadding;
-	float fBorderWidth;
-	uint32_t iBackgroundColor;
-	uint32_t iBorderColor;
-	uint32_t iFocusColor;
-	uint32_t iRowColor;
-	uint32_t iHoverColor;
-	uint32_t iSelectedColor;
-	uint32_t iTextColor;
-	uint32_t iDisabledTextColor;
-	uint32_t iSelectedTextColor;
-	uint32_t iTrackColor;
-	uint32_t iThumbColor;
-	uint32_t iScrollbarHoverColor;
-	uint32_t iScrollbarActiveColor;
-	uint32_t iScrollbarFocusColor;
-	uint32_t iScrollbarDisabledColor;
+	xui_list_view_metrics_t base, metrics;
+	xui_list_view_colors_t colors;
+	xui_list_view_scroll_colors_t scrollbar;
 	uint32_t iPreparedStyleHash;
 	int bPaintStylePrepared;
 	char sAccessibleName[256];
@@ -298,27 +292,22 @@ static void __xuiListViewDefaults(xui_list_view_data_t* pData)
 	pData->iHover = -1;
 	pData->iFocus = -1;
 	pData->iAnchor = -1;
-	pData->fBaseItemHeight = XUI_LIST_VIEW_DEFAULT_ITEM_HEIGHT;
-	pData->fBasePadding = 8.0f;
-	pData->fBaseBorderWidth = 1.0f;
-	pData->fItemHeight = XUI_LIST_VIEW_DEFAULT_ITEM_HEIGHT;
-	pData->fPadding = 8.0f;
-	pData->fBorderWidth = 1.0f;
-	pData->iBackgroundColor = XUI_COLOR_RGBA(248, 252, 255, 255);
-	pData->iBorderColor = XUI_COLOR_RGBA(132, 174, 214, 255);
-	pData->iFocusColor = XUI_COLOR_RGBA(47, 128, 237, 255);
-	pData->iRowColor = XUI_COLOR_RGBA(255, 255, 255, 0);
-	pData->iHoverColor = XUI_COLOR_RGBA(231, 243, 253, 255);
-	pData->iSelectedColor = XUI_COLOR_RGBA(47, 128, 237, 255);
-	pData->iTextColor = XUI_COLOR_RGBA(31, 50, 73, 255);
-	pData->iDisabledTextColor = XUI_COLOR_RGBA(132, 146, 162, 210);
-	pData->iSelectedTextColor = XUI_COLOR_WHITE;
-	pData->iTrackColor = XUI_COLOR_RGBA(224, 234, 244, 255);
-	pData->iThumbColor = XUI_COLOR_RGBA(126, 161, 196, 245);
-	pData->iScrollbarHoverColor = XUI_COLOR_RGBA(76, 136, 204, 250);
-	pData->iScrollbarActiveColor = XUI_COLOR_RGBA(47, 128, 237, 255);
-	pData->iScrollbarFocusColor = XUI_COLOR_RGBA(47, 128, 237, 180);
-	pData->iScrollbarDisabledColor = XUI_COLOR_RGBA(181, 190, 204, 135);
+	pData->base = pData->metrics = (xui_list_view_metrics_t){XUI_LIST_VIEW_DEFAULT_ITEM_HEIGHT, 8, 1};
+	pData->colors.background = XUI_COLOR_RGBA(248, 252, 255, 255);
+	pData->colors.border = XUI_COLOR_RGBA(132, 174, 214, 255);
+	pData->colors.focus = XUI_COLOR_RGBA(47, 128, 237, 255);
+	pData->colors.row = XUI_COLOR_RGBA(255, 255, 255, 0);
+	pData->colors.hover = XUI_COLOR_RGBA(231, 243, 253, 255);
+	pData->colors.selected = XUI_COLOR_RGBA(47, 128, 237, 255);
+	pData->colors.text = XUI_COLOR_RGBA(31, 50, 73, 255);
+	pData->colors.disabledText = XUI_COLOR_RGBA(132, 146, 162, 210);
+	pData->colors.selectedText = XUI_COLOR_WHITE;
+	pData->scrollbar.track = XUI_COLOR_RGBA(224, 234, 244, 255);
+	pData->scrollbar.thumb = XUI_COLOR_RGBA(126, 161, 196, 245);
+	pData->scrollbar.hover = XUI_COLOR_RGBA(76, 136, 204, 250);
+	pData->scrollbar.active = XUI_COLOR_RGBA(47, 128, 237, 255);
+	pData->scrollbar.focus = XUI_COLOR_RGBA(47, 128, 237, 180);
+	pData->scrollbar.disabled = XUI_COLOR_RGBA(181, 190, 204, 135);
 }
 
 static void __xuiListViewApplyDesc(xui_list_view_data_t* pData, const xui_list_view_desc_t* pDesc)
@@ -327,112 +316,105 @@ static void __xuiListViewApplyDesc(xui_list_view_data_t* pData, const xui_list_v
 		return;
 	}
 	pData->pFont = pDesc->pFont;
-	if ( pDesc->fItemHeight > 0.0f ) pData->fBaseItemHeight = pData->fItemHeight = pDesc->fItemHeight;
-	if ( pDesc->fPadding > 0.0f ) pData->fBasePadding = pData->fPadding = pDesc->fPadding;
-	if ( pDesc->fBorderWidth > 0.0f ) pData->fBaseBorderWidth = pData->fBorderWidth = pDesc->fBorderWidth;
+	if ( pDesc->fItemHeight > 0.0f ) pData->base.height = pData->metrics.height = pDesc->fItemHeight;
+	if ( pDesc->fPadding > 0.0f ) pData->base.padding = pData->metrics.padding = pDesc->fPadding;
+	if ( pDesc->fBorderWidth > 0.0f ) pData->base.border = pData->metrics.border = pDesc->fBorderWidth;
 	if ( __xuiListViewSelectionModeValid(pDesc->iSelectionMode) ) pData->iSelectionMode = pDesc->iSelectionMode;
 	if ( pDesc->iSelected >= 0 ) pData->iSelected = pDesc->iSelected;
 	pData->bNotifyRepeatSelect = pDesc->bNotifyRepeatSelect ? 1 : 0;
-	if ( __xuiListViewAlpha(pDesc->iBackgroundColor) != 0 ) pData->iBackgroundColor = pDesc->iBackgroundColor;
-	if ( __xuiListViewAlpha(pDesc->iBorderColor) != 0 ) pData->iBorderColor = pDesc->iBorderColor;
-	if ( __xuiListViewAlpha(pDesc->iFocusColor) != 0 ) pData->iFocusColor = pDesc->iFocusColor;
-	if ( pDesc->iRowColor != 0 ) pData->iRowColor = pDesc->iRowColor;
-	if ( __xuiListViewAlpha(pDesc->iHoverColor) != 0 ) pData->iHoverColor = pDesc->iHoverColor;
-	if ( __xuiListViewAlpha(pDesc->iSelectedColor) != 0 ) pData->iSelectedColor = pDesc->iSelectedColor;
-	if ( __xuiListViewAlpha(pDesc->iTextColor) != 0 ) pData->iTextColor = pDesc->iTextColor;
-	if ( __xuiListViewAlpha(pDesc->iDisabledTextColor) != 0 ) pData->iDisabledTextColor = pDesc->iDisabledTextColor;
-	if ( __xuiListViewAlpha(pDesc->iTrackColor) != 0 ) pData->iTrackColor = pDesc->iTrackColor;
-	if ( __xuiListViewAlpha(pDesc->iThumbColor) != 0 ) pData->iThumbColor = pDesc->iThumbColor;
-	if ( __xuiListViewAlpha(pDesc->iScrollbarHoverColor) != 0 ) pData->iScrollbarHoverColor = pDesc->iScrollbarHoverColor;
-	if ( __xuiListViewAlpha(pDesc->iScrollbarActiveColor) != 0 ) pData->iScrollbarActiveColor = pDesc->iScrollbarActiveColor;
-	if ( __xuiListViewAlpha(pDesc->iScrollbarFocusColor) != 0 ) pData->iScrollbarFocusColor = pDesc->iScrollbarFocusColor;
-	if ( __xuiListViewAlpha(pDesc->iScrollbarDisabledColor) != 0 ) pData->iScrollbarDisabledColor = pDesc->iScrollbarDisabledColor;
+	if ( __xuiListViewAlpha(pDesc->iBackgroundColor) != 0 ) pData->colors.background = pDesc->iBackgroundColor;
+	if ( __xuiListViewAlpha(pDesc->iBorderColor) != 0 ) pData->colors.border = pDesc->iBorderColor;
+	if ( __xuiListViewAlpha(pDesc->iFocusColor) != 0 ) pData->colors.focus = pDesc->iFocusColor;
+	if ( pDesc->iRowColor != 0 ) pData->colors.row = pDesc->iRowColor;
+	if ( __xuiListViewAlpha(pDesc->iHoverColor) != 0 ) pData->colors.hover = pDesc->iHoverColor;
+	if ( __xuiListViewAlpha(pDesc->iSelectedColor) != 0 ) pData->colors.selected = pDesc->iSelectedColor;
+	if ( __xuiListViewAlpha(pDesc->iTextColor) != 0 ) pData->colors.text = pDesc->iTextColor;
+	if ( __xuiListViewAlpha(pDesc->iDisabledTextColor) != 0 ) pData->colors.disabledText = pDesc->iDisabledTextColor;
+	if ( __xuiListViewAlpha(pDesc->iTrackColor) != 0 ) pData->scrollbar.track = pDesc->iTrackColor;
+	if ( __xuiListViewAlpha(pDesc->iThumbColor) != 0 ) pData->scrollbar.thumb = pDesc->iThumbColor;
+	if ( __xuiListViewAlpha(pDesc->iScrollbarHoverColor) != 0 ) pData->scrollbar.hover = pDesc->iScrollbarHoverColor;
+	if ( __xuiListViewAlpha(pDesc->iScrollbarActiveColor) != 0 ) pData->scrollbar.active = pDesc->iScrollbarActiveColor;
+	if ( __xuiListViewAlpha(pDesc->iScrollbarFocusColor) != 0 ) pData->scrollbar.focus = pDesc->iScrollbarFocusColor;
+	if ( __xuiListViewAlpha(pDesc->iScrollbarDisabledColor) != 0 ) pData->scrollbar.disabled = pDesc->iScrollbarDisabledColor;
 }
 
-static int __xuiListViewStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
+static void __xuiListViewStyleColor(xui_widget w, const char* name, uint32_t* color)
 {
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
+	xui_style_property_t prop = {.iSize = sizeof(prop)};
+	if ( xuiWidgetGetResolvedStyleProperty(w, name, &prop) == XUI_OK &&
+	     prop.tValue.iType == XUI_STYLE_VALUE_COLOR ) *color = prop.tValue.iColor;
 }
 
-static int __xuiListViewStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
+static float __xuiListViewStyleFloat(xui_widget w, const char* name, float fallback)
 {
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) && __xuiListViewFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
+	if ( !w->iResolvedStyleCount ) return fallback;
+	xui_style_property_t prop = {.iSize = sizeof(prop)};
+	if ( xuiWidgetGetResolvedStyleProperty(w, name, &prop) == XUI_OK &&
+	     prop.tValue.iType == XUI_STYLE_VALUE_FLOAT && __xuiListViewFloatValid(prop.tValue.fFloat) )
+		return prop.tValue.fFloat;
+	return fallback;
 }
 
-static xui_font __xuiListViewStyleFont(xui_widget pWidget, xui_font pBaseFont)
+static xui_font __xuiListViewResolveFont(xui_widget w, const xui_list_view_data_t* data)
 {
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
+	if ( w->iResolvedStyleCount ) {
+		xui_style_property_t prop = {.iSize = sizeof(prop)};
+		if ( xuiWidgetGetResolvedStyleProperty(w, "font.name", &prop) == XUI_OK &&
+		     prop.tValue.iType == XUI_STYLE_VALUE_STRING && prop.tValue.sText ) {
+			xui_font font = xuiFindFont(xuiWidgetGetContext(w), prop.tValue.sText);
+			if ( font ) return font;
 		}
 	}
-	return pBaseFont;
+	return data->pFont ? data->pFont : xuiGetDefaultFont(xuiWidgetGetContext(w));
 }
 
-static xui_font __xuiListViewResolveFont(xui_widget pWidget, xui_list_view_data_t* pData)
+static float __xuiListViewHeight(xui_widget w, float base)
 {
-	xui_font pFont = pData->pFont ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	return __xuiListViewStyleFont(pWidget, pFont);
+	float height = __xuiListViewStyleFloat(w, "listview.item.height", base);
+	return height < 1 ? XUI_LIST_VIEW_DEFAULT_ITEM_HEIGHT : height;
 }
 
-static void __xuiListViewResolve(xui_widget pWidget, xui_list_view_data_t* pData, xui_list_view_data_t* pResolved)
+static xui_list_view_metrics_t __xuiListViewMetrics(xui_widget w, xui_list_view_metrics_t m, bool measure)
 {
-	*pResolved = *pData;
-	pResolved->fItemHeight = pData->fBaseItemHeight;
-	pResolved->fPadding = pData->fBasePadding;
-	pResolved->fBorderWidth = pData->fBaseBorderWidth;
-	pResolved->pFont = __xuiListViewResolveFont(pWidget, pData);
-	(void)__xuiListViewStyleColor(pWidget, "listview.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.border.color", &pResolved->iBorderColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.focus.color", &pResolved->iFocusColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.row.color", &pResolved->iRowColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.row.hover_color", &pResolved->iHoverColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.row.selected_color", &pResolved->iSelectedColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.text.color", &pResolved->iTextColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.text.selected_color", &pResolved->iSelectedTextColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.scrollbar.track_color", &pResolved->iTrackColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.scrollbar.thumb_color", &pResolved->iThumbColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.scrollbar.hover_color", &pResolved->iScrollbarHoverColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.scrollbar.active_color", &pResolved->iScrollbarActiveColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.scrollbar.focus_color", &pResolved->iScrollbarFocusColor);
-	(void)__xuiListViewStyleColor(pWidget, "listview.scrollbar.disabled_color", &pResolved->iScrollbarDisabledColor);
-	(void)__xuiListViewStyleFloat(pWidget, "listview.item.height", &pResolved->fItemHeight);
-	(void)__xuiListViewStyleFloat(pWidget, "listview.padding", &pResolved->fPadding);
-	(void)__xuiListViewStyleFloat(pWidget, "listview.border.width", &pResolved->fBorderWidth);
-	if ( pResolved->fItemHeight < 1.0f ) {
-		pResolved->fItemHeight = XUI_LIST_VIEW_DEFAULT_ITEM_HEIGHT;
+	m.height = __xuiListViewHeight(w, m.height);
+	m.border = __xuiListViewStyleFloat(w, "listview.border.width", m.border);
+	if ( !measure ) m.padding = __xuiListViewStyleFloat(w, "listview.padding", m.padding);
+	return m;
+}
+
+static xui_list_view_colors_t __xuiListViewColors(xui_widget w, xui_list_view_colors_t c, bool rows)
+{
+	if ( !w->iResolvedStyleCount ) return c;
+	__xuiListViewStyleColor(w, "listview.background.color", &c.background);
+	__xuiListViewStyleColor(w, "listview.focus.color", &c.focus);
+	if ( rows ) {
+		__xuiListViewStyleColor(w, "listview.row.color", &c.row);
+		__xuiListViewStyleColor(w, "listview.row.hover_color", &c.hover);
+		__xuiListViewStyleColor(w, "listview.row.selected_color", &c.selected);
+		__xuiListViewStyleColor(w, "listview.text.color", &c.text);
+		__xuiListViewStyleColor(w, "listview.text.disabled_color", &c.disabledText);
+		__xuiListViewStyleColor(w, "listview.text.selected_color", &c.selectedText);
+	} else {
+		__xuiListViewStyleColor(w, "listview.border.color", &c.border);
 	}
+	return c;
+}
+
+static xui_list_view_scroll_colors_t __xuiListViewScrollColors(xui_widget w, xui_list_view_scroll_colors_t c)
+{
+	if ( !w->iResolvedStyleCount ) return c;
+	__xuiListViewStyleColor(w, "listview.scrollbar.track_color", &c.track);
+	__xuiListViewStyleColor(w, "listview.scrollbar.thumb_color", &c.thumb);
+	__xuiListViewStyleColor(w, "listview.scrollbar.hover_color", &c.hover);
+	__xuiListViewStyleColor(w, "listview.scrollbar.active_color", &c.active);
+	__xuiListViewStyleColor(w, "listview.scrollbar.focus_color", &c.focus);
+	__xuiListViewStyleColor(w, "listview.scrollbar.disabled_color", &c.disabled);
+	return c;
+}
+
+static int __xuiListViewApplyScrollColors(xui_widget frame, xui_list_view_scroll_colors_t c)
+{
+	return xuiScrollFrameSetColors(frame, c.track, c.thumb, c.hover, c.active, c.focus, c.disabled);
 }
 
 static int* __xuiListViewSelectionArray(xui_list_view_data_t* pData, int* pCount)
@@ -622,7 +604,7 @@ static xui_rect_t __xuiListViewFrameRect(xui_widget pWidget, const xui_list_view
 	float fInset;
 
 	tRect = xuiWidgetGetContentRect(pWidget);
-	fInset = (pData != NULL && pData->fBorderWidth > 0.0f) ? pData->fBorderWidth : 0.0f;
+	fInset = (pData != NULL && pData->metrics.border > 0.0f) ? pData->metrics.border : 0.0f;
 	if ( fInset > 0.0f ) {
 		tRect = xuiInternalInsetRect(tRect, fInset);
 	}
@@ -631,24 +613,16 @@ static xui_rect_t __xuiListViewFrameRect(xui_widget pWidget, const xui_list_view
 	return xuiInternalSnapRect(tRect);
 }
 
-static int __xuiListViewApplyFrameStyle(xui_widget pWidget, xui_list_view_data_t* pData)
+static int __xuiListViewApplyFrameStyle(xui_widget pWidget, const xui_list_view_data_t* pData, float height)
 {
-	xui_list_view_data_t tResolved;
-	int iRet;
-
-	(void)pWidget;
-	if ( (pData == NULL) || (pData->pFrame == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	iRet = xuiScrollFrameSetScrollbarMode(pData->pFrame, xuiScrollFrameGetScrollbarMode(pData->pFrame));
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetScrollbarPolicy(pData->pFrame, XUI_SCROLLBAR_POLICY_HIDDEN, XUI_SCROLLBAR_POLICY_AUTO);
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetWheelAxis(pData->pFrame, XUI_WHEEL_AXIS_VERTICAL);
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetWheelStep(pData->pFrame, pData->fItemHeight);
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetContentDragEnabled(pData->pFrame, 0);
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetMetrics(pData->pFrame, 8.0f, 18.0f, 0.0f);
-	__xuiListViewResolve(pWidget, pData, &tResolved);
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iTrackColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
-	return iRet;
+	xui_widget frame = pData->pFrame;
+	int iRet = xuiScrollFrameSetScrollbarPolicy(frame, XUI_SCROLLBAR_POLICY_HIDDEN, XUI_SCROLLBAR_POLICY_AUTO);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetWheelAxis(frame, XUI_WHEEL_AXIS_VERTICAL);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetWheelStep(frame, height);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetContentDragEnabled(frame, 0);
+	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetMetrics(frame, 8.0f, 18.0f, 0.0f);
+	if ( iRet != XUI_OK ) return iRet;
+	return __xuiListViewApplyScrollColors(frame, __xuiListViewScrollColors(pWidget, pData->scrollbar));
 }
 
 static int __xuiListViewUpdateContentSizeForCount(xui_widget pWidget, xui_list_view_data_t* pData, int iCount)
@@ -661,10 +635,10 @@ static int __xuiListViewUpdateContentSizeForCount(xui_widget pWidget, xui_list_v
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	tFrame = __xuiListViewFrameRect(pWidget, pData);
-	fHeight = pData->fItemHeight * (float)iCount;
+	fHeight = pData->metrics.height * (float)iCount;
 	iRet = xuiScrollFrameSetContentSize(pData->pFrame, __xuiListViewMaxFloat(0.0f, tFrame.fW), __xuiListViewMaxFloat(0.0f, fHeight));
 	if ( iRet != XUI_OK ) return iRet;
-	return xuiScrollFrameSetWheelStep(pData->pFrame, pData->fItemHeight);
+	return xuiScrollFrameSetWheelStep(pData->pFrame, pData->metrics.height);
 }
 
 static int __xuiListViewUpdateContentSize(xui_widget pWidget, xui_list_view_data_t* pData)
@@ -711,7 +685,7 @@ static int __xuiListViewInvalidateHoverRows(xui_widget pWidget, xui_list_view_da
 		return __xuiListViewInvalidateRows(pWidget, pData);
 	}
 	return xuiFixedRowInvalidatePair(pData->pViewport, pData->pFrame,
-		pData->iItemCount, pData->fItemHeight, iOldHover, iNewHover);
+		pData->iItemCount, pData->metrics.height, iOldHover, iNewHover);
 }
 
 static uint32_t __xuiListViewState(xui_widget pWidget)
@@ -1029,14 +1003,14 @@ static int __xuiListViewHitWorld(xui_widget pWidget, xui_list_view_data_t* pData
 {
 	xui_rect_t tViewportWorld;
 
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pViewport == NULL) || (pData->fItemHeight <= 0.0f) ) {
+	if ( (pWidget == NULL) || (pData == NULL) || (pData->pViewport == NULL) || (pData->metrics.height <= 0.0f) ) {
 		return -1;
 	}
 	tViewportWorld = xuiWidgetGetWorldRect(pData->pViewport);
 	if ( !__xuiListViewPointInRect(xuiInternalWidgetVisibleWorldRect(pData->pViewport, tViewportWorld), fX, fY) ) {
 		return -1;
 	}
-	return xuiFixedRowHit(pData->pFrame, pData->iItemCount, pData->fItemHeight, fY - tViewportWorld.fY);
+	return xuiFixedRowHit(pData->pFrame, pData->iItemCount, pData->metrics.height, fY - tViewportWorld.fY);
 }
 
 static int __xuiListViewSetHover(xui_widget pWidget, xui_list_view_data_t* pData, int iHover)
@@ -1271,7 +1245,7 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 	}
 	case XUI_KEY_PAGE_UP:
 		tViewport = xuiListViewGetViewportRect(pWidget);
-		iRows = (pData->fItemHeight > 0.0f) ? (int)(tViewport.fH / pData->fItemHeight) : 1;
+		iRows = (pData->metrics.height > 0.0f) ? (int)(tViewport.fH / pData->metrics.height) : 1;
 		if ( iRows < 1 ) iRows = 1;
 		iTarget = (iCurrent >= 0) ? __xuiListViewFindNearestEnabled(pData, iCurrent - iRows, -1) : __xuiListViewFindEnabled(pData, 0, 1);
 		if ( iTarget >= 0 ) {
@@ -1281,7 +1255,7 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 		break;
 	case XUI_KEY_PAGE_DOWN:
 		tViewport = xuiListViewGetViewportRect(pWidget);
-		iRows = (pData->fItemHeight > 0.0f) ? (int)(tViewport.fH / pData->fItemHeight) : 1;
+		iRows = (pData->metrics.height > 0.0f) ? (int)(tViewport.fH / pData->metrics.height) : 1;
 		if ( iRows < 1 ) iRows = 1;
 		iTarget = (iCurrent >= 0) ? __xuiListViewFindNearestEnabled(pData, iCurrent + iRows, 1) : __xuiListViewFindEnabled(pData, 0, 1);
 		if ( iTarget >= 0 ) {
@@ -1423,7 +1397,6 @@ static void __xuiListViewFrameChanged(xui_widget pFrame, float fOffsetX, float f
 static int __xuiListViewContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
 	xui_list_view_data_t* pData;
-	xui_list_view_data_t tResolved;
 	float fRows;
 
 	(void)tConstraint;
@@ -1431,20 +1404,19 @@ static int __xuiListViewContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	if ( (pWidget == NULL) || (pData == NULL) || (pSize == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiListViewResolve(pWidget, pData, &tResolved);
+	xui_list_view_metrics_t metrics = __xuiListViewMetrics(pWidget, pData->base, true);
 	fRows = (float)((pData->iItemCount > 0 && pData->iItemCount < XUI_LIST_VIEW_DEFAULT_ROWS) ? pData->iItemCount : XUI_LIST_VIEW_DEFAULT_ROWS);
 	if ( fRows < 3.0f ) {
 		fRows = 3.0f;
 	}
 	pSize->fX = xuiInternalSnapSize(XUI_LIST_VIEW_DEFAULT_WIDTH);
-	pSize->fY = xuiInternalSnapSize((tResolved.fItemHeight * fRows) + tResolved.fBorderWidth * 2.0f);
+	pSize->fY = xuiInternalSnapSize((metrics.height * fRows) + metrics.border * 2.0f);
 	return XUI_OK;
 }
 
 static int __xuiListViewPrepare(xui_widget pWidget, void* pUser)
 {
 	xui_list_view_data_t* pData;
-	xui_list_view_data_t tResolved;
 	xui_thickness_t tOldMargin;
 	xui_thickness_t tMargin;
 	int iRet;
@@ -1453,8 +1425,8 @@ static int __xuiListViewPrepare(xui_widget pWidget, void* pUser)
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiListViewResolve(pWidget, pData, &tResolved);
-	if ( (double)pData->iItemCount * (double)tResolved.fItemHeight >
+	xui_list_view_metrics_t metrics = __xuiListViewMetrics(pWidget, pData->base, false);
+	if ( (double)pData->iItemCount * (double)metrics.height >
 	     (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
 	/* Context font invalidation marks the host; the viewport owns the row cache. */
 	if ( pData->pFont == NULL && (pWidget->iDirtyFlags & XUI_WIDGET_DIRTY_LAYOUT) != 0 ) {
@@ -1462,17 +1434,15 @@ static int __xuiListViewPrepare(xui_widget pWidget, void* pUser)
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	tOldMargin = xuiWidgetGetMargin(pData->pFrame);
-	tMargin = (xui_thickness_t){tResolved.fBorderWidth, tResolved.fBorderWidth, tResolved.fBorderWidth, tResolved.fBorderWidth};
+	tMargin = (xui_thickness_t){metrics.border, metrics.border, metrics.border, metrics.border};
 	iRet = xuiWidgetSetMargin(pData->pFrame, tMargin);
-	if ( iRet == XUI_OK ) iRet = __xuiListViewApplyFrameStyle(pWidget, &tResolved);
+	if ( iRet == XUI_OK ) iRet = __xuiListViewApplyFrameStyle(pWidget, pData, metrics.height);
 	if ( iRet != XUI_OK ) {
 		(void)xuiWidgetSetMargin(pData->pFrame, tOldMargin);
-		(void)__xuiListViewApplyFrameStyle(pWidget, pData);
+		(void)__xuiListViewApplyFrameStyle(pWidget, pData, pData->metrics.height);
 		return iRet;
 	}
-	pData->fItemHeight = tResolved.fItemHeight;
-	pData->fPadding = tResolved.fPadding;
-	pData->fBorderWidth = tResolved.fBorderWidth;
+	pData->metrics = metrics;
 	return XUI_OK;
 }
 
@@ -1509,12 +1479,10 @@ static int __xuiListViewDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect,
 static int __xuiListViewPreparePaint(xui_widget pWidget)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
-	xui_list_view_data_t tResolved;
 	int iRet;
 	if ( pData == NULL || pData->pFrame == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bPaintStylePrepared && pData->iPreparedStyleHash == xuiWidgetGetStyleHash(pWidget) ) return XUI_OK;
-	__xuiListViewResolve(pWidget, pData, &tResolved);
-	iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iTrackColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
+	iRet = __xuiListViewApplyScrollColors(pData->pFrame, __xuiListViewScrollColors(pWidget, pData->scrollbar));
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pData->pViewport);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1526,7 +1494,6 @@ static int __xuiListViewPreparePaint(xui_widget pWidget)
 static int __xuiListViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_list_view_data_t* pData;
-	xui_list_view_data_t tResolved;
 	xui_rect_t tRect;
 	int bFocused;
 	int iRet;
@@ -1540,32 +1507,36 @@ static int __xuiListViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiListViewResolve(pWidget, pData, &tResolved);
+	xui_list_view_colors_t colors = __xuiListViewColors(pWidget, pData->colors, false);
+	float border = pData->metrics.border;
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = __xuiListViewDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = __xuiListViewDrawRectFill(pDraw, tRect, colors.background);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiListViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
+	iRet = __xuiListViewDrawRectStroke(pDraw, tRect, border, colors.border);
 	if ( iRet != XUI_OK ) return iRet;
 	bFocused = ((xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) && xuiWidgetGetEffectiveEnabled(pWidget)) ? 1 : 0;
 	if ( bFocused ) {
-		iRet = __xuiListViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iFocusColor);
+		iRet = __xuiListViewDrawRectStroke(pDraw, tRect, border, colors.focus);
 	}
 	return iRet;
+}
+
+static xui_rect_t __xuiListViewHighlight(xui_rect_t row)
+{
+	return (xui_rect_t){row.fX + 3, row.fY + 2, row.fW > 6 ? row.fW - 6 : 1, row.fH > 4 ? row.fH - 4 : 1};
 }
 
 static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_widget pWidget;
 	xui_list_view_data_t* pData;
-	xui_list_view_data_t tResolved;
 	xui_list_view_item_proc onRenderItem;
 	void* pRenderItemUser;
 	xui_rect_t tRect;
 	xui_rect_t tRow;
-	xui_rect_t tFill;
 	xui_rect_t tText;
 	float fOffsetY;
 	int iStart;
@@ -1582,20 +1553,22 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	if ( (pViewport == NULL) || (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiListViewResolve(pWidget, pData, &tResolved);
+	xui_list_view_colors_t colors = __xuiListViewColors(pWidget, pData->colors, true);
+	xui_list_view_metrics_t metrics = pData->metrics;
+	xui_font font = __xuiListViewResolveFont(pWidget, pData);
 	tRect = xuiWidgetGetRect(pViewport);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
-	iRet = xuiInternalDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
+	iRet = xuiInternalDrawRectFill(pDraw, tRect, colors.background);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->iItemCount <= 0 || tResolved.fItemHeight <= 0 || tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_OK;
+	if ( pData->iItemCount <= 0 || metrics.height <= 0 || tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_OK;
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	double fFirst = (double)fOffsetY / tResolved.fItemHeight;
+	double fFirst = (double)fOffsetY / metrics.height;
 	iStart = fFirst >= pData->iItemCount ? pData->iItemCount : (int)fFirst;
 	for ( i = iStart; i < pData->iItemCount; i++ ) {
-		tRow = xuiFixedRowRect(0, 0, tRect.fW, tResolved.fItemHeight, i, fOffsetY);
+		tRow = xuiFixedRowRect(0, 0, tRect.fW, metrics.height, i, fOffsetY);
 		if ( tRow.fY >= tRect.fH ) break;
 		if ( tRow.fY + tRow.fH <= 0 ) continue;
 		iState = 0;
@@ -1620,41 +1593,30 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 			if ( pData->iChangeCount != iGeneration || pData->onRenderItem != onRenderItem ||
 			     pData->pRenderItemUser != pRenderItemUser ) return XUI_OK;
 			if ( iHandled ) continue;
-			tResolved.pFont = __xuiListViewResolveFont(pWidget, pData);
+			font = __xuiListViewResolveFont(pWidget, pData);
 		}
-		if ( (iState & XUI_LIST_ITEM_SELECTED) != 0 ) {
-			tFill = xuiInternalRectFromFloatNearest((float)tRow.fX + 3.0f,
-				(float)tRow.fY + 2.0f, __xuiListViewMaxFloat(1.0f, (float)tRow.fW - 6.0f),
-				__xuiListViewMaxFloat(1.0f, (float)tRow.fH - 4.0f));
-			iRet = __xuiListViewDrawRectFill(pDraw, tFill, tResolved.iSelectedColor);
+		if ( iState & (XUI_LIST_ITEM_SELECTED | XUI_LIST_ITEM_HOVER) ) {
+			uint32_t fill = (iState & XUI_LIST_ITEM_SELECTED) ? colors.selected : colors.hover;
+			iRet = __xuiListViewDrawRectFill(pDraw, __xuiListViewHighlight(tRow), fill);
 			if ( iRet != XUI_OK ) return iRet;
-		} else if ( (iState & XUI_LIST_ITEM_HOVER) != 0 ) {
-			tFill = xuiInternalRectFromFloatNearest((float)tRow.fX + 3.0f,
-				(float)tRow.fY + 2.0f, __xuiListViewMaxFloat(1.0f, (float)tRow.fW - 6.0f),
-				__xuiListViewMaxFloat(1.0f, (float)tRow.fH - 4.0f));
-			iRet = __xuiListViewDrawRectFill(pDraw, tFill, tResolved.iHoverColor);
-			if ( iRet != XUI_OK ) return iRet;
-		} else if ( __xuiListViewAlpha(tResolved.iRowColor) != 0 ) {
-			iRet = xuiInternalDrawRectFill(pDraw, tRow, tResolved.iRowColor);
+		} else if ( __xuiListViewAlpha(colors.row) != 0 ) {
+			iRet = xuiInternalDrawRectFill(pDraw, tRow, colors.row);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		if ( ((iState & XUI_LIST_ITEM_FOCUS) != 0) &&
 		     (xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) &&
 		     ((iState & XUI_LIST_ITEM_DISABLED) == 0) ) {
-			tFill = xuiInternalRectFromFloatNearest((float)tRow.fX + 3.0f,
-				(float)tRow.fY + 2.0f, __xuiListViewMaxFloat(1.0f, (float)tRow.fW - 6.0f),
-				__xuiListViewMaxFloat(1.0f, (float)tRow.fH - 4.0f));
-			iRet = __xuiListViewDrawRectStroke(pDraw, tFill, 1.0f, tResolved.iFocusColor);
+			iRet = __xuiListViewDrawRectStroke(pDraw, __xuiListViewHighlight(tRow), 1.0f, colors.focus);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		iTextColor = ((iState & XUI_LIST_ITEM_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iTextColor;
+		iTextColor = ((iState & XUI_LIST_ITEM_DISABLED) != 0) ? colors.disabledText : colors.text;
 		if ( (iState & XUI_LIST_ITEM_SELECTED) != 0 ) {
-			iTextColor = tResolved.iSelectedTextColor;
+			iTextColor = colors.selectedText;
 		}
-		if ( (tResolved.pFont != NULL) && (__xuiListViewAlpha(iTextColor) != 0) ) {
-			tText = xuiInternalRectFromFloatNearest((float)tRow.fX + tResolved.fPadding,
+		if ( (font != NULL) && (__xuiListViewAlpha(iTextColor) != 0) ) {
+			tText = xuiInternalRectFromFloatNearest((float)tRow.fX + metrics.padding,
 				(float)tRow.fY, __xuiListViewMaxFloat(1.0f,
-				(float)tRow.fW - tResolved.fPadding * 2.0f), (float)tRow.fH);
+				(float)tRow.fW - metrics.padding * 2.0f), (float)tRow.fH);
 			xui_list_view_text_result_t tLabel;
 			iRet = __xuiListViewReadText(pWidget, pData, i, &tLabel);
 			if ( iRet != XUI_OK ) return iRet;
@@ -1663,10 +1625,10 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 				return XUI_OK;
 			}
 			if ( pData->bVirtualItems ) {
-				tResolved.pFont = __xuiListViewResolveFont(pWidget, pData);
+				font = __xuiListViewResolveFont(pWidget, pData);
 			}
-			if ( tResolved.pFont != NULL )
-				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiListViewText(tLabel.sText), .iTextSize=tLabel.iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+			if ( font != NULL )
+				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=font, .sText=__xuiListViewText(tLabel.sText), .iTextSize=tLabel.iSize, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			__xuiListViewTextRelease(&tLabel);
 			if ( iRet != XUI_OK ) return iRet;
 		}
@@ -1975,13 +1937,13 @@ static int __xuiListViewCreateFrame(xui_widget pWidget, xui_list_view_data_t* pD
 	tFrameDesc.bContentDragEnabled = 0;
 	tFrameDesc.fScrollbarSize = 8.0f;
 	tFrameDesc.fMinThumbSize = 18.0f;
-	tFrameDesc.fWheelStep = pData->fItemHeight;
-	tFrameDesc.iTrackColor = pData->iTrackColor;
-	tFrameDesc.iThumbColor = pData->iThumbColor;
-	tFrameDesc.iHoverColor = pData->iScrollbarHoverColor;
-	tFrameDesc.iActiveColor = pData->iScrollbarActiveColor;
-	tFrameDesc.iFocusColor = pData->iScrollbarFocusColor;
-	tFrameDesc.iDisabledColor = pData->iScrollbarDisabledColor;
+	tFrameDesc.fWheelStep = pData->metrics.height;
+	tFrameDesc.iTrackColor = pData->scrollbar.track;
+	tFrameDesc.iThumbColor = pData->scrollbar.thumb;
+	tFrameDesc.iHoverColor = pData->scrollbar.hover;
+	tFrameDesc.iActiveColor = pData->scrollbar.active;
+	tFrameDesc.iFocusColor = pData->scrollbar.focus;
+	tFrameDesc.iDisabledColor = pData->scrollbar.disabled;
 	iRet = xuiInternalScrollFrameCreatePart(pWidget,&pData->pFrame,&tFrameDesc);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalWidgetInsertPart(pWidget,pWidget,pData->pFrame,NULL);
@@ -2006,7 +1968,7 @@ static int __xuiListViewCreateFrame(xui_widget pWidget, xui_list_view_data_t* pD
 	}
 	iRet = xuiScrollFrameSetChange(pData->pFrame, __xuiListViewFrameChanged, pWidget);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewInitViewport(pWidget, pData);
-	if ( iRet == XUI_OK ) iRet = __xuiListViewApplyFrameStyle(pWidget, pData);
+	if ( iRet == XUI_OK ) iRet = __xuiListViewApplyFrameStyle(pWidget, pData, pData->metrics.height);
 	if ( iRet != XUI_OK ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pFrame);
 		pData->pFrame = NULL;
@@ -2353,7 +2315,7 @@ static int __xuiListViewValidateSource(const xui_list_view_data_t* pData, int iC
 	if ( pData == NULL || iCount < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bSourceChanging || pData->bSelectionBufferChanging ) return XUI_ERROR_BUSY;
 	if ( pData->iSourceVersion == UINT32_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
-	if ( (double)iCount * pData->fItemHeight > XUI_LAYOUT_UNBOUNDED ||
+	if ( (double)iCount * pData->metrics.height > XUI_LAYOUT_UNBOUNDED ||
 	     (pData->arrExternalSelected != NULL && pData->iExternalSelectedCount < iCount) )
 		return XUI_ERROR_INVALID_ARGUMENT;
 	return XUI_OK;
@@ -2366,7 +2328,7 @@ static int __xuiListViewPrepareSource(xui_widget pWidget, void* pUser)
 	int iCount = pSource->iCount;
 	/* An incoming owner Hold can change selection mode and metrics. Prepare
 	 * against the resulting widget state before publishing either slot. */
-	if ( (double)iCount * pData->fItemHeight > XUI_LAYOUT_UNBOUNDED ||
+	if ( (double)iCount * pData->metrics.height > XUI_LAYOUT_UNBOUNDED ||
 	     (pData->arrExternalSelected != NULL && pData->iExternalSelectedCount < iCount) )
 		return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iCount > 0 && pData->iSelectionMode != XUI_SELECTION_SINGLE && pData->arrExternalSelected == NULL ) {
@@ -2696,102 +2658,62 @@ XUI_API xui_font xuiListViewGetFont(xui_widget pWidget)
 	return (pData != NULL) ? pData->pFont : NULL;
 }
 
-XUI_API int xuiListViewSetItemHeight(xui_widget pWidget, float fHeight)
+static int __xuiListViewSetMetrics(xui_widget pWidget, xui_list_view_data_t* pData, xui_list_view_metrics_t base, bool heightOnly)
 {
-	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
-	xui_list_view_data_t tCandidate;
-	xui_list_view_data_t tOldData;
-	int iRet;
-	if ( (pData == NULL) || (fHeight <= 0.0f) || !__xuiListViewFloatValid(fHeight) ||
-	     (double)pData->iItemCount * (double)fHeight > (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->fBaseItemHeight == fHeight ) return XUI_OK;
-	tCandidate = *pData;
-	tCandidate.fBaseItemHeight = fHeight;
-	__xuiListViewResolve(pWidget, &tCandidate, &tCandidate);
-	if ( (double)pData->iItemCount * (double)tCandidate.fItemHeight >
-	     (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiListViewInvalidateLayoutRows(pWidget, pData);
+	xui_list_view_metrics_t oldBase = pData->base, old = pData->metrics;
+	if ( (double)pData->iItemCount * base.height > XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( oldBase.height == base.height && oldBase.padding == base.padding && oldBase.border == base.border )
+		return XUI_OK;
+	xui_list_view_metrics_t metrics = old;
+	if ( heightOnly ) metrics.height = __xuiListViewHeight(pWidget, base.height);
+	else metrics = __xuiListViewMetrics(pWidget, base, false);
+	if ( (double)pData->iItemCount * metrics.height > XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
+	int iRet = __xuiListViewInvalidateLayoutRows(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
-	tOldData = *pData;
-	pData->fBaseItemHeight = fHeight;
-	pData->fItemHeight = tCandidate.fItemHeight;
+	pData->base = base;
+	pData->metrics = metrics;
 	iRet = __xuiListViewUpdateContentSize(pWidget, pData);
 	if ( iRet != XUI_OK ) {
-		*pData = tOldData;
+		pData->base = oldBase;
+		pData->metrics = old;
 		(void)__xuiListViewUpdateContentSize(pWidget, pData);
 		return iRet;
 	}
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	return XUI_OK;
+}
+
+XUI_API int xuiListViewSetItemHeight(xui_widget pWidget, float fHeight)
+{
+	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
+	if ( !pData || fHeight <= 0 || !__xuiListViewFloatValid(fHeight) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_list_view_metrics_t base = pData->base;
+	base.height = fHeight;
+	return __xuiListViewSetMetrics(pWidget, pData, base, true);
 }
 
 XUI_API float xuiListViewGetItemHeight(xui_widget pWidget)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
-	return (pData != NULL) ? pData->fItemHeight : 0.0f;
+	return (pData != NULL) ? pData->metrics.height : 0.0f;
 }
 
 XUI_API int xuiListViewSetMetrics(xui_widget pWidget, float fItemHeight, float fPadding, float fBorderWidth)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
-	xui_list_view_data_t tCandidate;
-	xui_list_view_data_t tOldData;
-	float fNewBaseItemHeight;
-	float fNewBasePadding;
-	float fNewBaseBorderWidth;
-	float fNewItemHeight;
-	float fNewPadding;
-	float fNewBorderWidth;
-	int iRet;
-	if ( (pData == NULL) ||
-	     ((fItemHeight != 0.0f) && !__xuiListViewFloatValid(fItemHeight)) ||
-	     ((fPadding != 0.0f) && !__xuiListViewFloatValid(fPadding)) ||
-	     ((fBorderWidth != 0.0f) && !__xuiListViewFloatValid(fBorderWidth)) ) return XUI_ERROR_INVALID_ARGUMENT;
-	fNewBaseItemHeight = (fItemHeight > 0.0f) ? fItemHeight : pData->fBaseItemHeight;
-	fNewBasePadding = fPadding;
-	fNewBaseBorderWidth = fBorderWidth;
-	if ( (double)pData->iItemCount * (double)fNewBaseItemHeight > (double)XUI_LAYOUT_UNBOUNDED ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->fBaseItemHeight == fNewBaseItemHeight && pData->fBasePadding == fNewBasePadding &&
-	     pData->fBaseBorderWidth == fNewBaseBorderWidth ) return XUI_OK;
-	tCandidate = *pData;
-	tCandidate.fBaseItemHeight = fNewBaseItemHeight;
-	tCandidate.fBasePadding = fNewBasePadding;
-	tCandidate.fBaseBorderWidth = fNewBaseBorderWidth;
-	__xuiListViewResolve(pWidget, &tCandidate, &tCandidate);
-	fNewItemHeight = tCandidate.fItemHeight;
-	fNewPadding = tCandidate.fPadding;
-	fNewBorderWidth = tCandidate.fBorderWidth;
-	if ( (double)pData->iItemCount * (double)fNewItemHeight > (double)XUI_LAYOUT_UNBOUNDED ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	iRet = __xuiListViewInvalidateLayoutRows(pWidget, pData);
-	if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
-	tOldData = *pData;
-	pData->fBaseItemHeight = fNewBaseItemHeight;
-	pData->fBasePadding = fNewBasePadding;
-	pData->fBaseBorderWidth = fNewBaseBorderWidth;
-	pData->fItemHeight = fNewItemHeight;
-	pData->fPadding = fNewPadding;
-	pData->fBorderWidth = fNewBorderWidth;
-	iRet = __xuiListViewUpdateContentSize(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		*pData = tOldData;
-		(void)__xuiListViewUpdateContentSize(pWidget, pData);
-		return iRet;
-	}
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
-	return XUI_OK;
+	if ( !pData || !__xuiListViewFloatValid(fItemHeight) || !__xuiListViewFloatValid(fPadding) ||
+	     !__xuiListViewFloatValid(fBorderWidth) ) return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiListViewSetMetrics(pWidget, pData, (xui_list_view_metrics_t){
+		fItemHeight > 0 ? fItemHeight : pData->base.height, fPadding, fBorderWidth}, false);
 }
 
 XUI_API int xuiListViewGetMetrics(xui_widget pWidget, float* pItemHeight, float* pPadding, float* pBorderWidth)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pItemHeight != NULL ) *pItemHeight = pData->fItemHeight;
-	if ( pPadding != NULL ) *pPadding = pData->fPadding;
-	if ( pBorderWidth != NULL ) *pBorderWidth = pData->fBorderWidth;
+	if ( pItemHeight != NULL ) *pItemHeight = pData->metrics.height;
+	if ( pPadding != NULL ) *pPadding = pData->metrics.padding;
+	if ( pBorderWidth != NULL ) *pBorderWidth = pData->metrics.border;
 	return XUI_OK;
 }
 
@@ -3149,7 +3071,7 @@ XUI_API int xuiListViewEnsureVisible(xui_widget pWidget, int iIndex)
 	xui_rect_t tRect;
 	if ( (pData == NULL) || (pData->pFrame == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_OK;
-	tRect = xuiFixedRowRect(0, 0, 1, pData->fItemHeight, iIndex, 0);
+	tRect = xuiFixedRowRect(0, 0, 1, pData->metrics.height, iIndex, 0);
 	return xuiFixedRowScroll(pWidget, pData->pFrame, 0, &tRect, __xuiListViewFrameChanged);
 }
 
@@ -3171,20 +3093,20 @@ XUI_API int xuiListViewSetColors(xui_widget pWidget, uint32_t iBackground, uint3
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iBackgroundColor == iBackground && pData->iBorderColor == iBorder &&
-	     pData->iFocusColor == iFocus && pData->iRowColor == iRow &&
-	     pData->iHoverColor == iHover && pData->iSelectedColor == iSelected &&
-	     pData->iTextColor == iText && pData->iDisabledTextColor == iDisabledText ) return XUI_OK;
+	if ( pData->colors.background == iBackground && pData->colors.border == iBorder &&
+	     pData->colors.focus == iFocus && pData->colors.row == iRow &&
+	     pData->colors.hover == iHover && pData->colors.selected == iSelected &&
+	     pData->colors.text == iText && pData->colors.disabledText == iDisabledText ) return XUI_OK;
 	iRet = __xuiListViewInvalidateRows(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
-	pData->iBackgroundColor = iBackground;
-	pData->iBorderColor = iBorder;
-	pData->iFocusColor = iFocus;
-	pData->iRowColor = iRow;
-	pData->iHoverColor = iHover;
-	pData->iSelectedColor = iSelected;
-	pData->iTextColor = iText;
-	pData->iDisabledTextColor = iDisabledText;
+	pData->colors.background = iBackground;
+	pData->colors.border = iBorder;
+	pData->colors.focus = iFocus;
+	pData->colors.row = iRow;
+	pData->colors.hover = iHover;
+	pData->colors.selected = iSelected;
+	pData->colors.text = iText;
+	pData->colors.disabledText = iDisabledText;
 	return XUI_OK;
 }
 
@@ -3192,58 +3114,43 @@ XUI_API int xuiListViewGetColors(xui_widget pWidget, uint32_t* pBackground, uint
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pBackground != NULL ) *pBackground = pData->iBackgroundColor;
-	if ( pBorder != NULL ) *pBorder = pData->iBorderColor;
-	if ( pFocus != NULL ) *pFocus = pData->iFocusColor;
-	if ( pRow != NULL ) *pRow = pData->iRowColor;
-	if ( pHover != NULL ) *pHover = pData->iHoverColor;
-	if ( pSelected != NULL ) *pSelected = pData->iSelectedColor;
-	if ( pText != NULL ) *pText = pData->iTextColor;
-	if ( pDisabledText != NULL ) *pDisabledText = pData->iDisabledTextColor;
+	if ( pBackground != NULL ) *pBackground = pData->colors.background;
+	if ( pBorder != NULL ) *pBorder = pData->colors.border;
+	if ( pFocus != NULL ) *pFocus = pData->colors.focus;
+	if ( pRow != NULL ) *pRow = pData->colors.row;
+	if ( pHover != NULL ) *pHover = pData->colors.hover;
+	if ( pSelected != NULL ) *pSelected = pData->colors.selected;
+	if ( pText != NULL ) *pText = pData->colors.text;
+	if ( pDisabledText != NULL ) *pDisabledText = pData->colors.disabledText;
 	return XUI_OK;
 }
 
 XUI_API int xuiListViewSetScrollbarColors(xui_widget pWidget, uint32_t iTrack, uint32_t iThumb, uint32_t iHover, uint32_t iActive, uint32_t iFocus, uint32_t iDisabled)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
-	xui_list_view_data_t tCandidate;
-	xui_list_view_data_t tResolved;
-	int iRet;
-	if ( (pData == NULL) || (pData->pFrame == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iTrackColor == iTrack && pData->iThumbColor == iThumb &&
-	     pData->iScrollbarHoverColor == iHover && pData->iScrollbarActiveColor == iActive &&
-	     pData->iScrollbarFocusColor == iFocus && pData->iScrollbarDisabledColor == iDisabled ) return XUI_OK;
-	tCandidate = *pData;
-	tCandidate.iTrackColor = iTrack;
-	tCandidate.iThumbColor = iThumb;
-	tCandidate.iScrollbarHoverColor = iHover;
-	tCandidate.iScrollbarActiveColor = iActive;
-	tCandidate.iScrollbarFocusColor = iFocus;
-	tCandidate.iScrollbarDisabledColor = iDisabled;
-	__xuiListViewResolve(pWidget, &tCandidate, &tResolved);
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	if ( !pData || !pData->pFrame ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_list_view_scroll_colors_t base = {iTrack, iThumb, iHover, iActive, iFocus, iDisabled};
+	if ( pData->scrollbar.track == iTrack && pData->scrollbar.thumb == iThumb &&
+	     pData->scrollbar.hover == iHover && pData->scrollbar.active == iActive &&
+	     pData->scrollbar.focus == iFocus && pData->scrollbar.disabled == iDisabled ) return XUI_OK;
+	xui_list_view_scroll_colors_t colors = __xuiListViewScrollColors(pWidget, base);
+	int iRet = __xuiListViewInvalidateRows(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
-	iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iTrackColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->iTrackColor = iTrack;
-	pData->iThumbColor = iThumb;
-	pData->iScrollbarHoverColor = iHover;
-	pData->iScrollbarActiveColor = iActive;
-	pData->iScrollbarFocusColor = iFocus;
-	pData->iScrollbarDisabledColor = iDisabled;
-	return XUI_OK;
+	iRet = __xuiListViewApplyScrollColors(pData->pFrame, colors);
+	if ( iRet == XUI_OK ) pData->scrollbar = base;
+	return iRet;
 }
 
 XUI_API int xuiListViewGetScrollbarColors(xui_widget pWidget, uint32_t* pTrack, uint32_t* pThumb, uint32_t* pHover, uint32_t* pActive, uint32_t* pFocus, uint32_t* pDisabled)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pTrack != NULL ) *pTrack = pData->iTrackColor;
-	if ( pThumb != NULL ) *pThumb = pData->iThumbColor;
-	if ( pHover != NULL ) *pHover = pData->iScrollbarHoverColor;
-	if ( pActive != NULL ) *pActive = pData->iScrollbarActiveColor;
-	if ( pFocus != NULL ) *pFocus = pData->iScrollbarFocusColor;
-	if ( pDisabled != NULL ) *pDisabled = pData->iScrollbarDisabledColor;
+	if ( pTrack != NULL ) *pTrack = pData->scrollbar.track;
+	if ( pThumb != NULL ) *pThumb = pData->scrollbar.thumb;
+	if ( pHover != NULL ) *pHover = pData->scrollbar.hover;
+	if ( pActive != NULL ) *pActive = pData->scrollbar.active;
+	if ( pFocus != NULL ) *pFocus = pData->scrollbar.focus;
+	if ( pDisabled != NULL ) *pDisabled = pData->scrollbar.disabled;
 	return XUI_OK;
 }
 
@@ -3292,7 +3199,7 @@ XUI_API xui_rect_t xuiListViewGetItemRect(xui_widget pWidget, int iIndex)
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
 	return xuiFixedRowRect(tViewport.fX, tViewport.fY, tViewport.fW,
-		pData->fItemHeight, iIndex, fOffsetY);
+		pData->metrics.height, iIndex, fOffsetY);
 }
 
 XUI_API int xuiListViewGetItemAt(xui_widget pWidget, float fX, float fY)
@@ -3301,10 +3208,10 @@ XUI_API int xuiListViewGetItemAt(xui_widget pWidget, float fX, float fY)
 	xui_rect_t tViewport;
 
 	pData = __xuiListViewGetData(pWidget);
-	if ( (pData == NULL) || (pData->fItemHeight <= 0.0f) ) return -1;
+	if ( (pData == NULL) || (pData->metrics.height <= 0.0f) ) return -1;
 	tViewport = __xuiListViewViewportRectLocal(pWidget, pData);
 	if ( !__xuiListViewPointInRect(tViewport, fX, fY) ) return -1;
-	return xuiFixedRowHit(pData->pFrame, pData->iItemCount, pData->fItemHeight, fY - tViewport.fY);
+	return xuiFixedRowHit(pData->pFrame, pData->iItemCount, pData->metrics.height, fY - tViewport.fY);
 }
 
 XUI_API int xuiListViewGetHoverIndex(xui_widget pWidget)
