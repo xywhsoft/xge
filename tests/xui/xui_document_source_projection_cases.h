@@ -11,7 +11,9 @@ static int projection_capture_text(xui_test_hooks proxy, xui_draw_context draw, 
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-    projection_hash_bytes(text, strlen(text) + 1); projection_hash_bytes(&rect, sizeof(rect));
+    size_t bytes = (size_t)xuiTestTextBytes(pTextItem);
+    projection_hash_bytes(&bytes, sizeof(bytes));
+    projection_hash_bytes(text, bytes); projection_hash_bytes(&rect, sizeof(rect));
     projection_hash_bytes(&color, sizeof(color)); projection_hash_bytes(&flags, sizeof(flags));
     return projection_draw_text(proxy, draw, pTextItem, rect, color, flags);
 }

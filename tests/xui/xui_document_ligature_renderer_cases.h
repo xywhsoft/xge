@@ -28,7 +28,7 @@ static int ligature_text(xui_test_hooks proxy, xui_draw_context draw, const xui_
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-    ligature_draw_check(text, (int)strlen(text), rect);
+    ligature_draw_check(text, xuiTestTextBytes(pTextItem), rect);
     return ligature_base_text(proxy, draw, pTextItem, rect, color, flags);
 }
 static int ligature_spans(xui_test_hooks proxy, xui_draw_context draw, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)

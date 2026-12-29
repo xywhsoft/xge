@@ -16,7 +16,7 @@ static int mandatory_break_draw_text(xui_test_hooks proxy, xui_draw_context draw
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-    CHECK(mandatory_break_text_clean(text, (int)strlen(text)));
+    CHECK(mandatory_break_text_clean(text, xuiTestTextBytes(pTextItem)));
     mandatory_break_draws++;
     return decoration_base_text(proxy, draw, pTextItem, rect, color, flags);
 }

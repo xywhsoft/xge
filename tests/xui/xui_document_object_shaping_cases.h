@@ -52,7 +52,8 @@ static int object_shape_text(xui_test_hooks proxy, xui_draw_context draw, const 
 {
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-    CHECK(!strchr(text, '\r') && !strchr(text, '\n'));
+    int bytes = xuiTestTextBytes(pTextItem);
+    CHECK(!memchr(text, '\r', bytes) && !memchr(text, '\n', bytes));
     return decoration_base_text(proxy, draw, pTextItem, rect, color, flags);
 }
 static void object_shape_compare(xui_document* document, xui_document_renderer* renderer,

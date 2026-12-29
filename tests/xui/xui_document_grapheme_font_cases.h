@@ -29,7 +29,7 @@ static int unit_text(xui_test_hooks proxy, xui_draw_context draw, const xui_text
     xui_font font = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-    unit_record(font, text, (int)strlen(text), rect);
+    unit_record(font, text, xuiTestTextBytes(pTextItem), rect);
     return unit_font_base_text(proxy, draw, pTextItem, rect, color, flags);
 }
 static void unit_rect_equal(xui_doc_rect_t a, xui_doc_rect_t b)

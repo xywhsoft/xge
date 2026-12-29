@@ -41,8 +41,10 @@ static int span_paint_text(xui_test_hooks proxy, xui_draw_context draw, const xu
 
     if (span_paint_capture) {
         unsigned at = span_paint_calls++;
-        CHECK(at < 16 && strlen(text) < sizeof(span_paint_journal[at].text));
-        snprintf(span_paint_journal[at].text, sizeof(span_paint_journal[at].text), "%s", text);
+        int bytes = xuiTestTextBytes(pTextItem);
+        CHECK(at < 16 && text && bytes >= 0 && (size_t)bytes < sizeof(span_paint_journal[at].text));
+        memcpy(span_paint_journal[at].text, text, bytes);
+        span_paint_journal[at].text[bytes] = 0;
         span_paint_journal[at].rect = rect; span_paint_journal[at].color = color;
         span_paint_journal[at].clipped = 0;
         if (proxy->drawClipGet) CHECK(proxy->drawClipGet(proxy, draw, &span_paint_journal[at].clip, &span_paint_journal[at].clipped) == XUI_OK);

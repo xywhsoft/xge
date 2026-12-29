@@ -280,6 +280,7 @@ void xuiTestRecorderGetLastPoint(xui_test_recorder_t* pState, float* pX, float* 
 int xuiTestRecorderGetSurfaceLoadCount(xui_test_recorder_t* pState);
 int xuiTestRecorderGetSvgSurfaceLoadCount(xui_test_recorder_t* pState);
 int xuiTestRecorderGetSurfaceDestroyCount(xui_test_recorder_t* pState);
+int xuiTestTextBytes(const xui_text_item_t* item);
 void xuiTestRecorderResetTextCounters(xui_test_recorder_t* pState);
 void xuiTestRecorderEnableRetainedText(xui_test_recorder_t* pState);
 int xuiTestRecorderGetTextMeasureCount(xui_test_recorder_t* pState);

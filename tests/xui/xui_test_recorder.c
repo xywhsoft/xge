@@ -838,30 +838,41 @@ static int __xuiTestDrawCircleStroke(xui_test_hooks hooks, xui_draw_context pDra
 
 
 
-static int __xuiTestDrawText(xui_test_hooks hooks, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+/* A draw item may name a slice of a longer string. */
+int xuiTestTextBytes(const xui_text_item_t* item)
+{
+    if (!item || item->iSize < sizeof(*item) || !item->sText) return 0;
+    return item->iTextSize < 0 ? (int)strlen(item->sText) : item->iTextSize;
+}
+
+static int __xuiTestTextDraw(xui_test_hooks hooks, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
     const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 
-	if ( !__xuiTestDrawValid(pDraw) || !__xuiTestFontValid(pFont) ) {
+	if ( !__xuiTestSurfaceValid(pTarget) || !__xuiTestFontValid(pFont) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( hooks != NULL && hooks->pUser != NULL ) {
 		((xui_test_recorder_t*)hooks->pUser)->iLastTextDrawItemFlags = pTextItem->iFlags;
 		((xui_test_recorder_t*)hooks->pUser)->iLastTextDrawSize = pTextItem->iTextSize;
 	}
-	pDraw->pTarget->iDrawCount++;
-	pDraw->pTarget->iTextDrawCount++;
-	pDraw->pTarget->tLastTextRect = tRect;
-	pDraw->pTarget->iLastTextColor = iColor;
-	pDraw->pTarget->iLastTextFlags = iFlags;
-	if ( sText != NULL ) {
-		strncpy(pDraw->pTarget->sLastText, sText, sizeof(pDraw->pTarget->sLastText) - 1u);
-		pDraw->pTarget->sLastText[sizeof(pDraw->pTarget->sLastText) - 1u] = '\0';
-	} else {
-		pDraw->pTarget->sLastText[0] = '\0';
-	}
+	pTarget->iDrawCount++;
+	pTarget->iTextDrawCount++;
+	pTarget->tLastTextRect = tRect;
+	pTarget->iLastTextColor = iColor;
+	pTarget->iLastTextFlags = iFlags;
+	size_t bytes = (size_t)xuiTestTextBytes(pTextItem);
+	if ( bytes >= sizeof(pTarget->sLastText) ) bytes = sizeof(pTarget->sLastText) - 1;
+	if ( bytes ) memcpy(pTarget->sLastText, sText, bytes);
+	pTarget->sLastText[bytes] = 0;
 	return XUI_OK;
+}
+
+static int __xuiTestDrawText(xui_test_hooks hooks, xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+{
+	if ( !__xuiTestDrawValid(pDraw) ) return XUI_ERROR_INVALID_ARGUMENT;
+	return __xuiTestTextDraw(hooks, pDraw->pTarget, pTextItem, tRect, iColor, iFlags);
 }
 
 static int __xuiTestShapeRectFill(xui_test_hooks hooks, xui_surface pTarget, xui_rect_t tRect, uint32_t iColor)
@@ -1022,7 +1033,6 @@ static void __xuiTestFontDestroy(xui_test_hooks hooks, xui_font pFont)
 static int __xuiTestTextMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
     xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
-    const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
 	xui_test_recorder_t* pState = (hooks != NULL) ? (xui_test_recorder_t*)hooks->pUser : NULL;
 
 	int iLen;
@@ -1034,7 +1044,7 @@ static int __xuiTestTextMeasure(xui_test_hooks hooks, const xui_text_item_t* pTe
 		pState->iTextMeasureCount++;
 		pState->iLastTextMeasureFlags = pTextItem->iFlags;
 	}
-	iLen = (sText != NULL) ? (int)strlen(sText) : 0;
+	iLen = xuiTestTextBytes(pTextItem);
 	pSize->fX = (float)iLen * pFont->fSize * 0.5f;
 	pSize->fY = pFont->fSize;
 	return XUI_OK;
@@ -1196,31 +1206,6 @@ static int __xuiTestDrawTextShapeRangeSpans(xui_test_hooks hooks,
 		iStart, iEnd, tRect, iColor, iFlags);
 }
 
-static int __xuiTestTextDraw(xui_test_hooks hooks, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
-{
-    xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
-    const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
-
-	if ( !__xuiTestSurfaceValid(pTarget) || !__xuiTestFontValid(pFont) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( hooks != NULL && hooks->pUser != NULL ) {
-		((xui_test_recorder_t*)hooks->pUser)->iLastTextDrawItemFlags = pTextItem->iFlags;
-		((xui_test_recorder_t*)hooks->pUser)->iLastTextDrawSize = pTextItem->iTextSize;
-	}
-	pTarget->iDrawCount++;
-	pTarget->iTextDrawCount++;
-	pTarget->tLastTextRect = tRect;
-	pTarget->iLastTextColor = iColor;
-	pTarget->iLastTextFlags = iFlags;
-	if ( sText != NULL ) {
-		strncpy(pTarget->sLastText, sText, sizeof(pTarget->sLastText) - 1u);
-		pTarget->sLastText[sizeof(pTarget->sLastText) - 1u] = '\0';
-	} else {
-		pTarget->sLastText[0] = '\0';
-	}
-	return XUI_OK;
-}
 
 static double __xuiTestClockSeconds(xui_test_hooks hooks)
 {

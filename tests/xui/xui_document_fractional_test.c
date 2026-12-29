@@ -12,26 +12,25 @@ static xui_draw_text_spans_proc base_spans;
 static struct draw_record { char first; xui_rect_t rect; } draws[128];
 static size_t draw_count;
 static unsigned span_draw_count;
-static void record_glyph(const char* text, xui_rect_t rect)
+static void record_glyph(const xui_text_item_t* item, xui_rect_t rect)
 {
-    CHECK(text[0] && !strchr(text, '\r') && !strchr(text, '\n') &&
+    int bytes = xuiTestTextBytes(item);
+    CHECK(bytes > 0 && item->sText[0] &&
+        !memchr(item->sText, '\r', bytes) && !memchr(item->sText, '\n', bytes) &&
         draw_count < sizeof(draws) / sizeof(draws[0]));
-    draws[draw_count].first = text[0]; draws[draw_count++].rect = rect;
+    draws[draw_count].first = item->sText[0]; draws[draw_count++].rect = rect;
 }
 static int record_text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags)
 {
-    const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
-
-    record_glyph(text, rect);
+    record_glyph(pTextItem, rect);
     return base_text(p, d, pTextItem, rect, color, flags);
 }
 static int record_spans(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t rect, uint32_t color, uint32_t flags, const xui_text_paint_span_t* spans, int count)
 {
-    const char* text = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
     int bytes = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->iTextSize : 0;
 
     CHECK(bytes > 0 && count > 0 && spans[0].iStart == 0 && spans[count - 1].iEnd == bytes);
-    record_glyph(text, rect); span_draw_count++;
+    record_glyph(pTextItem, rect); span_draw_count++;
     return base_spans(p, d, pTextItem, rect, color, flags, spans, count);
 }
 static uint64_t insert(xui_document_transaction txn, uint64_t parent, uint32_t kind,
