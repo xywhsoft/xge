@@ -2195,6 +2195,45 @@ static void view_same_paragraph_style_anchor(xui_context context)
     xuiWidgetDestroy(view); xuiDocumentRelease(document);
     puts("Rich View same-paragraph font-size reflow preserves the mapped visible text-line anchor");
 }
+static void renderer_size_after_edits(xui_context context)
+{
+    xui_document d; xui_document_transaction t; xui_document_change_set changes;
+    xui_document_snapshot s; xui_document_renderer r;
+    xui_doc_renderer_desc_t desc = {.iSize = sizeof(desc), .iLayoutCacheBudgetBytes = 1024};
+    xui_doc_rect_t size; int exact; uint64_t widest[2] = {0};
+    CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    for (int i = 0; i < 129; i++) {
+        uint64_t p = add(t, 1, XUI_DOC_PARAGRAPH, NULL);
+        uint64_t id = add(t, p, XUI_DOC_TEXT, i == 63 ? "aaaaaaaaaaaa" :
+            i == 127 ? "aaaaaaaa" : i == 128 ? "aaaa" : "a");
+        if (i == 63 || i == 127) widest[i / 64] = id;
+    }
+    CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
+    CHECK(xuiDocumentAcquireSnapshot(d, &s) == XUI_OK &&
+        xuiDocumentRendererCreate(context, &desc, &r) == XUI_OK &&
+        xuiDocumentRendererSetSnapshot(r, s, NULL) == XUI_OK);
+    xuiDocumentSnapshotRelease(s);
+    /* The widest line moves across two group boundaries into a one-block tail. */
+    for (int pass = 0; pass < 4; pass++) {
+        if (pass) {
+            if (pass == 3) CHECK(xuiDocumentUndo(d, &changes) == XUI_OK);
+            else {
+                CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK &&
+                    xuiDocumentTxnReplaceText(t, widest[pass - 1], 0, pass == 1 ? 12 : 8, "a", 1) == XUI_OK &&
+                    xuiDocumentTxnCommit(t, &changes) == XUI_OK);
+                xuiDocumentTxnRelease(t);
+            }
+            renderer_accept_change(d, r, changes);
+        }
+        CHECK(xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && !exact);
+        CHECK(xuiDocumentRendererLayout(r, 200, 0, 10000) == XUI_OK &&
+            xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact &&
+            size.width == (pass == 0 ? 84 : pass == 2 ? 28 : 56));
+    }
+    CHECK(xuiDocumentRendererLayout(r, 200, 0, 100) == XUI_OK &&
+        xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && !exact && size.width == 56);
+    xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
+}
 static void renderer_inline_style_split_cache(xui_context context)
 {
     xui_document document; xui_document_transaction txn; xui_document_change_set changes;
@@ -3948,6 +3987,7 @@ int main(int argc, char** argv)
     view_zoom_scroll_anchor(context);
     view_style_scroll_anchor(context, &proxy);
     view_same_paragraph_style_anchor(context);
+    renderer_size_after_edits(context);
     renderer_inline_style_split_cache(context);
     view_zoom_source_anchor(context);
     dpi_layout_and_view_anchor(context);
