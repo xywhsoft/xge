@@ -5,11 +5,16 @@
 
 /* Round the same boundary for both neighbours. Subtract scroll in double
  * before snapping so large virtual indices keep their low pixels. */
-static inline int xuiFixedRowEdge(int i, float fHeight, float fOffset)
+static inline int xuiFixedPixelEdge(double fPosition)
 {
-	double fEdge = (double)i * fHeight - fOffset + 0.5;
+	double fEdge = fPosition + 0.5;
 	int iEdge = (int)fEdge;
 	return iEdge - (iEdge > fEdge);
+}
+
+static inline int xuiFixedRowEdge(int i, float fHeight, double fOffset)
+{
+	return xuiFixedPixelEdge((double)i * fHeight - fOffset);
 }
 
 static inline xui_rect_t xuiFixedRowRect(int x, int y, int w, float fHeight, int i, float fOffset)
@@ -19,16 +24,22 @@ static inline xui_rect_t xuiFixedRowRect(int x, int y, int w, float fHeight, int
 }
 
 /* Heights are at least one pixel. Rounding can move the hit by one row. */
+static inline int xuiFixedRowIndex(int iCount, float fHeight, double fOffset, double fY)
+{
+	if ( iCount <= 0 || fHeight < 1 || !(fY >= -fOffset) ) return -1;
+	double fIndex = (fY + fOffset) / fHeight;
+	int i = fIndex >= iCount ? iCount : (int)fIndex;
+	if ( fY < xuiFixedRowEdge(i, fHeight, fOffset) ) --i;
+	else if ( i < iCount && fY >= xuiFixedRowEdge(i + 1, fHeight, fOffset) ) ++i;
+	return i < iCount ? i : -1;
+}
+
 static inline int xuiFixedRowHit(xui_widget pFrame, int iCount, float fHeight, float fY)
 {
 	float fOffset = 0;
-	if ( !pFrame || iCount <= 0 || fHeight < 1 || fY < 0 ) return -1;
+	if ( !pFrame || fY < 0 ) return -1;
 	(void)xuiScrollFrameGetOffset(pFrame, NULL, &fOffset);
-	double fIndex = ((double)fY + fOffset) / fHeight;
-	int i = fIndex >= iCount ? iCount : (int)fIndex;
-	if ( (double)fY < xuiFixedRowEdge(i, fHeight, fOffset) ) --i;
-	else if ( i < iCount && (double)fY >= xuiFixedRowEdge(i + 1, fHeight, fOffset) ) ++i;
-	return i < iCount ? i : -1;
+	return xuiFixedRowIndex(iCount, fHeight, fOffset, fY);
 }
 
 static inline int xuiFixedRowInvalidatePair(xui_widget pViewport, xui_widget pFrame,

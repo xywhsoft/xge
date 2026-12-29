@@ -355,7 +355,7 @@ static int __xuiTimelineFrameRender(xui_widget pWidget, int iLayer, int iFrame, 
 
 typedef struct timeline_audit_data_t {
 	xui_test_hooks hooks;
-	xui_rect_t tPaintCell;
+	xui_rect_t tPaintCell, tPaintLayer;
 	xui_timeline_hit_t tContextHit;
 	int iSeenClips;
 	int iFrames;
@@ -380,6 +380,7 @@ static int __xuiTimelineAuditLayer(xui_widget pWidget, int iLayer, const xui_tim
 	xui_draw_context pDraw, xui_rect_t tRect, int iState, void* pUser)
 {
 	timeline_audit_data_t* pData = pUser;
+	if ( iLayer == 1 ) pData->tPaintLayer = tRect;
 	xui_rect_t tClip;
 	int bClip;
 	if ( pData->hooks->drawClipGet(pData->hooks, pDraw, &tClip, &bClip) == XUI_OK && bClip &&
@@ -495,6 +496,40 @@ static int __xuiTimelineRunAudit(void)
 	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iSeenClips == 3, "fixed headers clip their callbacks to separate regions");
 	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iFrames == 1 && tAudit.iUnexpectedFrames == 0,
 		"only intersecting sparse records invoke frame renderers");
+	/* The marker initially on layer zero moves with its custom height. */
+	iRet = xuiTimeLineViewSetFrameWidth(pTimeline, 10.5f);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetLayerHeight(pTimeline, 0, 20.25f);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetLayerHeight(pTimeline, 1, 20.5f);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewMoveLayer(pTimeline, 0, 1);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiTimeLineViewSetLayerHeight(pTimeline, 0, XUI_LAYOUT_UNBOUNDED)
+		== XUI_ERROR_INVALID_ARGUMENT, "reject overflowing layer height after reorder");
+	iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 10.75f, 2.25f);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	xui_rect_t cell = tAudit.tPaintCell;
+	AUDIT_EXPECT(iRet == XUI_OK && cell.fX == 10 && cell.fW == 11 && cell.fY == 18 && cell.fH == 21 &&
+		tAudit.tPaintLayer.fY == 24 + cell.fY && tAudit.tPaintLayer.fH == cell.fH,
+		"fractional layer and frame renderers share cumulative pixel edges");
+	AUDIT_EXPECT(xuiTimeLineViewHitTest(pTimeline, 110, 42, &tHit) == XUI_OK &&
+		tHit.iLayer == 1 && tHit.iFrame == 2 && tHit.tRect.fW == cell.fW && tHit.tRect.fH == cell.fH &&
+		xuiTimeLineViewHitTest(pTimeline, 109.75f, 41.75f, &tHit) == XUI_OK &&
+		tHit.iLayer == 0 && tHit.iFrame == 1 &&
+		xuiTimeLineViewHitTest(pTimeline, 35, 42, &tHit) == XUI_OK && tHit.iLayer == 1,
+		"fractional frame and header boundaries belong to the painted layer");
+	AUDIT_EXPECT(__xuiTimelineTestClick(pContext, 130, 28) == XUI_OK && xuiTimeLineViewGetCurrentFrame(pTimeline) == 2,
+		"stationary ruler release stays on the painted frame");
+	tAudit.iFrames = 0;
+	iRet = xuiTimeLineViewSetOffset(pTimeline, 10.25f, 2.25f);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iFrames == 1 && tAudit.tPaintCell.fX == 11,
+		"skip a frame whose rounded right edge ends at the viewport origin");
+	iRet = xuiTimeLineViewMoveLayer(pTimeline, 1, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetLayerHeight(pTimeline, 0, 20);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetLayerHeight(pTimeline, 1, 20);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameWidth(pTimeline, 10);
+	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 15, 10);
+	XUI_TEST_CHECK(iRet == XUI_OK, "restore timeline metrics");
 	iRet = xuiTimeLineViewHitTest(pTimeline, 101, 24, &tHit);
 	AUDIT_EXPECT(iRet == XUI_OK && tHit.iType == XUI_TIMELINE_HIT_FRAME && tHit.iLayer == 0 && tHit.iFrame == 1,
 		"ruler bottom belongs to the frame grid");
@@ -553,7 +588,7 @@ static int __xuiTimelineRunAudit(void)
 	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewGetOffset(pTimeline, &fOffset, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && fOffset == 1500, "dense timeline accepts subpixel width and a large offset");
 	iRet = xuiTimeLineViewHitTest(pTimeline, 228, 34, &tHit);
-	AUDIT_EXPECT(iRet == XUI_OK && tHit.iType == XUI_TIMELINE_HIT_FRAME && tHit.iFrame == 1707081728,
+	AUDIT_EXPECT(iRet == XUI_OK && tHit.iType == XUI_TIMELINE_HIT_FRAME && tHit.iFrame == 1707081728 && tHit.tRect.fX == 228 && tHit.tRect.fW == 1,
 		"dense hit test resolves a frame at a large offset");
 	bAuditDense = 1;
 	iRet = xuiWidgetInvalidate(pTimeline, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
