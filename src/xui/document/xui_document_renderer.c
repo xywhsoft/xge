@@ -2937,8 +2937,13 @@ xui_doc_node_id doc_render_exact_node(const doc_render_block* b, double x, doubl
                 }
                 return 0;
             }
-        } else if (b->line_lazy && b->line_count == 1 && !b->visual_fragments && first < end) {
-            first = doc_render_search_x(b->fragments, NULL, first, end, x, true, NULL);
+        } else if (!b->row_boxes && end - first > 16) {
+            const size_t* order = end <= b->visual_capacity ? b->visual_fragments : NULL;
+            /* Avoid a full binary search for hits near the left edge of a plain line. */
+            if (!order && x < b->fragments[first + 8].x)
+                return doc_render_exact_range(b, first, first + 8, x, y);
+            first = doc_render_search_x(b->fragments, order, first, end, x, true, NULL);
+            if (order) first = order[first];
             end = first + 1;
         }
     }

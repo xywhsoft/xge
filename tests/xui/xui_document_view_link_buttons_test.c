@@ -122,7 +122,16 @@ static void exercise(int selectable, int chord)
         expect(context, &probe, "right release after primary", 2, NULL);
     }
 
-    if (!chord) {
+    if (chord) {
+        static const char line[] = "0123456789[linked](/target) tail\n";
+        CHECK(xuiDocumentLoadMarkdown(document, line, sizeof(line) - 1) == XUI_OK);
+        CHECK(xuiUpdate(context, .016f) == XUI_OK);
+        /* A click exactly between adjacent runs belongs to the run on the right. */
+        CHECK(xuiQueryCursor(context, 77, row_y) != XUI_CURSOR_HAND);
+        CHECK(xuiQueryCursor(context, 78, row_y) == XUI_CURSOR_HAND);
+        CHECK(xuiQueryCursor(context, 119, row_y) == XUI_CURSOR_HAND);
+        CHECK(xuiQueryCursor(context, 120, row_y) != XUI_CURSOR_HAND);
+    } else {
         static const char table[] =
             "| [one two three four five **six seven eight nine ten** eleven twelve "
             "thirteen fourteen fifteen sixteen](/target) |\n| --- |\n| x |\n";
