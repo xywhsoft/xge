@@ -2,6 +2,7 @@
 #if XUI_ENABLE_CASCADER
 #include "xui_internal.h"
 #include "xui_box.h"
+#include "xui_fixed_rows.h"
 #include "xui_pointer_press_internal.h"
 #if defined(_WIN32)
 #include "xui_native_accessibility_internal.h"
@@ -186,11 +187,22 @@ static int __xuiCascaderMetricValid(float fValue)
 	return fValue >= 0.0f && fValue <= XUI_LAYOUT_UNBOUNDED;
 }
 
-static float __xuiCascaderLayoutClamp(float fValue)
+static int __xuiCascaderEdge(float fStep, int i)
 {
-	if ( fValue < -XUI_LAYOUT_UNBOUNDED ) return -XUI_LAYOUT_UNBOUNDED;
-	if ( fValue > XUI_LAYOUT_UNBOUNDED ) return XUI_LAYOUT_UNBOUNDED;
-	return fValue;
+	double fEdge = (double)i * fStep;
+	if ( fEdge < -XUI_LAYOUT_UNBOUNDED ) return -XUI_LAYOUT_UNBOUNDED;
+	if ( fEdge > XUI_LAYOUT_UNBOUNDED ) return XUI_LAYOUT_UNBOUNDED;
+	return xuiFixedPixelEdge(fEdge);
+}
+
+/* Count the boundaries at or before this pixel. A boundary rounds down
+ * to iPixel only when it is strictly below iPixel + 0.5. */
+static int __xuiCascaderGridIndex(float fStep, int iPixel, int iCount)
+{
+	double fLimit = (iPixel + 0.5) / fStep;
+	if ( fLimit > iCount ) return iCount;
+	int i = (int)fLimit;
+	return i == fLimit ? i - 1 : i;
 }
 
 static void __xuiCascaderChange(xui_cascader_data_t* pData)
@@ -614,42 +626,25 @@ static void __xuiCascaderQueueAccessibleColumnChanges(const xui_cascader_data_t*
 
 static int __xuiCascaderVisibleRows(const xui_cascader_data_t* pData)
 {
-	float fRows;
-	int n;
-
-	if ( (pData == NULL) || (pData->fItemHeight <= 0.0f) ) return 1;
-	fRows = pData->fResolvedPopupHeight / pData->fItemHeight;
-	if ( fRows >= (float)XUI_CASCADER_ITEM_CAPACITY ) return XUI_CASCADER_ITEM_CAPACITY;
-	n = (fRows > 0.0f) ? (int)fRows : 0;
-	if ( n < 1 ) n = 1;
-	return n;
+	return __xuiCascaderGridIndex(pData->fItemHeight, pData->fResolvedPopupHeight, XUI_CASCADER_ITEM_CAPACITY);
 }
 
 static void __xuiCascaderResolvePopupSize(xui_cascader_data_t* pData)
 {
-	int i;
-	int columns;
-	int rows;
-	int maxRows;
-	float h;
-
-	if ( pData == NULL ) return;
-	columns = __xuiCascaderColumnCount(pData);
-	maxRows = 1;
-	for ( i = 0; i < columns; i++ ) {
-		rows = __xuiCascaderChildCount(pData, __xuiCascaderColumnParent(pData, i));
-		if ( rows > maxRows ) maxRows = rows;
+	if ( !pData ) return;
+	int columns = __xuiCascaderColumnCount(pData);
+	float h = pData->fPopupHeight;
+	if ( h <= 0 ) {
+		int maxRows = 1;
+		for ( int i = 0; i < columns; ++i ) {
+			int rows = __xuiCascaderChildCount(pData, __xuiCascaderColumnParent(pData, i));
+			if ( rows > maxRows ) maxRows = rows;
+		}
+		h = __xuiCascaderEdge(pData->fItemHeight, maxRows);
+		if ( pData->fPopupMaxHeight > 0 ) h = __xuiCascaderMin(h, pData->fPopupMaxHeight);
 	}
-	pData->fResolvedPopupWidth = __xuiCascaderMax(1.0f,
-		__xuiCascaderLayoutClamp(pData->fColumnWidth * (float)columns));
-	if ( pData->fPopupHeight > 0.0f ) {
-		h = pData->fPopupHeight;
-	} else {
-		h = __xuiCascaderLayoutClamp((float)maxRows * pData->fItemHeight);
-		if ( pData->fPopupMaxHeight > 0.0f ) h = __xuiCascaderMin(h, pData->fPopupMaxHeight);
-	}
-	if ( h < pData->fItemHeight ) h = pData->fItemHeight;
-	pData->fResolvedPopupHeight = h;
+	pData->fResolvedPopupWidth = __xuiCascaderMax(1, __xuiCascaderEdge(pData->fColumnWidth, columns));
+	pData->fResolvedPopupHeight = xuiInternalSnapSize(__xuiCascaderMax(h, pData->fItemHeight));
 }
 
 static void __xuiCascaderClampScrolls(xui_cascader_data_t* pData)
@@ -693,23 +688,21 @@ static void __xuiCascaderEnsureItemVisible(xui_cascader_data_t* pData, int iColu
 	if ( ordinal >= pData->arrColumnScroll[iColumn] + visible ) pData->arrColumnScroll[iColumn] = ordinal - visible + 1;
 }
 
+static xui_rect_t __xuiCascaderCellRect(const xui_cascader_data_t* pData, int iColumn, int iOrdinal)
+{
+	int row = iOrdinal - pData->arrColumnScroll[iColumn];
+	int x = __xuiCascaderEdge(pData->fColumnWidth, iColumn);
+	int y = __xuiCascaderEdge(pData->fItemHeight, row);
+	return (xui_rect_t){x, y, __xuiCascaderEdge(pData->fColumnWidth, iColumn + 1) - x,
+		__xuiCascaderEdge(pData->fItemHeight, row + 1) - y};
+}
+
 static xui_rect_t __xuiCascaderPanelItemRect(const xui_cascader_data_t* pData, int iColumn, int iItem)
 {
-	xui_rect_t r;
-	int parent;
-	int ordinal;
-
-	r = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	if ( (pData == NULL) || (iColumn < 0) || (iColumn >= __xuiCascaderColumnCount(pData)) || (iItem < 0) ) return r;
-	parent = __xuiCascaderColumnParent(pData, iColumn);
-	ordinal = __xuiCascaderChildOrdinal(pData, parent, iItem);
-	if ( ordinal < 0 ) return r;
-	r.fX = __xuiCascaderLayoutClamp(pData->fColumnWidth * (float)iColumn);
-	r.fY = __xuiCascaderLayoutClamp(pData->fItemHeight *
-		(float)(ordinal - pData->arrColumnScroll[iColumn]));
-	r.fW = pData->fColumnWidth;
-	r.fH = pData->fItemHeight;
-	return xuiInternalSnapRect(r);
+	if ( iColumn < 0 || iColumn >= __xuiCascaderColumnCount(pData) ) return (xui_rect_t){0};
+	int parent = __xuiCascaderColumnParent(pData, iColumn);
+	int ordinal = __xuiCascaderChildOrdinal(pData, parent, iItem);
+	return ordinal < 0 ? (xui_rect_t){0} : __xuiCascaderCellRect(pData, iColumn, ordinal);
 }
 
 static int __xuiCascaderInvalidatePanelItem(xui_widget pPanel, xui_cascader_data_t* pData, int iColumn, int iItem)
@@ -1282,30 +1275,27 @@ static int __xuiCascaderOwnerEvent(xui_widget pWidget, const xui_event_t* pEvent
 	return XUI_OK;
 }
 
+static int __xuiCascaderColumnAt(const xui_cascader_data_t* pData, float x)
+{
+	if ( x < 0 || x >= pData->fResolvedPopupWidth ) return -1;
+	int count = __xuiCascaderColumnCount(pData);
+	int column = __xuiCascaderGridIndex(pData->fColumnWidth, x, count);
+	return column < count ? column : -1;
+}
+
 static int __xuiCascaderHitPanel(xui_cascader_data_t* pData, float x, float y, int* pColumn, int* pItem)
 {
-	float fColumn;
-	float fRow;
-	int column;
-	int row;
-	int parent;
-	int count;
-	int item;
-
 	if ( pColumn != NULL ) *pColumn = -1;
 	if ( pItem != NULL ) *pItem = -1;
-	if ( (pData == NULL) || (x < 0.0f) || (y < 0.0f) || (pData->fColumnWidth <= 0.0f) || (pData->fItemHeight <= 0.0f) ) return 0;
+	if ( !pData || y < 0 ) return 0;
 	__xuiCascaderClampScrolls(pData);
-	if ( x >= pData->fResolvedPopupWidth || y >= pData->fResolvedPopupHeight ) return 0;
-	fColumn = x / pData->fColumnWidth;
-	if ( (fColumn < 0.0f) || (fColumn >= (float)__xuiCascaderColumnCount(pData)) ) return 0;
-	column = (int)fColumn;
-	parent = __xuiCascaderColumnParent(pData, column);
-	count = __xuiCascaderChildCount(pData, parent);
-	fRow = y / pData->fItemHeight;
-	if ( (fRow < 0.0f) || (fRow >= (float)(count - pData->arrColumnScroll[column])) ) return 0;
-	row = (int)fRow + pData->arrColumnScroll[column];
-	item = __xuiCascaderChildAt(pData, parent, row);
+	int column = __xuiCascaderColumnAt(pData, x);
+	if ( column < 0 || y >= pData->fResolvedPopupHeight ) return 0;
+	int visible = __xuiCascaderVisibleRows(pData);
+	int row = __xuiCascaderGridIndex(pData->fItemHeight, y, visible);
+	if ( row >= visible ) return 0;
+	int parent = __xuiCascaderColumnParent(pData, column);
+	int item = __xuiCascaderChildAt(pData, parent, row + pData->arrColumnScroll[column]);
 	if ( item < 0 ) return 0;
 	if ( pColumn != NULL ) *pColumn = column;
 	if ( pItem != NULL ) *pItem = item;
@@ -1703,20 +1693,13 @@ static int __xuiCascaderPanelKeyDown(xui_widget pOwner, xui_cascader_data_t* pDa
 
 static int __xuiCascaderPanelWheel(xui_widget pPanel, xui_cascader_data_t* pData, const xui_event_t* pEvent)
 {
-	xui_rect_t w;
-	float x;
-	float fColumn;
 	int column;
 	int before;
 
 	if ( (pPanel == NULL) || (pData == NULL) ) return XUI_OK;
 	if ( pData->tPointerOwner.bActive ) return XUI_EVENT_DISPATCH_STOP;
-	w = xuiWidgetGetWorldRect(pPanel);
-	x = pEvent->fX - w.fX;
-	if ( x < 0.0f || pData->fColumnWidth <= 0.0f ) return XUI_OK;
-	fColumn = x / pData->fColumnWidth;
-	if ( fColumn < 0.0f || fColumn >= (float)__xuiCascaderColumnCount(pData) ) return XUI_OK;
-	column = (int)fColumn;
+	column = __xuiCascaderColumnAt(pData, pEvent->fX - xuiWidgetGetWorldRect(pPanel).fX);
+	if ( column < 0 ) return XUI_OK;
 	before = pData->arrColumnScroll[column];
 	if ( pEvent->fWheelY > 0.0f ) pData->arrColumnScroll[column] -= 1;
 	if ( pEvent->fWheelY < 0.0f ) pData->arrColumnScroll[column] += 1;
@@ -1988,7 +1971,7 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 		parent = __xuiCascaderColumnParent(pData, column);
 		count = __xuiCascaderChildCount(pData, parent);
 		if ( column > 0 && __xuiCascaderAlpha(tResolved.iPopupSeparatorColor) != 0 ) {
-			float fSeparatorX = __xuiCascaderLayoutClamp(pData->fColumnWidth * (float)column);
+			float fSeparatorX = __xuiCascaderEdge(pData->fColumnWidth, column);
 			iRet = xuiInternalDrawLine(pDraw, fSeparatorX, 0.0f, fSeparatorX,
 				pData->fResolvedPopupHeight, 1.0f, tResolved.iPopupSeparatorColor);
 			if ( iRet != XUI_OK ) return iRet;
@@ -1999,7 +1982,7 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 		for ( ord = start; ord < end; ord++ ) {
 			item = __xuiCascaderChildAt(pData, parent, ord);
 			if ( item < 0 ) continue;
-			r = __xuiCascaderPanelItemRect(pData, column, item);
+			r = __xuiCascaderCellRect(pData, column, ord);
 			active = (column < pData->iActiveDepth) && (pData->arrActive[column] == item);
 			selected = (column < pData->iSelectedDepth) && (pData->arrSelected[column] == item);
 			hover = (pData->iHoverSource != XUI_CASCADER_HOVER_POINTER_HIDDEN) &&
@@ -2037,7 +2020,7 @@ static int __xuiCascaderPanelRender(xui_widget pPanel, xui_draw_context pDraw, u
 		}
 		if ( count > visible ) {
 			thumb.fW = 4.0f;
-			thumb.fX = __xuiCascaderLayoutClamp(pData->fColumnWidth * (float)(column + 1)) - 7.0f;
+			thumb.fX = __xuiCascaderEdge(pData->fColumnWidth, column + 1) - 7.0f;
 			thumb.fH = __xuiCascaderMin(pData->fResolvedPopupHeight,
 				__xuiCascaderMax(18.0f, pData->fResolvedPopupHeight * ((float)visible / (float)count)));
 			thumb.fY = (pData->fResolvedPopupHeight - thumb.fH) * ((float)pData->arrColumnScroll[column] / (float)(count - visible));
@@ -2230,7 +2213,7 @@ static int __xuiCascaderAccessiblePanelGet(xui_widget pPanel, int iIndex, xui_ac
 		/* The row rectangle is panel-local; report only the portion actually drawn. */
 		if ( iRow >= pData->arrColumnScroll[iColumn] &&
 		     iRow - pData->arrColumnScroll[iColumn] < __xuiCascaderVisibleRows(pData) ) {
-			xui_rect_t tRow = __xuiCascaderPanelItemRect(pData, iColumn, iItem);
+			xui_rect_t tRow = __xuiCascaderCellRect(pData, iColumn, iRow);
 			tRow.fX += tWorld.fX;
 			tRow.fY += tWorld.fY;
 			pNode->tBounds = xuiInternalRectIntersect(tClip, tRow);

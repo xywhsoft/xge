@@ -116,6 +116,45 @@ static int item_point(test_t* pTest, int iColumn, int iItem, int* pX, int* pY)
 	return 1;
 }
 
+static int fractional_grid(test_t* pTest)
+{
+	static const xui_cascader_item_t items[] = {
+		{"First", 1, 2, 0, NULL}, {"Other", 2, -1, 0, NULL}, {"Root", 1, -1, 0, NULL},
+		{"Second", 2, 2, 0, NULL}, {"Third", 3, 2, 0, NULL}, {"Fourth", 4, 2, 0, NULL}
+	};
+	const int path[] = {1, 1};
+	xui_widget owner = pTest->pOwner, panel = pTest->pPanel;
+	xui_context ctx = pTest->pContext;
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	CHECK(xuiCascaderSetItems(owner, items, 6) == XUI_OK);
+	CHECK(xuiCascaderSetPopupSize(owner, 100.5f, 64, 0) == XUI_OK);
+	CHECK(xuiCascaderSetMetrics(owner, 19.5f, 1) == XUI_OK);
+	CHECK(xuiCascaderSetSelectedPath(owner, path, 2) == XUI_OK && open_popup(pTest, 0, 0));
+	xui_rect_t world = xuiWidgetGetWorldRect(panel);
+	int x = world.fX + 101, y = world.fY + 59;
+	/* The last five pixels of the panel do not contain a rendered row. */
+	CHECK(xuiWidgetGetAccessibleNode(panel, 6, &node) == XUI_OK && (node.iState & XUI_ACCESSIBLE_STATE_OFFSCREEN));
+	CHECK(xuiInputPointerDown(ctx, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+	      xuiDispatchPendingEvents(ctx) == XUI_OK && !xuiGetPointerCapture(ctx));
+	CHECK(xuiInputPointerUp(ctx, x, y, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+	      xuiDispatchPendingEvents(ctx) == XUI_OK && xuiCascaderIsOpen(owner) && !pTest->iChanges);
+	xui_rect_t first = xuiCascaderGetItemRect(owner, 1, 0);
+	xui_rect_t second = xuiCascaderGetItemRect(owner, 1, 3);
+	CHECK(xuiCascaderGetItemRect(owner, 0, 2).fW == 101 && first.fX == 101 && first.fW == 100);
+	CHECK(first.fY == 0 && first.fH == 20 && second.fY == 20 && second.fH == 19);
+	CHECK(xuiWidgetGetAccessibleNode(panel, 4, &node) == XUI_OK && node.tBounds.fX == x &&
+	      node.tBounds.fY == world.fY + 20 && node.tBounds.fW == 100 && node.tBounds.fH == 19);
+	CHECK(xuiInputPointerWheel(ctx, x - 1, world.fY + 10, 0, -1, 0) == XUI_OK &&
+	      xuiDispatchPendingEvents(ctx) == XUI_OK && xuiCascaderGetItemRect(owner, 1, 3).fY == 20);
+	CHECK(xuiInputPointerWheel(ctx, x, world.fY + 10, 0, -1, 0) == XUI_OK &&
+	      xuiDispatchPendingEvents(ctx) == XUI_OK && xuiCascaderGetItemRect(owner, 1, 3).fY == 0);
+	CHECK(xuiInputPointerDown(ctx, x, y - 1, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+	      xuiDispatchPendingEvents(ctx) == XUI_OK && xuiGetPointerCapture(ctx) == panel);
+	CHECK(xuiInputPointerUp(ctx, x, y - 1, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+	      xuiDispatchPendingEvents(ctx) == XUI_OK && pTest->iChanges == 1 && pTest->iLeaf == 5);
+	return 1;
+}
+
 static int focus_reentry(test_t* pTest)
 {
 	xui_context pContext = pTest->pContext;
@@ -361,6 +400,7 @@ static int owner_release_state(test_t* pTest)
 int main(void)
 {
 	static const struct { const char* sName; int (*run)(test_t*); } arrTests[] = {
+		{"fractional rows, column edges and empty panel space", fractional_grid},
 		{"focus reentry commits current row", focus_reentry},
 		{"focus restore can redirect without notifying", restore_redirect},
 		{"focus restore can clear without notifying", restore_clear},
