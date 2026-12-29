@@ -2981,19 +2981,24 @@ XUI_API int xuiListViewIsItemSelected(xui_widget pWidget, int iIndex)
 }
 
 #if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
+void xuiInternalListViewReadChecks(xui_widget view, int* flags, int count)
+{
+	xui_list_view_data_t* data = __xuiListViewGetData(view);
+	for (int i = 0; i < count; ++i) flags[i] = __xuiListViewItemSelectedData(data, i);
+}
+
 /* An embedded checkbox list has independent checkmarks and keyboard focus.
  * Bulk restore must not reveal each selected row or emit user events. */
 int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count)
 {
 	xui_list_view_data_t* data = __xuiListViewGetData(view);
+	int capacity;
+	int* selected = __xuiListViewSelectionArray(data, &capacity);
 	if (!data || data->iSelectionMode == XUI_SELECTION_SINGLE || count != data->iItemCount ||
-		(count && !flags)) return XUI_ERROR_INVALID_ARGUMENT;
+		(count && (!flags || count > capacity))) return XUI_ERROR_INVALID_ARGUMENT;
 	data->bCheckList = true;
-	data->iSelected = -1;
-	for (int i = 0; i < count; ++i) {
-		__xuiListViewSetSelectionFlag(data, i, flags[i]);
-		if (flags[i] && data->iSelected < 0 && __xuiListViewItemEnabledData(data, i)) data->iSelected = i;
-	}
+	if (count) memcpy(selected, flags, count * sizeof(*flags));
+	data->iSelected = __xuiListViewFirstSelected(data);
 	__xuiListViewIncrement(&data->iChangeCount);
 	xuiInternalAccessibilityQueue(view, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	return __xuiListViewInvalidateRows(view, data);

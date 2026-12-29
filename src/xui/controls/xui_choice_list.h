@@ -30,6 +30,7 @@ typedef struct choice_list {
 	void (*checked)(struct choice_list*, int index);
 } choice_list;
 
+void xuiInternalListViewReadChecks(xui_widget view, int* flags, int count);
 int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count);
 void choiceFree(choice_model* m);
 int choiceBuild(choice_model* out, const xui_choice_item_t* items, int count, int limit);

@@ -102,9 +102,10 @@ static int drawItem(xui_widget view, int index, xui_draw_context draw, xui_rect_
 
 static void checkedRow(xui_widget view, int index, void* user)
 {
-	(void)view;
 	choice_list* l = user;
-	if (!l->base->busy) l->checked(l, index);
+	if (l->base->busy) return;
+	xuiInternalListViewReadChecks(view, l->flags, l->count);
+	l->checked(l, index);
 }
 
 int choiceListInit(choice_list* l, choice_base* b, choice_model* m, int side,

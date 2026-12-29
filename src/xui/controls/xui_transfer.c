@@ -43,7 +43,7 @@ static void markList(choice_list* l, int index)
 	(void)index;
 	for (int r = 0; r < l->count; ++r) {
 		choice_entry* e = l->model->items + l->map[r];
-		e->marked = !e->disabled && xuiListViewIsItemSelected(l->view, r);
+		e->marked = !e->disabled && l->flags[r];
 	}
 	(void)syncButtons((transfer_data*)l->base);
 }

@@ -89,7 +89,7 @@ static void checked(choice_list* l, int index)
 	bool changed = false;
 	for (int pass = 0; pass < 2; ++pass)
 		for (int r = 0; r < l->count; ++r)
-			if (!!xuiListViewIsItemSelected(l->view,r) == pass)
+			if (l->flags[r] == pass)
 				changed |= set(d, d->model.items+l->map[r], pass != 0);
 	int rc = choiceListChecks(l);
 	(void)choiceEnd(l->base, rc, changed);

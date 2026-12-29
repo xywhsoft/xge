@@ -32,6 +32,12 @@ int main(void)
 	CHECK(xuiMultiSelectSetSelected(w,9,1)==XUI_ERROR_LIMIT_EXCEEDED);
 	clickList(view,2);
 	CHECK(!xuiMultiSelectIsSelected(w,9) && changed==2);
+	int checks[4];
+	OK(xuiListViewSetSelectionBuffer(view,checks,4));
+	key('A',XUI_MOD_CTRL);
+	CHECK(changed==2 && checks[0] && checks[1] && !checks[2] && checks[3]);
+	CHECK(xuiListViewGetSelected(view)==0 && xuiMultiSelectGetSelectedCount(w)==3);
+	OK(xuiListViewSetSelectionBuffer(view,NULL,0));
 	OK(xuiMultiSelectSetFilter(w,"BeT"));
 	CHECK(xuiListViewGetItemCount(view)==1 && xuiListViewIsItemSelected(view,0));
 	OK(xuiMultiSelectSelectAllVisible(w,0));
