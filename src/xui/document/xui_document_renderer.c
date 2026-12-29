@@ -3658,10 +3658,17 @@ located:
     }
     return XUI_ERROR_NOT_FOUND;
 }
+/* Most visible edges are small and nonnegative after rounding bias. */
+static inline double doc_render_snap(double edge)
+{
+    double biased = edge + .5;
+    return biased >= 0 && biased <= INT32_MAX ? (int32_t)biased : floor(biased);
+}
 static xui_rect_t doc_render_rect(double x, double y, double w, double h)
 {
-    double left = floor(x + .5), top = floor(y + .5);
-    return (xui_rect_t){(float)left, (float)top, (float)(floor(x + w + .5) - left), (float)(floor(y + h + .5) - top)};
+    double left = doc_render_snap(x), top = doc_render_snap(y);
+    return (xui_rect_t){(float)left, (float)top,
+        (float)(doc_render_snap(x + w) - left), (float)(doc_render_snap(y + h) - top)};
 }
 static int doc_render_visible(xui_rect_t rect, xui_rect_t clip)
 {
@@ -4396,7 +4403,7 @@ static int doc_render_group_decorations(xui_document_renderer r,
     size_t i = group->first_fragment; int result = XUI_OK, type;
     first = &block->fragments[group->origin_fragment];
     r->stats.iDrawFragmentsExamined++;
-    baseline = floor(top + first->y + .5) + group->ascent;
+    baseline = doc_render_snap(top + first->y) + group->ascent;
     if (xuiInternalXgeFontGetMetrics(group->font, &metrics) != XUI_OK)
         memset(&metrics, 0, sizeof(metrics));
     while (i < limit) {
@@ -4417,8 +4424,8 @@ static int doc_render_group_decorations(xui_document_renderer r,
             for (type = 0; type < 2; type++) {
                 if (!(marks & (type ? XUI_DOC_STRIKE : XUI_DOC_UNDERLINE | XUI_DOC_LINK))) continue;
                 result = doc_render_decoration_extend(draw, &metrics, &segments[type],
-                    floor(ox + fmin(left.x, right.x) + .5),
-                    floor(ox + fmax(left.x + left.width, right.x + right.width) + .5),
+                    doc_render_snap(ox + fmin(left.x, right.x)),
+                    doc_render_snap(ox + fmax(left.x + left.width, right.x + right.width)),
                     baseline, group->line_height, color, type);
                 if (result != XUI_OK) return result;
             }
@@ -4646,7 +4653,8 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         size_t background_start = first_fragment, background_end = end_fragment;
         size_t visible = end_fragment - first_fragment;
         if (!r->find_count && b->run_count < visible &&
-            (!intersects || (!b->row_boxes && (index == begin || index == last) && b->run_count <= visible / 16))) {
+            (!intersects || (!b->row_boxes && (index == begin || index == last) &&
+                b->run_count <= visible / 16 && (begin == last || visible >= 32)))) {
             for (i = 0; i < b->run_count; i++)
                 if (doc_render_text_background(r, &b->runs[i].attrs)) break;
             if (i == b->run_count && !intersects) background_start = end_fragment;
