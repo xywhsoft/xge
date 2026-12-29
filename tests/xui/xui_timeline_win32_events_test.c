@@ -551,10 +551,12 @@ int main(int argc, char** argv)
 	REQUIRE(GetWindowRect(window, &bounds) && bounds.left >= x && GetForegroundWindow() != window);
 	OK(xuiUpdate(context, 0));
 	wchar_t exe[MAX_PATH], command[MAX_PATH + 80];
-	HMODULE dll = GetModuleHandleW(L"xge.dll");
-	DWORD length = dll ? GetModuleFileNameW(dll, exe, COUNT(exe)) : 0;
+	HMODULE module = NULL;
+	REQUIRE(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		(LPCWSTR)&xuiTimeLineViewHitTest, &module));
+	DWORD length = GetModuleFileNameW(module, exe, COUNT(exe));
 	REQUIRE(length && length < COUNT(exe));
-	printf("DLL: %ls\nfixture: cross-process MTA UIA, offscreen non-activating HWND%s\n", exe,
+	printf("Timeline module: %ls\nfixture: cross-process MTA UIA, offscreen non-activating HWND%s\n", exe,
 		geometry_only ? ", geometry-only (no event subscriptions)" : "");
 	length = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	REQUIRE(length && length < COUNT(exe));
