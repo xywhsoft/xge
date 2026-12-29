@@ -83,12 +83,10 @@ typedef struct doc_render_paint_variant doc_render_paint_variant;
 typedef struct doc_render_paint_group {
     size_t first_fragment, end_fragment;
     size_t origin_fragment; /* First actual text; empty styled nodes retain their caret metrics. */
-    char* text;
     doc_shape_context* context;
     uint32_t hyphen_offset;
     int has_hyphen_context; /* Recipe, not a retained full-paragraph copy. */
     uint32_t context_offset, context_bytes, script;
-    uint32_t* display_ends; /* Optional projected byte ends, one per fragment. */
     uint32_t bytes; /* Shaping input is bounded by INT_MAX. */
     uint32_t trailing_spaces; /* Collapsed fragments excluded only from painting. */
     xui_font font;
@@ -184,30 +182,49 @@ static inline const xui_text_shape_t* doc_render_seed_shape(const doc_render_blo
 {
     return seed->source_run ? &block->runs[seed->source_run-1].shape : &seed->shape;
 }
+/* Rows borrow their paragraph or selected variant. A provisional terminal
+ * hyphen is supplied by the item lease, never written into the base text. */
+static inline const char* doc_render_group_source(const doc_render_paint_group* group)
+{
+    return (group->variant ? group->variant->text : group->context->text) + group->context_offset;
+}
+static inline uint32_t doc_render_group_end(const doc_render_block* block,
+    const doc_render_paint_group* group, size_t end)
+{
+    if (end == group->end_fragment) return group->bytes;
+    if (group->variant)
+        return group->variant->offsets[end - group->variant->first_fragment] - group->context_offset;
+    uint32_t at = block->fragments[end - 1].bidi_end;
+    return (group->context->source_map ? group->context->source_map[at] : at) - group->context_offset;
+}
 static inline int doc_render_group_item(const doc_render_paint_group* group,
     const char* language, xui_text_item_t* output, doc_hyphen_lease* lease)
 {
     xui_text_item_t item={0};
-    int result;
     memset(lease,0,sizeof(*lease));
-    item.iSize=sizeof(item);item.pFont=group->font;item.sText=group->text;
+    item.iSize=sizeof(item);item.pFont=group->font;item.sText=doc_render_group_source(group);
     item.iTextSize=(int)group->bytes;
     item.sLanguage=language;
     item.iFlags=XUI_TEXT_SHAPE_DEFAULT|((group->bidi_level&1)?XUI_TEXT_SHAPE_RTL:0);
-    /* Context is independent of whether the paragraph needs a script map.
-     * Reduced backends may omit derived inputs; explicit language/RTL remain
-     * requested and must be supported or rejected. */
-    if(group->context){
-        if(XGE_ENABLE_HARFBUZZ){
-            item.sContext=group->variant?group->variant->text:group->context->text;
-            if(!group->variant && group->has_hyphen_context){
-                result=doc_context_hyphen_borrow(group->context,group->hyphen_offset,lease);
-                if(result!=XUI_OK)return result;
-                item.sContext=lease->text;
-            }
-            item.iContextSize=(int)group->context_bytes;item.iContextOffset=(int)group->context_offset;
+    if (group->has_hyphen_context) {
+        if (XGE_ENABLE_HARFBUZZ) {
+            int result = doc_context_hyphen_borrow(group->context, group->hyphen_offset, lease);
+            if (result != XUI_OK) return result;
+            item.sText = lease->text + group->context_offset;
+        } else {
+            /* Backends without context only need this row. */
+            lease->owned = malloc(group->bytes);
+            if (!lease->owned) return XUI_ERROR_OUT_OF_MEMORY;
+            memcpy(lease->owned, item.sText, group->bytes - 1);
+            lease->owned[group->bytes - 1] = '-';
+            item.sText = lease->owned;
         }
-        if(XGE_ENABLE_HARFBUZZ)item.iScript=group->script;
+    }
+    if (XGE_ENABLE_HARFBUZZ) {
+        item.sContext = item.sText - group->context_offset;
+        item.iContextSize = (int)group->context_bytes;
+        item.iContextOffset = (int)group->context_offset;
+        item.iScript = group->script;
     }
     if(group->range_input && !group->shared_seed){
         const doc_render_paint_variant* variant=group->variant;

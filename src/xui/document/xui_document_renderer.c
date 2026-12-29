@@ -4556,7 +4556,7 @@ static int doc_render_group_text(const doc_render_block* block, const doc_render
     }
     item.fDrawOffsetX = offset;
     result = xuiInternalDrawTextSpans(draw, &item, rect, color, flags, spans, count);
-    doc_context_hyphen_release(&lease);
+    if (group->has_hyphen_context) doc_context_hyphen_release(&lease);
     return result;
 }
 static int doc_render_draw_paint_group(xui_document_renderer r,
@@ -4601,8 +4601,7 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
         }
         const doc_fragment *fragment = &block->fragments[i], *last = &block->fragments[end - 1];
         const doc_render_run* run = &block->runs[doc_fragment_paint_run(fragment)];
-        size_t length = fragment->kind == XUI_DOC_SOFT_BREAK ? 1 : (size_t)(last->end - fragment->start);
-        if (group->display_ends) length = group->display_ends[end - group->first_fragment - 1] - (uint32_t)at;
+        size_t length = doc_render_group_end(block, group, end) - at;
         r->stats.iDrawFragmentsExamined += end - i > 1 ? 2 : 1;
         if (length) spans[count++] = (xui_text_paint_span_t){sizeof(*spans),
             (int)at, (int)(at + length), doc_render_text_foreground(r, &run->attrs)};

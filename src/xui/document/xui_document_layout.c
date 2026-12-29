@@ -141,10 +141,6 @@ int doc_render_block_prepare(xui_document_renderer renderer,doc_render_block* bl
 
 /* Preparation consumes every owned shape. Only plain buffers remain.
  * Shared groups borrow their seed and never own a shape. */
-static void doc_layout_group_buffers(doc_render_paint_group* groups, size_t count)
-{
-    for (size_t i = 0; i < count; i++) { free(groups[i].text); free(groups[i].display_ends); }
-}
 static void doc_layout_seed_buffers(doc_render_block* b)
 {
     for (size_t i = 0; i < b->paint_seed_count; i++) {
@@ -155,7 +151,6 @@ static void doc_layout_seed_buffers(doc_render_block* b)
 static void doc_layout_text_buffers(doc_render_block* b)
 {
     for (size_t i = 0; i < b->run_count; i++) free(b->runs[i].text);
-    doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
     doc_layout_seed_buffers(b);
 }
 int doc_render_block_free(xui_document_renderer r,doc_render_block* b)
@@ -221,12 +216,9 @@ static size_t doc_layout_cache_from(const doc_render_block* b,
     }
     for (i = group; i < b->paint_group_count; i++) {
         const xui_text_shape_t* shape=&b->paint_groups[i].shape;
-        bytes += (size_t)b->paint_groups[i].bytes + 1;
         bytes+=shape->iPaintBytes;
         if(shape->pClusters)bytes+=(size_t)shape->iClusterCount*sizeof(*shape->pClusters);
         if(shape->pCarets)bytes+=(size_t)shape->iCaretCount*sizeof(*shape->pCarets);
-        if (b->paint_groups[i].display_ends) bytes +=
-            (b->paint_groups[i].end_fragment - b->paint_groups[i].first_fragment) * sizeof(uint32_t);
     }
     for (i = seed_at; i < b->paint_seed_count; i++) {
         const doc_render_paint_seed* seed=&b->paint_seeds[i];
@@ -313,7 +305,6 @@ int doc_render_block_reflow(xui_document_renderer r,doc_render_block* b)
     bool complete=false;int prepared=doc_layout_block_prepare(r,b,&complete,false);
     if(!complete)return prepared;
     xui_cleanup_receipt_t receipt={0};xuiInternalCleanupStart(&receipt,prepared);
-    doc_layout_group_buffers(b->paint_groups, b->paint_group_count);
     /* A completed prefix can reuse its runs, but full reflow shapes across
      * the old cut points. Do not keep both sets of paint spans. */
     if (!b->partial && b->partial_cutoff) {
@@ -1024,7 +1015,6 @@ static int doc_layout_pending_paint_free(xui_document_renderer r,doc_render_pain
         doc_layout_prepare_shape(r, &groups[i].shape, &receipt, &waiting);
     }
     if(waiting){root->work_blocked=true;int status=xuiInternalCleanupEnd(NULL,&receipt);return status==XUI_OK ? XUI_STATUS_DEFERRED:status;}
-    doc_layout_group_buffers(groups, count);
     if(root->work_groups==groups){root->work_groups=NULL;root->work_group_capacity=0;}
     free(groups);return xuiInternalCleanupEnd(NULL,&receipt);
 }
@@ -1091,44 +1081,31 @@ int doc_render_work_prepare(xui_document_renderer r,bool* complete)
  * original fragment boundary here. The caller has already subdivided merged
  * multi-grapheme clusters at provider or conventional caret stops. */
 static int doc_layout_shape_widths(const doc_render_block* block,
-    size_t first, size_t end, const xui_text_shape_t* shape,
-    double* widths, size_t width_base, const uint32_t* display_ends)
+    const doc_render_paint_group* group, const xui_text_shape_t* shape,
+    double* widths, size_t width_base)
 {
-    size_t fragment = first;
-    uint64_t boundary, bytes = 0;
-    int i, previous_end = 0;
-    if (first == end) return 0;
-    for (fragment = first; fragment < end; fragment++) {
-        bytes += display_ends ? display_ends[fragment - first] -
-            (fragment == first ? 0 : display_ends[fragment - first - 1]) : doc_fragment_paint_bytes(&block->fragments[fragment]);
-        widths[fragment - width_base] = 0;
-    }
-    if (!bytes) return shape->iClusterCount == 0;
+    size_t fragment = group->first_fragment, end = group->end_fragment;
+    int previous_end = 0;
+    memset(widths + (fragment - width_base), 0, (end - fragment) * sizeof(*widths));
+    if (!group->bytes) return shape->iClusterCount == 0;
     if (shape->iClusterCount <= 0 || !shape->pClusters) return 0;
-    fragment = first;
-    boundary = display_ends ? display_ends[0] : doc_fragment_paint_bytes(&block->fragments[fragment]);
-    for (i = 0; i < shape->iClusterCount; i++) {
+    uint32_t boundary = doc_render_group_end(block, group, fragment + 1);
+    for (int i = 0; i < shape->iClusterCount; i++) {
         const xui_text_cluster_t* cluster = &shape->pClusters[i];
         if (cluster->iTextStart != previous_end ||
             cluster->iTextEnd <= cluster->iTextStart ||
-            (uint64_t)cluster->iTextEnd > bytes ||
+            (uint32_t)cluster->iTextEnd > group->bytes ||
             !isfinite(cluster->fAdvance) || cluster->fAdvance < 0) return 0;
-        while (boundary <= (uint64_t)cluster->iTextStart && fragment + 1 < end) {
-            fragment++;
-            boundary = display_ends ? display_ends[fragment - first] :
-                boundary + doc_fragment_paint_bytes(&block->fragments[fragment]);
+        while (boundary < (uint32_t)cluster->iTextEnd) {
+            if (boundary > (uint32_t)previous_end && !(block->fragments[fragment].flags & DOC_GRAPHEME_JOIN))
+                return 0;
+            if (++fragment == end) return 0;
+            boundary = doc_render_group_end(block, group, fragment + 1);
         }
-        while (boundary < (uint64_t)cluster->iTextEnd && fragment + 1 < end) {
-            if (!(block->fragments[fragment].flags & DOC_GRAPHEME_JOIN)) return 0;
-            fragment++;
-            boundary = display_ends ? display_ends[fragment - first] :
-                boundary + doc_fragment_paint_bytes(&block->fragments[fragment]);
-        }
-        if (boundary < (uint64_t)cluster->iTextEnd) return 0;
         widths[fragment - width_base] += cluster->fAdvance;
         previous_end = cluster->iTextEnd;
     }
-    return (uint64_t)previous_end == bytes;
+    return (uint32_t)previous_end == group->bytes;
 }
 int doc_render_fragment_text(const doc_render_block* block,
     const doc_fragment* fragment)
@@ -1193,88 +1170,44 @@ static size_t doc_layout_shape_stop(const doc_render_block* block, size_t first,
     }
     return at;
 }
-static int doc_layout_paint_input(xui_document_renderer r,
-    const doc_render_block* block, size_t first, size_t end,
+static int doc_layout_paint_input(const doc_render_block* block, size_t first, size_t end,
     doc_render_paint_group* group, size_t hyphen, doc_render_paint_variant* variant)
 {
-    size_t bytes = 0, at = 0, i; int projected = 0;
     const doc_fragment* head = &block->fragments[first];
     const doc_fragment* tail = &block->fragments[end - 1];
-    const doc_render_run* initial = &block->runs[doc_fragment_paint_run(head)];
-    /* The paragraph pass already checked adjacent offsets. Without display
-     * substitutions a slice of a single text run is one contiguous range. */
-    int contiguous = !variant && !initial->split_paint && head->run != UINT32_MAX && head->run == tail->run;
-    if (contiguous) bytes = (size_t)(tail->end - head->start);
-    else for (i = first; i < end; i++) {
-        size_t length = variant?variant->offsets[i+1-variant->first_fragment]-variant->offsets[i-variant->first_fragment]:
-            i == hyphen ? 1 : (size_t)doc_layout_display_bytes(block, &block->fragments[i]);
-        if (length > (size_t)INT_MAX - bytes) return XUI_DOC_ERROR_LIMIT;
-        bytes += length;
-        if (block->fragments[i].flags & DOC_FORMATTED) projected = 1;
-    }
-    group->text = malloc(bytes + 1);
-    if (!group->text) return XUI_ERROR_OUT_OF_MEMORY;
-    if (projected || variant) {
-        group->display_ends = calloc(end - first, sizeof(*group->display_ends));
-        if (!group->display_ends) return XUI_ERROR_OUT_OF_MEMORY;
-    }
-    group->origin_fragment = first;
-    group->font = initial->font;
-    group->vertical_marks = doc_layout_vertical_marks(initial->attrs.iMarks);
-    if (contiguous) {
-        group->decorations = initial->attrs.iMarks & DOC_DECORATION_MARKS;
-        memcpy(group->text, initial->text + (head->start - initial->base_offset), bytes);
-        at = bytes;
-    } else for (i = first; i < end; i++) {
-        const doc_fragment* fragment = &block->fragments[i];
-        const doc_render_run* run = &block->runs[doc_fragment_paint_run(fragment)];
-        size_t length = (size_t)doc_layout_display_bytes(block, fragment);
-        if(variant)length=variant->offsets[i+1-variant->first_fragment]-variant->offsets[i-variant->first_fragment];
-        else if (i == hyphen) length = 1;
-        if (!at && length) {
-            group->origin_fragment = i; group->font = run->font;
-            group->vertical_marks = doc_layout_vertical_marks(run->attrs.iMarks);
-        }
-        group->decorations |= run->attrs.iMarks & DOC_DECORATION_MARKS;
-        if(variant)memcpy(group->text+at,variant->text+variant->offsets[i-variant->first_fragment],length);
-        else if (i == hyphen) group->text[at] = '-';
-        else if (fragment->flags & DOC_FORMATTED)
-            xuiInternalTextCopyDisplay(run->text + fragment->start - run->base_offset,
-                (int)doc_fragment_paint_bytes(fragment), group->text + at);
-        else memcpy(group->text + at, run->text + fragment->start - run->base_offset, length);
-        at += length;
-        if (group->display_ends) group->display_ends[i - first] = (uint32_t)at;
-    }
-    bytes = at;
-    group->text[bytes] = 0;
+    doc_shape_context* context = block->layout_context;
+    if (!context || tail->bidi_end > context->source_bytes) return XUI_ERROR_INVALID_STATE;
     group->first_fragment = first; group->end_fragment = end;
-    group->bytes = (uint32_t)bytes;
-    group->bidi_level = block->fragments[first].bidi_level;
-    group->context=block->layout_context;
-    group->variant=variant;
-    if(variant){
-        group->context_offset=variant->offsets[first-variant->first_fragment];
-        group->context_bytes=variant->bytes;
-        group->script=doc_context_script(group->context,block->fragments[group->origin_fragment].bidi_start,
-            variant->hyphens[group->origin_fragment-variant->first_fragment]);
-        return XUI_OK;
+    group->bidi_level = head->bidi_level;
+    group->context = context; group->variant = variant;
+    if (variant) {
+        group->context_offset = variant->offsets[first - variant->first_fragment];
+        group->bytes = variant->offsets[end - variant->first_fragment] - group->context_offset;
+        group->context_bytes = variant->bytes;
+    } else {
+        group->context_offset = doc_context_offset(context, head->bidi_start);
+        group->bytes = doc_context_offset(context, tail->bidi_end) - group->context_offset;
+        group->context_bytes = context->bytes;
+        if (hyphen >= first && hyphen < end) {
+            if (hyphen != end - 1 || context->bytes >= INT_MAX) return XUI_ERROR_INVALID_STATE;
+            group->has_hyphen_context = 1;
+            group->hyphen_offset = doc_context_offset(context, tail->bidi_start);
+            group->bytes++; group->context_bytes++;
+        }
     }
-    if(group->context){
-        uint32_t end_offset;
-        if(block->fragments[end-1].bidi_end>group->context->source_bytes)return XUI_ERROR_INVALID_STATE;
-        group->context_offset=doc_context_offset(group->context,block->fragments[first].bidi_start);
-        end_offset=doc_context_offset(group->context,block->fragments[end-1].bidi_end);
-        group->context_bytes=group->context->bytes;
-        group->script=doc_context_script(group->context,block->fragments[group->origin_fragment].bidi_start,group->origin_fragment==hyphen);
-        if(hyphen>=first && hyphen<end){
-            uint32_t insertion=doc_context_offset(group->context,block->fragments[hyphen].bidi_start);
-            if(end_offset-group->context_offset+1!=bytes || group->context_bytes>=INT_MAX)return XUI_ERROR_INVALID_STATE;
-            if(XGE_ENABLE_HARFBUZZ){
-                group->has_hyphen_context=1;group->hyphen_offset=insertion;
-            }
-            group->context_bytes++;
-        }else if(end_offset-group->context_offset!=bytes)return XUI_ERROR_INVALID_STATE;
-    }
+    /* Empty style carriers keep their caret metrics. The first visible
+     * fragment determines the font, script and baseline for this group. */
+    size_t origin = first;
+    if (group->bytes)
+        while (origin + 1 < end && !doc_render_group_end(block, group, origin + 1)) origin++;
+    group->origin_fragment = origin;
+    const doc_render_run* run = &block->runs[doc_fragment_paint_run(&block->fragments[origin])];
+    group->font = run->font;
+    group->vertical_marks = doc_layout_vertical_marks(run->attrs.iMarks);
+    group->script = doc_context_script(context, block->fragments[origin].bidi_start,
+        variant ? variant->hyphens[origin - variant->first_fragment] : origin == hyphen);
+    for (size_t i = doc_fragment_paint_run(head); i <= doc_fragment_paint_run(tail); i++)
+        group->decorations |= block->runs[i].attrs.iMarks & DOC_DECORATION_MARKS;
     return XUI_OK;
 }
 static int doc_layout_shape_paint(xui_document_renderer r,
@@ -1285,7 +1218,7 @@ static int doc_layout_shape_paint(xui_document_renderer r,
     xui_text_shape_t* shape=captured;
     size_t i, bytes; double advance = 0; int result;
     *match = 0;
-    result=doc_layout_paint_input(r,block,first,end,group,hyphen,variant);
+    result=doc_layout_paint_input(block,first,end,group,hyphen,variant);
     if(result!=XUI_OK)return result;
     if(!shape){result=doc_render_work_shape_begin(r,&shape);if(result!=XUI_OK)return result;}
     bytes=(size_t)group->bytes;
@@ -1296,14 +1229,15 @@ static int doc_layout_shape_paint(xui_document_renderer r,
             if(captured)item.iFlags|=XUI_TEXT_SHAPE_RETAIN_PAINT;
             result=xuiTextShape(r->context,&item,shape);
         }
-        doc_context_hyphen_release(&lease);}
-    if (result == XUI_OK) {
-        r->stats.iShapedBytes += bytes;
-        result = xuiInternalTextShapeCaretFragments(group->text, (int)bytes, shape);
+        if (result == XUI_OK) {
+            r->stats.iShapedBytes += bytes;
+            result = xuiInternalTextShapeCaretFragments(item.sText, (int)bytes, shape);
+        }
+        if (group->has_hyphen_context) doc_context_hyphen_release(&lease);
     }
     if (result == XUI_OK) {
         if (shape->fLineHeight > 0 && isfinite(shape->fLineHeight) && isfinite(shape->fAscent))
-            *match = doc_layout_shape_widths(block, first, end, shape, widths, width_base, group->display_ends);
+            *match = doc_layout_shape_widths(block, group, shape, widths, width_base);
         for (i = first; *match && i < end; i++) advance += widths[i - width_base];
         group->paint_width = fmax(advance, shape->fWidth);
         group->line_height = shape->fLineHeight; group->ascent = shape->fAscent;
@@ -1339,7 +1273,6 @@ static int doc_layout_hyphen_fits(doc_line_plan_context* context,
         span_end = doc_layout_shape_stop(block, at, end, hyphen,NULL);
         context->result = doc_layout_shape_paint(context->renderer, block,
             at, span_end, context->scratch, context->base, &group, &match, hyphen, NULL,NULL);
-        free(group.text); free(group.display_ends);
         if (context->result != XUI_OK) return 0;
         if (!match) {
             total = 0;
@@ -1397,7 +1330,6 @@ static int doc_layout_exact_measure(xui_document_renderer r, const doc_render_bl
             }
         }
         result = doc_layout_shape_paint(r, block, at, span_end, scratch, base, &group, match, hyphen, NULL,NULL);
-        free(group.text); free(group.display_ends);
         if (result != XUI_OK || !*match) return result;
         at = span_end;
     }
@@ -1528,7 +1460,7 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
                         size_t at;double advance=0;
                         if(!isfinite(size.fX) || size.fX<0 || !isfinite(size.fY) || size.fY<0)
                             return XUI_ERROR_INVALID_STATE;
-                        result=doc_layout_paint_input(r,block,line_first,span_end,group,SIZE_MAX,NULL);
+                        result=doc_layout_paint_input(block,line_first,span_end,group,SIZE_MAX,NULL);
                         if(result!=XUI_OK)return result;
                         /* The first plan starts with these exact seed widths.
                          * After a retry, a prior row may have overwritten them. */
@@ -1883,7 +1815,6 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
                 result=doc_render_work_shape_begin(r,&captured);if(result!=XUI_OK)goto done;
                 result = doc_layout_shape_paint(r, block, i, span_end, widths, first, &seed, &match,
                     SIZE_MAX, captured,NULL);
-                free(seed.text); free(seed.display_ends);
                 if (result != XUI_OK || !match) {result=doc_render_work_shape_end(r,captured,result);captured=NULL;goto done;}
             }
             saved = malloc((span_end - i) * sizeof(*saved));
@@ -1967,7 +1898,6 @@ static void doc_layout_replace_paint_tail(doc_render_block* block,
     size_t i, added = block->paint_group_count - previous;
     if (keep == previous) return;
     for (i = keep; i < previous; i++) {
-        free(block->paint_groups[i].text); free(block->paint_groups[i].display_ends);
         xuiTextShapeFree(&block->paint_groups[i].shape);
     }
     if (added) memmove(block->paint_groups + keep, block->paint_groups + previous,

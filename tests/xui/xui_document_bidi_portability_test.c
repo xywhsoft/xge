@@ -143,7 +143,11 @@ static void continuation(xui_context ctx)
         memcpy(visual,b->visual_fragments,count*sizeof(*visual));
         for(i=0;i<group_count;i++) {
             paint_bytes[i]=(size_t)b->paint_groups[i].bytes;
-            paints[i]=malloc(paint_bytes[i]+1);CHECK(paints[i]);memcpy(paints[i],b->paint_groups[i].text,paint_bytes[i]+1);
+            const doc_render_paint_group* group=&b->paint_groups[i];
+            CHECK(!group->has_hyphen_context && !group->variant &&
+                group->context_offset+group->bytes<=group->context->bytes);
+            paints[i]=malloc(paint_bytes[i]+1);CHECK(paints[i]);
+            memcpy(paints[i],doc_render_group_source(group),paint_bytes[i]);
         }
         allocations=0;fail_at=point;result=doc_layout_block_extend(r,b,width,bottom+1);fail_at=0;
         CHECK(result==XUI_ERROR_OUT_OF_MEMORY && live==owners && live_bytes==retained && !b->layout_bidi);
@@ -152,7 +156,7 @@ static void continuation(xui_context ctx)
         CHECK(!memcmp(fragments,b->fragments,count*sizeof(*fragments)) && !memcmp(lines,b->lines,line_count*sizeof(*lines)) &&
             !memcmp(visual,b->visual_fragments,count*sizeof(*visual)));
         for(i=0;i<group_count;i++) {
-            CHECK(b->paint_groups[i].bytes==paint_bytes[i] && !memcmp(paints[i],b->paint_groups[i].text,paint_bytes[i]+1));free(paints[i]);
+            CHECK(b->paint_groups[i].bytes==paint_bytes[i] && !memcmp(paints[i],doc_render_group_source(&b->paint_groups[i]),paint_bytes[i]));free(paints[i]);
         }
         CHECK(doc_layout_block_extend(r,b,width,bottom+1)==XUI_OK && live==owners && live_bytes==retained);
         CHECK(b->partial_cutoff>cutoff && b->partial_bottom>bottom && b->cache_bytes==doc_render_block_cache_bytes(b));

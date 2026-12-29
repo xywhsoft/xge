@@ -134,7 +134,7 @@ static void document_cases(xui_context context, xui_font font, float size, unsig
                     if(fabs(block->fragments[i].width-(selected?size*.15:0))>=.001){
                         fprintf(stderr,"SHY marker dir=%u pair=%u form=%u marker=%u pass=%u size=%g fragment=%zu width=%g expected=%g rows=%zu\n",direction,pair,form,control,pass,size,i,block->fragments[i].width,selected?size*.15:0,block->line_count);
                         for(size_t f=0;f<block->fragment_count;f++)fprintf(stderr,"frag %zu width=%g x=%g y=%g flags=%x\n",f,block->fragments[f].width,block->fragments[f].x,block->fragments[f].y,block->fragments[f].flags);
-                        for(size_t g=0;g<block->paint_group_count;g++)fprintf(stderr,"group %zu text=%s start=%zu end=%zu shared=%zu variant=%d\n",g,block->paint_groups[g].text,block->paint_groups[g].first_fragment,block->paint_groups[g].end_fragment,block->paint_groups[g].shared_seed,block->paint_groups[g].has_hyphen_context);
+                        for(size_t g=0;g<block->paint_group_count;g++)fprintf(stderr,"group %zu text=%.*s start=%zu end=%zu shared=%zu variant=%d\n",g,(int)block->paint_groups[g].bytes,doc_render_group_source(&block->paint_groups[g]),block->paint_groups[g].first_fragment,block->paint_groups[g].end_fragment,block->paint_groups[g].shared_seed,block->paint_groups[g].has_hyphen_context);
                     }
                     CHECK(fabs(block->fragments[i].width-(selected?size*.15:0))<.001);
                     used+=(block->fragments[i].flags & DOC_HYPHEN_USED)!=0;
@@ -151,14 +151,14 @@ static void document_cases(xui_context context, xui_font font, float size, unsig
                     }
                     else if(group->bytes){
                         if(group->bidi_level==seed->bidi_level){
-                            if(!group->shared_seed)fprintf(stderr,"Unshared dir=%u pair=%u form=%u control=%u pass=%u group=%s fragments=%zu-%zu seed=%zu-%zu level=%u\n",direction,pair,form,control,pass,group->text,group->first_fragment,group->end_fragment,seed->first_fragment,seed->end_fragment,group->bidi_level);
+                            if(!group->shared_seed)fprintf(stderr,"Unshared dir=%u pair=%u form=%u control=%u pass=%u group=%.*s fragments=%zu-%zu seed=%zu-%zu level=%u\n",direction,pair,form,control,pass,(int)group->bytes,doc_render_group_source(group),group->first_fragment,group->end_fragment,seed->first_fragment,seed->end_fragment,group->bidi_level);
                             CHECK(group->shared_seed);
                         }
                         else {
                             /* UBA L1 changes trailing spaces outside RLO back
                              * to the paragraph level; those spaces own shape. */
                             CHECK(!group->shared_seed && group->shape.pPaint);
-                            for(uint64_t b=0;b<group->bytes;b++)CHECK(group->text[b]==' ');
+                            for(uint64_t b=0;b<group->bytes;b++)CHECK(doc_render_group_source(group)[b]==' ');
                         }
                     }
                 }

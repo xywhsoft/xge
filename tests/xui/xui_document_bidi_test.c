@@ -135,8 +135,9 @@ static void isolates(xui_context ctx, const xui_doc_renderer_desc_t* desc, xui_s
         for(i=0;i<block->fragment_count;i++)fprintf(stderr,"f%zu source=%llu..%llu level=%u flags=%x x=%.2f w=%.2f\n",i,
             (unsigned long long)block->fragments[i].start,(unsigned long long)block->fragments[i].end,
             block->fragments[i].bidi_level,block->fragments[i].flags,block->fragments[i].x,block->fragments[i].width);
-        for(i=0;i<block->paint_group_count;i++)fprintf(stderr,"g%zu f=%zu..%zu level=%u text=[%s]\n",i,
-            block->paint_groups[i].first_fragment,block->paint_groups[i].end_fragment,block->paint_groups[i].bidi_level,block->paint_groups[i].text);
+        for(i=0;i<block->paint_group_count;i++)fprintf(stderr,"g%zu f=%zu..%zu level=%u text=[%.*s]\n",i,
+            block->paint_groups[i].first_fragment,block->paint_groups[i].end_fragment,block->paint_groups[i].bidi_level,(int)block->paint_groups[i].bytes,
+            doc_render_group_source(&block->paint_groups[i]));
         CHECK(0);
     }
     plain(d,"f \xe2\x81\xa7" HEB "\xe2\x81\xa9 i\n");
@@ -181,8 +182,8 @@ static void real_scripts(xui_context ctx, const xui_doc_renderer_desc_t* desc, x
             a.fLineHeight,a.fAscent,a.fWidth,h.fLineHeight,h.fAscent,h.fWidth,whole.fLineHeight,whole.fAscent,whole.fWidth);
         for(size_t group=0;group<r->blocks[0].paint_group_count;group++){
             doc_render_paint_group* g=&r->blocks[0].paint_groups[group];doc_fragment* f=&r->blocks[0].fragments[g->origin_fragment];
-            fprintf(stderr,"g%zu text=[%s] script=%x level=%u x=%g y=%g width=%g h=%g ascent=%g baseline=%g offset=%u\n",
-                group,g->text,g->script,g->bidi_level,doc_render_group_x(&r->blocks[0],g),f->y,g->paint_width,g->line_height,g->ascent,f->baseline,g->context_offset);
+            fprintf(stderr,"g%zu text=[%.*s] script=%x level=%u x=%g y=%g width=%g h=%g ascent=%g baseline=%g offset=%u\n",
+                group,(int)g->bytes,doc_render_group_source(g),g->script,g->bidi_level,doc_render_group_x(&r->blocks[0],g),f->y,g->paint_width,g->line_height,g->ascent,f->baseline,g->context_offset);
         }
         CHECK(0);
     }

@@ -108,7 +108,6 @@ static int doc_layout_variant_build(xui_document_renderer r,const doc_render_blo
         if(!span->widths || !span->offsets){result=XUI_ERROR_OUT_OF_MEMORY;goto fail;}
         result=doc_layout_shape_paint(r,block,at,stop,span->widths,at,&input,&match,SIZE_MAX,&span->shape,variant);
         span->font=input.font;span->vertical_marks=input.vertical_marks;span->bidi_level=input.bidi_level;
-        free(input.text);free(input.display_ends);
         if(result!=XUI_OK || !match){if(result==XUI_OK)result=XUI_ERROR_UNSUPPORTED;goto fail;}
         for(j=at;j<=stop;j++)span->offsets[j-at]=variant->offsets[j-first]-variant->offsets[at-first];
         for(j=at;j<stop;j++)variant->span_map[j-first]=variant->span_count;
@@ -146,7 +145,7 @@ static int doc_layout_variant_row(xui_document_renderer r,const doc_render_block
                     xuiInternalXgeTextShapeRangeMeasure(&span->shape,(int)start,(int)finish,&measured):XUI_ERROR_UNSUPPORTED;
                 if(result==XUI_ERROR_UNSUPPORTED){
                     xui_text_item_t item;doc_hyphen_lease lease;xui_text_shape_t* selected=NULL;
-                    result=doc_layout_paint_input(r,block,at,stop,row,hyphen,variant);
+                    result=doc_layout_paint_input(block,at,stop,row,hyphen,variant);
                     if(result!=XUI_OK)goto row_done;
                     row->range_input=1;row->variant_span=index;row->shape_start=start;row->shape_end=finish;
                     result=doc_render_group_item(row,block->runs[doc_fragment_paint_run(&block->fragments[row->origin_fragment])].attrs.sLanguage,&item,&lease);
@@ -158,7 +157,7 @@ static int doc_layout_variant_row(xui_document_renderer r,const doc_render_block
                 if(result==XUI_OK){
                     double advance=0;
                     if(!isfinite(measured.fX) || measured.fX<0 || !isfinite(measured.fY) || measured.fY<0)return XUI_ERROR_INVALID_STATE;
-                    result=row->range_input?XUI_OK:doc_layout_paint_input(r,block,at,stop,row,hyphen,variant);
+                    result=row->range_input?XUI_OK:doc_layout_paint_input(block,at,stop,row,hyphen,variant);
                     if(result!=XUI_OK)goto row_done;
                     memcpy(widths+at-base,span->widths+at-span->first_fragment,(stop-at)*sizeof(*widths));
                     for(j=at;j<stop;j++)advance+=widths[j-base];
@@ -168,11 +167,11 @@ static int doc_layout_variant_row(xui_document_renderer r,const doc_render_block
             }
         }
         if(result==XUI_ERROR_UNSUPPORTED){
-            free(row->text);free(row->display_ends);memset(row,0,sizeof(*row));
+            memset(row,0,sizeof(*row));
             result=doc_layout_shape_paint(r,block,at,stop,widths,base,row,&match,hyphen,pending?&row->shape:NULL,variant);
         }
 row_done:
-        if(!pending){free(row->text);free(row->display_ends);xuiTextShapeFree(&row->shape);}
+        if(!pending)xuiTextShapeFree(&row->shape);
         if(result!=XUI_OK || !match)return result==XUI_OK?XUI_ERROR_UNSUPPORTED:result;
         at=stop;
     }
