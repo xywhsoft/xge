@@ -4,7 +4,7 @@
 
 static int doc_copy_node_apply(xui_document_transaction t, doc_state* source, const doc_node* original,
     uint64_t parent, uint64_t index, uint64_t text_start, uint64_t text_end,
-    uint64_t* copied)
+    uint32_t accepted, uint64_t* copied)
 {
     xui_doc_node_desc_t desc = {0};
     uint64_t text_bytes;
@@ -25,7 +25,7 @@ static int doc_copy_node_apply(xui_document_transaction t, doc_state* source, co
     }
     desc.iSize = sizeof(desc); desc.iKind = original->kind;
     desc.tAttributes = *original->attrs;
-    if (!desc.tAttributes.sLanguage) {
+    if (!desc.tAttributes.sLanguage && !(accepted & XUI_DOC_MD_LOSS_LANGUAGE)) {
         const char* language = doc_effective_text_attrs(source, original).sLanguage;
         doc_node* target = doc_index_get(t->draft->index, parent);
         const char* inherited = target ? doc_effective_text_attrs(t->draft, target).sLanguage : NULL;
@@ -45,34 +45,31 @@ static int doc_copy_node_apply(xui_document_transaction t, doc_state* source, co
         desc.iExtensionVersion = original->extension_version;
         desc.bExtensionRequired = original->extension_required;
     }
+    if (accepted) doc_md_filter_attributes(&desc, t->draft->dialect, accepted);
     result = doc_txn_insert(t, parent, index, &desc, copied);
     doc_free(text);
     return result;
 }
 
 int doc_copy_subtree_apply(xui_document_transaction t, doc_state* source,
-    uint64_t source_id, uint64_t parent, uint64_t index, uint64_t* copied)
+    uint64_t source_id, uint64_t parent, uint64_t index, uint32_t accepted, uint64_t* copied)
 {
     doc_node* original = doc_index_get(source->index, source_id);
     uint64_t id = 0, i;
     int result;
     if (!original) return doc_txn_fail(t, XUI_ERROR_NOT_FOUND);
     result = doc_copy_node_apply(t, source, original, parent, index, 0,
-        doc_seq_size(original->text), &id);
+        doc_seq_size(original->text), accepted, &id);
     if (result != XUI_OK) return result;
     for (i = 0; i < doc_seq_size(original->children); i++) {
         uint64_t child = doc_seq_get_id(original->children, i), inserted;
-        result = doc_copy_subtree_apply(t, source, child, id, DOC_NONE, &inserted);
+        result = doc_copy_subtree_apply(t, source, child, id, DOC_NONE, accepted, &inserted);
         if (result != XUI_OK) return result;
     }
-    if (original->kind == XUI_DOC_TABLE && original->column_widths) {
-        uint32_t column, columns = doc_table_column_count(source, original);
-        for (column = 0; column < columns; column++) {
-            float width = doc_table_column_width(original, column);
-            if (!width) continue;
-            result = xuiDocumentTxnSetTableColumnWidth(t, id, column, width);
-            if (result != XUI_OK) return result;
-        }
+    if (original->column_widths && !(accepted & XUI_DOC_MD_LOSS_GEOMETRY)) {
+        result = doc_table_import_widths(t, id, original->column_widths->data,
+            (uint32_t)(original->column_widths->size / sizeof(float)));
+        if (result != XUI_OK) return result;
     }
     *copied = id;
     return XUI_OK;
@@ -126,7 +123,7 @@ static int doc_copy_intersection_apply(xui_document_transaction t, doc_state* so
     if (result != XUI_OK) return doc_txn_fail(t, result);
     if (!overlap) return XUI_OK;
     if (whole) return doc_copy_subtree_apply(t, source, source_id,
-        parent, index, copied);
+        parent, index, 0, copied);
     if (doc_text_kind(original->kind)) {
         uint64_t start = first->iNodeId == original->id ? first->iOffset : 0;
         uint64_t end = last->iNodeId == original->id ? last->iOffset :
@@ -134,12 +131,12 @@ static int doc_copy_intersection_apply(xui_document_transaction t, doc_state* so
         if (original->kind != XUI_DOC_TEXT || start >= end)
             return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
         return doc_copy_node_apply(t, source, original, parent, index,
-            start, end, copied);
+            start, end, 0, copied);
     }
     if (original->kind == XUI_DOC_TABLE || original->kind == XUI_DOC_ROW ||
         original->kind == XUI_DOC_CELL)
         return doc_txn_fail(t, XUI_ERROR_UNSUPPORTED);
-    result = doc_copy_node_apply(t, source, original, parent, index, 0, 0, &id);
+    result = doc_copy_node_apply(t, source, original, parent, index, 0, 0, 0, &id);
     if (result != XUI_OK) return result;
     for (i = 0; i < doc_seq_size(original->children); i++) {
         uint64_t child = doc_seq_get_id(original->children, i), inserted;
@@ -215,12 +212,12 @@ XUI_API int xuiDocumentTxnCopySubtree(xui_document_transaction t,
         return doc_txn_fail(t, XUI_ERROR_NOT_FOUND);
     if (t->draft->profile != XUI_DOCUMENT_MARKDOWN || t->parsing)
         result = doc_copy_subtree_apply(t, source->state, source_node,
-            target_parent, child_index, &copied);
+            target_parent, child_index, 0, &copied);
     else {
         result = doc_markdown_shadow_begin(t, &shadow);
         if (result != XUI_OK) return result;
         result = doc_copy_subtree_apply(&shadow, source->state, source_node,
-            target_parent, child_index, &copied);
+            target_parent, child_index, 0, &copied);
         result = doc_markdown_shadow_end(t, &shadow, result, NULL, NULL);
     }
     if (result == XUI_OK) *copied_root = copied;
@@ -390,18 +387,18 @@ XUI_API int xuiDocumentFragmentCreateRange(xui_document_snapshot source,
             result = doc_txn_fail(t, XUI_DOC_ERROR_SCHEMA);
         else {
             result = doc_copy_node_apply(t, source->state, list, DOC_ROOT, DOC_NONE,
-                0, 0, &parent);
+                0, 0, 0, &parent);
             if (result == XUI_OK) {
                 uint64_t item;
                 result = doc_copy_node_apply(t, source->state, container, parent,
-                    DOC_NONE, 0, 0, &item);
+                    DOC_NONE, 0, 0, 0, &item);
                 if (result == XUI_OK) parent = item;
             }
             depth = 2;
         }
     } else if (result == XUI_OK && container->kind != XUI_DOC_ROOT) {
         result = doc_copy_node_apply(t, source->state, container, DOC_ROOT,
-            DOC_NONE, 0, 0, &parent);
+            DOC_NONE, 0, 0, 0, &parent);
         depth = 1;
     }
     if (result == XUI_OK) result = xuiDocumentTxnCopyRange(t, source,
@@ -551,7 +548,7 @@ static int doc_fragment_insert_apply(xui_document_transaction t,
         if (index != DOC_NONE && at < index)
             return doc_txn_fail(t, XUI_DOC_ERROR_LIMIT);
         result = doc_copy_subtree_apply(t, fragment->snapshot->state,
-            child, parent, at, &inserted);
+            child, parent, at, 0, &inserted);
         if (result == XUI_OK) {
             if (!count) first = inserted;
             count++;

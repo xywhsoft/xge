@@ -1314,7 +1314,7 @@ static void html_fragment_import_cases(void)
     static const char block_html[] =
         "<p style=\"text-align:center;margin-bottom:12px;color:#224466ff;\">first &lt; second</p>"
         "<ul><li><p>item</p></li></ul>"
-        "<table><colgroup><col style=\"width:35px;\"><col></colgroup>"
+        "<table><colgroup><col style=\"width:35px;\"><col><col width=\"71\"></colgroup>"
         "<tr><th><p>head</p></th><td><p>value</p></td></tr></table>"
         "<blockquote><p>quote</p></blockquote>"
         "<pre><code data-language=\"c\">x&lt;y\n</code></pre><hr>";
@@ -1962,7 +1962,7 @@ static void html_explicit_zero_color_roundtrip(void)
 static void html_table_cell_style_roundtrip(void)
 {
     static const char input[] =
-        "<table style=\"color:#224466\"><tr>"
+        "<table style=\"color:#224466\"><colgroup><col span=\"2\" width=\"42.5\"></colgroup><tr>"
         "<th style=\"color:#123456;background-color:currentColor;text-align:right\">"
         "<p style=\"color:#abcdef;text-align:left\">A</p></th>"
         "<td style=\"color:#00aa00;background-color:transparent;text-align:center\">B</td>"
@@ -2010,6 +2010,11 @@ static void html_table_cell_style_roundtrip(void)
             xuiDocumentSnapshotGetNode(snapshot, cell, &info) == XUI_OK &&
             info.tAttributes.iTextColor == 0x224466ffu &&
             (info.tAttributes.iFlags & XUI_DOC_BACKGROUND_COLOR_CURRENT));
+        /* The colgroup describes two of the three columns. */
+        float width;
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 0, &width) == XUI_OK && width == 42.5f);
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 1, &width) == XUI_OK && width == 42.5f);
+        CHECK(xuiDocumentSnapshotGetTableColumnWidth(snapshot, table, 2, &width) == XUI_OK && width == 0);
         if (!pass) {
             CHECK(xuiDocumentExportHtml(snapshot, &html, &bytes) == XUI_OK &&
                 strstr(html, "text-align:right;") &&
@@ -11810,16 +11815,19 @@ static void table_matrix_clear_failures(void)
 static void subtree_copy_failures(void)
 {
     xui_document origin; xui_document_transaction t;
-    xui_document_snapshot source; uint64_t paragraph;
+    xui_document_snapshot source; uint64_t paragraph, table;
     unsigned mode;
     CHECK(xuiDocumentCreate(NULL, &origin) == XUI_OK);
     CHECK(xuiDocumentBeginTransaction(origin, NULL, &t) == XUI_OK);
     paragraph = insert(t, 1, XUI_DOC_PARAGRAPH, NULL);
     insert(t, paragraph, XUI_DOC_TEXT, "copy me");
+    CHECK(xuiDocumentTxnInsertTable(t, 1, 1, 2, 3, 0, &table) == XUI_OK);
+    CHECK(xuiDocumentTxnSetTableColumnWidth(t, table, 0, 45) == XUI_OK);
+    CHECK(xuiDocumentTxnSetTableColumnWidth(t, table, 2, 60) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentAcquireSnapshot(origin, &source) == XUI_OK);
     xuiDocumentRelease(origin);
-    for (mode = 0; mode < 2; mode++) {
+    for (mode = 0; mode < 3; mode++) {
         long point; int success = 0;
         for (point = 0; point < 3000 && !success; point++) {
             fail_allocator allocator = {-1, 0}; xui_doc_desc_t desc = {0};
@@ -11827,19 +11835,19 @@ static void subtree_copy_failures(void)
             xui_document_snapshot before, after;
             uint64_t copied = 0, revision; int can_undo, result;
             desc.iSize = sizeof(desc);
-            desc.iProfile = mode ? XUI_DOCUMENT_MARKDOWN : XUI_DOCUMENT_RICH;
+            desc.iProfile = mode == 1 ? XUI_DOCUMENT_MARKDOWN : XUI_DOCUMENT_RICH;
             desc.iMarkdownDialect = XUI_MD_GFM;
             desc.onAlloc = failing_alloc; desc.onFree = failing_free;
             desc.pAllocatorUser = &allocator;
             CHECK(xuiDocumentCreate(&desc, &target) == XUI_OK);
-            if (mode) CHECK(xuiDocumentLoadMarkdown(target, "base\n", 5) == XUI_OK);
+            if (mode == 1) CHECK(xuiDocumentLoadMarkdown(target, "base\n", 5) == XUI_OK);
             CHECK(xuiDocumentAcquireSnapshot(target, &before) == XUI_OK);
             revision = xuiDocumentGetRevision(target);
             can_undo = xuiDocumentCanUndo(target);
             allocator.remaining = point;
             result = xuiDocumentBeginTransaction(target, NULL, &write);
             if (result == XUI_OK) result = xuiDocumentTxnCopySubtree(write,
-                source, paragraph, 1, UINT64_MAX, &copied);
+                source, mode == 2 ? table : paragraph, 1, UINT64_MAX, &copied);
             if (result == XUI_OK) result = xuiDocumentTxnCommit(write, NULL);
             xuiDocumentTxnRelease(write); allocator.remaining = -1;
             if (result == XUI_OK) {
@@ -11847,6 +11855,10 @@ static void subtree_copy_failures(void)
                 CHECK(xuiDocumentAcquireSnapshot(target, &after) == XUI_OK);
                 CHECK(xuiDocumentSnapshotGetNode(after, copied,
                     &(xui_doc_node_info_t){.iSize = sizeof(xui_doc_node_info_t)}) == XUI_OK);
+                if (mode == 2) {
+                    float width;
+                    CHECK(xuiDocumentSnapshotGetTableColumnWidth(after, copied, 2, &width) == XUI_OK && width == 60);
+                }
                 xuiDocumentSnapshotRelease(after);
             } else {
                 CHECK(result == XUI_ERROR_OUT_OF_MEMORY &&
@@ -11854,7 +11866,7 @@ static void subtree_copy_failures(void)
                     xuiDocumentCanUndo(target) == can_undo);
                 CHECK(xuiDocumentAcquireSnapshot(target, &after) == XUI_OK);
                 expect_identity_tree(before, after, 1);
-                if (mode) expect_same_syntax(before, after);
+                if (mode == 1) expect_same_syntax(before, after);
                 xuiDocumentSnapshotRelease(after);
             }
             xuiDocumentSnapshotRelease(before); xuiDocumentRelease(target);
@@ -11862,7 +11874,7 @@ static void subtree_copy_failures(void)
         }
         CHECK(success);
         printf("Subtree copy %s allocation-failure sweep: %ld points; atomic tree/history and no leaks passed\n",
-            mode ? "Markdown" : "rich", point);
+            mode == 2 ? "table" : mode == 1 ? "Markdown" : "rich", point);
     }
     xuiDocumentSnapshotRelease(source);
 }
@@ -12527,6 +12539,19 @@ static void rich_markdown_conversion_cases(void)
         losses, 8, &count) == XUI_OK && count == 0);
     CHECK(xuiDocumentSnapshotConvertToMarkdown(snapshot, XUI_MD_GFM,
         &markdown) == XUI_OK && markdown);
+    CHECK(xuiDocumentAcquireSnapshot(markdown, &converted) == XUI_OK);
+    CHECK(xuiDocumentSnapshotCopySource(converted, source, sizeof(source), &bytes) == XUI_OK &&
+        strstr(source, "~~strike~~"));
+    xuiDocumentSnapshotRelease(converted); xuiDocumentRelease(markdown);
+    xuiDocumentSnapshotRelease(snapshot);
+    /* Dropping an unsupported underline must preserve GFM strikethrough. */
+    CHECK(xuiDocumentBeginTransaction(rich, NULL, &txn) == XUI_OK);
+    attrs.iMarks |= XUI_DOC_UNDERLINE;
+    CHECK(xuiDocumentTxnSetAttributes(txn, first, &attrs) == XUI_OK);
+    CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
+    CHECK(xuiDocumentAcquireSnapshot(rich, &snapshot) == XUI_OK);
+    CHECK(xuiDocumentSnapshotConvertToMarkdownWithPolicy(snapshot, XUI_MD_GFM,
+        XUI_DOC_MD_LOSS_MARK, &markdown) == XUI_OK && markdown);
     CHECK(xuiDocumentAcquireSnapshot(markdown, &converted) == XUI_OK);
     CHECK(xuiDocumentSnapshotCopySource(converted, source, sizeof(source), &bytes) == XUI_OK &&
         strstr(source, "~~strike~~"));

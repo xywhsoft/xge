@@ -527,6 +527,7 @@ uint32_t doc_table_column_count(const doc_state*, const doc_node*);
 float doc_table_column_width(const doc_node*, uint32_t);
 int doc_table_set_column_width(xui_document_transaction, uint64_t table, uint32_t column,
     float width, float pin_auto);
+int doc_table_import_widths(xui_document_transaction, uint64_t table, const void* data, uint32_t count);
 typedef struct doc_table_cell_slot {
     uint64_t table, cell;
     uint32_t row, column, row_span, column_span, rows, columns;
@@ -707,8 +708,11 @@ int doc_semantic_markdown_projection_equal(doc_state* desired,doc_state* actual)
 doc_node* doc_semantic_find_root_footnote(doc_state*,const doc_node*);
 int doc_semantic_subtree_equal(doc_state*, uint64_t, doc_state*, uint64_t);
 int doc_semantic_empty_paragraph(doc_state*, const doc_node*);
+/* Only preflighted Markdown conversions may discard accepted presentation
+ * attributes during copy. Clipboard and subtree operations always pass zero. */
+void doc_md_filter_attributes(xui_doc_node_desc_t*, uint32_t dialect, uint32_t accepted);
 int doc_copy_subtree_apply(xui_document_transaction, doc_state*, uint64_t,
-    uint64_t, uint64_t, uint64_t*);
+    uint64_t, uint64_t, uint32_t accepted, uint64_t*);
 int doc_html_export_children(xui_document_snapshot, uint64_t, char**, uint64_t*);
 int doc_html_safe_url(const char*, int);
 int doc_html_import_document(const char*, uint64_t, xui_document*, unsigned*,bool);

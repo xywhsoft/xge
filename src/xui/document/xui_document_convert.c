@@ -36,10 +36,20 @@ static void doc_md_loss_append(doc_md_loss_scan* scan, const doc_node* node, uin
     }
 }
 
-static uint32_t doc_md_loss_node(doc_md_loss_scan* scan, const doc_node* n)
+static uint32_t doc_md_supported_marks(uint32_t kind, uint32_t dialect)
+{
+    if (kind != XUI_DOC_TEXT) return kind == XUI_DOC_IMAGE ? XUI_DOC_LINK : 0;
+    uint32_t marks = XUI_DOC_BOLD | XUI_DOC_ITALIC | XUI_DOC_CODE | XUI_DOC_LINK;
+    if (dialect != XUI_MD_COMMONMARK) marks |= XUI_DOC_STRIKE;
+    if (dialect == XUI_MD_EXTENDED)
+        marks |= XUI_DOC_HIGHLIGHT | XUI_DOC_SUBSCRIPT | XUI_DOC_SUPERSCRIPT;
+    return marks;
+}
+
+static uint32_t doc_md_loss_node(doc_md_loss_scan* scan, const doc_node* n, uint64_t column)
 {
     const xui_doc_attributes_t* a = n->attrs;
-    uint32_t reasons = 0, allowed_flags = 0, allowed_marks = 0;
+    uint32_t reasons = 0, allowed_flags = 0, allowed_marks;
     int resource = n->resource && n->resource->size;
     int info = n->info && n->info->size;
     int title = n->title && n->title->size;
@@ -72,13 +82,7 @@ static uint32_t doc_md_loss_node(doc_md_loss_scan* scan, const doc_node* n)
          n->kind == XUI_DOC_FRONT_MATTER || (n->kind == XUI_DOC_QUOTE && info)))
         reasons |= XUI_DOC_MD_LOSS_DIALECT;
 
-    if (n->kind == XUI_DOC_TEXT) {
-        allowed_marks = XUI_DOC_BOLD | XUI_DOC_ITALIC | XUI_DOC_CODE | XUI_DOC_LINK;
-        if (scan->dialect != XUI_MD_COMMONMARK) allowed_marks |= XUI_DOC_STRIKE;
-        if (scan->dialect == XUI_MD_EXTENDED)
-            allowed_marks |= XUI_DOC_HIGHLIGHT | XUI_DOC_SUBSCRIPT | XUI_DOC_SUPERSCRIPT;
-    }
-    if (n->kind == XUI_DOC_IMAGE) allowed_marks = XUI_DOC_LINK;
+    allowed_marks = doc_md_supported_marks(n->kind, scan->dialect);
     if (a->iMarks & ~allowed_marks) reasons |= XUI_DOC_MD_LOSS_MARK;
     if (n->kind != XUI_DOC_TEXT && n->kind != XUI_DOC_IMAGE &&
         (a->iMarks & XUI_DOC_LINK))
@@ -157,26 +161,24 @@ static uint32_t doc_md_loss_node(doc_md_loss_scan* scan, const doc_node* n)
             }
         }
         if (table) {
-            uint64_t row_index = doc_child_index(table, row->id);
-            uint64_t column = doc_child_index(row, n->id);
             doc_node* header = doc_index_get(scan->state->index, doc_seq_get_id(table->children, 0));
             doc_node* head_cell = header && column < doc_seq_size(header->children) ?
                 doc_index_get(scan->state->index, doc_seq_get_id(header->children, column)) : NULL;
             if (!head_cell || a->iAlignment != head_cell->attrs->iAlignment ||
-                !!(a->iFlags & XUI_DOC_HEADER) != !row_index)
+                !!(a->iFlags & XUI_DOC_HEADER) != (row == header))
                 reasons |= XUI_DOC_MD_LOSS_TABLE_CONTENT;
         }
     }
     return reasons;
 }
 
-static void doc_md_loss_walk(doc_md_loss_scan* scan, uint64_t id)
+static void doc_md_loss_walk(doc_md_loss_scan* scan, uint64_t id, uint64_t index)
 {
     doc_node* n = doc_index_get(scan->state->index, id);
     uint64_t i;
-    doc_md_loss_append(scan, n, doc_md_loss_node(scan, n));
+    doc_md_loss_append(scan, n, doc_md_loss_node(scan, n, index));
     for (i = 0; scan->rows.status == XUI_OK && i < doc_seq_size(n->children); i++)
-        doc_md_loss_walk(scan, doc_seq_get_id(n->children, i));
+        doc_md_loss_walk(scan, doc_seq_get_id(n->children, i), i);
 }
 
 static int doc_md_conversion_input(xui_document_snapshot snapshot, uint32_t dialect)
@@ -185,134 +187,39 @@ static int doc_md_conversion_input(xui_document_snapshot snapshot, uint32_t dial
         dialect >= XUI_MD_COMMONMARK && dialect <= XUI_MD_EXTENDED;
 }
 
-static uint32_t doc_md_supported_marks(uint32_t dialect)
+void doc_md_filter_attributes(xui_doc_node_desc_t* node, uint32_t dialect, uint32_t accepted)
 {
-    uint32_t marks = XUI_DOC_BOLD | XUI_DOC_ITALIC | XUI_DOC_CODE | XUI_DOC_LINK;
-    if (dialect != XUI_MD_COMMONMARK) marks |= XUI_DOC_STRIKE;
-    if (dialect == XUI_MD_EXTENDED)
-        marks |= XUI_DOC_HIGHLIGHT | XUI_DOC_SUBSCRIPT | XUI_DOC_SUPERSCRIPT;
-    return marks;
-}
-
-static int doc_md_strip_presentation(xui_document_transaction t, uint64_t id,
-    uint32_t dialect, uint32_t accepted)
-{
-    doc_node* node = doc_index_get(t->draft->index, id);
-    xui_doc_attributes_t attrs = *node->attrs;
-    uint64_t i, child;
-    int result;
-    if (accepted & XUI_DOC_MD_LOSS_MARK) {
-        if (node->kind == XUI_DOC_TEXT) attrs.iMarks &= doc_md_supported_marks(dialect);
-        else if (node->kind == XUI_DOC_IMAGE) attrs.iMarks &= XUI_DOC_LINK;
-        else attrs.iMarks = 0;
-    }
+    xui_doc_attributes_t* attrs = &node->tAttributes;
+    if (accepted & XUI_DOC_MD_LOSS_MARK)
+        attrs->iMarks &= doc_md_supported_marks(node->iKind, dialect);
     if (accepted & XUI_DOC_MD_LOSS_TEXT_STYLE) {
-        attrs.iTextColor = attrs.iBackgroundColor = 0;
-        attrs.iFlags &= ~(XUI_DOC_TEXT_COLOR_EXPLICIT_ZERO |
+        attrs->iTextColor = attrs->iBackgroundColor = 0;
+        attrs->iFlags &= ~(XUI_DOC_TEXT_COLOR_EXPLICIT_ZERO |
             XUI_DOC_BACKGROUND_COLOR_EXPLICIT_ZERO |
             XUI_DOC_TEXT_COLOR_CURRENT | XUI_DOC_BACKGROUND_COLOR_CURRENT);
-        attrs.fFontSize = 0;
-        memset(attrs.sFontFamily, 0, sizeof(attrs.sFontFamily));
+        attrs->fFontSize = 0;
+        memset(attrs->sFontFamily, 0, sizeof(attrs->sFontFamily));
     }
-    if (accepted & XUI_DOC_MD_LOSS_LANGUAGE) attrs.sLanguage = NULL;
+    if (accepted & XUI_DOC_MD_LOSS_LANGUAGE) attrs->sLanguage = NULL;
     if (accepted & XUI_DOC_MD_LOSS_BLOCK_STYLE) {
-        attrs.fParagraphSpacing = 0;
-        attrs.iFlags &= ~(XUI_DOC_SPACING_EXPLICIT | XUI_DOC_ALIGNMENT_EXPLICIT_LEFT);
-        if (node->kind != XUI_DOC_CELL || attrs.iAlignment > 2) attrs.iAlignment = 0;
+        attrs->fParagraphSpacing = 0;
+        attrs->iFlags &= ~(XUI_DOC_SPACING_EXPLICIT | XUI_DOC_ALIGNMENT_EXPLICIT_LEFT);
+        if (node->iKind != XUI_DOC_CELL || attrs->iAlignment > 2) attrs->iAlignment = 0;
     }
-    if (accepted & XUI_DOC_MD_LOSS_GEOMETRY) attrs.fWidth = attrs.fHeight = 0;
-    if (!doc_attributes_equal(&attrs, node->attrs)) {
-        result = xuiDocumentTxnSetAttributes(t, id, &attrs);
-        if (result != XUI_OK) return result;
-    }
-    node = doc_index_get(t->draft->index, id);
-    if (node->kind == XUI_DOC_TABLE && (accepted & XUI_DOC_MD_LOSS_GEOMETRY)) {
-        uint32_t column, columns = doc_table_column_count(t->draft, node);
-        for (column = 0; column < columns; column++) {
-            node = doc_index_get(t->draft->index, id);
-            if (!doc_table_column_width(node, column)) continue;
-            result = xuiDocumentTxnSetTableColumnWidth(t, id, column, 0);
-            if (result != XUI_OK) return result;
-        }
-    }
-    node = doc_index_get(t->draft->index, id);
-    for (i = 0; i < doc_seq_size(node->children); i++) {
-        child = doc_seq_get_id(node->children, i);
-        result = doc_md_strip_presentation(t, child, dialect, accepted);
-        if (result != XUI_OK) return result;
-        node = doc_index_get(t->draft->index, id);
-    }
-    return XUI_OK;
+    if (accepted & XUI_DOC_MD_LOSS_GEOMETRY) attrs->fWidth = attrs->fHeight = 0;
 }
 
-XUI_API int xuiDocumentSnapshotConvertToMarkdownWithPolicy(
-    xui_document_snapshot snapshot, uint32_t dialect,
+static int doc_md_convert_checked(xui_document_snapshot snapshot, uint32_t dialect,
     uint32_t accepted_reasons, xui_document* out)
 {
-    const uint32_t supported = XUI_DOC_MD_LOSS_MARK | XUI_DOC_MD_LOSS_TEXT_STYLE |
-        XUI_DOC_MD_LOSS_BLOCK_STYLE | XUI_DOC_MD_LOSS_GEOMETRY | XUI_DOC_MD_LOSS_LANGUAGE;
     xui_doc_desc_t desc = {0};
-    xui_document temporary = NULL;
-    xui_document_transaction transaction = NULL;
-    xui_document_snapshot normalized = NULL;
-    doc_md_loss_scan scan = {0};
-    doc_node* root;
-    uint64_t i, copied;
-    int result;
-    if (out) *out = NULL;
-    if (!out || !doc_md_conversion_input(snapshot, dialect) ||
-        (accepted_reasons & ~supported)) return XUI_ERROR_INVALID_ARGUMENT;
-    if (!accepted_reasons) return xuiDocumentSnapshotConvertToMarkdown(snapshot, dialect, out);
-    scan.state = snapshot->state; scan.dialect = dialect;
-    doc_md_loss_walk(&scan, DOC_ROOT);
-    if (scan.rows.status != XUI_OK) return scan.rows.status;
-    if (!scan.rows.count) return xuiDocumentSnapshotConvertToMarkdown(snapshot, dialect, out);
-    if (scan.reasons_union & ~accepted_reasons) return XUI_DOC_ERROR_UNREPRESENTABLE;
-
-    desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_RICH;
-    desc.bDisableHistory = 1;
-    desc.iMaxTextBytes = snapshot->state->allocator->max_bytes;
-    desc.iMaxNodes = snapshot->state->allocator->max_nodes;
-    result = xuiDocumentCreate(&desc, &temporary);
-    if (result != XUI_OK) return result;
-    result = xuiDocumentBeginTransaction(temporary, NULL, &transaction);
-    if (result != XUI_OK) goto done;
-    root = doc_index_get(snapshot->state->index, DOC_ROOT);
-    for (i = 0; i < doc_seq_size(root->children) && result == XUI_OK; i++)
-        result = doc_copy_subtree_apply(transaction, snapshot->state,
-            doc_seq_get_id(root->children, i), DOC_ROOT, DOC_NONE, &copied);
-    if (result == XUI_OK)
-        result = doc_md_strip_presentation(transaction, DOC_ROOT, dialect, accepted_reasons);
-    if (result == XUI_OK)
-        result = doc_snapshot_create(transaction->draft, temporary->identity,
-            temporary->revision, &normalized);
-    if (result == XUI_OK)
-        result = xuiDocumentSnapshotConvertToMarkdown(normalized, dialect, out);
-done:
-    xuiDocumentSnapshotRelease(normalized);
-    xuiDocumentTxnRelease(transaction);
-    xuiDocumentRelease(temporary);
-    return result;
-}
-
-XUI_API int xuiDocumentSnapshotConvertToMarkdown(
-    xui_document_snapshot snapshot, uint32_t dialect, xui_document* out)
-{
-    xui_doc_desc_t desc = {0}; xui_document target = NULL;
+    xui_document target = NULL;
     xui_document_transaction transaction = NULL;
     xui_document_snapshot saved = NULL;
     struct xui_doc_transaction_t shadow;
-    doc_md_loss_scan scan = {0};
     doc_node* root;
     uint64_t i, copied;
     int result;
-    if (out) *out = NULL;
-    if (!out || !doc_md_conversion_input(snapshot, dialect)) return XUI_ERROR_INVALID_ARGUMENT;
-    scan.state = snapshot->state; scan.dialect = dialect;
-    doc_md_loss_walk(&scan, DOC_ROOT);
-    if (scan.rows.status != XUI_OK) return scan.rows.status;
-    if (scan.rows.count) return XUI_DOC_ERROR_UNREPRESENTABLE;
-
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
     desc.iMarkdownDialect = dialect; desc.bDisableHistory = 1;
     desc.iMaxTextBytes = snapshot->state->allocator->max_bytes;
@@ -326,10 +233,15 @@ XUI_API int xuiDocumentSnapshotConvertToMarkdown(
     root = doc_index_get(snapshot->state->index, DOC_ROOT);
     for (i = 0; i < doc_seq_size(root->children) && result == XUI_OK; i++)
         result = doc_copy_subtree_apply(&shadow, snapshot->state,
-            doc_seq_get_id(root->children, i), DOC_ROOT, DOC_NONE, &copied);
+            doc_seq_get_id(root->children, i), DOC_ROOT, DOC_NONE, accepted_reasons, &copied);
+    /* Keep the normalized tree for the strict comparison after reparsing.
+     * The shadow transaction releases its own reference when it ends. */
+    doc_state* expected = accepted_reasons ? shadow.draft : snapshot->state;
+    doc_state_retain(expected);
     result = doc_markdown_shadow_end(transaction, &shadow, result, NULL, NULL);
-    if (result == XUI_OK && !doc_semantic_equal(snapshot->state, transaction->draft))
+    if (result == XUI_OK && !doc_semantic_equal(expected, transaction->draft))
         result = XUI_DOC_ERROR_UNREPRESENTABLE;
+    doc_state_release(expected);
     if (result == XUI_OK) result = xuiDocumentTxnCommit(transaction, NULL);
     if (result == XUI_ERROR_UNSUPPORTED)
         result = XUI_DOC_ERROR_UNREPRESENTABLE;
@@ -348,6 +260,29 @@ done:
     return result;
 }
 
+XUI_API int xuiDocumentSnapshotConvertToMarkdownWithPolicy(
+    xui_document_snapshot snapshot, uint32_t dialect,
+    uint32_t accepted_reasons, xui_document* out)
+{
+    const uint32_t supported = XUI_DOC_MD_LOSS_MARK | XUI_DOC_MD_LOSS_TEXT_STYLE |
+        XUI_DOC_MD_LOSS_BLOCK_STYLE | XUI_DOC_MD_LOSS_GEOMETRY | XUI_DOC_MD_LOSS_LANGUAGE;
+    doc_md_loss_scan scan = {0};
+    if (out) *out = NULL;
+    if (!out || !doc_md_conversion_input(snapshot, dialect) ||
+        (accepted_reasons & ~supported)) return XUI_ERROR_INVALID_ARGUMENT;
+    scan.state = snapshot->state; scan.dialect = dialect;
+    doc_md_loss_walk(&scan, DOC_ROOT, 0);
+    if (scan.rows.status != XUI_OK) return scan.rows.status;
+    if (scan.reasons_union & ~accepted_reasons) return XUI_DOC_ERROR_UNREPRESENTABLE;
+    return doc_md_convert_checked(snapshot, dialect, scan.rows.count ? accepted_reasons : 0, out);
+}
+
+XUI_API int xuiDocumentSnapshotConvertToMarkdown(
+    xui_document_snapshot snapshot, uint32_t dialect, xui_document* out)
+{
+    return xuiDocumentSnapshotConvertToMarkdownWithPolicy(snapshot, dialect, 0, out);
+}
+
 static int doc_snapshot_analyze_markdown(xui_document_snapshot snapshot, uint32_t dialect,
     doc_md_loss_scan* scan)
 {
@@ -355,10 +290,10 @@ static int doc_snapshot_analyze_markdown(xui_document_snapshot snapshot, uint32_
     int result;
     scan->state = snapshot->state;
     scan->dialect = dialect;
-    doc_md_loss_walk(scan, DOC_ROOT);
+    doc_md_loss_walk(scan, DOC_ROOT, 0);
     if (scan->rows.status != XUI_OK) return scan->rows.status;
     if (!scan->rows.count) {
-        result = xuiDocumentSnapshotConvertToMarkdown(snapshot, dialect, &converted);
+        result = doc_md_convert_checked(snapshot, dialect, 0, &converted);
         xuiDocumentRelease(converted);
         if (result == XUI_DOC_ERROR_UNREPRESENTABLE) {
             doc_md_loss_append(scan, doc_index_get(scan->state->index, DOC_ROOT),
@@ -497,7 +432,7 @@ XUI_API int xuiDocumentSnapshotConvertToRich(
     root = doc_index_get(snapshot->state->index, DOC_ROOT);
     for (i = 0; i < doc_seq_size(root->children) && result == XUI_OK; i++)
         result = doc_copy_subtree_apply(transaction, snapshot->state,
-            doc_seq_get_id(root->children, i), DOC_ROOT, DOC_NONE, &copied);
+            doc_seq_get_id(root->children, i), DOC_ROOT, DOC_NONE, 0, &copied);
     if (result == XUI_OK) {
         comparable = doc_state_clone(transaction->draft);
         if (!comparable) result = XUI_ERROR_OUT_OF_MEMORY;

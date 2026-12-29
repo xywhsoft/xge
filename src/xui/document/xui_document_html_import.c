@@ -1661,17 +1661,10 @@ static int doc_html_parse_blocks(doc_html_input* p, uint64_t parent,
                     result = doc_html_parse_blocks(p, block, kind,
                         tag.name, child_style, depth + 1);
                 if (kind == XUI_DOC_TABLE && p->table == &table) {
-                    uint32_t column, columns = 0;
                     if (result == XUI_OK) result = doc_html_row_group_finish(p);
                     p->table = table.previous;
-                    if (result == XUI_OK)
-                        columns = doc_table_column_count(p->transaction->draft,
-                            doc_index_get(p->transaction->draft->index, block));
-                    for (column = 0; result == XUI_OK && column < table.count &&
-                        column < columns; column++)
-                        if (table.widths[column] > 0)
-                            result = xuiDocumentTxnSetTableColumnWidth(
-                                p->transaction, block, column, table.widths[column]);
+                    if (result == XUI_OK && table.count)
+                        result = doc_table_import_widths(p->transaction, block, table.widths, table.count);
                     free(table.widths);
                     doc_free(table.growing);
                 }

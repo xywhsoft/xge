@@ -197,6 +197,25 @@ static int doc_table_set_widths(xui_document_transaction t, uint64_t id, const f
     op.iKind = XUI_DOC_OP_ATTRIBUTES; op.iFlags = XUI_DOC_CHANGE_STYLE; op.iNodeId = id;
     return doc_txn_op(t, &op);
 }
+/* Import only the declared prefix. HTML colgroups can be shorter or longer
+ * than the grid, and native fragments store floats in a packed byte blob. */
+int doc_table_import_widths(xui_document_transaction t, uint64_t id, const void* data, uint32_t count)
+{
+    doc_grid grid; float widths[1024]; int any = 0;
+    uint32_t columns = doc_table_column_count(t->draft, doc_index_get(t->draft->index, id));
+    for (uint32_t i = 0; i < columns; i++) {
+        float width = 0;
+        if (i < count) memcpy(&width, (const char*)data + i * sizeof(width), sizeof(width));
+        widths[i] = width > 0 ? width : 0;
+        if (widths[i]) any = 1;
+    }
+    if (!any) return XUI_OK;
+    if (t->draft->profile != XUI_DOCUMENT_RICH) return doc_txn_fail(t, XUI_DOC_ERROR_UNREPRESENTABLE);
+    int result = doc_table_grid(t, id, &grid);
+    if (result != XUI_OK) return result;
+    doc_free(grid.cells);
+    return doc_table_set_widths(t, id, widths, columns);
+}
 XUI_API int xuiDocumentSnapshotGetTableColumnWidth(xui_document_snapshot snapshot,
     xui_doc_node_id id, uint32_t column, float* out)
 {
