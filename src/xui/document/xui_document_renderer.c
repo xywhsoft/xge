@@ -1741,6 +1741,7 @@ size_t doc_render_find(xui_document_renderer r, uint64_t id)
 {
     doc_node* n = doc_index_get(r->snapshot->state->index, id);
     for (; n; n = doc_index_get(r->snapshot->state->index, n->parent)) {
+        if (n->kind == XUI_DOC_TEXT) continue;
         size_t* index = xrtMapGet(&r->block_index, xuiXrtBytes(&n->id, sizeof(n->id)));
         if (index) return *index;
     }
@@ -1752,37 +1753,28 @@ size_t doc_render_find(xui_document_renderer r, uint64_t id)
  * structural edits still require a full rebuild. */
 int doc_render_inline_style_splits(xui_document_change_set changes)
 {
-    uint64_t i;
     if (!changes || !(changes->flags & XUI_DOC_CHANGE_STYLE) ||
         !(changes->flags & XUI_DOC_CHANGE_STRUCTURE) ||
         (changes->flags & (XUI_DOC_CHANGE_SOURCE | XUI_DOC_CHANGE_RESET))) return 0;
-    for (i = 0; i < changes->count; i++) {
-        const xui_doc_operation_t* op = &changes->ops[i];
-        const xui_doc_operation_t *split, *insert;
-        doc_node *old_text, *left, *right, *parent;
-        if (!(op->iFlags & XUI_DOC_CHANGE_STRUCTURE)) continue;
-        if (op->iKind == XUI_DOC_OP_INSERT) {
-            if (i + 1 >= changes->count) return 0;
-            split = &changes->ops[i + 1];
-            right = doc_index_get(changes->after->index, op->iNodeId);
-            parent = doc_index_get(changes->before->index, op->iParentId);
-            if (split->iKind != XUI_DOC_OP_SPLIT || split->iParentId ||
-                split->iOtherNodeId != op->iNodeId || !right ||
-                right->kind != XUI_DOC_TEXT || right->parent != op->iParentId ||
-                (!parent || (parent->kind != XUI_DOC_PARAGRAPH &&
-                    parent->kind != XUI_DOC_HEADING))) return 0;
-        } else if (op->iKind == XUI_DOC_OP_SPLIT) {
-            if (!i || op->iParentId) return 0;
-            insert = &changes->ops[i - 1];
-            old_text = doc_index_get(changes->before->index, op->iNodeId);
-            left = doc_index_get(changes->after->index, op->iNodeId);
-            right = doc_index_get(changes->after->index, op->iOtherNodeId);
-            if (insert->iKind != XUI_DOC_OP_INSERT ||
-                insert->iNodeId != op->iOtherNodeId || !old_text || !left || !right ||
-                old_text->kind != XUI_DOC_TEXT || left->kind != XUI_DOC_TEXT ||
-                right->kind != XUI_DOC_TEXT || left->parent != old_text->parent ||
-                right->parent != old_text->parent) return 0;
-        } else return 0;
+    /* Undo keeps the forward operation log, but swaps the snapshots. */
+    doc_state* before = changes->undo ? changes->after : changes->before;
+    doc_state* after = changes->undo ? changes->before : changes->after;
+    for (uint64_t i = 0; i < changes->count; i++) {
+        const xui_doc_operation_t* insert = &changes->ops[i];
+        if (!(insert->iFlags & XUI_DOC_CHANGE_STRUCTURE)) continue;
+        if (insert->iKind != XUI_DOC_OP_INSERT || i + 1 == changes->count) return 0;
+        const xui_doc_operation_t* split = &changes->ops[++i];
+        if (split->iKind != XUI_DOC_OP_SPLIT || split->iParentId ||
+            split->iOtherNodeId != insert->iNodeId) return 0;
+        doc_node* parent = doc_index_get(before->index, insert->iParentId);
+        doc_node* old = doc_index_get(before->index, split->iNodeId);
+        doc_node* left = doc_index_get(after->index, split->iNodeId);
+        doc_node* right = doc_index_get(after->index, insert->iNodeId);
+        if (!parent || (parent->kind != XUI_DOC_PARAGRAPH && parent->kind != XUI_DOC_HEADING) ||
+            !old || !left || !right || old->kind != XUI_DOC_TEXT ||
+            left->kind != XUI_DOC_TEXT || right->kind != XUI_DOC_TEXT ||
+            old->parent != parent->id || left->parent != parent->id || right->parent != parent->id)
+            return 0;
     }
     return 1;
 }
@@ -1942,8 +1934,9 @@ XUI_API void xuiDocumentRendererRelease(xui_document_renderer r)
 static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s, xui_document_change_set changes)
 {
     int rebuild, promote, paint_only; size_t i;
-    doc_node* single_text = NULL;
-    size_t paint_block = SIZE_MAX;
+    int sparse_text;
+    size_t common_block = SIZE_MAX, index = SIZE_MAX;
+    uint64_t last_owner = 0;
     if (!r || !s) return XUI_ERROR_INVALID_ARGUMENT;
     if (r->mode != XUI_DOC_VISUAL && s->state->profile != XUI_DOCUMENT_MARKDOWN) return XUI_ERROR_UNSUPPORTED;
     if (!r->input && r->snapshot && r->snapshot->state == s->state &&
@@ -1960,31 +1953,39 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
             !(r->mode == XUI_DOC_VISUAL && doc_render_inline_style_splits(changes))));
     paint_only = !rebuild && !promote && r->mode == XUI_DOC_VISUAL &&
         changes->flags == XUI_DOC_CHANGE_STYLE && changes->count;
+    /* Reordered text can require linear searches, so bound the per-node work. */
+    sparse_text = paint_only && changes->count <= 8;
     if (!rebuild && !promote) for (i = 0; i < changes->count; i++) {
         const xui_doc_operation_t* op = &changes->ops[i];
-        size_t index = doc_render_find(r, op->iNodeId);
         doc_node* changed = doc_index_get(s->state->index, op->iNodeId);
-        /* Root/quote/list attributes can affect many descendant blocks.
-         * They have no block entry of their own; dropping just an indexed
-         * ancestor would leave inherited font/language measurements stale. */
+        /* Text belongs to its paragraph or heading. Siblings share the same
+         * block lookup, even inside a table. */
+        uint64_t owner = changed && changed->kind == XUI_DOC_TEXT ? changed->parent : op->iNodeId;
+        if (owner != last_owner) {
+            index = doc_render_find(r, owner);
+            last_owner = owner;
+        }
+        if (!i) common_block = index;
+        else if (common_block != index) common_block = SIZE_MAX;
+        /* A quote's own entry is just its title. Its children also inherit
+         * styles, and adding or removing the title changes the directory. */
+        if (changed && changed->kind == XUI_DOC_QUOTE) { rebuild = 1; break; }
         if ((op->iFlags & XUI_DOC_CHANGE_STYLE) && changed &&
             (changed->kind == XUI_DOC_ROOT ||
              (index == SIZE_MAX && doc_seq_size(changed->children)))) { rebuild = 1; break; }
         if (index != SIZE_MAX && r->blocks[index].code_slice) { rebuild = 1; break; }
         if (paint_only) {
-            if (!i) paint_block = index;
-            else if (paint_block != index) paint_block = SIZE_MAX;
             if (op->iKind != XUI_DOC_OP_ATTRIBUTES || op->iFlags != XUI_DOC_CHANGE_STYLE ||
                 !doc_render_same_metrics(changes->before, changed))
                 paint_only = 0;
-            else if (changed->kind == XUI_DOC_TEXT) {
-                if (changes->count == 1) single_text = changed;
-            } else if (changed->kind != XUI_DOC_PARAGRAPH && changed->kind != XUI_DOC_HEADING &&
-                changed->kind != XUI_DOC_CELL) paint_only = 0;
+            else if (changed->kind != XUI_DOC_TEXT) {
+                sparse_text = 0;
+                if (changed->kind != XUI_DOC_PARAGRAPH && changed->kind != XUI_DOC_HEADING &&
+                    changed->kind != XUI_DOC_CELL) paint_only = 0;
+            }
         }
     }
     if (rebuild) {
-        paint_only = 0;
         struct xui_document_renderer_t next = {0}; int result;
         next.lifecycle=doc_renderer_root(r); next.context = r->context; next.group = r->group;
         next.snapshot = s; next.desc = r->desc; next.width = r->width; next.mode = r->mode; next.active_source = r->active_source;
@@ -2014,13 +2015,45 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
         r->live_fallback = next.live_fallback; r->live_pending_full = next.live_pending_full;
         r->stats.iSourceBytesScanned += next.stats.iSourceBytesScanned;
         r->stats.iSourceRowsCreated += next.stats.iSourceRowsCreated;
-    } else if (!promote && !paint_only) {
-        r->live_height_prefix = 0;
-        for (i = 0; i < changes->count; i++) {
+    } else if (!promote) {
+        if (!paint_only) r->live_height_prefix = 0;
+        int per_text = paint_only && sparse_text;
+        size_t previous = SIZE_MAX, count = (per_text || common_block == SIZE_MAX) ? changes->count : 1;
+        for (i = 0; i < count; i++) {
             const xui_doc_operation_t* op = &changes->ops[i];
-            size_t index = doc_render_find(r, op->iNodeId);
-            if (index == SIZE_MAX) continue;
+            index = common_block == SIZE_MAX ? doc_render_find(r, op->iNodeId) : common_block;
+            if (index == SIZE_MAX || (!per_text && index == previous)) continue;
+            previous = index;
             doc_render_block* block = &r->blocks[index];
+            size_t j;
+            if (per_text) {
+                j = doc_render_run_start(block, op->iNodeId);
+                if (j == block->run_count) continue;
+                doc_node* node = doc_index_get(s->state->index, op->iNodeId);
+                xui_doc_attributes_t attrs = doc_effective_text_attrs(s->state, node);
+                while (j < block->run_count && block->runs[j].node == node->id)
+                    block->runs[j++].attrs = attrs;
+                continue;
+            }
+            if (paint_only) {
+                /* Interleaved edits may return to this block. Preview snapshots
+                 * can share a revision, so only skip a proven promotion. */
+                if (s->revision != changes->before_revision && block->shaped_revision == s->revision) continue;
+                if (block->shaped_revision == changes->before_revision) block->shaped_revision = s->revision;
+                for (j = 0; j < block->run_count; j++) {
+                    doc_render_run* run = &block->runs[j];
+                    doc_node* node = doc_index_get(s->state->index, run->node);
+                    if (node) run->attrs = doc_effective_text_attrs(s->state, node);
+                }
+                for (j = 0; j < block->box_count; j++) {
+                    doc_box* box = &block->boxes[j];
+                    doc_node* node = doc_index_get(s->state->index, box->node);
+                    if (node && (box->kind == XUI_DOC_PARAGRAPH ||
+                        box->kind == XUI_DOC_HEADING || box->kind == XUI_DOC_CELL))
+                        box->color = node->attrs->iBackgroundColor;
+                }
+                continue;
+            }
             /* Try one short edit per measured table. Large pastes often
              * change row height and would shape the paragraph twice. */
             if (block->row_boxes && block->measured && block->run_count >= 16 &&
@@ -2039,46 +2072,15 @@ static int doc_impl_SetSnapshot(xui_document_renderer r, xui_document_snapshot s
                 break;
             } else (void)doc_render_reset_block(r, block, false);
         }
+        /* Preserve shapes for a later width-only reflow, including untouched blocks. */
+        if (paint_only) {
+            DOC_FOR_LAYOUT_BLOCK(r, j)
+                if (r->blocks[j].shaped_revision == changes->before_revision)
+                    r->blocks[j].shaped_revision = s->revision;
+        }
     }
     xuiDocumentSnapshotRetain(s); xuiDocumentSnapshotRelease(r->snapshot); r->snapshot = s;
     xuiDocumentPrepareRelease(r->input); r->input = NULL;
-    if (paint_only) {
-        size_t previous = SIZE_MAX;
-        /* Geometry remains valid in the successor snapshot. A later width-only
-         * reflow must not discard its shared shape merely for the old revision. */
-        DOC_FOR_LAYOUT_BLOCK(r, i)
-            if (r->blocks[i].shaped_revision == changes->before_revision)
-                r->blocks[i].shaped_revision = s->revision;
-        /* A whole table is one block. Reuse its index from the checks above. */
-        size_t count = paint_block == SIZE_MAX ? changes->count : 1;
-        for (i = 0; i < count; i++) {
-            size_t index = paint_block == SIZE_MAX ? doc_render_find(r, changes->ops[i].iNodeId) : paint_block, j;
-            doc_render_block* block;
-            /* One pass reads all final colors, including later edits in this block. */
-            if (index == SIZE_MAX || index == previous) continue;
-            previous = index;
-            block = &r->blocks[index];
-            /* Text colors affect only this leaf, including all its layout slices. */
-            if (single_text) {
-                j = doc_render_run_start(block, single_text->id);
-                while (j < block->run_count && block->runs[j].node == single_text->id)
-                    block->runs[j++].attrs = doc_effective_text_attrs(s->state, single_text);
-                continue;
-            }
-            for (j = 0; j < block->run_count; j++) {
-                doc_render_run* run = &block->runs[j];
-                doc_node* node = doc_index_get(s->state->index, run->node);
-                if (node) run->attrs = doc_effective_text_attrs(s->state, node);
-            }
-            for (j = 0; j < block->box_count; j++) {
-                doc_box* box = &block->boxes[j];
-                doc_node* node = doc_index_get(s->state->index, box->node);
-                if (node && (box->kind == XUI_DOC_PARAGRAPH ||
-                    box->kind == XUI_DOC_HEADING || box->kind == XUI_DOC_CELL))
-                    box->color = node->attrs->iBackgroundColor;
-            }
-        }
-    }
     return XUI_OK;
 }
 static int doc_render_set_live_input(xui_document_renderer r, xui_document_prepare p, int force_full)

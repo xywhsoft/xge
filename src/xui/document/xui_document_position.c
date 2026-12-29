@@ -373,6 +373,13 @@ XUI_API int xuiDocumentMapPosition(xui_document_change_set c, const xui_doc_posi
     if (!doc_position_valid(c->before, before)) return XUI_ERROR_INVALID_ARGUMENT;
     input = *before; before = &input; /* The caller may map a position in place. */
     *after = *before; *mapping = XUI_DOC_MAP_EXACT;
+    /* Attribute-only edits leave every semantic position intact. Temporary
+     * maps with no aggregate flags still need their operation log. */
+    if (c->flags && !(c->flags & ~(XUI_DOC_CHANGE_STYLE | XUI_DOC_CHANGE_RESOURCE)) &&
+        c->domain != XUI_DOC_SOURCE && before->iKind != XUI_DOC_POSITION_SOURCE) {
+        after->iRevision = c->after_revision;
+        return XUI_OK;
+    }
     if (c->domain == XUI_DOC_SOURCE && before->iKind == XUI_DOC_POSITION_TEXT &&
         doc_semantic_subtree_equal(c->before, before->iNodeId, c->after, before->iNodeId)) {
         after->iRevision = c->after_revision; return XUI_OK;

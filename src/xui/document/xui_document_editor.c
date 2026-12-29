@@ -495,7 +495,7 @@ static int doc_editor_commit_mapped(doc_editor_data* e, xui_document_transaction
     xui_doc_range_t after; int mapping, result;
     changes.before = t->base; changes.after = t->draft; changes.identity = t->document->identity;
     changes.before_revision = changes.after_revision = t->base_revision;
-    changes.ops = t->ops; changes.count = t->count;
+    changes.ops = t->ops; changes.count = t->count; changes.flags = t->flags;
     result = xuiDocumentMapPosition(&changes, &e->view.selection.tAnchor, &after.tAnchor, &mapping);
     if (result == XUI_OK)
         result = xuiDocumentMapPosition(&changes, &e->view.selection.tCaret, &after.tCaret, &mapping);

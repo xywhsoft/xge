@@ -1309,6 +1309,14 @@ static void extended_inline_layout(xui_context context, xui_surface target, xui_
     xuiDocumentRendererRelease(r); xuiDocumentSnapshotRelease(s); xuiDocumentRelease(d);
     puts("Extended inline rendering: raised/lowered script carets and themed highlight background passed");
 }
+static void renderer_accept_change(xui_document document, xui_document_renderer renderer,
+    xui_document_change_set changes)
+{
+    xui_document_snapshot snapshot;
+    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
+        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK);
+    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
+}
 static void admonition_title_layout(xui_context context, xui_surface target,
     xui_test_recorder_t* proxy)
 {
@@ -1398,6 +1406,48 @@ static void admonition_title_layout(xui_context context, xui_surface target,
                 (xui_rect_t){0, 0, 300, 300}, NULL, 0) == XUI_OK &&
             proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
             xuiTestSurfaceGetTextDrawCount(target) == 1);
+
+        /* The title has its own block, but the body inherits the quote style. */
+        xui_document_change_set changes;
+        xui_doc_attributes_t attrs = {.fFontSize = 30, .iTextColor = XUI_COLOR_RGBA(34, 51, 68, 255)};
+        xui_doc_rect_t body;
+        CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK);
+        uint64_t paragraph = add(transaction, quote, XUI_DOC_PARAGRAPH, NULL);
+        uint64_t text = add(transaction, paragraph, XUI_DOC_TEXT, "AA BB CC");
+        CHECK(xuiDocumentTxnCommit(transaction, &changes) == XUI_OK);
+        xuiDocumentTxnRelease(transaction);
+        renderer_accept_change(document, renderer, changes);
+        at = position(document, text, 2);
+        CHECK(xuiDocumentRendererLayout(renderer, 300, 0, 300) == XUI_OK &&
+            xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK);
+        CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK &&
+            xuiDocumentTxnSetAttributes(transaction, quote, &attrs) == XUI_OK &&
+            xuiDocumentTxnCommit(transaction, &changes) == XUI_OK);
+        xuiDocumentTxnRelease(transaction);
+        renderer_accept_change(document, renderer, changes);
+        at = position(document, text, 2);
+        CHECK(xuiDocumentRendererLayout(renderer, 300, 0, 300) == XUI_OK &&
+            xuiDocumentRendererGetCaretRect(renderer, &at, &body) == XUI_OK && body.x > caret.x);
+        xuiTestSurfaceReset(target);
+        CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
+            xuiDocumentRendererDraw(renderer, draw, 0, 0,
+                (xui_rect_t){0, 0, 300, 300}, NULL, 0) == XUI_OK &&
+            proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
+            xuiTestSurfaceGetLastTextColor(target) == attrs.iTextColor);
+        CHECK(xuiDocumentBeginTransaction(document, NULL, &transaction) == XUI_OK &&
+            xuiDocumentTxnSetResource(transaction, quote, "", "", "") == XUI_OK &&
+            xuiDocumentTxnCommit(transaction, &changes) == XUI_OK);
+        xuiDocumentTxnRelease(transaction);
+        renderer_accept_change(document, renderer, changes);
+        at = position(document, text, 2);
+        CHECK(xuiDocumentRendererLayout(renderer, 300, 0, 300) == XUI_OK &&
+            xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK && caret.y < body.y);
+        CHECK(xuiDocumentUndo(document, &changes) == XUI_OK);
+        renderer_accept_change(document, renderer, changes);
+        at = position(document, text, 2);
+        CHECK(xuiDocumentRendererLayout(renderer, 300, 0, 300) == XUI_OK &&
+            xuiDocumentRendererGetCaretRect(renderer, &at, &caret) == XUI_OK &&
+            fabs(caret.y - body.y) < .01);
         xuiDocumentRendererRelease(renderer);
         xuiDocumentSnapshotRelease(snapshot);
         xuiDocumentRelease(document);
@@ -2112,6 +2162,10 @@ static void view_same_paragraph_style_anchor(xui_context context)
         xuiDocumentRendererGetCaretRect(renderer, &mapped, &after_rect) == XUI_OK &&
         fabs((after_rect.y - new_y) - (before_rect.y - old_y)) < 2);
     xuiDocumentRendererRelease(renderer); xuiDocumentSnapshotRelease(snapshot);
+    CHECK(xuiDocumentUndo(document, NULL) == XUI_OK &&
+        xuiDocumentViewGetScroll(view, &x, &new_y) == XUI_OK && fabs(new_y - old_y) < 2 &&
+        xuiDocumentViewHitTest(view, 45, 20, &after) == XUI_OK &&
+        after.iNodeId == before.iNodeId && after.iOffset == before.iOffset);
     xuiWidgetDestroy(view); xuiDocumentRelease(document);
     puts("Rich View same-paragraph font-size reflow preserves the mapped visible text-line anchor");
 }
@@ -2146,10 +2200,10 @@ static void renderer_inline_style_split_cache(xui_context context)
         xuiDocumentTxnSetTextStyle(txn, &range, XUI_DOC_TEXT_STYLE_FONT_SIZE, &style) == XUI_OK &&
         xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
     xuiDocumentTxnRelease(txn);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
-    {
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 1) CHECK(xuiDocumentUndo(document, &changes) == XUI_OK);
+        if (pass == 2) CHECK(xuiDocumentRedo(document, &changes) == XUI_OK);
+        renderer_accept_change(document, renderer, changes);
         xui_doc_position_t first = position(document, texts[0], 2);
         xui_doc_position_t last = position(document, texts[2], 2);
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &first, &rect) == XUI_OK &&
@@ -2164,10 +2218,8 @@ static void renderer_inline_style_split_cache(xui_context context)
     paragraph = add(txn, 1, XUI_DOC_PARAGRAPH, NULL);
     new_text = add(txn, paragraph, XUI_DOC_TEXT, "new block");
     CHECK(xuiDocumentTxnCommit(txn, &changes) == XUI_OK); xuiDocumentTxnRelease(txn);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK &&
-        xuiDocumentRendererLayout(renderer, 200, 0, 1000) == XUI_OK);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
+    renderer_accept_change(document, renderer, changes);
+    CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 1000) == XUI_OK);
     {
         xui_doc_position_t added = position(document, new_text, 1);
         CHECK(xuiDocumentRendererGetCaretRect(renderer, &added, &rect) == XUI_OK);
@@ -2457,12 +2509,13 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
     xui_doc_text_style_t style = {0}; xui_doc_range_t range;
     xui_doc_node_info_t paragraph_info = {0};
     xui_doc_rect_t caret_before, caret_after; xui_doc_position_t at;
-    xui_draw_context draw; uint64_t paragraph, text_node;
-    const char* body = "Color-only updates keep the existing glyph layout.";
+    xui_draw_context draw; uint64_t paragraph, text_node, tail;
+    const char* ending = "the existing glyph layout.";
     CHECK(xuiDocumentCreate(NULL, &document) == XUI_OK &&
         xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK);
     paragraph = add(txn, 1, XUI_DOC_PARAGRAPH, NULL);
-    text_node = add(txn, paragraph, XUI_DOC_TEXT, body);
+    text_node = add(txn, paragraph, XUI_DOC_TEXT, "Color-only updates keep ");
+    tail = add(txn, paragraph, XUI_DOC_TEXT, ending);
     CHECK(xuiDocumentTxnCommit(txn, NULL) == XUI_OK); xuiDocumentTxnRelease(txn);
     CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
         xuiDocumentRendererCreate(context, NULL, &renderer) == XUI_OK &&
@@ -2475,7 +2528,7 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
         xuiDocumentRendererGetStats(renderer, &before) == XUI_OK &&
         before.iShapedBytes > 0);
     range.tAnchor = position(document, text_node, 0);
-    range.tCaret = position(document, text_node, strlen(body));
+    range.tCaret = position(document, tail, strlen(ending));
     style.iSize = sizeof(style); style.iTextColor = foreground;
     style.iBackgroundColor = background;
     CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
@@ -2483,10 +2536,12 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
             XUI_DOC_TEXT_STYLE_COLOR | XUI_DOC_TEXT_STYLE_BACKGROUND, &style) == XUI_OK &&
         xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
     xuiDocumentTxnRelease(txn);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK &&
-        xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
+    xui_doc_position_t mapped; int mapping;
+    CHECK(xuiDocumentMapPosition(changes, &at, &mapped, &mapping) == XUI_OK &&
+        mapping == XUI_DOC_MAP_EXACT && mapped.iRevision == xuiDocumentGetRevision(document) &&
+        mapped.iNodeId == at.iNodeId && mapped.iOffset == at.iOffset);
+    renderer_accept_change(document, renderer, changes);
+    CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK);
     at = position(document, text_node, 12);
     CHECK(xuiDocumentRendererGetCaretRect(renderer, &at, &caret_after) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &after) == XUI_OK &&
@@ -2510,12 +2565,10 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
             &paragraph_info.tAttributes) == XUI_OK &&
         xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
     xuiDocumentTxnRelease(txn);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK &&
-        xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK &&
+    renderer_accept_change(document, renderer, changes);
+    CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &after) == XUI_OK &&
         after.iShapedBytes == before.iShapedBytes);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
     xuiTestSurfaceReset(target);
     CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
@@ -2523,31 +2576,27 @@ static void renderer_paint_only_color_refresh(xui_context context, xui_surface t
         proxy->hooks.drawEnd(&proxy->hooks, draw) == XUI_OK &&
         xuiTestSurfaceGetRectFillColorCount(target, paragraph_background) > 0);
     range.tAnchor = position(document, text_node, 0);
-    range.tCaret = position(document, text_node, strlen(body));
+    range.tCaret = position(document, tail, strlen(ending));
     style.iTextColor = 0;
     CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
         xuiDocumentTxnSetTextStyle(txn, &range,
             XUI_DOC_TEXT_STYLE_COLOR, &style) == XUI_OK &&
         xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
     xuiDocumentTxnRelease(txn);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK &&
-        xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK &&
+    renderer_accept_change(document, renderer, changes);
+    CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &after) == XUI_OK &&
         after.iShapedBytes == before.iShapedBytes);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
     paragraph_info.tAttributes.iTextColor = inherited_foreground;
     CHECK(xuiDocumentBeginTransaction(document, NULL, &txn) == XUI_OK &&
         xuiDocumentTxnSetAttributes(txn, paragraph,
             &paragraph_info.tAttributes) == XUI_OK &&
         xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
     xuiDocumentTxnRelease(txn);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK &&
-        xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK &&
+    renderer_accept_change(document, renderer, changes);
+    CHECK(xuiDocumentRendererLayout(renderer, 200, 0, 100) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &after) == XUI_OK &&
         after.iShapedBytes == before.iShapedBytes);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
     xuiTestSurfaceReset(target);
     CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
@@ -2596,12 +2645,10 @@ static void renderer_paint_only_cell_refresh(xui_context context, xui_surface ta
         xuiDocumentTxnSetAttributes(txn, cell, &cell_info.tAttributes) == XUI_OK &&
         xuiDocumentTxnCommit(txn, &changes) == XUI_OK);
     xuiDocumentTxnRelease(txn);
-    CHECK(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK &&
-        xuiDocumentRendererSetSnapshot(renderer, snapshot, changes) == XUI_OK &&
-        xuiDocumentRendererLayout(renderer, 240, 0, 120) == XUI_OK &&
+    renderer_accept_change(document, renderer, changes);
+    CHECK(xuiDocumentRendererLayout(renderer, 240, 0, 120) == XUI_OK &&
         xuiDocumentRendererGetStats(renderer, &after) == XUI_OK &&
         after.iShapedBytes == before.iShapedBytes);
-    xuiDocumentSnapshotRelease(snapshot); xuiDocumentChangeSetRelease(changes);
     xuiTestSurfaceReset(target);
     CHECK(proxy->hooks.drawBegin(&proxy->hooks, &draw, target) == XUI_OK &&
         xuiDocumentRendererDraw(renderer, draw, 0, 0,
