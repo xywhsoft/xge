@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_LIST_VIEW
-#include "xui_internal.h"
+#include "xui_fixed_rows.h"
 #include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
@@ -115,8 +115,6 @@ static int __xuiOwnedInvoke_xuiListViewSetContextMenu(xui_widget widget,xui_list
 static xui_list_view_data_t* __xuiListViewGetData(xui_widget pWidget);
 static int __xuiListViewSelectionModeValid(int iMode);
 static int __xuiListViewScrollbarModeValid(int iMode);
-static xui_rect_t __xuiListViewRowRect(float fX, float fY, float fWidth,
-	float fItemHeight, int iIndex, float fOffsetY);
 
 static int __xuiListViewWidgetAlive(xui_widget pWidget, xui_list_view_data_t* pData)
 {
@@ -704,54 +702,16 @@ static int __xuiListViewInvalidateLayoutRows(xui_widget pWidget, xui_list_view_d
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-static int __xuiListViewInvalidateViewportRow(xui_list_view_data_t* pData, int iIndex)
-{
-	xui_rect_t tViewport;
-	xui_rect_t tRow;
-	float fOffsetY;
-
-	if ( (pData == NULL) || (pData->pViewport == NULL) || (pData->fItemHeight <= 0.0f) ) {
-		return XUI_OK;
-	}
-	if ( (iIndex < 0) || (iIndex >= pData->iItemCount) ) {
-		return XUI_OK;
-	}
-	tViewport = xuiWidgetGetRect(pData->pViewport);
-	if ( (tViewport.fW <= 0.0f) || (tViewport.fH <= 0.0f) ) {
-		return XUI_OK;
-	}
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	tRow = __xuiListViewRowRect(0.0f, 0.0f, (float)tViewport.fW,
-		pData->fItemHeight, iIndex, fOffsetY);
-	if ( tRow.fY < 0 ) {
-		tRow.fH += tRow.fY;
-		tRow.fY = 0;
-	}
-	if ( tRow.fY + tRow.fH > tViewport.fH ) {
-		tRow.fH = tViewport.fH - tRow.fY;
-	}
-	if ( tRow.fH <= 0.0f ) {
-		return XUI_OK;
-	}
-	return xuiWidgetInvalidateRect(pData->pViewport, tRow, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-}
-
 static int __xuiListViewInvalidateHoverRows(xui_widget pWidget, xui_list_view_data_t* pData, int iOldHover, int iNewHover)
 {
-	int iRet;
-
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pData->pViewport == NULL ) {
 		return __xuiListViewInvalidateRows(pWidget, pData);
 	}
-	iRet = __xuiListViewInvalidateViewportRow(pData, iOldHover);
-	if ( iRet == XUI_OK ) {
-		iRet = __xuiListViewInvalidateViewportRow(pData, iNewHover);
-	}
-	return iRet;
+	return xuiFixedRowInvalidatePair(pData->pViewport, pData->pFrame,
+		pData->iItemCount, pData->fItemHeight, iOldHover, iNewHover);
 }
 
 static uint32_t __xuiListViewState(xui_widget pWidget)
@@ -1065,42 +1025,6 @@ static int __xuiListViewPointInRect(xui_rect_t tRect, float fX, float fY)
 	       (fX < (tRect.fX + tRect.fW)) && (fY < (tRect.fY + tRect.fH));
 }
 
-static xui_rect_t __xuiListViewRowRect(float fX, float fY, float fWidth,
-	float fItemHeight, int iIndex, float fOffsetY)
-{
-	return xuiInternalRectFromFloatNearest(fX,
-		fY + (float)iIndex * fItemHeight - fOffsetY, fWidth, fItemHeight);
-}
-
-static int __xuiListViewHitViewportY(xui_list_view_data_t* pData,
-	float fLocalY, float fViewportHeight)
-{
-	xui_rect_t tRow;
-	float fOffsetY;
-	int iCandidate;
-	int iIndex;
-	int i;
-	static const int arrDelta[] = {0, -1, 1};
-
-	if ( (pData == NULL) || (pData->pFrame == NULL) || (pData->fItemHeight <= 0.0f) ||
-	     (fLocalY < 0.0f) || (fLocalY >= fViewportHeight) ) {
-		return -1;
-	}
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	iCandidate = (int)((fLocalY + fOffsetY) / pData->fItemHeight);
-	for ( i = 0; i < (int)(sizeof(arrDelta) / sizeof(arrDelta[0])); i++ ) {
-		iIndex = iCandidate + arrDelta[i];
-		if ( (iIndex < 0) || (iIndex >= pData->iItemCount) ) continue;
-		tRow = __xuiListViewRowRect(0.0f, 0.0f, 1.0f,
-			pData->fItemHeight, iIndex, fOffsetY);
-		if ( (fLocalY >= tRow.fY) && (fLocalY < tRow.fY + tRow.fH) ) {
-			return iIndex;
-		}
-	}
-	return -1;
-}
-
 static int __xuiListViewHitWorld(xui_widget pWidget, xui_list_view_data_t* pData, float fX, float fY)
 {
 	xui_rect_t tViewportWorld;
@@ -1112,7 +1036,7 @@ static int __xuiListViewHitWorld(xui_widget pWidget, xui_list_view_data_t* pData
 	if ( !__xuiListViewPointInRect(xuiInternalWidgetVisibleWorldRect(pData->pViewport, tViewportWorld), fX, fY) ) {
 		return -1;
 	}
-	return __xuiListViewHitViewportY(pData, fY - tViewportWorld.fY, tViewportWorld.fH);
+	return xuiFixedRowHit(pData->pFrame, pData->iItemCount, pData->fItemHeight, fY - tViewportWorld.fY);
 }
 
 static int __xuiListViewSetHover(xui_widget pWidget, xui_list_view_data_t* pData, int iHover)
@@ -1644,8 +1568,6 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	xui_rect_t tFill;
 	xui_rect_t tText;
 	float fOffsetY;
-	float fViewportW;
-	float fViewportH;
 	int iStart;
 	int i;
 	int iState;
@@ -1662,27 +1584,20 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	}
 	__xuiListViewResolve(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pViewport);
-	fViewportW = __xuiListViewMaxFloat(0.0f, tRect.fW);
-	fViewportH = __xuiListViewMaxFloat(0.0f, tRect.fH);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
 	iRet = xuiInternalDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pData->iItemCount <= 0) || (tResolved.fItemHeight <= 0.0f) || fViewportW <= 0 || fViewportH <= 0 ) {
-		return XUI_OK;
-	}
+	if ( pData->iItemCount <= 0 || tResolved.fItemHeight <= 0 || tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_OK;
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
 	double fFirst = (double)fOffsetY / tResolved.fItemHeight;
 	iStart = fFirst >= pData->iItemCount ? pData->iItemCount : (int)fFirst;
-	/* Include the preceding candidate for rounded row edges, but invoke only visible rows. */
-	if ( iStart > 0 ) --iStart;
 	for ( i = iStart; i < pData->iItemCount; i++ ) {
-		tRow = __xuiListViewRowRect(0.0f, 0.0f, fViewportW,
-			tResolved.fItemHeight, i, fOffsetY);
-		if ( tRow.fY >= fViewportH ) break;
-		if ( tRow.fW <= 0 || tRow.fH <= 0 || tRow.fY + tRow.fH <= 0 ) continue;
+		tRow = xuiFixedRowRect(0, 0, tRect.fW, tResolved.fItemHeight, i, fOffsetY);
+		if ( tRow.fY >= tRect.fH ) break;
+		if ( tRow.fY + tRow.fH <= 0 ) continue;
 		iState = 0;
 		if ( __xuiListViewItemSelectedData(pData, i) ) iState |= XUI_LIST_ITEM_SELECTED;
 		if ( pData->iHover == i ) iState |= XUI_LIST_ITEM_HOVER;
@@ -3214,10 +3129,7 @@ XUI_API int xuiListViewSetScroll(xui_widget pWidget, float fOffsetY)
 {
 	xui_list_view_data_t* pData = __xuiListViewGetData(pWidget);
 	if ( (pData == NULL) || (pData->pFrame == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	float before = xuiListViewGetScroll(pWidget);
-	int result = xuiScrollFrameSetOffset(pData->pFrame, 0.0f, fOffsetY);
-	if (result == XUI_OK && before != xuiListViewGetScroll(pWidget)) __xuiListViewFrameChanged(pData->pFrame, 0, fOffsetY, pWidget);
-	return result;
+	return xuiFixedRowScroll(pWidget, pData->pFrame, fOffsetY, NULL, __xuiListViewFrameChanged);
 }
 
 XUI_API float xuiListViewGetScroll(xui_widget pWidget)
@@ -3237,12 +3149,8 @@ XUI_API int xuiListViewEnsureVisible(xui_widget pWidget, int iIndex)
 	xui_rect_t tRect;
 	if ( (pData == NULL) || (pData->pFrame == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_OK;
-	tRect = __xuiListViewRowRect(0.0f, 0.0f, 1.0f,
-		pData->fItemHeight, iIndex, 0.0f);
-	float before = xuiListViewGetScroll(pWidget);
-	int result = xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
-	if (result == XUI_OK && before != xuiListViewGetScroll(pWidget)) __xuiListViewFrameChanged(pData->pFrame, 0, xuiListViewGetScroll(pWidget), pWidget);
-	return result;
+	tRect = xuiFixedRowRect(0, 0, 1, pData->fItemHeight, iIndex, 0);
+	return xuiFixedRowScroll(pWidget, pData->pFrame, 0, &tRect, __xuiListViewFrameChanged);
 }
 
 XUI_API int xuiListViewSetScrollbarMode(xui_widget pWidget, int iMode)
@@ -3380,11 +3288,11 @@ XUI_API xui_rect_t xuiListViewGetItemRect(xui_widget pWidget, int iIndex)
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) {
 		return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	}
-	tViewport = xuiListViewGetViewportRect(pWidget);
+	tViewport = __xuiListViewViewportRectLocal(pWidget, pData);
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	return __xuiListViewRowRect((float)tViewport.fX, (float)tViewport.fY,
-		(float)tViewport.fW, pData->fItemHeight, iIndex, fOffsetY);
+	return xuiFixedRowRect(tViewport.fX, tViewport.fY, tViewport.fW,
+		pData->fItemHeight, iIndex, fOffsetY);
 }
 
 XUI_API int xuiListViewGetItemAt(xui_widget pWidget, float fX, float fY)
@@ -3394,9 +3302,9 @@ XUI_API int xuiListViewGetItemAt(xui_widget pWidget, float fX, float fY)
 
 	pData = __xuiListViewGetData(pWidget);
 	if ( (pData == NULL) || (pData->fItemHeight <= 0.0f) ) return -1;
-	tViewport = xuiListViewGetViewportRect(pWidget);
+	tViewport = __xuiListViewViewportRectLocal(pWidget, pData);
 	if ( !__xuiListViewPointInRect(tViewport, fX, fY) ) return -1;
-	return __xuiListViewHitViewportY(pData, fY - tViewport.fY, tViewport.fH);
+	return xuiFixedRowHit(pData->pFrame, pData->iItemCount, pData->fItemHeight, fY - tViewport.fY);
 }
 
 XUI_API int xuiListViewGetHoverIndex(xui_widget pWidget)

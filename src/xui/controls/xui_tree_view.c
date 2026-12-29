@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TREE_VIEW
-#include "xui_internal.h"
+#include "xui_fixed_rows.h"
 #if defined(_WIN32)
 #include "xui_native_accessibility_internal.h"
 #endif
@@ -215,11 +215,6 @@ static int __xuiTreeViewAlpha(uint32_t iColor)
 static float __xuiTreeViewMaxFloat(float fA, float fB)
 {
 	return (fA > fB) ? fA : fB;
-}
-
-static float __xuiTreeViewMinFloat(float fA, float fB)
-{
-	return (fA < fB) ? fA : fB;
 }
 
 static const char* __xuiTreeViewText(const char* sText)
@@ -867,56 +862,16 @@ static int __xuiTreeViewInvalidateLayoutRows(xui_widget pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-static int __xuiTreeViewInvalidateViewportRow(xui_tree_view_data_t* pData, int iVisible)
-{
-	xui_rect_t tViewport;
-	xui_rect_t tRow;
-	float fOffsetY;
-	float fTop;
-	float fBottom;
-
-	if ( (pData == NULL) || (pData->pViewport == NULL) || (pData->fItemHeight <= 0.0f) ) {
-		return XUI_OK;
-	}
-	if ( (iVisible < 0) || (iVisible >= pData->iVisibleCount) ) {
-		return XUI_OK;
-	}
-	tViewport = xuiWidgetGetRect(pData->pViewport);
-	if ( (tViewport.fW <= 0.0f) || (tViewport.fH <= 0.0f) ) {
-		return XUI_OK;
-	}
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	fTop = (float)iVisible * pData->fItemHeight - fOffsetY;
-	fBottom = fTop + pData->fItemHeight;
-	if ( (fBottom <= 0.0f) || (fTop >= tViewport.fH) ) {
-		return XUI_OK;
-	}
-	tRow.fX = 0.0f;
-	tRow.fY = __xuiTreeViewMaxFloat(0.0f, fTop);
-	tRow.fW = tViewport.fW;
-	tRow.fH = __xuiTreeViewMinFloat(tViewport.fH, fBottom) - tRow.fY;
-	if ( tRow.fH <= 0.0f ) {
-		return XUI_OK;
-	}
-	return xuiWidgetInvalidateRect(pData->pViewport, tRow, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-}
-
 static int __xuiTreeViewInvalidateHoverRows(xui_widget pWidget, xui_tree_view_data_t* pData, int iOldHover, int iNewHover)
 {
-	int iRet;
-
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pData->pViewport == NULL ) {
 		return __xuiTreeViewInvalidateRows(pWidget, pData);
 	}
-	iRet = __xuiTreeViewInvalidateViewportRow(pData, iOldHover);
-	if ( iRet == XUI_OK ) {
-		iRet = __xuiTreeViewInvalidateViewportRow(pData, iNewHover);
-	}
-	return iRet;
+	return xuiFixedRowInvalidatePair(pData->pViewport, pData->pFrame,
+		pData->iVisibleCount, pData->fItemHeight, iOldHover, iNewHover);
 }
 
 /* Thread through parent/sibling indices instead of recursing on tree depth. */
@@ -1254,6 +1209,8 @@ static void __xuiTreeViewNotifySelect(xui_widget pWidget, xui_tree_view_data_t* 
 	}
 }
 
+static void __xuiTreeViewFrameChanged(xui_widget pFrame, float fOffsetX, float fOffsetY, void* pUser);
+
 static int __xuiTreeViewEnsureVisibleIndex(xui_widget pWidget, xui_tree_view_data_t* pData, int iVisible)
 {
 	xui_rect_t tRect;
@@ -1264,11 +1221,8 @@ static int __xuiTreeViewEnsureVisibleIndex(xui_widget pWidget, xui_tree_view_dat
 	if ( (iVisible < 0) || (iVisible >= pData->iVisibleCount) ) {
 		return XUI_OK;
 	}
-	tRect.fX = 0.0f;
-	tRect.fY = (float)iVisible * pData->fItemHeight;
-	tRect.fW = 1.0f;
-	tRect.fH = pData->fItemHeight;
-	return xuiScrollFrameEnsureRectVisible(pData->pFrame, tRect);
+	tRect = xuiFixedRowRect(0, 0, 1, pData->fItemHeight, iVisible, 0);
+	return xuiFixedRowScroll(pWidget, pData->pFrame, 0, &tRect, __xuiTreeViewFrameChanged);
 }
 
 static int __xuiTreeViewSetSelectedVisibleEx(xui_widget pWidget, xui_tree_view_data_t* pData,
@@ -1416,9 +1370,6 @@ static int __xuiTreeViewPointInRect(xui_rect_t tRect, float fX, float fY)
 static int __xuiTreeViewHitWorld(xui_widget pWidget, xui_tree_view_data_t* pData, float fX, float fY)
 {
 	xui_rect_t tViewportWorld;
-	float fOffsetY;
-	float fLocalY;
-	int iVisible;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pViewport == NULL) || (pData->fItemHeight <= 0.0f) ) {
 		return -1;
@@ -1428,17 +1379,7 @@ static int __xuiTreeViewHitWorld(xui_widget pWidget, xui_tree_view_data_t* pData
 	if ( !__xuiTreeViewPointInRect(xuiInternalWidgetVisibleWorldRect(pData->pViewport, tViewportWorld), fX, fY) ) {
 		return -1;
 	}
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	fLocalY = fY - tViewportWorld.fY + fOffsetY;
-	if ( fLocalY < 0.0f ) {
-		return -1;
-	}
-	iVisible = (int)(fLocalY / pData->fItemHeight);
-	if ( (iVisible < 0) || (iVisible >= pData->iVisibleCount) ) {
-		return -1;
-	}
-	return iVisible;
+	return xuiFixedRowHit(pData->pFrame, pData->iVisibleCount, pData->fItemHeight, fY - tViewportWorld.fY);
 }
 
 static int __xuiTreeViewSetHover(xui_widget pWidget, xui_tree_view_data_t* pData, int iHover)
@@ -2266,12 +2207,8 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	xui_rect_t tIcon;
 	xui_tree_view_node_t* pNode;
 	float fOffsetY;
-	float fViewportW;
-	float fViewportH;
-	float fY;
 	float fTextX;
 	int iStart;
-	int iEnd;
 	int i;
 	int iNode;
 	int iState;
@@ -2290,28 +2227,23 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	}
 	__xuiTreeViewResolve(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pViewport);
-	fViewportW = __xuiTreeViewMaxFloat(0.0f, tRect.fW);
-	fViewportH = __xuiTreeViewMaxFloat(0.0f, tRect.fH);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
 	tRect = xuiInternalSnapRect(tRect);
 	iRet = xuiInternalDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( (pData->iVisibleCount <= 0) || (tResolved.fItemHeight <= 0.0f) ) {
-		return XUI_OK;
-	}
+	if ( pData->iVisibleCount <= 0 || tResolved.fItemHeight <= 0 || tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_OK;
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	iStart = (int)(fOffsetY / tResolved.fItemHeight);
-	if ( iStart < 0 ) iStart = 0;
-	iEnd = (int)((fOffsetY + fViewportH) / tResolved.fItemHeight) + 2;
-	if ( iEnd > pData->iVisibleCount ) iEnd = pData->iVisibleCount;
-	for ( i = iStart; i < iEnd; i++ ) {
+	double fFirst = (double)fOffsetY / tResolved.fItemHeight;
+	iStart = fFirst >= pData->iVisibleCount ? pData->iVisibleCount : (int)fFirst;
+	for ( i = iStart; i < pData->iVisibleCount; i++ ) {
+		tRow = xuiFixedRowRect(0, 0, tRect.fW, tResolved.fItemHeight, i, fOffsetY);
+		if ( tRow.fY >= tRect.fH ) break;
+		if ( tRow.fY + tRow.fH <= 0 ) continue;
 		bool bRanPainter = false;
 		iNode = pData->arrVisible[i];
 		pNode = &pData->arrNodes[iNode];
-		fY = ((float)i * tResolved.fItemHeight) - fOffsetY;
-		tRow = xuiInternalSnapRect((xui_rect_t){0.0f, fY, fViewportW, tResolved.fItemHeight});
 		iState = 0;
 		if ( pData->iSelectedId == pNode->iId ) iState |= XUI_TREE_ITEM_SELECTED;
 		if ( pData->iHoverVisible == i ) iState |= XUI_TREE_ITEM_HOVER;
@@ -3323,14 +3255,14 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	float fOldScroll = xuiTreeViewGetScroll(pWidget);
-	iRet = xuiTreeViewSetScroll(pWidget, 0.0f);
+	iRet = xuiScrollFrameSetOffset(pData->pFrame, 0, 0.0f);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	iRet = __xuiTreeViewUpdateContentSizeFor(pWidget, pData, pStaged->iVisibleCount, pData->fItemHeight);
 	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	if ( iRet != XUI_OK ) {
 		(void)__xuiTreeViewUpdateContentSize(pWidget, pData);
-		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
+		(void)xuiScrollFrameSetOffset(pData->pFrame, 0, fOldScroll);
 		return iRet;
 	}
 	xrtownershipscope mutation = {0};
@@ -3342,7 +3274,7 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	}
 	if ( iRet != XUI_OK ) {
 		(void)__xuiTreeViewUpdateContentSize(pWidget, pData);
-		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
+		(void)xuiScrollFrameSetOffset(pData->pFrame, 0, fOldScroll);
 		return iRet;
 	}
 	/* IDs present in both publications keep their incarnation, even when
@@ -3374,7 +3306,7 @@ static int __xuiTreeViewPublishNodes(xui_widget pWidget, xui_tree_view_data_t* p
 	__xuiTreeViewClearNodeStorage(&tOld);
 	__xuiTreeViewQueueSplice(pWidget, pData, tOld.iSelectedId, iOldFocusId);
 	int iChange = pData->iChangeCount;
-	if ( bPreserveState ) iRet = xuiTreeViewSetScroll(pWidget, fOldScroll);
+	if ( bPreserveState ) iRet = xuiScrollFrameSetOffset(pData->pFrame, 0, fOldScroll);
 	/* Capture release can synchronously replace the model in drag-leave.
 	 * Finish publishing and restoring scroll before calling out. */
 	if ( __xuiTreeViewWidgetAlive(pWidget, pData) && pData->iChangeCount == iChange )
@@ -3519,7 +3451,7 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	fOldScroll = xuiTreeViewGetScroll(pWidget);
 	iOldVisibleCount = pData->iVisibleCount;
-	iRet = xuiTreeViewSetScroll(pWidget, 0.0f);
+	iRet = xuiScrollFrameSetOffset(pData->pFrame, 0, 0.0f);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	iRet = __xuiTreeViewUpdateContentSizeFor(pWidget, pData, 0,
@@ -3528,7 +3460,7 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 	if ( iRet != XUI_OK ) {
 		(void)__xuiTreeViewUpdateContentSizeFor(pWidget, pData,
 			iOldVisibleCount, pData->fItemHeight);
-		(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
+		(void)xuiScrollFrameSetOffset(pData->pFrame, 0, fOldScroll);
 		return iRet;
 	}
 	if ( pData->tValues.arrValues != NULL ) {
@@ -3543,7 +3475,7 @@ static int __xuiTreeViewClearOperation(xui_widget pWidget, xui_tree_view_values_
 		}
 		if ( iRet != XUI_OK ) {
 			(void)__xuiTreeViewUpdateContentSize(pWidget, pData);
-			(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
+			(void)xuiScrollFrameSetOffset(pData->pFrame, 0, fOldScroll);
 			return iRet;
 		}
 	}
@@ -4046,7 +3978,7 @@ XUI_API int xuiTreeViewSetScroll(xui_widget pWidget, float fOffsetY)
 {
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
 	if ( (pData == NULL) || (pData->pFrame == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiScrollFrameSetOffset(pData->pFrame, 0.0f, fOffsetY);
+	return xuiFixedRowScroll(pWidget, pData->pFrame, fOffsetY, NULL, __xuiTreeViewFrameChanged);
 }
 
 XUI_API float xuiTreeViewGetScroll(xui_widget pWidget)
@@ -4142,15 +4074,14 @@ static int __xuiTreeViewRevealHidden(xui_widget pWidget, xui_tree_view_data_t* p
 		iNewVisibleCount, pData->fItemHeight);
 	if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iChangeCount != iChange ) goto stale;
 	if ( iRet == XUI_OK ) {
-		tTarget = (xui_rect_t){0.0f, (float)tReveal.iTarget * pData->fItemHeight,
-			1.0f, pData->fItemHeight};
+		tTarget = xuiFixedRowRect(0, 0, 1, pData->fItemHeight, tReveal.iTarget, 0);
 		iRet = xuiScrollFrameEnsureRectVisible(pData->pFrame, tTarget);
 		if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iChangeCount != iChange ) goto stale;
 	}
 	if ( iRet != XUI_OK ) {
 		(void)__xuiTreeViewUpdateContentSize(pWidget, pData);
 		if ( __xuiTreeViewWidgetAlive(pWidget, pData) && pData->iChangeCount == iChange ) {
-			(void)xuiTreeViewSetScroll(pWidget, fOldScroll);
+			(void)xuiScrollFrameSetOffset(pData->pFrame, 0, fOldScroll);
 		}
 		goto cleanup;
 	}
@@ -4360,29 +4291,23 @@ XUI_API xui_rect_t xuiTreeViewGetItemRect(xui_widget pWidget, int iVisible)
 	if ( (pData == NULL) || (iVisible < 0) || (iVisible >= pData->iVisibleCount) ) {
 		return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	}
-	tViewport = xuiTreeViewGetViewportRect(pWidget);
+	tViewport = __xuiTreeViewViewportRectLocal(pWidget, pData);
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	return (xui_rect_t){tViewport.fX, tViewport.fY + (float)iVisible * pData->fItemHeight - fOffsetY, tViewport.fW, pData->fItemHeight};
+	return xuiFixedRowRect(tViewport.fX, tViewport.fY, tViewport.fW,
+		pData->fItemHeight, iVisible, fOffsetY);
 }
 
 XUI_API int xuiTreeViewGetItemAt(xui_widget pWidget, float fX, float fY)
 {
 	xui_tree_view_data_t* pData;
 	xui_rect_t tViewport;
-	float fOffsetY;
-	float fLocalY;
-	int iVisible;
 
 	pData = __xuiTreeViewGetData(pWidget);
 	if ( (pData == NULL) || (pData->fItemHeight <= 0.0f) ) return -1;
-	tViewport = xuiTreeViewGetViewportRect(pWidget);
+	tViewport = __xuiTreeViewViewportRectLocal(pWidget, pData);
 	if ( !__xuiTreeViewPointInRect(tViewport, fX, fY) ) return -1;
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	fLocalY = fY - tViewport.fY + fOffsetY;
-	iVisible = (int)(fLocalY / pData->fItemHeight);
-	return (iVisible >= 0 && iVisible < pData->iVisibleCount) ? iVisible : -1;
+	return xuiFixedRowHit(pData->pFrame, pData->iVisibleCount, pData->fItemHeight, fY - tViewport.fY);
 }
 
 XUI_API int xuiTreeViewHitTest(xui_widget pWidget, float fX, float fY, int* pNodeId)

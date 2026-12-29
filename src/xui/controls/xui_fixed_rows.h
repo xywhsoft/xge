@@ -1,0 +1,74 @@
+#ifndef XUI_FIXED_ROWS_H
+#define XUI_FIXED_ROWS_H
+
+#include "xui_internal.h"
+
+/* Round the same boundary for both neighbours. Subtract scroll in double
+ * before snapping so large virtual indices keep their low pixels. */
+static inline int xuiFixedRowEdge(int i, float fHeight, float fOffset)
+{
+	double fEdge = (double)i * fHeight - fOffset + 0.5;
+	int iEdge = (int)fEdge;
+	return iEdge - (iEdge > fEdge);
+}
+
+static inline xui_rect_t xuiFixedRowRect(int x, int y, int w, float fHeight, int i, float fOffset)
+{
+	int iTop = xuiFixedRowEdge(i, fHeight, fOffset);
+	return (xui_rect_t){x, y + iTop, w, xuiFixedRowEdge(i + 1, fHeight, fOffset) - iTop};
+}
+
+/* Heights are at least one pixel. Rounding can move the hit by one row. */
+static inline int xuiFixedRowHit(xui_widget pFrame, int iCount, float fHeight, float fY)
+{
+	float fOffset = 0;
+	if ( !pFrame || iCount <= 0 || fHeight < 1 || fY < 0 ) return -1;
+	(void)xuiScrollFrameGetOffset(pFrame, NULL, &fOffset);
+	double fIndex = ((double)fY + fOffset) / fHeight;
+	int i = fIndex >= iCount ? iCount : (int)fIndex;
+	if ( (double)fY < xuiFixedRowEdge(i, fHeight, fOffset) ) --i;
+	else if ( i < iCount && (double)fY >= xuiFixedRowEdge(i + 1, fHeight, fOffset) ) ++i;
+	return i < iCount ? i : -1;
+}
+
+static inline int xuiFixedRowInvalidatePair(xui_widget pViewport, xui_widget pFrame,
+	int iCount, float fHeight, int iOld, int iNew)
+{
+	xui_rect_t tView = xuiWidgetGetRect(pViewport);
+	float fOffset = 0;
+	if ( fHeight <= 0 || tView.fW <= 0 || tView.fH <= 0 ) return XUI_OK;
+	(void)xuiScrollFrameGetOffset(pFrame, NULL, &fOffset);
+	tView.fX = tView.fY = 0;
+	for ( int j = 0; j < 2; ++j ) {
+		int i = j ? iNew : iOld;
+		if ( i < 0 || i >= iCount ) continue;
+		xui_rect_t tRow = xuiFixedRowRect(0, 0, tView.fW, fHeight, i, fOffset);
+		tRow = xuiInternalRectIntersect(tRow, tView);
+		if ( tRow.fH <= 0 ) continue;
+		int iRet = xuiWidgetInvalidateRect(pViewport, tRow, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	return XUI_OK;
+}
+
+/* Explicit frame requests can cancel a drag and call out, but do not send
+ * the scroll notification that normally refreshes the row cache. */
+static inline int xuiFixedRowScroll(xui_widget pWidget, xui_widget pFrame,
+	float fOffset, const xui_rect_t* pReveal, xui_scroll_frame_change_proc onChange)
+{
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	float fBefore, fAfter;
+	int iRet = xuiScrollFrameGetOffset(pFrame, NULL, &fBefore);
+	if ( iRet != XUI_OK ) return iRet;
+	xuiInternalOperationEnter(pContext);
+	iRet = pReveal ? xuiScrollFrameEnsureRectVisible(pFrame, *pReveal) :
+		xuiScrollFrameSetOffset(pFrame, 0, fOffset);
+	if ( iRet == XUI_OK && !xuiInternalContextDestroyPending(pContext) &&
+	     xuiInternalWidgetIsValid(pWidget) && xuiInternalWidgetIsValid(pFrame) &&
+	     xuiScrollFrameGetOffset(pFrame, NULL, &fAfter) == XUI_OK && fBefore != fAfter )
+		onChange(pFrame, 0, fAfter, pWidget);
+	xuiInternalOperationLeave(pContext);
+	return iRet;
+}
+
+#endif

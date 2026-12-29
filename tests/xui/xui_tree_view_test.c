@@ -68,12 +68,13 @@ static int __xuiTreeViewRenderItem(xui_widget pWidget, int iNodeId, int iVisible
 {
 	int* pCount;
 
-	(void)pWidget;
 	(void)iNodeId;
-	(void)iVisible;
 	(void)pNode;
 	(void)pDraw;
-	(void)tRect;
+	xui_rect_t tView = xuiTreeViewGetViewportRect(pWidget);
+	xui_rect_t tItem = xuiTreeViewGetItemRect(pWidget, iVisible);
+	if ( tRect.fY + tRect.fH <= 0 || tRect.fY >= tView.fH ||
+	     tRect.fY + tView.fY != tItem.fY || tRect.fH != tItem.fH ) return XUI_ERROR_INVALID_STATE;
 	(void)iState;
 	pCount = (int*)pUser;
 	if ( pCount != NULL ) {
@@ -252,7 +253,7 @@ static int __xuiTreeViewDecorationHitRegression(xui_context pContext, xui_widget
 		float fExpanderX;
 		float fY;
 		int iSelectCount;
-		XUI_TEST_CHECK(xuiTreeViewSetMetrics(pTree, 22.0f, arrIndent[j], 8.0f, 1.0f) == XUI_OK &&
+		XUI_TEST_CHECK(xuiTreeViewSetMetrics(pTree, j ? 22.5f : 22.0f, arrIndent[j], 8.0f, 1.0f) == XUI_OK &&
 			xuiTreeViewSetNodes(pTree, arrNodes, 24) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
 			xuiTreeViewSetSelected(pTree, -1) == XUI_OK && xuiTreeViewSetScroll(pTree, 181.0f) == XUI_OK,
 			"layout a scrolled tree with a collapsed checkable branch");
@@ -274,11 +275,24 @@ static int __xuiTreeViewDecorationHitRegression(xui_context pContext, xui_widget
 			xuiTreeViewHitTest(pTree, fLocalX, -1.0f, &iNodeId) == XUI_TREE_VIEW_HIT_NONE && iNodeId == -1,
 			"query classifies labels and misses without mutating selection");
 
+		if ( j ) {
+			xui_rect_t tNext = xuiTreeViewGetItemRect(pTree, 11);
+			float fEdge = xuiTreeViewGetViewportRect(pTree).fY + 67.0f;
+			float fCheck = fLocalX + 19.0f;
+			XUI_TEST_CHECK(tItem.fY + tItem.fH == fEdge && tNext.fY == fEdge &&
+				xuiTreeViewGetItemAt(pTree, fCheck, fEdge - 0.25f) == 10 &&
+				xuiTreeViewGetItemAt(pTree, fCheck, fEdge) == 11 &&
+				xuiTreeViewHitTest(pTree, fCheck, fEdge - 0.25f, &iNodeId) == XUI_TREE_VIEW_HIT_CHECKBOX &&
+				iNodeId == 4110, "fractional rows share one rounded boundary for paint and hit testing");
+			fY = tWorld.fY + fEdge - 0.25f;
+		}
+
 		/* The checkbox starts 19 px after the disclosure origin; its label starts at 37 px. */
 		XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fExpanderX + 19.0f, fY) == XUI_OK &&
 			xuiTreeViewGetNodeChecked(pTree, 4110) && !xuiTreeViewGetNodeExpanded(pTree, 4110) &&
 			xuiTreeViewGetSelected(pTree) == -1 && xuiGetPointerCapture(pContext) == NULL,
 			"checkbox left edge checks without expanding or selecting the branch");
+		fY = tWorld.fY + fLocalY;
 		XUI_TEST_CHECK(__xuiTreeViewClick(pContext, fExpanderX + 38.0f, fY) == XUI_OK &&
 			xuiTreeViewGetSelected(pTree) == 4110 && xuiTreeViewGetSelectCount(pTree) == iSelectCount + 1 &&
 			xuiTreeViewGetNodeChecked(pTree, 4110) && !xuiTreeViewGetNodeExpanded(pTree, 4110),
@@ -440,8 +454,8 @@ static int __xuiTreeViewModalRegression(xui_context pContext, xui_widget pTree,
 	xui_msgbox_desc_t tDesc = {.iSize = sizeof(tDesc), .sTitle = "TreeView scale",
 		.sMessage = "Modal over an 18,000-row tree", .iButtons = XUI_MSGBOX_BUTTON_OK,
 		.bHasModal = 1, .bModal = 1};
-	xui_render_stats_t tStats;
-	xui_render_stats_t tBefore;
+	xui_render_stats_t tStats = {.iSize = sizeof(tStats)};
+	xui_render_stats_t tBefore = {.iSize = sizeof(tBefore)};
 	int iSelected = xuiTreeViewGetSelected(pTree);
 	int iFocus = xuiTreeViewGetFocusIndex(pTree);
 	int iSelectCount = xuiTreeViewGetSelectCount(pTree);
@@ -1229,6 +1243,22 @@ int main(void)
 		XUI_TEST_CHECK(bKeyboard && bClipping, "tree keyboard and clipping regressions");
 	}
 	XUI_TEST_CHECK(__xuiTreeViewDecorationHitRegression(pContext, pTree), "tree decoration hit regressions");
+	iRenderCount = 0;
+	XUI_TEST_CHECK(__xuiTreeViewRender(pContext, pTarget) == XUI_OK && iRenderCount > 0,
+		"paint only visible rows at their reported bounds");
+	iRenderCount = 0;
+	XUI_TEST_CHECK(xuiTreeViewSetScroll(pTree, 0) == XUI_OK && xuiUpdate(pContext, 0.016f) == XUI_OK &&
+		__xuiTreeViewRender(pContext, pTarget) == XUI_OK && iRenderCount > 0,
+		"programmatic scroll refreshes cached tree rows");
+	iRenderCount = 0;
+	XUI_TEST_CHECK(xuiTreeViewEnsureVisible(pTree, 4123) == XUI_OK &&
+		__xuiTreeViewRender(pContext, pTarget) == XUI_OK && iRenderCount > 0,
+		"revealing a row also refreshes the viewport");
+	iRenderCount = 0;
+	XUI_TEST_CHECK(xuiTreeViewSetScroll(pTree, xuiTreeViewGetScroll(pTree)) == XUI_OK &&
+		xuiTreeViewEnsureVisible(pTree, 4123) == XUI_OK &&
+		__xuiTreeViewRender(pContext, pTarget) == XUI_OK && iRenderCount == 0,
+		"unchanged scroll and reveal reuse the viewport");
 
 cleanup:
 	if ( pContext != NULL ) {
