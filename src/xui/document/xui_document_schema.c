@@ -50,36 +50,9 @@ uint32_t doc_effective_alignment(const doc_state* state, const doc_node* node)
  * cells are stored once, at their upper-left position. */
 static int doc_validate_table(doc_state* s, doc_node* table)
 {
-    uint16_t occupied[1024] = {0};
-    uint64_t row_index, row_count = doc_seq_size(table->children);
-    unsigned width = 0;
-    for (row_index = 0; row_index < row_count; row_index++) {
-        doc_node* row = doc_index_get(s->index, doc_seq_get_id(table->children, row_index));
-        uint64_t cell_index;
-        unsigned column = 0, k;
-        if (!row || row->kind != XUI_DOC_ROW) return XUI_DOC_ERROR_SCHEMA;
-        for (cell_index = 0; cell_index < doc_seq_size(row->children); cell_index++) {
-            doc_node* cell = doc_index_get(s->index, doc_seq_get_id(row->children, cell_index));
-            unsigned w, h;
-            if (!cell || cell->kind != XUI_DOC_CELL) return XUI_DOC_ERROR_SCHEMA;
-            w = cell->attrs->iColumnSpan; h = cell->attrs->iRowSpan;
-            if (!w || !h || h > row_count - row_index) return XUI_DOC_ERROR_SCHEMA;
-            while (column < 1024 && occupied[column]) column++;
-            if (w > 1024 - column) return XUI_DOC_ERROR_LIMIT;
-            for (k = 0; k < w; k++) {
-                if (occupied[column + k]) return XUI_DOC_ERROR_SCHEMA;
-                occupied[column + k] = (uint16_t)h;
-            }
-            column += w;
-        }
-        /* Earlier spans already fit the first row. Only new cells can widen it. */
-        if (!row_index) width = column;
-        if (!width || column > width) return XUI_DOC_ERROR_SCHEMA;
-        for (k = 0; k < width; k++) {
-            if (!occupied[k]) return XUI_DOC_ERROR_SCHEMA;
-            occupied[k]--;
-        }
-    }
+    uint32_t width;
+    int result = doc_table_validate_grid(s, table, &width);
+    if (result != XUI_OK) return result;
     if (table->column_widths) {
         unsigned column;
         if (table->column_widths->size != (uint64_t)width * sizeof(float)) return XUI_DOC_ERROR_SCHEMA;
@@ -144,24 +117,28 @@ int doc_schema_validate_transaction(xui_document_transaction t)
 {
     uint64_t i, last_table = 0;
     if (t->draft->profile == XUI_DOCUMENT_MARKDOWN) return XUI_OK;
-    /* Local text edits do not scan the tree. Only touched tables need a grid
-     * check; temporary ragged rows are allowed inside a transaction. */
+    /* Only row/cell membership and cell spans affect the grid. A move
+     * records both parents. Editing the contents of a cell touches neither. */
     for (i = 0; i < t->count; i++) {
         const xui_doc_operation_t* op = &t->ops[i];
-        uint64_t candidates[3] = {op->iNodeId, op->iParentId, op->iOtherNodeId};
-        unsigned k;
-        if (!(op->iFlags & (XUI_DOC_CHANGE_STRUCTURE | XUI_DOC_CHANGE_STYLE))) continue;
-        for (k = 0; k < 3; k++) {
-            doc_node* n = doc_index_get(t->draft->index, candidates[k]);
-            for (; n; n = doc_index_get(t->draft->index, n->parent)) {
-                if (n->kind == XUI_DOC_TABLE) {
-                    int result;
-                    if (last_table == n->id) break;
-                    last_table = n->id;
-                    result = doc_validate_table(t->draft, n);
-                    if (result != XUI_OK) return result;
-                }
-            }
+        uint64_t parent = op->iParentId;
+        if (op->iFlags & XUI_DOC_CHANGE_STYLE) {
+            doc_node* cell = doc_index_get(t->draft->index, op->iNodeId);
+            if (!cell || cell->kind != XUI_DOC_CELL) continue;
+            doc_node* before = doc_index_get(t->base->index, cell->id);
+            if (before && cell->attrs->iRowSpan == before->attrs->iRowSpan &&
+                cell->attrs->iColumnSpan == before->attrs->iColumnSpan) continue;
+            parent = cell->parent;
+        } else if (!(op->iFlags & XUI_DOC_CHANGE_STRUCTURE)) continue;
+        /* Like the moved node itself, its destination is checked first. */
+        unsigned parents = op->iKind == XUI_DOC_OP_MOVE ? 2 : 1;
+        for (; parents; parents--) {
+            doc_node* n = doc_index_get(t->draft->index, parents == 2 ? op->iOtherNodeId : parent);
+            if (n && n->kind == XUI_DOC_ROW) n = doc_index_get(t->draft->index, n->parent);
+            if (!n || n->kind != XUI_DOC_TABLE || last_table == n->id) continue;
+            last_table = n->id;
+            int result = doc_validate_table(t->draft, n);
+            if (result != XUI_OK) return result;
         }
     }
     return XUI_OK;

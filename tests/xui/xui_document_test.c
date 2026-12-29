@@ -254,6 +254,22 @@ static void persistence_and_schema(void)
     insert(t, 1, XUI_DOC_EXTENSION, "{\"unknown-extension\":true}");
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
     roundtrip(d);
+    /* A single row stays rectangular in either direction. Only the other
+     * table becomes ragged, so both ends of a move must be checked. */
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    uint64_t single = insert(t, insert(t, 1, XUI_DOC_TABLE, NULL), XUI_DOC_ROW, NULL);
+    uint64_t other = insert(t, single, XUI_DOC_CELL, NULL);
+    insert(t, single, XUI_DOC_CELL, NULL);
+    CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
+    for (int reverse = 0; reverse < 2; reverse++) {
+        CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+        CHECK(xuiDocumentTxnMoveNode(t, reverse ? other : c2, reverse ? r1 : single, 0) == XUI_OK);
+        CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_DOC_ERROR_SCHEMA); xuiDocumentTxnRelease(t);
+    }
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    CHECK(xuiDocumentTxnGetNode(t, c1, &info) == XUI_OK); info.tAttributes.iRowSpan = 1;
+    CHECK(xuiDocumentTxnSetAttributes(t, c1, &info.tAttributes) == XUI_OK);
+    CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_DOC_ERROR_SCHEMA); xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     CHECK(xuiDocumentTxnDeleteNode(t, c3) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_DOC_ERROR_SCHEMA); xuiDocumentTxnRelease(t);
@@ -744,6 +760,10 @@ static void table_matrix_clear(void)
     CHECK(result == XUI_DOC_ERROR_SCHEMA && !first);
     CHECK(xuiDocumentTxnCommit(t, NULL) == result); xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentGetRevision(d) == revision);
+    /* The anchor of this selection's merged cell is above the selected row. */
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
+    CHECK(xuiDocumentTxnClearTableMatrix(t, table, 1, 1, 1, 1, &first) == XUI_DOC_ERROR_SCHEMA && !first);
+    xuiDocumentTxnRelease(t);
     CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     CHECK(xuiDocumentTxnClearTableMatrix(t, table, 0, 0, 2, 3, &first) == XUI_OK);
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
@@ -2969,6 +2989,10 @@ static void table_column_width_failures(void)
             if (mode) {
                 CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
                 CHECK(xuiDocumentTxnSetTableColumnWidth(t, table, 0, 35) == XUI_OK);
+                /* Rechecking a draft for an unchanged width needs no temporary grid. */
+                allocator.remaining = 0;
+                CHECK(xuiDocumentTxnSetTableColumnWidth(t, table, 0, 35) == XUI_OK);
+                allocator.remaining = -1;
                 CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
             }
             CHECK(xuiDocumentAcquireSnapshot(d, &snapshot) == XUI_OK);

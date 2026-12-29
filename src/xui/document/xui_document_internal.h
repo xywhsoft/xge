@@ -523,6 +523,7 @@ uint32_t doc_effective_alignment(const doc_state*, const doc_node*);
 int doc_schema_validate(doc_state*);
 int doc_schema_validate_transaction(xui_document_transaction);
 int doc_schema_depth(doc_state*, uint64_t, unsigned);
+int doc_table_validate_grid(doc_state*, const doc_node*, uint32_t* columns);
 uint32_t doc_table_column_count(const doc_state*, const doc_node*);
 float doc_table_column_width(const doc_node*, uint32_t);
 int doc_table_set_column_width(xui_document_transaction, uint64_t table, uint32_t column,
