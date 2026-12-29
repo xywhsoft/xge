@@ -187,12 +187,31 @@ int main(void)
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pRoot != NULL), "root create failed");
 	iRet = xuiWidgetCreate(pContext, &pChild);
 	XUI_TEST_CHECK((iRet == XUI_OK) && (pChild != NULL), "child create failed");
-	iRet = xuiSetRootWidget(pContext, pRoot);
-	XUI_TEST_CHECK(iRet == XUI_OK, "root set failed");
 	iRet = xuiWidgetAddChild(pRoot, pChild);
 	XUI_TEST_CHECK(iRet == XUI_OK, "child add failed");
 	iRet = xuiWidgetAddStyleClass(pRoot, "accented");
 	XUI_TEST_CHECK(iRet == XUI_OK, "root inherited class add failed");
+
+	/* An invalid token on a detached parent fails after the child copied its defaults. */
+	iHashBefore = xuiWidgetGetStyleHash(pChild);
+	tValue = __xuiTestString("not a color");
+	XUI_TEST_CHECK(xuiStyleSetToken(pContext, "accent.primary", &tValue) == XUI_OK, "stage incompatible token");
+	{
+		xallocationbudget* pBudget = NULL;
+		xallocationscope tScope = {0};
+		xallocationbudgetinfo tUsage = {.Size = sizeof(tUsage)};
+		XUI_TEST_CHECK(xrtAllocationBudgetCreate(65536, &pBudget), "style allocation budget");
+		int bEntered = xrtAllocationBudgetEnter(pBudget, &tScope);
+		iRet = bEntered ? xuiWidgetResolveStyle(pChild) : XUI_ERROR;
+		int bMeasured = bEntered && xrtAllocationBudgetLeave(&tScope) && xrtAllocationBudgetInfo(pBudget, &tUsage);
+		xrtAllocationBudgetFree(pBudget);
+		XUI_TEST_CHECK(bMeasured && iRet == XUI_ERROR_INVALID_ARGUMENT && tUsage.PeakBytes > 0 &&
+		               !tUsage.LiveCount && xuiWidgetGetStyleHash(pChild) == iHashBefore, "failed parent resolution leaked or replaced child style");
+	}
+	tValue = __xuiTestColor(XUI_COLOR_RGBA(8, 120, 220, 255));
+	XUI_TEST_CHECK(xuiStyleSetToken(pContext, "accent.primary", &tValue) == XUI_OK, "restore accent token");
+	iRet = xuiSetRootWidget(pContext, pRoot);
+	XUI_TEST_CHECK(iRet == XUI_OK, "root set failed");
 
 	iRet = xuiWidgetSetStyleName(pChild, "headline");
 	XUI_TEST_CHECK(iRet == XUI_OK, "style name set failed");
