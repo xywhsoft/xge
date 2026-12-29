@@ -56,7 +56,7 @@ static xui_widget make_navigation(xui_context c,int k)
 static void navigation_lifetimes(void)
 {
     for(int k=0;k<5;++k)for(int behavior=NAV_KEEP;behavior<=NAV_NEST;++behavior){
-        xui_context c=NULL;assert(xuiCreate(&c)==XUI_OK);xui_widget w=make_navigation(c,k);
+        xui_context c=control_context();xui_widget w=make_navigation(c,k);
         Owner owner={.refs=1,.context=c,.action=behavior};NavigationUser user={0xCE12U,&owner,k,NULL};xui_callback_owner_t ref=descriptor(&owner);
         assert(install_navigation(w,k,&user,&ref)==XUI_OK);
         if(behavior==NAV_NEST){user.peer=make_navigation(c,k);assert(install_navigation(user.peer,k,&user,&ref)==XUI_OK);}
@@ -67,10 +67,9 @@ static void navigation_lifetimes(void)
 }
 static void navigation_warm(void)
 {
-    xui_context c=NULL;assert(xuiCreate(&c)==XUI_OK);Owner owner={.refs=1,.context=c,.action=NAV_KEEP};NavigationUser users[5];xui_widget widgets[5];xui_callback_owner_t ref=descriptor(&owner);
+    xui_context c=control_context();Owner owner={.refs=1,.context=c,.action=NAV_KEEP};NavigationUser users[5];xui_widget widgets[5];xui_callback_owner_t ref=descriptor(&owner);
     for(int k=0;k<5;++k){widgets[k]=make_navigation(c,k);users[k]=(NavigationUser){0xCE12U,&owner,k,NULL};assert(install_navigation(widgets[k],k,&users[k],&ref)==XUI_OK);}
-    xrtownershipscope freeze={0};unsigned edges=0;assert(xrtOwnershipFreezeTryBegin(&freeze));
-    assert(xuiContextTraceOwnership(c,visit,&edges) && edges==5);assert(xrtOwnershipScopeEnd(&freeze));
+    check_widget_owners(&owner,5);
     for(int k=0;k<5;++k){assert(fire_navigation(widgets[k],k,0)==XUI_OK);assert(fire_navigation(widgets[k],k,1)==XUI_OK);}
     unsigned calls=owner.calls;xmemdebugsnapshot a,b;xrtMemDebugSnapshot(&a);
     for(unsigned n=0;n<200;++n)for(int k=0;k<5;++k)assert(fire_navigation(widgets[k],k,n)==XUI_OK);
@@ -80,7 +79,7 @@ static void navigation_warm(void)
 static void navigation_failures(void)
 {
     for(int k=0;k<5;++k){
-        xui_context c=NULL;assert(xuiCreate(&c)==XUI_OK);xui_widget w=make_navigation(c,k);Owner owner={.refs=1,.context=c,.action=NAV_KEEP};NavigationUser user={0xCE12U,&owner,k,NULL};xui_callback_owner_t ref=descriptor(&owner);
+        xui_context c=control_context();xui_widget w=make_navigation(c,k);Owner owner={.refs=1,.context=c,.action=NAV_KEEP};NavigationUser user={0xCE12U,&owner,k,NULL};xui_callback_owner_t ref=descriptor(&owner);
         for(int point=0;point<2;++point){assert(xrtMemDebugFailAfter(point));assert(install_navigation(w,k,&user,&ref)==XUI_ERROR_OUT_OF_MEMORY);assert(xrtMemDebugFailAfter(-1));xrtClearError();assert(owner.refs==1 && !w->pEventOwners);}
         assert(install_navigation(w,k,&user,&ref)==XUI_OK);owner.failHold=true;
         xui_call_scope_t scope={0};assert(xuiCallScopeBegin(c,&scope)==XUI_OK);int result=fire_navigation(w,k,0);assert(result==XUI_OK || result==XUI_ERROR_CALLBACK_FAILED);

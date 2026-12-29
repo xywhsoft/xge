@@ -177,24 +177,12 @@ static void public_frame_failures(void)
         xuiDestroy(c);assert(drop(&owner) && drop(&peer));
     }
 }
-typedef struct { xrtownershipref group; unsigned groupEdges, callbacks; } owner_edges;
-static bool trace_widget_owner(xrtownershipref ref, void* user)
-{
-    owner_edges* edges=user;
-    if(ref.Ops==edges->group.Ops && ref.Data==edges->group.Data) {
-        ++edges->groupEdges;
-        return true;
-    }
-    return visit(ref,&edges->callbacks);
-}
 static void graph_and_warm(void)
 {
     xui_context c=NULL;xui_widget w=NULL;create(&c,&w);
     Owner owner={.refs=1,.context=c,.action=BASE_KEEP};User users[6];xui_callback_owner_t ref=descriptor(&owner);
     for(int slot=0;slot<6;++slot){users[slot]=(User){0xCE11U,&owner,slot};assert(install(w,slot,&users[slot],&ref)==XUI_OK);}
-    xrtownershipscope freeze={0};owner_edges edges={.group=xuiInternalGroupOwnership(xuiInternalContextGroup(c))};
-    assert(xrtOwnershipFreezeTryBegin(&freeze));
-    assert(xuiContextTraceOwnership(c,trace_widget_owner,&edges) && edges.callbacks==6 && edges.groupEdges==1);assert(xrtOwnershipScopeEnd(&freeze));
+    check_widget_owners(&owner,6);
     xmemdebugsnapshot a,b;xrtMemDebugSnapshot(&a);
     for(unsigned i=0;i<200;++i)for(int slot=0;slot<6;++slot)fire(c,w,slot);
     xrtMemDebugSnapshot(&b);assert(a.AllocCount==b.AllocCount && a.FreeCount==b.FreeCount && a.ReallocCount==b.ReallocCount);

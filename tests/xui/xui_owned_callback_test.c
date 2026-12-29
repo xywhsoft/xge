@@ -1,4 +1,5 @@
 #include "src/xui/core/xui_internal.h"
+#include "src/xui/core/xui_resource_group.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -128,6 +129,34 @@ static void failures(void)
 }
 static bool visit(xrtownershipref ref,void* raw)
 {unsigned* count=raw;assert(ref.Ops==&ops && ref.Data);++*count;return true;}
+static inline xui_context control_context(void)
+{
+    xui_context c=NULL;
+    xui_context_desc_t desc; xuiContextDescDefault(&desc);
+    desc.iSystemFontPolicy=XUI_SYSTEM_FONT_DISABLED;
+    assert(xuiCreateEx(&desc,&c)==XUI_OK && xuiInputViewport(c,240,48)==XUI_OK);
+    return c;
+}
+typedef struct { xrtownershipref group; Owner* owner; unsigned groupEdges, callbacks; } owner_edges;
+static bool trace_widget_owner(xrtownershipref ref, void* user)
+{
+    owner_edges* edges=user;
+    if(ref.Ops==edges->group.Ops && ref.Data==edges->group.Data) {
+        ++edges->groupEdges;
+        return true;
+    }
+    assert(ref.Data==edges->owner);
+    return visit(ref,&edges->callbacks);
+}
+static inline void check_widget_owners(Owner* owner,unsigned expected)
+{
+    xui_context c=owner->context;
+    owner_edges edges={.group=xuiInternalGroupOwnership(xuiInternalContextGroup(c)),.owner=owner};
+    xrtownershipscope freeze={0};assert(xrtOwnershipFreezeTryBegin(&freeze));
+    assert(xuiContextTraceOwnership(c,trace_widget_owner,&edges));
+    assert(edges.callbacks==expected && edges.groupEdges==1);
+    assert(xrtOwnershipScopeEnd(&freeze));
+}
 static void graph(void)
 {
     xui_context context=NULL;xui_widget widget=NULL;create(&context,&widget);

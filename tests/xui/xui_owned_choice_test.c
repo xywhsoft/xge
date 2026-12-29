@@ -54,7 +54,7 @@ static xui_widget make_choice(xui_context c,int k)
 static void choice_lifetimes(void)
 {
     for(int k=0;k<8;++k)for(int behavior=CHOICE_KEEP;behavior<=CHOICE_NEST;++behavior){
-        xui_context c=NULL;assert(xuiCreate(&c)==XUI_OK);xui_widget w=make_choice(c,k);
+        xui_context c=control_context();xui_widget w=make_choice(c,k);
         Owner owner={.refs=1,.context=c,.action=behavior};ChoiceUser user={0xCE11U,&owner,k,NULL};xui_callback_owner_t ref=descriptor(&owner);
         assert(install_choice(w,k,&user,&ref)==XUI_OK);
         if(behavior==CHOICE_NEST){user.peer=make_choice(c,k);assert(install_choice(user.peer,k,&user,&ref)==XUI_OK);}
@@ -65,10 +65,9 @@ static void choice_lifetimes(void)
 }
 static void choice_graph_warm(void)
 {
-    xui_context c=NULL;assert(xuiCreate(&c)==XUI_OK);Owner owner={.refs=1,.context=c,.action=CHOICE_KEEP};ChoiceUser users[8];xui_widget widgets[8];xui_callback_owner_t ref=descriptor(&owner);
+    xui_context c=control_context();Owner owner={.refs=1,.context=c,.action=CHOICE_KEEP};ChoiceUser users[8];xui_widget widgets[8];xui_callback_owner_t ref=descriptor(&owner);
     for(int k=0;k<8;++k){widgets[k]=make_choice(c,k);users[k]=(ChoiceUser){0xCE11U,&owner,k,NULL};assert(install_choice(widgets[k],k,&users[k],&ref)==XUI_OK);}
-    xrtownershipscope freeze={0};unsigned edges=0;assert(xrtOwnershipFreezeTryBegin(&freeze));
-    assert(xuiContextTraceOwnership(c,visit,&edges) && edges==8);assert(xrtOwnershipScopeEnd(&freeze));
+    check_widget_owners(&owner,8);
     for(int k=0;k<8;++k){assert(fire_choice(widgets[k],k,0)==XUI_OK);assert(fire_choice(widgets[k],k,1)==XUI_OK);}
     unsigned calls=owner.calls;xmemdebugsnapshot a,b;xrtMemDebugSnapshot(&a);
     for(unsigned n=0;n<200;++n)for(int k=0;k<8;++k)assert(fire_choice(widgets[k],k,n)==XUI_OK);
@@ -79,7 +78,7 @@ static void choice_failures(int selected)
 {
     for(int k=0;k<8;++k){
         if(selected>=0 && k!=selected)continue;
-        xui_context c=NULL;assert(xuiCreate(&c)==XUI_OK);xui_widget w=make_choice(c,k);Owner owner={.refs=1,.context=c,.action=CHOICE_KEEP};ChoiceUser user={0xCE11U,&owner,k,NULL};xui_callback_owner_t ref=descriptor(&owner);
+        xui_context c=control_context();xui_widget w=make_choice(c,k);Owner owner={.refs=1,.context=c,.action=CHOICE_KEEP};ChoiceUser user={0xCE11U,&owner,k,NULL};xui_callback_owner_t ref=descriptor(&owner);
         for(int point=0;point<2;++point){assert(xrtMemDebugFailAfter(point));assert(install_choice(w,k,&user,&ref)==XUI_ERROR_OUT_OF_MEMORY);assert(xrtMemDebugFailAfter(-1));xrtClearError();assert(owner.refs==1 && !w->pEventOwners);}
         assert(install_choice(w,k,&user,&ref)==XUI_OK);owner.failHold=true;
         xui_call_scope_t scope={0};assert(xuiCallScopeBegin(c,&scope)==XUI_OK);assert(fire_choice(w,k,0)==XUI_OK);
