@@ -167,27 +167,55 @@ static int doc_view_find_collect(doc_view_data* v, const char* pattern,
     xui_doc_range_t** matches, uint64_t* count)
 {
     uint32_t domain = v->renderer->mode == XUI_DOC_VISUAL ? XUI_DOC_SEMANTIC : XUI_DOC_SOURCE;
-    int result;
+    /* Keep short result sets from the counting pass. Large searches still
+     * allocate exactly once, with no spare capacity retained by the view. */
+    xui_doc_range_t local[4]; int result;
     *matches = NULL; *count = 0;
     result = xuiDocumentSnapshotFindEx(v->renderer->snapshot, domain,
         pattern, bytes, flags, v->find_scope_active ? &v->find_scope : NULL,
-        NULL, 0, count);
+        local, sizeof(local) / sizeof(*local), count);
     if (result != XUI_OK || !*count) return result;
     if (*count > SIZE_MAX / sizeof(**matches)) return XUI_DOC_ERROR_LIMIT;
     *matches = malloc((size_t)*count * sizeof(**matches));
     if (!*matches) return XUI_ERROR_OUT_OF_MEMORY;
+    if (*count <= sizeof(local) / sizeof(*local)) {
+        memcpy(*matches, local, (size_t)*count * sizeof(*local)); return XUI_OK;
+    }
     result = xuiDocumentSnapshotFindEx(v->renderer->snapshot, domain,
         pattern, bytes, flags, v->find_scope_active ? &v->find_scope : NULL,
         *matches, *count, count);
     if (result != XUI_OK) { free(*matches); *matches = NULL; *count = 0; }
     return result;
 }
+static int doc_view_find_bound(const doc_view_data* v, const xui_doc_position_t* boundary,
+    int backward, uint64_t* chosen)
+{
+    int result, order;
+    *chosen = DOC_NONE;
+    /* Search in navigation order. Probe its first match directly so a
+     * search from the start or end of the document stays cheap. */
+    uint64_t low = 0, high = v->find_count;
+    while (low < high) {
+        uint64_t mid = low ? low + (high - low) / 2 : 0;
+        uint64_t index = backward ? v->find_count - 1 - mid : mid;
+        result = doc_position_compare(v->renderer->snapshot->state,
+            backward ? &v->find_matches[index].tCaret : &v->find_matches[index].tAnchor, boundary, &order);
+        if (result != XUI_OK) return result;
+        if (backward ? order <= 0 : order >= 0) { *chosen = index; high = mid; }
+        else low = mid + 1;
+    }
+    return XUI_OK;
+}
 uint64_t doc_view_find_selected(const doc_view_data* v)
 {
     uint64_t i = v->find_active;
     if (i < v->find_count && doc_find_range_equal(&v->find_matches[i], &v->selection)) return i;
-    for (i = 0; i < v->find_count; i++)
+    /* A short scan is cheaper than comparing paths in the document tree. */
+    uint64_t limit = v->find_count < 4096 ? v->find_count : 16;
+    for (i = 0; i < limit; i++)
         if (doc_find_range_equal(&v->find_matches[i], &v->selection)) return i;
+    if (limit < v->find_count && doc_view_find_bound(v, &v->selection.tAnchor, 0, &i) == XUI_OK &&
+        i != DOC_NONE && doc_find_range_equal(&v->find_matches[i], &v->selection)) return i;
     return DOC_NONE;
 }
 static void doc_view_find_store(doc_view_data* v, xui_doc_range_t* matches, uint64_t count)
@@ -1590,18 +1618,8 @@ XUI_API int xuiDocumentViewFindEx(xui_widget widget, const char* pattern,
         result = doc_position_compare(v->renderer->snapshot->state, &v->selection.tAnchor, &v->selection.tCaret, &order);
         if (result != XUI_OK) return result;
         boundary = (backward ? order < 0 : order > 0) ? v->selection.tAnchor : v->selection.tCaret;
-        /* Search in navigation order. Probe its first match directly so a
-         * search from the start or end of the document stays cheap. */
-        uint64_t low = 0, high = v->find_count;
-        while (low < high) {
-            uint64_t mid = low ? low + (high - low) / 2 : 0;
-            uint64_t index = backward ? v->find_count - 1 - mid : mid;
-            result = doc_position_compare(v->renderer->snapshot->state,
-                backward ? &v->find_matches[index].tCaret : &v->find_matches[index].tAnchor, &boundary, &order);
-            if (result != XUI_OK) return result;
-            if (backward ? order <= 0 : order >= 0) { chosen = index; high = mid; }
-            else low = mid + 1;
-        }
+        result = doc_view_find_bound(v, &boundary, backward, &chosen);
+        if (result != XUI_OK) return result;
     }
     if (chosen == DOC_NONE && wrap) chosen = backward ? v->find_count - 1 : 0;
     if (chosen == DOC_NONE) return XUI_ERROR_NOT_FOUND;

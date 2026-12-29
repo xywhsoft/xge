@@ -286,9 +286,9 @@ static int doc_snapshot_find_ex(xui_document_snapshot snapshot, uint32_t domain,
         if (at < first || at > last) { result = XUI_ERROR_INVALID_STATE; goto done_regex; }
         state = xrtRegexMatcherAt(matcher, text, (size_t)(at - first));
     } else state = xrtRegexMatcherFind(matcher, text, 0);
-    int count_only = !rows->allocator && !rows->capacity && !(flags & XUI_DOC_FIND_WHOLE_WORD);
+    int can_count_tail = !rows->allocator && !(flags & XUI_DOC_FIND_WHOLE_WORD);
     for (; state == XREGEX_MATCH; state = xrtRegexMatcherNext(matcher)) {
-        if (count_only) { rows->count++; continue; }
+        if (can_count_tail && rows->count >= rows->capacity) { rows->count++; continue; }
         xregexcapture capture = {0};
         uint64_t begin, end;
         if (!xrtRegexMatcherCapture(matcher, 0, &capture) ||

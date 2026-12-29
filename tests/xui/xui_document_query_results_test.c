@@ -80,10 +80,13 @@ int main(void)
     assert(xuiDocumentTxnReleaseChecked(transaction) == XUI_OK);
     assert(xuiDocumentAcquireSnapshot(document, &snapshot) == XUI_OK);
 
-    xui_doc_range_t prefix;
+    xui_doc_range_t prefix, regex_prefix;
     uint64_t total = 0;
     assert(xuiDocumentSnapshotFind(snapshot, XUI_DOC_SEMANTIC,
         "needle", 6, NULL, &prefix, 1, &total) == XUI_OK && total == 20);
+    assert(xuiDocumentSnapshotFindEx(snapshot, XUI_DOC_SEMANTIC,
+        "need.e", 6, XUI_DOC_FIND_REGEX, NULL, &regex_prefix, 1, &total) == XUI_OK &&
+        total == 20 && regex_prefix.tAnchor.iNodeId == nodes[0] && regex_prefix.tCaret.iOffset == 6);
     xui_document_matches matches = NULL;
     assert(xuiDocumentSnapshotFindOwned(snapshot, XUI_DOC_SEMANTIC,
         "NEEDLE", 6, XUI_DOC_FIND_IGNORE_CASE | XUI_DOC_FIND_WHOLE_WORD, NULL, &matches) == XUI_OK);
