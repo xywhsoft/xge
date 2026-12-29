@@ -20,12 +20,19 @@ enum {
 	XUI_CASCADER_HOVER_POINTER_HIDDEN
 };
 
+_Static_assert(XUI_CASCADER_ITEM_CAPACITY <= UINT8_MAX, "Cascader child offsets must fit in a byte");
+typedef struct xui_cascader_children_t {
+	uint8_t start[XUI_CASCADER_ITEM_CAPACITY + 2];
+	uint8_t item[XUI_CASCADER_ITEM_CAPACITY];
+	uint8_t ordinal[XUI_CASCADER_ITEM_CAPACITY];
+} xui_cascader_children_t;
+
 typedef struct xui_cascader_data_t {
 	xui_widget pPopup;
 	xui_widget pPanel;
 	xui_font pFont;
 	xui_cascader_item_t arrItems[XUI_CASCADER_ITEM_CAPACITY];
-	char* arrItemTextStorage[XUI_CASCADER_ITEM_CAPACITY];
+	xui_cascader_children_t children;
 	xui_cascader_change_proc onChange;
 	void* pChangeUser;
 	int iItemCount;
@@ -214,54 +221,37 @@ static int __xuiCascaderAppendText(char* sDst, size_t iCapacity, int* pOffset,
 	return iCopied == iLength;
 }
 
-static char* __xuiCascaderDuplicateText(const char* sText)
+static void __xuiCascaderClearItemTexts(xui_cascader_data_t* pData)
 {
-	return xuiInternalStringDuplicateNullable(sText);
-}
-
-static void __xuiCascaderFreeTextArray(char** arrTexts)
-{
-	int i;
-
-	if ( arrTexts == NULL ) return;
-	for ( i = 0; i < XUI_CASCADER_ITEM_CAPACITY; i++ ) {
-		xrtFree(arrTexts[i]);
-		arrTexts[i] = NULL;
+	for ( int i = 0; i < pData->iItemCount; ++i ) {
+		xrtFree((void*)pData->arrItems[i].sText);
+		pData->arrItems[i].sText = NULL;
 	}
 }
 
-static void __xuiCascaderClearItemTexts(xui_cascader_data_t* pData)
+/* Parent -1 is the first group. Preserve source order even when a child
+ * precedes its parent, and require unique values only among siblings. */
+static int __xuiCascaderIndexItems(const xui_cascader_item_t* pItems, int iCount,
+	xui_cascader_children_t* pIndex)
 {
-	if ( pData == NULL ) return;
-	__xuiCascaderFreeTextArray(pData->arrItemTextStorage);
-}
-
-static int __xuiCascaderItemsValid(const xui_cascader_item_t* pItems, int iCount)
-{
-	int i;
-	int j;
-	int iDepth;
-	int iItem;
-	int iParent;
-
-	if ( (iCount < 0) || (iCount > XUI_CASCADER_ITEM_CAPACITY) ) return 0;
-	if ( iCount == 0 ) return 1;
-	if ( pItems == NULL ) return 0;
-	for ( i = 0; i < iCount; i++ ) {
-		iParent = pItems[i].iParent;
-		if ( (iParent < -1) || (iParent >= iCount) || (iParent == i) ) return 0;
-		if ( (iParent >= 0) && ((pItems[iParent].iFlags & XUI_CASCADER_ITEM_LEAF) != 0u) ) return 0;
-		for ( j = 0; j < i; j++ ) {
-			if ( (pItems[j].iParent == iParent) && (pItems[j].iValue == pItems[i].iValue) ) return 0;
-		}
-		iDepth = 0;
-		iItem = i;
-		while ( iItem >= 0 ) {
-			if ( iItem >= iCount ) return 0;
-			iDepth++;
-			if ( iDepth > XUI_CASCADER_PATH_CAPACITY ) return 0;
-			iItem = pItems[iItem].iParent;
-		}
+	if ( iCount < 0 || iCount > XUI_CASCADER_ITEM_CAPACITY || (iCount && !pItems) ) return 0;
+	memset(pIndex, 0, sizeof(*pIndex));
+	for ( int i = 0; i < iCount; ++i ) {
+		int iParent = pItems[i].iParent;
+		if ( iParent < -1 || iParent >= iCount || iParent == i ) return 0;
+		if ( iParent >= 0 && (pItems[iParent].iFlags & XUI_CASCADER_ITEM_LEAF) ) return 0;
+		pIndex->ordinal[i] = pIndex->start[iParent + 2]++;
+	}
+	for ( int i = 1; i <= iCount + 1; ++i ) pIndex->start[i] += pIndex->start[i - 1];
+	for ( int i = 0; i < iCount; ++i ) {
+		int iParent = pItems[i].iParent, iFirst = pIndex->start[iParent + 1];
+		int iEnd = iFirst + pIndex->ordinal[i];
+		for ( int j = iFirst; j < iEnd; ++j )
+			if ( pItems[pIndex->item[j]].iValue == pItems[i].iValue ) return 0;
+		pIndex->item[iEnd] = (uint8_t)i;
+		int iDepth = 1;
+		for ( int j = iParent; j >= 0; j = pItems[j].iParent )
+			if ( ++iDepth > XUI_CASCADER_PATH_CAPACITY ) return 0;
 	}
 	return 1;
 }
@@ -283,49 +273,32 @@ static int __xuiCascaderItemsEqual(const xui_cascader_data_t* pData,
 	return 1;
 }
 
-static int __xuiCascaderDescSelectionValid(const xui_cascader_desc_t* pDesc)
+static int __xuiCascaderFindPath(const xui_cascader_item_t* pItems, const xui_cascader_children_t* pIndex,
+	const int* arrValues, int iDepth)
 {
-	int parent;
-	int item;
-	int i;
-	int j;
-	int hasChildren;
-
-	if ( pDesc == NULL || pDesc->iSelectedDepth == 0 ) return 1;
-	parent = -1;
-	item = -1;
-	for ( i = 0; i < pDesc->iSelectedDepth; i++ ) {
-		item = -1;
-		for ( j = 0; j < pDesc->iItemCount; j++ ) {
-			if ( pDesc->arrItems[j].iParent == parent &&
-			     pDesc->arrItems[j].iValue == pDesc->arrSelectedValues[i] ) {
-				item = j;
-				break;
-			}
-		}
-		if ( item < 0 || (pDesc->arrItems[item].iFlags & XUI_CASCADER_ITEM_DISABLED) != 0u ) return 0;
-		parent = item;
+	int iParent = -1;
+	for ( int i = 0; i < iDepth; ++i ) {
+		int j = pIndex->start[iParent + 1], iEnd = pIndex->start[iParent + 2];
+		while ( j < iEnd && pItems[pIndex->item[j]].iValue != arrValues[i] ) ++j;
+		if ( j == iEnd ) return -1;
+		iParent = pIndex->item[j];
+		if ( pItems[iParent].iFlags & XUI_CASCADER_ITEM_DISABLED ) return -1;
 	}
-	if ( pDesc->bSelectAnyLevel ) return 1;
-	hasChildren = 0;
-	for ( i = 0; i < pDesc->iItemCount; i++ ) {
-		if ( pDesc->arrItems[i].iParent == item ) {
-			hasChildren = 1;
-			break;
-		}
-	}
-	return !hasChildren;
+	return iParent;
 }
 
 static int __xuiCascaderDescValid(const xui_cascader_desc_t* pDesc)
 {
 	if ( pDesc == NULL ) return 1;
 	if ( (pDesc->iSize != 0) && (pDesc->iSize < sizeof(*pDesc)) ) return 0;
-	if ( !__xuiCascaderItemsValid(pDesc->arrItems, pDesc->iItemCount) ) return 0;
+	xui_cascader_children_t children;
+	if ( !__xuiCascaderIndexItems(pDesc->arrItems, pDesc->iItemCount, &children) ) return 0;
 	if ( (pDesc->iSelectedDepth < 0) || (pDesc->iSelectedDepth > XUI_CASCADER_PATH_CAPACITY) ) return 0;
-	if ( (pDesc->iSelectedDepth > 0) && (pDesc->arrSelectedValues == NULL) ) return 0;
-	if ( (pDesc->iSelectedDepth > 0) && (pDesc->iItemCount == 0) ) return 0;
-	if ( !__xuiCascaderDescSelectionValid(pDesc) ) return 0;
+	if ( pDesc->iSelectedDepth > 0 ) {
+		if ( !pDesc->arrSelectedValues ) return 0;
+		int item = __xuiCascaderFindPath(pDesc->arrItems, &children, pDesc->arrSelectedValues, pDesc->iSelectedDepth);
+		if ( item < 0 || (!pDesc->bSelectAnyLevel && children.start[item + 1] != children.start[item + 2]) ) return 0;
+	}
 	if ( !__xuiCascaderExpandTriggerValid(pDesc->iExpandTrigger) ||
 	     !__xuiCascaderPlacementValid(pDesc->iPopupPlacement) ) return 0;
 	if ( !__xuiCascaderMetricValid(pDesc->fItemHeight) ||
@@ -533,83 +506,37 @@ static int __xuiCascaderItemEnabled(const xui_cascader_data_t* pData, int iItem)
 	return (pData->arrItems[iItem].iFlags & XUI_CASCADER_ITEM_DISABLED) == 0u;
 }
 
-static int __xuiCascaderItemHasChildren(const xui_cascader_data_t* pData, int iItem)
-{
-	int i;
-
-	if ( (pData == NULL) || (iItem < 0) || (iItem >= pData->iItemCount) ) return 0;
-	if ( (pData->arrItems[iItem].iFlags & XUI_CASCADER_ITEM_LEAF) != 0u ) return 0;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iParent == iItem ) return 1;
-	}
-	return 0;
-}
-
 static int __xuiCascaderChildCount(const xui_cascader_data_t* pData, int iParent)
 {
-	int i;
-	int n;
+	if ( !pData || iParent < -1 || iParent >= pData->iItemCount ) return 0;
+	return pData->children.start[iParent + 2] - pData->children.start[iParent + 1];
+}
 
-	if ( pData == NULL ) return 0;
-	n = 0;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iParent == iParent ) n++;
-	}
-	return n;
+static int __xuiCascaderItemHasChildren(const xui_cascader_data_t* pData, int iItem)
+{
+	return iItem >= 0 && __xuiCascaderChildCount(pData, iItem) != 0;
 }
 
 static int __xuiCascaderChildAt(const xui_cascader_data_t* pData, int iParent, int iOrdinal)
 {
-	int i;
-	int n;
-
-	if ( (pData == NULL) || (iOrdinal < 0) ) return -1;
-	n = 0;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iParent == iParent ) {
-			if ( n == iOrdinal ) return i;
-			n++;
-		}
-	}
-	return -1;
+	if ( iOrdinal < 0 || iOrdinal >= __xuiCascaderChildCount(pData, iParent) ) return -1;
+	return pData->children.item[pData->children.start[iParent + 1] + iOrdinal];
 }
 
 static int __xuiCascaderFirstEnabledChild(const xui_cascader_data_t* pData, int iParent)
 {
-	int i;
-
-	if ( pData == NULL ) return -1;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( (pData->arrItems[i].iParent == iParent) && __xuiCascaderItemEnabled(pData, i) ) return i;
+	int count = __xuiCascaderChildCount(pData, iParent);
+	for ( int i = 0; i < count; ++i ) {
+		int item = __xuiCascaderChildAt(pData, iParent, i);
+		if ( __xuiCascaderItemEnabled(pData, item) ) return item;
 	}
 	return -1;
 }
 
 static int __xuiCascaderChildOrdinal(const xui_cascader_data_t* pData, int iParent, int iItem)
 {
-	int i;
-	int n;
-
-	if ( pData == NULL ) return -1;
-	n = 0;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( pData->arrItems[i].iParent == iParent ) {
-			if ( i == iItem ) return n;
-			n++;
-		}
-	}
-	return -1;
-}
-
-static int __xuiCascaderFindChildByValue(const xui_cascader_data_t* pData, int iParent, int iValue)
-{
-	int i;
-
-	if ( pData == NULL ) return -1;
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( (pData->arrItems[i].iParent == iParent) && (pData->arrItems[i].iValue == iValue) ) return i;
-	}
-	return -1;
+	if ( !pData || iItem < 0 || iItem >= pData->iItemCount || pData->arrItems[iItem].iParent != iParent ) return -1;
+	return pData->children.ordinal[iItem];
 }
 
 static int __xuiCascaderBuildPathToItem(const xui_cascader_data_t* pData, int iItem, int* arrPath, int iCapacity)
@@ -640,22 +567,11 @@ static int __xuiCascaderColumnParent(const xui_cascader_data_t* pData, int iColu
 
 static int __xuiCascaderColumnCount(const xui_cascader_data_t* pData)
 {
-	int i;
-	int n;
+	int n = 1;
 
-	if ( pData == NULL ) return 0;
-	n = 1;
-	for ( i = 0; i < pData->iActiveDepth && i < XUI_CASCADER_PATH_CAPACITY; i++ ) {
-		if ( (pData->arrActive[i] < 0) || (pData->arrActive[i] >= pData->iItemCount) ) break;
-		n = i + 1;
-		if ( __xuiCascaderItemHasChildren(pData, pData->arrActive[i]) && (n < XUI_CASCADER_PATH_CAPACITY) ) {
-			n = i + 2;
-		} else {
-			break;
-		}
-	}
-	if ( n < 1 ) n = 1;
-	if ( n > XUI_CASCADER_PATH_CAPACITY ) n = XUI_CASCADER_PATH_CAPACITY;
+	if ( !pData ) return 0;
+	while ( n < XUI_CASCADER_PATH_CAPACITY && n <= pData->iActiveDepth &&
+	        __xuiCascaderItemHasChildren(pData, pData->arrActive[n - 1]) ) ++n;
 	return n;
 }
 
@@ -775,7 +691,6 @@ static void __xuiCascaderEnsureItemVisible(xui_cascader_data_t* pData, int iColu
 	visible = __xuiCascaderVisibleRows(pData);
 	if ( ordinal < pData->arrColumnScroll[iColumn] ) pData->arrColumnScroll[iColumn] = ordinal;
 	if ( ordinal >= pData->arrColumnScroll[iColumn] + visible ) pData->arrColumnScroll[iColumn] = ordinal - visible + 1;
-	__xuiCascaderClampScrolls(pData);
 }
 
 static xui_rect_t __xuiCascaderPanelItemRect(const xui_cascader_data_t* pData, int iColumn, int iItem)
@@ -1040,20 +955,10 @@ static int __xuiCascaderClearInternal(xui_widget pWidget, xui_cascader_data_t* p
 
 static int __xuiCascaderSetSelectedPathInternal(xui_widget pWidget, xui_cascader_data_t* pData, const int* arrValues, int iDepth, int bNotify)
 {
-	int parent;
-	int item;
-	int i;
-
 	if ( (pWidget == NULL) || (pData == NULL) || (iDepth < 0) || (iDepth > XUI_CASCADER_PATH_CAPACITY) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iDepth == 0 ) return __xuiCascaderClearInternal(pWidget, pData, bNotify, false);
 	if ( arrValues == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	parent = -1;
-	item = -1;
-	for ( i = 0; i < iDepth; i++ ) {
-		item = __xuiCascaderFindChildByValue(pData, parent, arrValues[i]);
-		if ( (item < 0) || !__xuiCascaderItemEnabled(pData, item) ) return XUI_ERROR_INVALID_ARGUMENT;
-		parent = item;
-	}
+	int item = __xuiCascaderFindPath(pData->arrItems, &pData->children, arrValues, iDepth);
 	return __xuiCascaderSetSelectedItem(pWidget, pData, item, bNotify, 1);
 }
 
@@ -2570,7 +2475,6 @@ static void __xuiCascaderResetItemPath(xui_cascader_data_t* pData)
 
 static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t* pData, const xui_cascader_item_t* pItems, int iCount)
 {
-	xui_cascader_data_t tNext = {0};
 	xui_context pContext;
 	uint64_t iSelectionRevision, iRowBase;
 	int bHadItems;
@@ -2578,16 +2482,18 @@ static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t
 	int i;
 	int iRet;
 
-	if ( (pWidget == NULL) || (pData == NULL) || !__xuiCascaderItemsValid(pItems, iCount) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !pWidget || !pData || (iCount && !pItems) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( __xuiCascaderItemsEqual(pData, pItems, iCount) ) return XUI_OK;
+	xui_cascader_data_t tNext = {0};
+	if ( !__xuiCascaderIndexItems(pItems, iCount, &tNext.children) ) return XUI_ERROR_INVALID_ARGUMENT;
+	tNext.iItemCount = iCount;
 	for ( i = 0; i < iCount; i++ ) {
 		tNext.arrItems[i] = pItems[i];
-		tNext.arrItemTextStorage[i] = __xuiCascaderDuplicateText(pItems[i].sText);
-		if ( pItems[i].sText != NULL && tNext.arrItemTextStorage[i] == NULL ) {
+		tNext.arrItems[i].sText = xuiInternalStringDuplicateNullable(pItems[i].sText);
+		if ( pItems[i].sText != NULL && tNext.arrItems[i].sText == NULL ) {
 			__xuiCascaderClearItemTexts(&tNext);
 			return XUI_ERROR_OUT_OF_MEMORY;
 		}
-		tNext.arrItems[i].sText = tNext.arrItemTextStorage[i];
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( pData->tPointerOwner.bActive ) {
@@ -2609,7 +2515,6 @@ static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t
 	/* Placement can fail or call out. Keep the current rows and IDs live until it succeeds. */
 	iSelectionRevision = pData->iSelectionRevision;
 	iRowBase = pData->iAccessibleRowBase;
-	tNext.iItemCount = iCount;
 	tNext.fColumnWidth = pData->fColumnWidth;
 	tNext.fItemHeight = pData->fItemHeight;
 	tNext.fPopupHeight = pData->fPopupHeight;
@@ -2633,7 +2538,7 @@ static int __xuiCascaderSetItemsInternal(xui_widget pWidget, xui_cascader_data_t
 	__xuiCascaderClearItemTexts(pData);
 	__xuiCascaderRetireAccessibleRows(pData);
 	memcpy(pData->arrItems, tNext.arrItems, sizeof(pData->arrItems));
-	memcpy(pData->arrItemTextStorage, tNext.arrItemTextStorage, sizeof(pData->arrItemTextStorage));
+	pData->children = tNext.children;
 	pData->iItemCount = iCount;
 	pData->iSelectionRevision++;
 	__xuiCascaderResetItemPath(pData);
