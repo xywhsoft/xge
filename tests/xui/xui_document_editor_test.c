@@ -40,6 +40,8 @@ static void document_read_only_ime_failure_cases(void)
     desc.tView.iSize = sizeof(desc.tView);
     desc.tView.pDocument = document;
     CHECK(xuiDocumentEditorCreate(context, &desc, &editor) == XUI_OK);
+    CHECK(xuiDocumentEditorSyncToolbar(editor, editor) == XUI_ERROR_INVALID_ARGUMENT &&
+        !xuiWidgetFindType(context, "toolbar"));
     CHECK(xuiSetRootWidget(context, editor) == XUI_OK);
     CHECK(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 320, 160}) == XUI_OK);
     CHECK(xuiInputViewport(context, 320, 160) == XUI_OK);

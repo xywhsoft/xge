@@ -2993,21 +2993,21 @@ static int __xuiXgeImeTextSnapshot(void* pUser, xge_ime_text_snapshot_t* pSnapsh
 	iEnd = 0;
 	if ( 0 ) {}
 #if XUI_ENABLE_INPUT
-	else if ( xuiWidgetIsType(pFocus, xuiInputGetType(pContext)) ) {
+	else if ( xuiInternalWidgetMatchType(pFocus, "input") ) {
 		sText = xuiInputGetText(pFocus);
 		if ( xuiInputGetSelection(pFocus, &iStart, &iEnd) != XUI_OK ) return XGE_ERROR;
 		iDocumentLength = (sText != NULL) ? (int)strlen(sText) : 0;
 	}
 #endif
 #if XUI_ENABLE_TEXT_EDIT
-	else if ( xuiWidgetIsType(pFocus, xuiTextEditGetType(pContext)) ) {
+	else if ( xuiInternalWidgetMatchType(pFocus, "textedit") ) {
 		sText = xuiTextEditGetText(pFocus);
 		if ( xuiTextEditGetSelection(pFocus, &iStart, &iEnd) != XUI_OK ) return XGE_ERROR;
 		iDocumentLength = (sText != NULL) ? (int)strlen(sText) : 0;
 	}
 #endif
 #if XUI_ENABLE_CODE_EDIT
-	else if ( xuiWidgetIsType(pFocus, xuiCodeEditGetType(pContext)) ) {
+	else if ( xuiInternalWidgetMatchType(pFocus, "codeedit") ) {
 		pDocument = xuiCodeEditGetDocument(pFocus);
 		pSelection = xuiCodeEditGetSelection(pFocus);
 		if ( pDocument == NULL || pSelection == NULL ) return XGE_ERROR_NOT_INITIALIZED;
@@ -3035,7 +3035,7 @@ static int __xuiXgeImeTextSnapshot(void* pUser, xge_ime_text_snapshot_t* pSnapsh
 	}
 #endif
 	#if XUI_ENABLE_DOCUMENT_EDITOR
-	else if (xuiWidgetIsType(pFocus, xuiDocumentEditorGetType(pContext))) {
+	else if (xuiInternalWidgetMatchType(pFocus, "document-editor")) {
 		iRet = xuiInternalDocumentImeText(pFocus, &sText, &iDocumentLength,
 			&iStart, &iEnd, &iDocumentRevision);
 		if (iRet != XUI_OK) return iRet == XUI_ERROR_OUT_OF_MEMORY ? XGE_ERROR_OUT_OF_MEMORY : XGE_ERROR_UNSUPPORTED;
@@ -3236,7 +3236,7 @@ static int __xuiXgeImeComposition(xui_context context,
 {
 #if XUI_ENABLE_DOCUMENT_EDITOR
     xui_widget focus = xuiGetFocusWidget(context);
-    if (focus && xuiWidgetIsType(focus, xuiDocumentEditorGetType(context)))
+    if (xuiInternalWidgetMatchType(focus, "document-editor"))
         return xuiInternalInputImeEditTextComposition(context, composition);
 #endif
     return xuiInputImeCompositionEx(context, composition);

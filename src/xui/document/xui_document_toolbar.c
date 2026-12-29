@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_DOCUMENT_EDITOR
 #include "xui_document_view_internal.h"
+#include "xui_internal.h"
 #include <string.h>
 
 typedef struct doc_toolbar_command {
@@ -50,12 +51,8 @@ static const doc_toolbar_command* doc_toolbar_lookup(uint32_t command)
 
 static int doc_toolbar_valid(xui_widget editor, xui_widget toolbar)
 {
-    xui_context context;
-    if (!editor || !toolbar) return 0;
-    context = xuiWidgetGetContext(editor);
-    return context && xuiWidgetGetContext(toolbar) == context &&
-        xuiWidgetIsType(editor, xuiDocumentEditorGetType(context)) &&
-        xuiWidgetIsType(toolbar, xuiToolbarGetType(context));
+    return xuiInternalWidgetMatchType(editor, "document-editor") &&
+        xuiInternalWidgetMatchType(toolbar, "toolbar") && editor->pContext == toolbar->pContext;
 }
 
 XUI_API int xuiDocumentEditorSetupToolbar(xui_widget editor, xui_widget toolbar,

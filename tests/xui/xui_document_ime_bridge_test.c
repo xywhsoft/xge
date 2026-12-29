@@ -307,6 +307,8 @@ static void window_boundary(void)
     CHECK(xuiWidgetSetRect(editor,(xui_rect_t){0,0,800,500})==XUI_OK);
     CHECK(xuiEditSetSelection(editor,start,start+6)==XUI_OK && xuiSetFocusWidget(context,editor)==XUI_OK);
     pump(context);CHECK(store->iDocumentOffset>0 && store->iDocumentOffset%3==0);
+    CHECK(!xuiWidgetFindType(context,"input") && !xuiWidgetFindType(context,"textedit") &&
+        !xuiWidgetFindType(context,"codeedit"));
     CHECK(__xgeTsfWideToUtf8(store->sText,store->iTextLength,&window,&bytes));
     CHECK(window && bytes<=65538 && !strcmp(window,source+store->iDocumentOffset));
     CHECK(__xgeTsfStoreDocumentUtf8Offset(store,store->iSelectionStart)==start);
