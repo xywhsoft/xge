@@ -1051,10 +1051,14 @@ XUI_API int xuiDocumentTxnOutdentListItem(xui_document_transaction t, const xui_
     }
     *caret = *at; return XUI_OK;
 }
+static int doc_check_nonempty_list(doc_state* state, doc_node* list, void* user)
+{
+    return list && list->kind == XUI_DOC_LIST && doc_seq_size(list->children) ? XUI_OK : XUI_ERROR_UNSUPPORTED;
+}
 int doc_list_range_can(doc_state* state, const xui_doc_range_t* range, int outdent)
 {
-    doc_node *a, *b, *first, *last, *first_list, *last_list, *parent, *candidate;
-    uint64_t first_index, last_index, i; int order, result;
+    doc_node *a, *b, *first, *last, *first_list, *last_list, *parent;
+    uint64_t first_index, last_index; int order, result;
     if (!state || !range) return XUI_ERROR_INVALID_ARGUMENT;
     result = doc_position_compare(state, &range->tAnchor, &range->tCaret, &order);
     if (result != XUI_OK) return result;
@@ -1069,7 +1073,8 @@ int doc_list_range_can(doc_state* state, const xui_doc_range_t* range, int outde
     first_index = doc_child_index(first_list, first->id);
     last_index = doc_child_index(last_list, last->id);
     if (first_index == DOC_NONE || last_index == DOC_NONE) return XUI_DOC_ERROR_SCHEMA;
-    if (first_list->id == last_list->id) return !outdent && !first_index ? XUI_ERROR_UNSUPPORTED : XUI_OK;
+    int needs_previous = !outdent && !first_index;
+    if (first_list->id == last_list->id) return needs_previous ? XUI_ERROR_UNSUPPORTED : XUI_OK;
     if (!order || first_list->parent != last_list->parent) return XUI_ERROR_UNSUPPORTED;
     parent = doc_index_get(state->index, first_list->parent);
     if (!parent) return XUI_ERROR_UNSUPPORTED;
@@ -1077,18 +1082,10 @@ int doc_list_range_can(doc_state* state, const xui_doc_range_t* range, int outde
     last_index = doc_child_index(parent, last_list->id);
     if (first_index == DOC_NONE || last_index == DOC_NONE || first_index >= last_index)
         return XUI_DOC_ERROR_SCHEMA;
-    for (i = first_index; i <= last_index; i++) {
-        candidate = doc_index_get(state->index, doc_seq_get_id(parent->children, i));
-        if (!candidate || candidate->kind != XUI_DOC_LIST || !doc_seq_size(candidate->children))
-            return XUI_ERROR_UNSUPPORTED;
-    }
-    if (!outdent && !doc_child_index(first_list, first->id)) {
-        if (!first_index) return XUI_ERROR_UNSUPPORTED;
-        candidate = doc_index_get(state->index, doc_seq_get_id(parent->children, first_index - 1));
-        if (!candidate || candidate->kind != XUI_DOC_LIST || !doc_seq_size(candidate->children))
-            return XUI_ERROR_UNSUPPORTED;
-    }
-    return XUI_OK;
+    /* Indenting the first item also requires a preceding sibling list. */
+    if (needs_previous && !first_index) return XUI_ERROR_UNSUPPORTED;
+    return doc_visit_children(state, parent->children, first_index - needs_previous, last_index + 1,
+        doc_check_nonempty_list, NULL);
 }
 typedef struct doc_list_range_group {
     uint64_t list, offset, count;
@@ -2016,8 +2013,10 @@ XUI_API int xuiDocumentTxnMoveBlockRange(xui_document_transaction t,
     }
     return XUI_OK;
 }
-static int doc_markdown_quote_child(const doc_state* state, const doc_node* node)
+static int doc_markdown_quote_child(doc_state* state, doc_node* node, void* user)
 {
+    const doc_node* parent = user;
+    if (!node || node->parent != parent->id) return XUI_DOC_ERROR_SCHEMA;
     /* These are the block forms that can reparse at quote depth. Front matter
      * is root-only; footnote definitions are hoisted; the remaining schema
      * kinds have no standalone Markdown block representation. The adapter
@@ -2093,14 +2092,7 @@ static int doc_quote_check_span(doc_state* state, doc_node* parent, uint64_t sta
         return XUI_DOC_ERROR_UNREPRESENTABLE;
     for (node = parent; node; node = doc_index_get(state->index, node->parent))
         if (node->kind == XUI_DOC_TABLE) return XUI_DOC_ERROR_UNREPRESENTABLE;
-    for (uint64_t i = start; i < end; i++) {
-        int result;
-        node = doc_index_get(state->index, doc_seq_get_id(parent->children, i));
-        if (!node || node->parent != parent->id) return XUI_DOC_ERROR_SCHEMA;
-        result = doc_markdown_quote_child(state, node);
-        if (result != XUI_OK) return result;
-    }
-    return XUI_OK;
+    return doc_visit_children(state, parent->children, start, end, doc_markdown_quote_child, parent);
 }
 static int doc_quote_range(doc_state* state, const xui_doc_range_t* range,
     doc_quote_span* span)

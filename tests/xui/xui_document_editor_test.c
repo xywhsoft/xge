@@ -4388,7 +4388,7 @@ static void cross_list_editor_cases(xui_context context)
     const char* original = "- A\n- B\n\n3. C\n4. D\n5. E\n";
     xui_doc_desc_t desc = {0}; xui_doc_editor_desc_t ed = {0};
     xui_document d; xui_document_snapshot snap; xui_widget editor;
-    xui_doc_range_t b, d_range, selection; xui_doc_command_state_t state = {0};
+    xui_doc_range_t a, b, d_range, selection; xui_doc_command_state_t state = {0};
     xui_doc_node_info_t info = {0}; xui_event_t key = {0};
     uint64_t count, first_list; int direction;
     desc.iSize = sizeof(desc); desc.iProfile = XUI_DOCUMENT_MARKDOWN;
@@ -4402,14 +4402,22 @@ static void cross_list_editor_cases(xui_context context)
     CHECK(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 320, 240}) == XUI_OK);
     CHECK(xuiSetFocusWidget(context, editor) == XUI_OK);
     CHECK(xuiDocumentAcquireSnapshot(d, &snap) == XUI_OK);
+    CHECK(xuiDocumentSnapshotFind(snap, XUI_DOC_SEMANTIC, "A", 1,
+        NULL, &a, 1, &count) == XUI_OK && count == 1);
     CHECK(xuiDocumentSnapshotFind(snap, XUI_DOC_SEMANTIC, "B", 1,
         NULL, &b, 1, &count) == XUI_OK && count == 1);
     CHECK(xuiDocumentSnapshotFind(snap, XUI_DOC_SEMANTIC, "D", 1,
         NULL, &d_range, 1, &count) == XUI_OK && count == 1);
     xuiDocumentSnapshotRelease(snap);
-    selection.tAnchor = d_range.tCaret; selection.tCaret = b.tAnchor;
+    /* A..D starts at the first item. B..D has a predecessor on the same revision. */
+    selection.tAnchor = d_range.tCaret; selection.tCaret = a.tAnchor;
     CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
     state.iSize = sizeof(state);
+    CHECK(!xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_INDENT_LIST) &&
+        xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_OUTDENT_LIST) &&
+        !xuiDocumentEditorCanExecute(editor, XUI_DOC_EDIT_INDENT_LIST));
+    selection.tCaret = b.tAnchor;
+    CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
     CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_INDENT_LIST, &state) == XUI_OK && state.bEnabled);
     key.iSize = sizeof(key); key.iType = XUI_EVENT_KEY_DOWN; key.pTarget = editor; key.iKey = XUI_KEY_TAB;
     CHECK(xuiDispatchEvent(context, &key) == XUI_OK);
@@ -7739,8 +7747,10 @@ int main(void)
         state.iSize = sizeof(state); spacing.iSize = sizeof(spacing);
         CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_ALIGN_LEFT, &state) == XUI_OK && state.bEnabled && state.bActive);
         CHECK(xuiDocumentEditorExecute(editor, XUI_DOC_EDIT_ALIGN_CENTER) == XUI_OK);
-        CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_ALIGN_CENTER, &state) == XUI_OK && state.bActive);
+        /* A heading-only scan or a spacing query cannot establish alignment. */
+        CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_PARAGRAPH, &state) == XUI_OK && state.bActive);
         CHECK(xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK && spacing.bEnabled && spacing.bUseDefault);
+        CHECK(xuiDocumentEditorQueryCommand(editor, XUI_DOC_EDIT_ALIGN_CENTER, &state) == XUI_OK && state.bActive);
         CHECK(xuiDocumentEditorSetParagraphSpacing(editor, 0, 0) == XUI_OK);
         CHECK(xuiDocumentEditorQueryParagraphSpacing(editor, &spacing) == XUI_OK &&
             spacing.bEnabled && !spacing.bUseDefault && !spacing.bMixed && spacing.fValue == 0);

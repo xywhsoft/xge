@@ -30,7 +30,9 @@ enum { DOC_EDITOR_COMMIT_REVEAL = 1, DOC_EDITOR_COMMIT_KEEP_TABLE = 2 };
  * command availability and read-only state are resolved on each call. */
 typedef struct doc_command_cache {
     xui_doc_range_t selection;
-    int order, marks_ready, has_text, can_create_list;
+    int order, list_status, quote_status, indent_status[2]; /* Indent and outdent may differ. */
+    bool marks_ready, has_text, list_ready, quote_ready, indent_ready[2];
+    xui_doc_paragraph_spacing_state_t spacing;
     uint32_t common, mixed, list_styles; /* One bit per ORDERED/TASK combination. */
     doc_block_fields blocks;
     doc_table_cell_slot cell; /* Caret cell on this snapshot, zero until located. */
@@ -1429,9 +1431,9 @@ static void doc_editor_style_overlay(xui_doc_text_style_t* target, uint32_t fiel
 static int doc_editor_selection_order(doc_editor_data* e, int* order, doc_command_cache** out)
 {
     xui_document_renderer r = e->view.renderer;
-    doc_command_cache* cache = out && !e->input && !r->input && r->mode == XUI_DOC_VISUAL ?
+    doc_command_cache* cache = !e->input && !r->input && r->mode == XUI_DOC_VISUAL ?
         &e->commands : NULL;
-    if (out) *out = cache;
+    *out = cache;
     if (cache && r->snapshot &&
         cache->selection.tAnchor.iDocumentId == r->snapshot->identity &&
         cache->selection.tAnchor.iRevision == r->snapshot->revision &&
@@ -2578,7 +2580,7 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
     memset(state, 0, sizeof(*state)); state->iSize = sizeof(*state);
     result = doc_editor_sync(e); if (result != XUI_OK) return result;
     doc_command_cache* cache = NULL;
-    result = doc_editor_selection_order(e, &order, spacing ? NULL : &cache);
+    result = doc_editor_selection_order(e, &order, &cache);
     if (result != XUI_OK) return result;
     state->bEnabled = 1;
     if (doc_editor_blocked(e) && command != XUI_DOC_EDIT_COPY && command != XUI_DOC_EDIT_SELECT_ALL) state->iDisabledReason = XUI_DOC_ERROR_BUSY;
@@ -2687,17 +2689,20 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         ((mark == XUI_DOC_SUBSCRIPT || mark == XUI_DOC_SUPERSCRIPT || mark == XUI_DOC_HIGHLIGHT) &&
             xuiDocumentGetMarkdownDialect(e->view.document) != XUI_MD_EXTENDED))))) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
     else if (command == XUI_DOC_EDIT_INDENT_LIST || command == XUI_DOC_EDIT_OUTDENT_LIST) {
-        doc_state* s = e->view.renderer->snapshot->state; doc_node *item, *list;
-        uint64_t item_id = 0, other_id = 0; int empty = 0;
-        if (e->view.renderer->mode != XUI_DOC_VISUAL ||
+        doc_state* s = e->view.renderer->snapshot->state;
+        int outdent = command == XUI_DOC_EDIT_OUTDENT_LIST, empty;
+        uint64_t item_id, other_id;
+        if (cache && cache->indent_ready[outdent]) state->iDisabledReason = cache->indent_status[outdent];
+        else if (e->view.renderer->mode != XUI_DOC_VISUAL ||
             !doc_editor_list_context(s, &e->view.selection.tCaret, &empty, &item_id) ||
             !doc_editor_list_context(s, &e->view.selection.tAnchor, &empty, &other_id)) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
-        else {
-            item = doc_index_get(s->index, item_id); list = doc_index_get(s->index, item->parent);
-            if (order) state->iDisabledReason = doc_list_range_can(s, &e->view.selection,
-                command == XUI_DOC_EDIT_OUTDENT_LIST);
-            else if (other_id != item_id) state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
-            else if (command == XUI_DOC_EDIT_INDENT_LIST && !doc_child_index(list, item_id))
+        else if (order) {
+            state->iDisabledReason = doc_list_range_can(s, &e->view.selection, outdent);
+            if (cache) { cache->indent_status[outdent] = state->iDisabledReason; cache->indent_ready[outdent] = true; }
+        } else {
+            doc_node* item = doc_index_get(s->index, item_id);
+            if (other_id != item_id || (!outdent &&
+                !doc_child_index(doc_index_get(s->index, item->parent), item_id)))
                 state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
         }
     }
@@ -2718,8 +2723,11 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
             /* A quote and its parent admit the same block kinds. */
             state->bActive = 1;
             if (!doc_index_get(s->index, quote->parent)) state->iDisabledReason = XUI_DOC_ERROR_SCHEMA;
-        } else state->iDisabledReason = doc_quote_range_can(s,
-            &e->view.selection);
+        } else if (cache && cache->quote_ready) state->iDisabledReason = cache->quote_status;
+        else {
+            state->iDisabledReason = doc_quote_range_can(s, &e->view.selection);
+            if (cache) { cache->quote_status = state->iDisabledReason; cache->quote_ready = true; }
+        }
     }
     else if (command == XUI_DOC_EDIT_TOGGLE_TASK) {
         doc_node* item = NULL;
@@ -2745,20 +2753,25 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
             command == XUI_DOC_EDIT_TASK_LIST ? XUI_DOC_TASK : 0;
         if (e->view.renderer->mode != XUI_DOC_VISUAL || e->view.table_selection.iTableId)
             state->iDisabledReason = XUI_ERROR_UNSUPPORTED;
-        else if (!cache || !cache->can_create_list) {
+        else {
             doc_state* s = e->view.renderer->snapshot->state;
-            uint64_t start = flags & XUI_DOC_ORDERED ? 1 : 0;
-            uint32_t styles = cache ? cache->list_styles : 0;
+            uint32_t styles = 0;
+            /* The toolbar starts numbering at one. Only CommonMark tasks
+             * differ in eligibility across the three list commands. */
             if ((flags & XUI_DOC_TASK) && s->profile == XUI_DOCUMENT_MARKDOWN && s->dialect == XUI_MD_COMMONMARK)
                 result = XUI_DOC_ERROR_UNREPRESENTABLE;
-            else result = styles ? XUI_OK : doc_list_query_styles(s, &e->view.selection, &styles);
-            if (result == XUI_ERROR_UNSUPPORTED) {
-                result = doc_list_create_range_can(s, &e->view.selection, flags, start);
-                /* New rich lists share the same block checks. Markdown can forbid tasks. */
-                if (cache && result == XUI_OK && s->profile == XUI_DOCUMENT_RICH) cache->can_create_list = 1;
-            } else if (result == XUI_OK) {
+            else if (cache && cache->list_ready) {
+                result = cache->list_status; styles = cache->list_styles;
+            } else {
+                result = doc_list_query_styles(s, &e->view.selection, &styles);
+                if (result == XUI_ERROR_UNSUPPORTED) {
+                    styles = 0;
+                    result = doc_list_create_range_can(s, &e->view.selection, flags, flags & XUI_DOC_ORDERED ? 1 : 0);
+                }
+                if (cache) { cache->list_status = result; cache->list_styles = styles; cache->list_ready = true; }
+            }
+            if (result == XUI_OK) {
                 uint32_t bit = 1u << flags;
-                if (cache) cache->list_styles = styles;
                 state->bActive = styles == bit;
                 state->bMixed = !state->bActive && (styles & bit);
             }
@@ -2770,9 +2783,11 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         int align = alignment != UINT32_MAX;
         if (e->view.renderer->mode != XUI_DOC_VISUAL || (align && s->profile != XUI_DOCUMENT_RICH))
             state->iDisabledReason = align ? XUI_DOC_ERROR_UNREPRESENTABLE : XUI_ERROR_UNSUPPORTED;
+        else if (cache && spacing && cache->spacing.iSize) *spacing = cache->spacing;
         else {
-            doc_editor_block_query q = {.state = align || want_blocks ? s : NULL, .spacing = spacing};
-            if (cache && cache->blocks.headings) q.fields = cache->blocks;
+            doc_editor_block_query q = {.state = align || (want_blocks && s->profile == XUI_DOCUMENT_RICH) ? s : NULL,
+                .spacing = spacing};
+            if (cache && !spacing && (align ? cache->blocks.alignments : cache->blocks.headings)) q.fields = cache->blocks;
             else {
                 result = doc_visit_blocks(s, &e->view.selection,
                     e->view.renderer->input ? NULL : &order, doc_editor_read_block, &q);
@@ -2782,7 +2797,10 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
                         if (spacing) spacing->bUseDefault = 1;
                     } else state->iDisabledReason = result;
                 } else if (result != XUI_OK) return result;
-                if (cache && q.state) cache->blocks = q.fields;
+                if (cache && !state->iDisabledReason) {
+                    if (spacing) cache->spacing = *spacing;
+                    else cache->blocks = q.fields;
+                }
             }
             uint32_t values = align ? q.fields.alignments : q.fields.headings;
             uint32_t bit = 1u << (align ? alignment : heading);
@@ -2802,7 +2820,7 @@ static int doc_editor_command_state(doc_editor_data* e, uint32_t command,
         } else {
             result = doc_query_marks(e->view.renderer->snapshot, &e->view.selection,
                 e->view.renderer->input ? NULL : &order, &common, &mixed, &has_text,
-                cache && want_blocks && !cache->blocks.headings &&
+                cache && want_blocks && !cache->blocks.alignments &&
                     !state->iDisabledReason ? &cache->blocks : NULL);
             if (result != XUI_OK) return result;
             if (cache) {
