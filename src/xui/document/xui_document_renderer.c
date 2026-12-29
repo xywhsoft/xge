@@ -3720,18 +3720,6 @@ static int doc_render_order_selection(xui_document_renderer r, const xui_doc_ran
         range->tCaret.iKind == XUI_DOC_POSITION_SOURCE;
     return XUI_OK;
 }
-/* A rendered list, quote or sliced code block can share one source interval.
- * The upper-bound lookup finds its last block. Include the whole first group. */
-static void doc_render_live_bounds(xui_document_renderer r, const doc_render_selection* s,
-    size_t* first, size_t* last)
-{
-    if (r->count <= 1) return;
-    size_t i = doc_render_source_at(r, s->start->iOffset);
-    while (i && !r->blocks[i - 1].source_line &&
-        r->blocks[i - 1].source_start == r->blocks[i].source_start) i--;
-    *first = i;
-    *last = doc_render_source_at(r, s->end->iOffset - 1);
-}
 static int doc_render_selected(xui_document_renderer r, const doc_fragment* f,
     doc_render_selection* selection)
 {
@@ -4109,6 +4097,36 @@ int doc_render_visual_order(xui_document_renderer r, const xui_doc_position_t* a
     *order = visual;
     return XUI_OK;
 }
+/* The bounds can also be used for drawing. Only a resolved visual text
+ * range guarantees that all text in the intervening blocks is selected. */
+static bool doc_render_selection_bounds(xui_document_renderer r, const doc_render_selection* s,
+    size_t* first, size_t* last)
+{
+    const xui_doc_position_t *start = s->start, *end = s->end;
+    if (r->mode == XUI_DOC_LIVE_MARKDOWN && s->source) {
+        /* Lists, quotes and sliced code can share a source interval. */
+        size_t i = doc_render_source_at(r, start->iOffset);
+        while (i && !r->blocks[i - 1].source_line &&
+            r->blocks[i - 1].source_start == r->blocks[i].source_start) i--;
+        *first = i;
+        *last = doc_render_source_at(r, end->iOffset - 1);
+    } else if (r->mode == XUI_DOC_SOURCE_TEXT && s->source) {
+        *first = doc_render_source_at(r, start->iOffset);
+        *last = doc_render_source_at(r, end->iOffset);
+    } else if (start->iKind != XUI_DOC_POSITION_SOURCE &&
+        end->iKind != XUI_DOC_POSITION_SOURCE) {
+        size_t a = doc_render_range_bound(r, start, 1);
+        size_t b = a != SIZE_MAX && start->iKind == XUI_DOC_POSITION_TEXT &&
+            start->iNodeId == end->iNodeId && !r->blocks[a].code_slice ?
+            a : doc_render_range_bound(r, end, 0);
+        if (a != SIZE_MAX && b != SIZE_MAX && a <= b) {
+            *first = a; *last = b;
+            return r->mode == XUI_DOC_VISUAL && start->iKind == XUI_DOC_POSITION_TEXT &&
+                end->iKind == XUI_DOC_POSITION_TEXT;
+        }
+    }
+    return false;
+}
 /* A logical selection is contiguous before bidi reordering. Keep the
  * entire boundary row when its visual order may differ, and the entire
  * boundary grapheme otherwise. Only inactive LIVE blocks project source
@@ -4143,8 +4161,8 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
     if (result != XUI_OK || !selection.start || !r->count) return result;
     start = selection.start; end = selection.end;
     last = r->count - 1;
+    if (last) doc_render_selection_bounds(r, &selection, &first, &last);
     if (r->mode == XUI_DOC_LIVE_MARKDOWN && selection.source) {
-        doc_render_live_bounds(r, &selection, &first, &last);
         /* Eviction drops glyphs but keeps exact heights. Resume at the first
          * uncertain visual block. Variable source rows settle separately. */
         for (size_t i = r->live_height_prefix; i < first && r->live_rows; i++) {
@@ -4152,18 +4170,6 @@ static int doc_impl_GetRangeRects(xui_document_renderer r,
             if (r->blocks[i].measured) continue;
             result = doc_render_materialize_block(r, i, &r->blocks[i], 1, true);
             if (result != XUI_OK) return result;
-        }
-    } else if (r->mode == XUI_DOC_SOURCE_TEXT && selection.source) {
-        first = doc_render_source_at(r, start->iOffset);
-        last = doc_render_source_at(r, end->iOffset);
-    } else if (start->iKind != XUI_DOC_POSITION_SOURCE &&
-        end->iKind != XUI_DOC_POSITION_SOURCE) {
-        size_t a = doc_render_range_bound(r, start, 1);
-        size_t b = a != SIZE_MAX && start->iKind == XUI_DOC_POSITION_TEXT &&
-            start->iNodeId == end->iNodeId && !r->blocks[a].code_slice ?
-            a : doc_render_range_bound(r, end, 0);
-        if (a != SIZE_MAX && b != SIZE_MAX && a <= b) {
-            first = a; last = b;
         }
     }
     if (first) {
@@ -4565,13 +4571,13 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
     doc_render_selection selected;
     doc_render_find_cursor find = {0};
     (void)doc_render_order_selection(r, selection, &selected);
-    size_t begin = 0, last = r->count;
-    if (r->mode == XUI_DOC_LIVE_MARKDOWN && selected.source)
-        doc_render_live_bounds(r, &selected, &begin, &last);
+    size_t begin = 0, last = r->count ? r->count - 1 : 0;
+    bool text_range = selected.start && last && doc_render_selection_bounds(r, &selected, &begin, &last);
     index = doc_render_block_at(r, fmax(0, clip.fY - oy));
     for (; index < r->count; index++) {
         doc_render_block* b; size_t first_fragment, end_fragment;
         int intersects = selected.start && index >= begin && index <= last;
+        bool interior = text_range && index > begin && index < last;
         double top = oy + doc_render_height_before(r, index);
         if (top > clip.fY + clip.fH) break;
         b = doc_render_block_at_index(r, index);
@@ -4638,10 +4644,19 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
         /* If the block has fewer runs than visible fragments, check the
          * final run styles once before walking individual graphemes. */
         size_t background_start = first_fragment, background_end = end_fragment;
-        if (!intersects && !r->find_count && b->run_count < end_fragment - first_fragment) {
+        size_t visible = end_fragment - first_fragment;
+        if (!r->find_count && b->run_count < visible &&
+            (!intersects || (!b->row_boxes && (index == begin || index == last) && b->run_count <= visible / 16))) {
             for (i = 0; i < b->run_count; i++)
                 if (doc_render_text_background(r, &b->runs[i].attrs)) break;
-            if (i == b->run_count) background_start = end_fragment;
+            if (i == b->run_count && !intersects) background_start = end_fragment;
+            else if (i == b->run_count) {
+                /* Only the selection needs a background. Keep complete boundary graphemes or bidi rows. */
+                size_t from = index == begin ? doc_render_range_edge(r, b, selected.start, 1, NULL) : 0;
+                size_t to = index == last ? doc_render_range_edge(r, b, selected.end, 0, NULL) : end_fragment;
+                if (from > background_start) background_start = from;
+                if (to < background_end) background_end = to;
+            }
         }
         bool plain_source = b->source_line && !b->height_uncertain && !b->paint_group_count &&
             !b->visual_fragments && b->line_count == 1;
@@ -4702,7 +4717,8 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
             if (background) xuiInternalDrawRectFill(draw, rect, background);
             if (found)
                 xuiInternalDrawRectFill(draw, rect, r->find_result_color);
-            if (intersects && doc_render_grapheme_selected(r, b, first, end, &selected))
+            if (intersects && ((interior && b->fragments[first].run != UINT32_MAX) ||
+                    doc_render_grapheme_selected(r, b, first, end, &selected)))
                 xuiInternalDrawRectFill(draw, rect, selection_color);
             if (active)
                 xuiInternalDrawRectFill(draw, rect, r->find_active_color);
@@ -4785,10 +4801,10 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 /* Reuse the full cached run's ink extent without reshaping.
                  * Decorations and selection still use logical advances. */
                 xui_rect_t paint_rect = rect;
-                if (!projected && f->start == run->base_offset &&
+                if (run->shape.fWidth > width && !projected && f->start == run->base_offset &&
                     text_end - run->base_offset == run->bytes)
                     paint_rect = doc_render_rect(ox + f->x, top + f->y,
-                        fmax(width, run->shape.fWidth), f->height);
+                        run->shape.fWidth, f->height);
                 if (doc_render_visible(paint_rect, clip) && text_end > f->start) {
                     int from = (int)(f->start - run->base_offset), to = (int)(text_end - run->base_offset);
                     bool retained = !projected && run->shape.pPaint;

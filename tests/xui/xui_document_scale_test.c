@@ -154,6 +154,15 @@ static void many_paragraphs(xui_context context, xui_surface target)
     CHECK(first.iBlocks == PARAGRAPHS && first.iMeasuredBlocks > 0 &&
         first.iMeasuredBlocks < 150 && first.iShapedBytes < PARAGRAPHS * COLUMNS / 4);
     CHECK(xuiDocumentViewGetContentSize(editor, &size, &exact) == XUI_OK && size.height > 616);
+    /* A short selection should only add background work in its own paragraph. */
+    selection.tAnchor = position(document, bodies[0], 7);
+    selection.tCaret = position(document, bodies[0], 2);
+    CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
+    frame(context, target); warm = render_stats(editor);
+    CHECK(warm.iDrawFragmentsExamined > 2 * first.iDrawFragmentsExamined &&
+        warm.iDrawFragmentsExamined < 2 * first.iDrawFragmentsExamined + 2 * COLUMNS);
+    selection.tAnchor = selection.tCaret;
+    CHECK(xuiDocumentViewSetSelection(editor, &selection) == XUI_OK);
     CHECK(xuiDocumentViewSetScroll(editor, 0, size.height * .50) == XUI_OK);
     frame(context, target); middle = render_stats(editor);
     CHECK(middle.iMeasuredBlocks > first.iMeasuredBlocks && middle.iMeasuredBlocks < 300);
