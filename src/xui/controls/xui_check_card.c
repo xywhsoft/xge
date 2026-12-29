@@ -97,21 +97,6 @@ static xui_widget __xuiCheckCardResolveRadioGroup(xui_widget pWidget)
 	return __xuiCheckCardIsRadioGroup(pWidget, pParent) ? pParent : NULL;
 }
 
-static int __xuiCheckCardStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiCheckCardStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -131,17 +116,17 @@ static int __xuiCheckCardStyleFloat(xui_widget pWidget, const char* sName, float
 static void __xuiCheckCardResolve(xui_widget pWidget, const xui_check_card_data_t* pData, xui_check_card_data_t* pResolved)
 {
 	*pResolved = *pData;
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.background.active_color", &pResolved->iActiveBackgroundColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.background.checked_color", &pResolved->iCheckedBackgroundColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.border.color", &pResolved->iBorderColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.border.checked_color", &pResolved->iCheckedBorderColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.corner.color", &pResolved->iCornerColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.check.color", &pResolved->iCheckColor);
-	(void)__xuiCheckCardStyleColor(pWidget, "checkcard.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.background.hover_color", &pResolved->iHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.background.active_color", &pResolved->iActiveBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.background.checked_color", &pResolved->iCheckedBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.border.hover_color", &pResolved->iHoverBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.border.checked_color", &pResolved->iCheckedBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.border.disabled_color", &pResolved->iDisabledBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.corner.color", &pResolved->iCornerColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.check.color", &pResolved->iCheckColor);
+	(void)xuiInternalStyleColor(pWidget, "checkcard.focus.color", &pResolved->iFocusColor);
 	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.border.width", &pResolved->fBorderWidth);
 	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.border.checked_width", &pResolved->fCheckedBorderWidth);
 	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.corner.size", &pResolved->fCornerSize);

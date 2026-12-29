@@ -333,13 +333,6 @@ static int __xuiCascaderExpandTriggerValid(int iTrigger)
 	return (iTrigger == XUI_CASCADER_EXPAND_CLICK) || (iTrigger == XUI_CASCADER_EXPAND_HOVER);
 }
 
-static void __xuiCascaderStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
-	if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty) == XUI_OK &&
-	     tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR ) *pColor = tProperty.tValue.iColor;
-}
-
 static void __xuiCascaderStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
@@ -369,9 +362,9 @@ static xui_cascader_frame_t __xuiCascaderFrame(xui_widget pWidget, const xui_cas
 {
 	xui_cascader_frame_t frame = {pData->iPopupPanelColor, pData->iPopupBorderColor, pData->iPopupShadowColor};
 	if ( pWidget->iResolvedStyleCount ) {
-		__xuiCascaderStyleColor(pWidget, "cascader.popup.panel_color", &frame.panel);
-		__xuiCascaderStyleColor(pWidget, "cascader.popup.border_color", &frame.border);
-		__xuiCascaderStyleColor(pWidget, "cascader.popup.shadow_color", &frame.shadow);
+		xuiInternalStyleColor(pWidget, "cascader.popup.panel_color", &frame.panel);
+		xuiInternalStyleColor(pWidget, "cascader.popup.border_color", &frame.border);
+		xuiInternalStyleColor(pWidget, "cascader.popup.shadow_color", &frame.shadow);
 	}
 	return frame;
 }
@@ -476,33 +469,33 @@ static void __xuiCascaderResolve(xui_widget pWidget, xui_cascader_data_t* pData,
 	*pResolved = *pData;
 	pResolved->pFont = __xuiCascaderStyleFont(pWidget, pData->pFont);
 	if ( !pWidget->iResolvedStyleCount ) return;
-	__xuiCascaderStyleColor(pWidget, "cascader.text.color", &pResolved->iTextColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.placeholder.color", &pResolved->iPlaceholderColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.background.color", &pResolved->iBackgroundColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.background.hover_color", &pResolved->iHoverBackgroundColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.background.open_color", &pResolved->iOpenBackgroundColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.border.color", &pResolved->iBorderColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.border.hover_color", &pResolved->iHoverBorderColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.border.focus_color", &pResolved->iFocusBorderColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.arrow.color", &pResolved->iArrowColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.text.disabled_color", &pResolved->iDisabledTextColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.arrow.disabled_color", &pResolved->iDisabledArrowColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.button.color", &pResolved->iButtonColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.button.hover_color", &pResolved->iButtonHoverColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.button.open_color", &pResolved->iButtonOpenColor);
+	xuiInternalStyleColor(pWidget, "cascader.text.color", &pResolved->iTextColor);
+	xuiInternalStyleColor(pWidget, "cascader.placeholder.color", &pResolved->iPlaceholderColor);
+	xuiInternalStyleColor(pWidget, "cascader.background.color", &pResolved->iBackgroundColor);
+	xuiInternalStyleColor(pWidget, "cascader.background.hover_color", &pResolved->iHoverBackgroundColor);
+	xuiInternalStyleColor(pWidget, "cascader.background.open_color", &pResolved->iOpenBackgroundColor);
+	xuiInternalStyleColor(pWidget, "cascader.border.color", &pResolved->iBorderColor);
+	xuiInternalStyleColor(pWidget, "cascader.border.hover_color", &pResolved->iHoverBorderColor);
+	xuiInternalStyleColor(pWidget, "cascader.border.focus_color", &pResolved->iFocusBorderColor);
+	xuiInternalStyleColor(pWidget, "cascader.arrow.color", &pResolved->iArrowColor);
+	xuiInternalStyleColor(pWidget, "cascader.text.disabled_color", &pResolved->iDisabledTextColor);
+	xuiInternalStyleColor(pWidget, "cascader.background.disabled_color", &pResolved->iDisabledBackgroundColor);
+	xuiInternalStyleColor(pWidget, "cascader.arrow.disabled_color", &pResolved->iDisabledArrowColor);
+	xuiInternalStyleColor(pWidget, "cascader.button.color", &pResolved->iButtonColor);
+	xuiInternalStyleColor(pWidget, "cascader.button.hover_color", &pResolved->iButtonHoverColor);
+	xuiInternalStyleColor(pWidget, "cascader.button.open_color", &pResolved->iButtonOpenColor);
 	xui_cascader_frame_t frame = __xuiCascaderFrame(pWidget, pData);
 	pResolved->iPopupPanelColor = frame.panel;
 	pResolved->iPopupBorderColor = frame.border;
 	pResolved->iPopupShadowColor = frame.shadow;
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.text_color", &pResolved->iPopupTextColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.hover_color", &pResolved->iPopupHoverColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.active_color", &pResolved->iPopupActiveColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.selected_color", &pResolved->iPopupSelectedColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.active_text_color", &pResolved->iPopupActiveTextColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.disabled_text_color", &pResolved->iPopupDisabledTextColor);
-	__xuiCascaderStyleColor(pWidget, "cascader.popup.separator_color", &pResolved->iPopupSeparatorColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.text_color", &pResolved->iPopupTextColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.hover_color", &pResolved->iPopupHoverColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.active_color", &pResolved->iPopupActiveColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.selected_color", &pResolved->iPopupSelectedColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.active_text_color", &pResolved->iPopupActiveTextColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.disabled_text_color", &pResolved->iPopupDisabledTextColor);
+	xuiInternalStyleColor(pWidget, "cascader.popup.separator_color", &pResolved->iPopupSeparatorColor);
 	__xuiCascaderStyleFloat(pWidget, "cascader.border.width", &pResolved->fBorderWidth);
 }
 

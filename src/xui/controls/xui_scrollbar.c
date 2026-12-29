@@ -246,21 +246,6 @@ static int __xuiScrollBarPointerMatches(const xui_scrollbar_data_t* pData,
 	       pData->iActivePointerType == pEvent->iPointerType;
 }
 
-static int __xuiScrollBarStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiScrollBarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -281,14 +266,14 @@ static void __xuiScrollBarResolve(xui_widget pWidget, const xui_scrollbar_data_t
 {
 	*pResolved = *pData;
 	if ( bPaint ) {
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.track.color", &pResolved->iTrackColor);
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.color", &pResolved->iThumbColor);
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.hover_color", &pResolved->iHoverColor);
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.thumb.active_color", &pResolved->iActiveColor);
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.focus.color", &pResolved->iFocusColor);
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.disabled.color", &pResolved->iDisabledColor);
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.color", &pResolved->iButtonColor);
-		(void)__xuiScrollBarStyleColor(pWidget, "scrollbar.button.icon_color", &pResolved->iButtonIconColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.track.color", &pResolved->iTrackColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.thumb.color", &pResolved->iThumbColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.thumb.hover_color", &pResolved->iHoverColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.thumb.active_color", &pResolved->iActiveColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.focus.color", &pResolved->iFocusColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.disabled.color", &pResolved->iDisabledColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.button.color", &pResolved->iButtonColor);
+		(void)xuiInternalStyleColor(pWidget, "scrollbar.button.icon_color", &pResolved->iButtonIconColor);
 		if ( pData->iMode == XUI_SCROLLBAR_MODE_FULL && pData->iButtonMode != XUI_SCROLLBAR_BUTTONS_OFF &&
 		     pWidget->iResolvedStyleCount != 0 ) {
 			xui_style_property_t tStyle = {.iSize = sizeof(tStyle)};

@@ -522,21 +522,6 @@ static void __xuiInventoryApplyColors(xui_inventory_grid_colors_t* pDst, const x
 	if ( pSrc->iDropColor != 0u ) pDst->iDropColor = pSrc->iDropColor;
 }
 
-static int __xuiInventoryStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiInventoryStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -568,26 +553,6 @@ static int __xuiInventoryStyleInt(xui_widget pWidget, const char* sName, int* pV
 	return 0;
 }
 
-static xui_font __xuiInventoryStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiInventoryResolve(xui_widget pWidget, const xui_inventory_grid_data_t* pData, xui_inventory_grid_style_t* pResolved)
 {
 	int iValue;
@@ -595,26 +560,26 @@ static void __xuiInventoryResolve(xui_widget pWidget, const xui_inventory_grid_d
 	memset(pResolved, 0, sizeof(*pResolved));
 	pResolved->tLayout = pData->tLayout;
 	pResolved->tColors = pData->tColors;
-	pResolved->pFont = __xuiInventoryStyleFont(pWidget, (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.background.color", &pResolved->tColors.iBackgroundColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.background.color", &pResolved->tColors.iSlotColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.empty_color", &pResolved->tColors.iEmptyColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.hover_color", &pResolved->tColors.iHoverColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.active_color", &pResolved->tColors.iActiveColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.selected_color", &pResolved->tColors.iSelectedColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.disabled_color", &pResolved->tColors.iDisabledColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.locked_color", &pResolved->tColors.iLockedColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.border_color", &pResolved->tColors.iBorderColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.quality_color", &pResolved->tColors.iQualityColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.slot.focus_color", &pResolved->tColors.iFocusColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.text.color", &pResolved->tColors.iTextColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.text.muted_color", &pResolved->tColors.iMutedTextColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.count.color", &pResolved->tColors.iCountColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.hotkey.color", &pResolved->tColors.iHotkeyColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.cooldown.color", &pResolved->tColors.iCooldownColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.durability.color", &pResolved->tColors.iDurabilityColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.drag.color", &pResolved->tColors.iDragColor);
-	(void)__xuiInventoryStyleColor(pWidget, "inventory.drop.color", &pResolved->tColors.iDropColor);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
+	(void)xuiInternalStyleColor(pWidget, "inventory.background.color", &pResolved->tColors.iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.background.color", &pResolved->tColors.iSlotColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.empty_color", &pResolved->tColors.iEmptyColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.hover_color", &pResolved->tColors.iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.active_color", &pResolved->tColors.iActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.selected_color", &pResolved->tColors.iSelectedColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.disabled_color", &pResolved->tColors.iDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.locked_color", &pResolved->tColors.iLockedColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.border_color", &pResolved->tColors.iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.quality_color", &pResolved->tColors.iQualityColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.slot.focus_color", &pResolved->tColors.iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.text.color", &pResolved->tColors.iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.text.muted_color", &pResolved->tColors.iMutedTextColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.count.color", &pResolved->tColors.iCountColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.hotkey.color", &pResolved->tColors.iHotkeyColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.cooldown.color", &pResolved->tColors.iCooldownColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.durability.color", &pResolved->tColors.iDurabilityColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.drag.color", &pResolved->tColors.iDragColor);
+	(void)xuiInternalStyleColor(pWidget, "inventory.drop.color", &pResolved->tColors.iDropColor);
 	(void)__xuiInventoryStyleFloat(pWidget, "inventory.slot.size", &pResolved->tLayout.fSlotSize);
 	(void)__xuiInventoryStyleFloat(pWidget, "inventory.slot.gap", &pResolved->tLayout.fSlotGap);
 	(void)__xuiInventoryStyleFloat(pWidget, "inventory.padding", &pResolved->tLayout.fPadding);
@@ -1764,12 +1729,12 @@ static int __xuiInventoryTooltipPaint(xui_context pContext, xui_widget pOwner, x
 		return XUI_OK;
 	}
 	__xuiInventoryResolve(pOwner, pData, &tResolved);
-	(void)__xuiInventoryStyleColor(pOwner, "inventory.tooltip.icon_background_color", &iIconBackground);
+	(void)xuiInternalStyleColor(pOwner, "inventory.tooltip.icon_background_color", &iIconBackground);
 	pSlot = &pData->arrSlots[pData->iTooltipSlot];
 	pFont = tResolved.pFont;
 	(void)__xuiInventorySyncSlotIcon(pData, pData->iTooltipSlot);
 	iQuality = (pSlot->iQualityColor != 0u) ? pSlot->iQualityColor : tResolved.tColors.iQualityColor;
-	if ( iQuality == 0u && !__xuiInventoryStyleColor(pOwner, "inventory.slot.quality_color", &iQuality) ) {
+	if ( iQuality == 0u && !xuiInternalStyleColor(pOwner, "inventory.slot.quality_color", &iQuality) ) {
 		iQuality = tResolved.tColors.iBorderColor;
 	}
 	tIcon = (xui_rect_t){tRect.fX + 10.0f, tRect.fY + 10.0f, 36.0f, 36.0f};
@@ -2049,7 +2014,7 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_draw_context pDraw,
 			*pInterrupted = true;
 			return XUI_OK;
 		}
-		pResolved->pFont = __xuiInventoryStyleFont(pWidget, pData->pFont != NULL ?
+		pResolved->pFont = xuiInternalStyleFont(pWidget, pData->pFont != NULL ?
 			pData->pFont : xuiGetDefaultFont(pWidget->pContext));
 		if ( iHandled ) return XUI_OK;
 	}
@@ -2130,7 +2095,7 @@ static int __xuiInventoryDrawSlot(xui_widget pWidget, xui_draw_context pDraw,
 				*pInterrupted = true;
 				return XUI_OK;
 			}
-			pResolved->pFont = __xuiInventoryStyleFont(pWidget, pData->pFont != NULL ?
+			pResolved->pFont = xuiInternalStyleFont(pWidget, pData->pFont != NULL ?
 				pData->pFont : xuiGetDefaultFont(pWidget->pContext));
 		}
 	}

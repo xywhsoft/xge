@@ -286,21 +286,6 @@ static void __xuiTagInputApplyDesc(xui_tag_input_data_t* pData, const xui_tag_in
 	if ( pDesc->fTagHeight > 0.0f ) pData->fTagHeight = pDesc->fTagHeight;
 }
 
-static int __xuiTagInputStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiTagInputStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -350,21 +335,21 @@ static void __xuiTagInputResolve(xui_widget pWidget, xui_tag_input_data_t* pData
 	}
 	*pResolved = *pData;
 	pResolved->pFont = __xuiTagInputResolveFontOverride(pWidget, pData);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.text.color", &pResolved->iTextColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.placeholder.color", &pResolved->iPlaceholderColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.background.focus_color", &pResolved->iFocusBackgroundColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.border.color", &pResolved->iBorderColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.border.focus_color", &pResolved->iFocusBorderColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.tag.background_color", &pResolved->iTagBackgroundColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.tag.hover_background_color", &pResolved->iTagHoverBackgroundColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.tag.text_color", &pResolved->iTagTextColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.tag.close_color", &pResolved->iTagCloseColor);
-	(void)__xuiTagInputStyleColor(pWidget, "taginput.tag.close_hover_color", &pResolved->iTagCloseHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.placeholder.color", &pResolved->iPlaceholderColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.background.hover_color", &pResolved->iHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.background.focus_color", &pResolved->iFocusBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.background.disabled_color", &pResolved->iDisabledBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.border.hover_color", &pResolved->iHoverBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.border.focus_color", &pResolved->iFocusBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.tag.background_color", &pResolved->iTagBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.tag.hover_background_color", &pResolved->iTagHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.tag.text_color", &pResolved->iTagTextColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.tag.close_color", &pResolved->iTagCloseColor);
+	(void)xuiInternalStyleColor(pWidget, "taginput.tag.close_hover_color", &pResolved->iTagCloseHoverColor);
 	(void)__xuiTagInputStyleFloat(pWidget, "taginput.border.width", &pResolved->fBorderWidth);
 	(void)__xuiTagInputStyleFloat(pWidget, "taginput.tag.height", &pResolved->fTagHeight);
 }

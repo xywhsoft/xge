@@ -216,21 +216,6 @@ static int __xuiRangeSliderPointerMatches(const xui_range_slider_data_t* pData,
 	       pData->iActivePointerType == pEvent->iPointerType;
 }
 
-static int __xuiRangeSliderStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiRangeSliderStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -250,16 +235,16 @@ static int __xuiRangeSliderStyleFloat(xui_widget pWidget, const char* sName, flo
 static void __xuiRangeSliderResolve(xui_widget pWidget, const xui_range_slider_data_t* pData, xui_range_slider_data_t* pResolved)
 {
 	*pResolved = *pData;
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.track.color", &pResolved->iTrackColor);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.fill.color", &pResolved->iFillColor);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.fill.hover_color", &pResolved->iFillHoverColor);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.fill.active_color", &pResolved->iFillActiveColor);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.knob.color", &pResolved->iKnobColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.track.color", &pResolved->iTrackColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.fill.color", &pResolved->iFillColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.fill.hover_color", &pResolved->iFillHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.fill.active_color", &pResolved->iFillActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.knob.color", &pResolved->iKnobColor);
 	pResolved->iDisabledKnobColor = XUI_COLOR_RGBA(232, 237, 244, 255);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.knob.disabled_color", &pResolved->iDisabledKnobColor);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.knob.border_color", &pResolved->iKnobBorderColor);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.focus.color", &pResolved->iFocusColor);
-	(void)__xuiRangeSliderStyleColor(pWidget, "rangeslider.disabled.color", &pResolved->iDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.knob.disabled_color", &pResolved->iDisabledKnobColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.knob.border_color", &pResolved->iKnobBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "rangeslider.disabled.color", &pResolved->iDisabledColor);
 	(void)__xuiRangeSliderStyleFloat(pWidget, "rangeslider.track.size", &pResolved->fTrackSize);
 	(void)__xuiRangeSliderStyleFloat(pWidget, "rangeslider.knob.size", &pResolved->fKnobSize);
 	if ( pResolved->fTrackSize <= 0.0f ) pResolved->fTrackSize = 4.0f;

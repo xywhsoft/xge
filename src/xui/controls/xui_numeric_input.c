@@ -259,21 +259,6 @@ static int __xuiNumericInputPointerMatches(const xui_numeric_input_data_t* pData
 		(pData->iActivePointerType == pEvent->iPointerType);
 }
 
-static int __xuiNumericInputStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiNumericInputStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -291,56 +276,36 @@ static int __xuiNumericInputStyleFloat(xui_widget pWidget, const char* sName, fl
 	return 0;
 }
 
-static xui_font __xuiNumericInputStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiNumericInputResolve(xui_widget pWidget, const xui_numeric_input_data_t* pData, xui_numeric_input_data_t* pResolved)
 {
 	*pResolved = *pData;
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.text.color", &pResolved->iTextColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.placeholder.color", &pResolved->iPlaceholderColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.selection.color", &pResolved->iSelectionColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.cursor.color", &pResolved->iCursorColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.border.color", &pResolved->iBorderColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.border.focus_color", &pResolved->iFocusBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.placeholder.color", &pResolved->iPlaceholderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.selection.color", &pResolved->iSelectionColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.cursor.color", &pResolved->iCursorColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.background.hover_color", &pResolved->iHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.background.disabled_color", &pResolved->iDisabledBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.border.hover_color", &pResolved->iHoverBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.border.focus_color", &pResolved->iFocusBorderColor);
 	pResolved->iDisabledBorderColor = (__xuiNumericInputAlpha(pResolved->iBorderColor) > 120) ?
 		__xuiNumericInputColorWithAlpha(pResolved->iBorderColor, 120) : pResolved->iBorderColor;
-	(void)__xuiNumericInputStyleColor(pWidget, "input.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.error.background_color", &pResolved->iErrorBackgroundColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.error.border_color", &pResolved->iErrorBorderColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.spinner.color", &pResolved->iSpinnerColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.spinner.hover_color", &pResolved->iSpinnerHoverColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.spinner.active_color", &pResolved->iSpinnerActiveColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.spinner.border_color", &pResolved->iSpinnerBorderColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.spinner.icon_color", &pResolved->iSpinnerIconColor);
-	(void)__xuiNumericInputStyleColor(pWidget, "numeric_input.spinner.icon_disabled_color", &pResolved->iSpinnerDisabledIconColor);
+	(void)xuiInternalStyleColor(pWidget, "input.border.disabled_color", &pResolved->iDisabledBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.border.disabled_color", &pResolved->iDisabledBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.error.background_color", &pResolved->iErrorBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.error.border_color", &pResolved->iErrorBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.color", &pResolved->iSpinnerColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.hover_color", &pResolved->iSpinnerHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.active_color", &pResolved->iSpinnerActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.border_color", &pResolved->iSpinnerBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.icon_color", &pResolved->iSpinnerIconColor);
+	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.icon_disabled_color", &pResolved->iSpinnerDisabledIconColor);
 	(void)__xuiNumericInputStyleFloat(pWidget, "numeric_input.border.width", &pResolved->fBorderWidth);
 	(void)__xuiNumericInputStyleFloat(pWidget, "numeric_input.spinner.width", &pResolved->fSpinnerWidth);
 	/* Keep a null override so the editor and its menu inherit the Context font. */
-	pResolved->pFont = __xuiNumericInputStyleFont(pWidget, pResolved->pFont);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
 	if ( pResolved->fBorderWidth < 0.0f ) pResolved->fBorderWidth = 0.0f;
 	if ( pResolved->fSpinnerWidth < 0.0f ) pResolved->fSpinnerWidth = 0.0f;
 }

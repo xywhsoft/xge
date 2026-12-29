@@ -460,21 +460,6 @@ static int __xuiMenuBarTextExtentValid(xui_vec2_t tSize)
 	       tSize.fY <= XUI_LAYOUT_UNBOUNDED;
 }
 
-static int __xuiMenuBarStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiMenuBarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -526,16 +511,16 @@ static void __xuiMenuBarResolve(xui_widget pWidget, xui_menubar_data_t* pData, x
 	(void)__xuiMenuBarStyleFloat(pWidget, "menubar.item.padding.x", &tMetrics.fItemPaddingX);
 	(void)__xuiMenuBarStyleFloat(pWidget, "menubar.item.gap", &tMetrics.fItemGap);
 	(void)__xuiMenuBarStyleFloat(pWidget, "menubar.border.width", &tMetrics.fBorderWidth);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.background.color", &pOut->tColors.iBackgroundColor);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.border.color", &pOut->tColors.iBorderColor);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.item.color", &pOut->tColors.iItemColor);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.item.hover_color", &pOut->tColors.iHoverColor);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.item.active_color", &pOut->tColors.iActiveColor);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.text.color", &pOut->tColors.iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.background.color", &pOut->tColors.iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.border.color", &pOut->tColors.iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.item.color", &pOut->tColors.iItemColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.item.hover_color", &pOut->tColors.iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.item.active_color", &pOut->tColors.iActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.text.color", &pOut->tColors.iTextColor);
 	pOut->iActiveTextColor = XUI_COLOR_WHITE;
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.text.active_color", &pOut->iActiveTextColor);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.text.disabled_color", &pOut->tColors.iDisabledTextColor);
-	(void)__xuiMenuBarStyleColor(pWidget, "menubar.focus.color", &pOut->tColors.iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.text.active_color", &pOut->iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.text.disabled_color", &pOut->tColors.iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "menubar.focus.color", &pOut->tColors.iFocusColor);
 	if ( tMetrics.fHeight < 18.0f ) tMetrics.fHeight = 18.0f;
 	pOut->tMetrics = __xuiMenuBarMetricsValid(&tMetrics) ? tMetrics : pData->tMetrics;
 	if ( pOut->tMetrics.fHeight < 18.0f ) pOut->tMetrics.fHeight = 18.0f;

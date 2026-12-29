@@ -522,8 +522,9 @@ static xui_widget_type_t g_xuiWidgetBaseType = {
 
 struct xui_style_prop_t {
 	uint32_t iPropertyId;
-	char* sName;
 	uint32_t iDirtyFlags;
+	char* sName;
+	size_t iNameLength;
 	xui_style_value_t tValue;
 };
 
@@ -542,13 +543,14 @@ struct xui_style_rule_t {
 
 struct xui_style_property_entry_t {
 	uint32_t iPropertyId;
-	char* sName;
 	int iValueType;
 	uint32_t iDirtyFlags;
 	uint32_t iFlags;
+	char* sName;
 	xui_widget_type pWidgetType;
 	xui_style_value_t tDefaultValue;
 	xui_style_property_entry_t* pNext;
+	xui_style_property_entry_t* pNextDefault;
 	xui_style_property_entry_t* pIdNext;
 	xui_style_property_entry_t* pNameNext;
 };
@@ -981,7 +983,8 @@ static int __xuiStylePropCopy(xui_context pContext, xui_style_prop_t* pDst, cons
 	if ( (sName == NULL) || (sName[0] == '\0') ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	pDst->sName = __xuiStringDuplicate(sName);
+	pDst->iNameLength = strlen(sName);
+	pDst->sName = (char*)xrtMemDup(sName, pDst->iNameLength + 1);
 	if ( pDst->sName == NULL ) {
 		return XUI_ERROR_OUT_OF_MEMORY;
 	}
@@ -1050,36 +1053,36 @@ static int __xuiStyleValueEqual(const xui_style_value_t* pA, const xui_style_val
 	}
 }
 
-static int __xuiStylePropEqual(const xui_style_prop_t* pA, const xui_style_prop_t* pB)
+static int __xuiStylePropEqualExceptName(const xui_style_prop_t* pA, const xui_style_prop_t* pB)
 {
-	return __xuiStringEqual(pA->sName, pB->sName) &&
-	       (pA->iPropertyId == pB->iPropertyId) &&
+	return (pA->iPropertyId == pB->iPropertyId) &&
 	       (pA->iDirtyFlags == pB->iDirtyFlags) &&
 	       __xuiStyleValueEqual(&pA->tValue, &pB->tValue);
 }
 
-static xui_style_prop_t* __xuiStyleFindProp(xui_style_prop_t* pProps, int iCount, const char* sName)
+static int __xuiStyleLongListIndex(const xui_style_prop_t* pProps, int iCount, const char* sName)
 {
-	int i;
-
-	for ( i = 0; i < iCount; i++ ) {
-		if ( __xuiStringEqual(pProps[i].sName, sName) ) {
-			return &pProps[i];
-		}
+	size_t iLength = strlen(sName);
+	for ( int i = 0; i < iCount; ++i ) {
+		if ( pProps[i].iNameLength == iLength && memcmp(pProps[i].sName, sName, iLength) == 0 ) return i;
 	}
-	return NULL;
+	return -1;
 }
 
-static const xui_style_prop_t* __xuiStyleFindPropConst(const xui_style_prop_t* pProps, int iCount, const char* sName)
+static inline int __xuiStylePropIndex(const xui_style_prop_t* pProps, int iCount, const char* sName)
 {
-	int i;
-
-	for ( i = 0; i < iCount; i++ ) {
-		if ( __xuiStringEqual(pProps[i].sName, sName) ) {
-			return &pProps[i];
-		}
+	/* Short lists cost less to scan directly than to measure the search key. */
+	if ( iCount > 4 ) return __xuiStyleLongListIndex(pProps, iCount, sName);
+	for ( int i = 0; i < iCount; ++i ) {
+		if ( strcmp(pProps[i].sName, sName) == 0 ) return i;
 	}
-	return NULL;
+	return -1;
+}
+
+static inline const xui_style_prop_t* __xuiStyleFindPropConst(const xui_style_prop_t* pProps, int iCount, const char* sName)
+{
+	int i = __xuiStylePropIndex(pProps, iCount, sName);
+	return i >= 0 ? &pProps[i] : NULL;
 }
 
 static uint32_t __xuiStyleHashBytes(uint32_t iHash, const void* pData, size_t iSize)
@@ -1111,7 +1114,7 @@ static uint32_t __xuiStyleHashProps(const xui_style_prop_t* pProps, int iCount)
 	iHash = XUI_STYLE_HASH_OFFSET;
 	for ( i = 0; i < iCount; i++ ) {
 		iHash = __xuiStyleHashBytes(iHash, &pProps[i].iPropertyId, sizeof(pProps[i].iPropertyId));
-		iHash = __xuiStyleHashString(iHash, pProps[i].sName);
+		iHash = __xuiStyleHashBytes(iHash, pProps[i].sName, pProps[i].iNameLength + 1);
 		iHash = __xuiStyleHashBytes(iHash, &pProps[i].iDirtyFlags, sizeof(pProps[i].iDirtyFlags));
 		iHash = __xuiStyleHashBytes(iHash, &pProps[i].tValue.iType, sizeof(pProps[i].tValue.iType));
 		switch ( pProps[i].tValue.iType ) {
@@ -1147,8 +1150,10 @@ static int __xuiStyleBuilderUpsert(xui_context pContext, xui_style_prop_t** ppPr
 		xui_style_token_t* pToken = __xuiStyleFindToken(pContext, tProperty.tValue.sText);
 		if ( pToken != NULL ) tProperty.tValue = pToken->tValue;
 	}
-	xui_style_prop_t* pProp = __xuiStyleFindProp(*ppProps, *pCount, pSrc->sName);
-	if ( pProp != NULL ) {
+	int i = __xuiStylePropIndex(*ppProps, *pCount, pSrc->sName);
+	xui_style_prop_t* pProp;
+	if ( i >= 0 ) {
+		pProp = &(*ppProps)[i];
 		__xuiStylePropReset(pProp);
 	} else {
 		xui_style_prop_t* pNew = (xui_style_prop_t*)xrtRealloc(*ppProps, ((size_t)*pCount + 1) * sizeof(*pNew));
@@ -2920,9 +2925,8 @@ static int __xuiWidgetBuildResolvedStyle(xui_widget pWidget, xui_style_prop_t** 
 		xui_style_property_entry_t* pEntry;
 		xui_style_prop_t tDefaultProp;
 
-		for ( pEntry = pContext->pStyleProperties; pEntry != NULL; pEntry = pEntry->pNext ) {
-			if ( (pEntry->tDefaultValue.iType == XUI_STYLE_VALUE_NONE) ||
-			     ((pEntry->pWidgetType != NULL) && !__xuiWidgetTypeInherits(pWidget->pType, pEntry->pWidgetType)) ) {
+		for ( pEntry = pContext->pStylePropertiesWithDefault; pEntry != NULL; pEntry = pEntry->pNextDefault ) {
+			if ( pEntry->pWidgetType && !__xuiWidgetTypeInherits(pWidget->pType, pEntry->pWidgetType) ) {
 				continue;
 			}
 			memset(&tDefaultProp, 0, sizeof(tDefaultProp));
@@ -2991,7 +2995,7 @@ static uint32_t __xuiWidgetStyleDiffDirty(const xui_style_prop_t* pOldProps, int
 	for ( i = 0; i < iNewCount; i++ ) {
 		pNew = &pNewProps[i];
 		pOld = __xuiStyleFindPropConst(pOldProps, iOldCount, pNew->sName);
-		if ( (pOld == NULL) || !__xuiStylePropEqual(pOld, pNew) ) {
+		if ( (pOld == NULL) || !__xuiStylePropEqualExceptName(pOld, pNew) ) {
 			iFlags |= pNew->iDirtyFlags;
 			if ( pOld != NULL ) {
 				iFlags |= pOld->iDirtyFlags;
@@ -3311,6 +3315,19 @@ static void __xuiStylePropertyEntryDestroy(xui_style_property_entry_t* pEntry)
 	xrtFree(pEntry);
 }
 
+/* Keep the original newest-first order when defaults are added to or
+ * removed from existing definitions, or a widget type is retired. */
+static void __xuiStyleReindexDefaults(xui_context pContext)
+{
+	xui_style_property_entry_t** ppNext = &pContext->pStylePropertiesWithDefault;
+	for ( xui_style_property_entry_t* p = pContext->pStyleProperties; p; p = p->pNext ) {
+		if ( p->tDefaultValue.iType == XUI_STYLE_VALUE_NONE ) continue;
+		*ppNext = p;
+		ppNext = &p->pNextDefault;
+	}
+	*ppNext = NULL;
+}
+
 /* Drop registry references while the type identity is still unique. Existing
  * rule values own their names and continue to follow ordinary name lookup. */
 static void __xuiStyleRetireWidgetType(xui_context pContext, xui_widget_type pType)
@@ -3338,6 +3355,7 @@ static void __xuiStyleRetireWidgetType(xui_context pContext, xui_widget_type pTy
 	/* No live widget has this type or a derived type when unregister succeeds.
 	 * Advance the generation for surviving trees to resolve on the next pass. */
 	if ( bChanged ) {
+		__xuiStyleReindexDefaults(pContext);
 		if ( pContext->iStyleUpdateDepth > 0 ) pContext->bStyleDirty = 1;
 		else __xuiStyleBumpGeneration(pContext);
 	}
@@ -3379,6 +3397,7 @@ void xuiInternalContextDestroyStyles(xui_context pContext)
 		pProperty = pNextProperty;
 	}
 	pContext->pStyleProperties = NULL;
+	pContext->pStylePropertiesWithDefault = NULL;
 	memset(pContext->pStylePropertiesById, 0, sizeof(pContext->pStylePropertiesById));
 	memset(pContext->pStylePropertiesByName, 0, sizeof(pContext->pStylePropertiesByName));
 	pToken = pContext->pStyleTokens;
@@ -4162,6 +4181,7 @@ XUI_API int xuiStyleRegisterProperty(xui_context pContext, const xui_style_prope
 	iRet = __xuiStyleValueCopy(&tDefaultValue, &tRequestedDefault);
 	if (iRet != XUI_OK) return iRet;
 	bNew = pEntry == NULL;
+	bool hadDefault = !bNew && pEntry->tDefaultValue.iType != XUI_STYLE_VALUE_NONE;
 	sName = __xuiStringDuplicate(pInfo->sName);
 	if ( sName == NULL ) {
 		__xuiStyleValueReset(&tDefaultValue);
@@ -4194,11 +4214,17 @@ XUI_API int xuiStyleRegisterProperty(xui_context pContext, const xui_style_prope
 		unsigned byId = pEntry->iPropertyId & 255u;
 		unsigned byName = __xuiStylePropertyNameBucket(pEntry->sName);
 		pEntry->pNext = pContext->pStyleProperties;
+		if ( tDefaultValue.iType != XUI_STYLE_VALUE_NONE ) {
+			pEntry->pNextDefault = pContext->pStylePropertiesWithDefault;
+			pContext->pStylePropertiesWithDefault = pEntry;
+		}
 		pContext->pStyleProperties = pEntry;
 		pEntry->pIdNext = pContext->pStylePropertiesById[byId];
 		pContext->pStylePropertiesById[byId] = pEntry;
 		pEntry->pNameNext = pContext->pStylePropertiesByName[byName];
 		pContext->pStylePropertiesByName[byName] = pEntry;
+	} else if ( hadDefault != (tDefaultValue.iType != XUI_STYLE_VALUE_NONE) ) {
+		__xuiStyleReindexDefaults(pContext);
 	}
 	if ( pPropertyId != NULL ) {
 		*pPropertyId = pEntry->iPropertyId;
@@ -8877,6 +8903,26 @@ XUI_API uint32_t xuiWidgetGetStyleGeneration(xui_widget pWidget)
 XUI_API uint32_t xuiWidgetGetStyleHash(xui_widget pWidget)
 {
 	return __xuiWidgetValid(pWidget) ? pWidget->iResolvedStyleHash : 0;
+}
+
+int xuiInternalStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
+{
+	if ( !__xuiWidgetValid(pWidget) || !pWidget->iResolvedStyleCount || !sName || !pColor ) return 0;
+	const xui_style_prop_t* p = __xuiStyleFindPropConst(pWidget->pResolvedStyle, pWidget->iResolvedStyleCount, sName);
+	if ( !p || p->tValue.iType != XUI_STYLE_VALUE_COLOR ) return 0;
+	*pColor = p->tValue.iColor;
+	return 1;
+}
+
+xui_font xuiInternalStyleFont(xui_widget pWidget, xui_font pBaseFont)
+{
+	if ( !__xuiWidgetValid(pWidget) || !pWidget->iResolvedStyleCount ) return pBaseFont;
+	const xui_style_prop_t* p = __xuiStyleFindPropConst(pWidget->pResolvedStyle, pWidget->iResolvedStyleCount, "font.name");
+	if ( p && p->tValue.iType == XUI_STYLE_VALUE_STRING && p->tValue.sText ) {
+		xui_font pFont = xuiFindFont(pWidget->pContext, p->tValue.sText);
+		if ( pFont ) return pFont;
+	}
+	return pBaseFont;
 }
 
 XUI_API int xuiWidgetGetResolvedStyleProperty(xui_widget pWidget, const char* sName, xui_style_property_t* pProperty)

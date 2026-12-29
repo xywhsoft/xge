@@ -353,22 +353,6 @@ static int __xuiBreadcrumbCancelPress(xui_widget pWidget, xui_breadcrumb_data_t*
 	return iRet;
 }
 
-static int __xuiBreadcrumbStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pColor == NULL) ) return 0;
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiBreadcrumbStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -386,30 +370,12 @@ static int __xuiBreadcrumbStyleFloat(xui_widget pWidget, const char* sName, floa
 	return 0;
 }
 
-static xui_font __xuiBreadcrumbStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) return pFont;
-	}
-	return pBaseFont;
-}
-
 static xui_breadcrumb_metrics_t __xuiBreadcrumbResolveMetrics(xui_widget pWidget, const xui_breadcrumb_data_t* pData)
 {
 	xui_breadcrumb_metrics_t tMetrics = {pData->pFont, pData->fSeparatorIconSize,
 		pData->fGap, pData->fPaddingX, pData->fPaddingY};
 	if ( tMetrics.pFont == NULL ) tMetrics.pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	tMetrics.pFont = __xuiBreadcrumbStyleFont(pWidget, tMetrics.pFont);
+	tMetrics.pFont = xuiInternalStyleFont(pWidget, tMetrics.pFont);
 	(void)__xuiBreadcrumbStyleFloat(pWidget, "breadcrumb.gap", &tMetrics.fGap);
 	(void)__xuiBreadcrumbStyleFloat(pWidget, "breadcrumb.padding_x", &tMetrics.fPaddingX);
 	(void)__xuiBreadcrumbStyleFloat(pWidget, "breadcrumb.padding_y", &tMetrics.fPaddingY);
@@ -422,12 +388,12 @@ static xui_breadcrumb_colors_t __xuiBreadcrumbResolveColors(xui_widget pWidget, 
 {
 	xui_breadcrumb_colors_t tColors = {pData->iTextColor, pData->iHoverTextColor,
 		pData->iActiveTextColor, pData->iDisabledTextColor, pData->iSeparatorColor, pData->iBackgroundColor};
-	(void)__xuiBreadcrumbStyleColor(pWidget, "breadcrumb.text.color", &tColors.iTextColor);
-	(void)__xuiBreadcrumbStyleColor(pWidget, "breadcrumb.text.hover_color", &tColors.iHoverTextColor);
-	(void)__xuiBreadcrumbStyleColor(pWidget, "breadcrumb.text.active_color", &tColors.iActiveTextColor);
-	(void)__xuiBreadcrumbStyleColor(pWidget, "breadcrumb.text.disabled_color", &tColors.iDisabledTextColor);
-	(void)__xuiBreadcrumbStyleColor(pWidget, "breadcrumb.separator.color", &tColors.iSeparatorColor);
-	(void)__xuiBreadcrumbStyleColor(pWidget, "breadcrumb.background.color", &tColors.iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "breadcrumb.text.color", &tColors.iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "breadcrumb.text.hover_color", &tColors.iHoverTextColor);
+	(void)xuiInternalStyleColor(pWidget, "breadcrumb.text.active_color", &tColors.iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "breadcrumb.text.disabled_color", &tColors.iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "breadcrumb.separator.color", &tColors.iSeparatorColor);
+	(void)xuiInternalStyleColor(pWidget, "breadcrumb.background.color", &tColors.iBackgroundColor);
 	return tColors;
 }
 

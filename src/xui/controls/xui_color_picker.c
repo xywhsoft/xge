@@ -444,21 +444,6 @@ static int __xuiColorPickerPlacementValid(int iPlacement)
 	       (iPlacement == XUI_COLOR_PICKER_POPUP_TOP);
 }
 
-static int __xuiColorPickerStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiColorPickerStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -474,26 +459,6 @@ static int __xuiColorPickerStyleFloat(xui_widget pWidget, const char* sName, flo
 		return 1;
 	}
 	return 0;
-}
-
-static xui_font __xuiColorPickerStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
 }
 
 static void __xuiColorPickerDefaultPalette(xui_color_picker_data_t* pData)
@@ -630,39 +595,39 @@ static void __xuiColorPickerResolve(xui_widget pWidget, xui_color_picker_data_t*
 {
 	*pResolved = *pData;
 	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pResolved->pFont = __xuiColorPickerStyleFont(pWidget, pResolved->pFont);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.text.color", &pResolved->iTextColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.background.open_color", &pResolved->iOpenBackgroundColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.border.color", &pResolved->iBorderColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.border.focus_color", &pResolved->iFocusBorderColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.arrow.color", &pResolved->iArrowColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.arrow.disabled_color", &pResolved->iDisabledArrowColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.button.color", &pResolved->iButtonColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.button.hover_color", &pResolved->iButtonHoverColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.button.open_color", &pResolved->iButtonOpenColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.popup.panel_color", &pResolved->iPopupPanelColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.popup.border_color", &pResolved->iPopupBorderColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.popup.shadow_color", &pResolved->iPopupShadowColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.popup.text_color", &pResolved->iPopupTextColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.accent.color", &pResolved->iAccentColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.field.color", &pResolved->iFieldColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.field.border_color", &pResolved->iFieldBorderColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.separator.color", &pResolved->iSeparatorColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.field.error_border_color", &pResolved->iErrorBorderColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.selection.color", &pResolved->iSelectionColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.selection.text_color", &pResolved->iSelectionTextColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.track.color", &pResolved->iTrackColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.knob.color", &pResolved->iKnobColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.marker.color", &pResolved->iMarkerColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.marker.border_color", &pResolved->iMarkerBorderColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.checker.light_color", &pResolved->iCheckerLightColor);
-	(void)__xuiColorPickerStyleColor(pWidget, "colorpicker.checker.dark_color", &pResolved->iCheckerDarkColor);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.background.hover_color", &pResolved->iHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.background.open_color", &pResolved->iOpenBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.background.disabled_color", &pResolved->iDisabledBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.border.hover_color", &pResolved->iHoverBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.border.focus_color", &pResolved->iFocusBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.arrow.color", &pResolved->iArrowColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.arrow.disabled_color", &pResolved->iDisabledArrowColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.button.color", &pResolved->iButtonColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.button.hover_color", &pResolved->iButtonHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.button.open_color", &pResolved->iButtonOpenColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.popup.panel_color", &pResolved->iPopupPanelColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.popup.border_color", &pResolved->iPopupBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.popup.shadow_color", &pResolved->iPopupShadowColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.popup.text_color", &pResolved->iPopupTextColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.accent.color", &pResolved->iAccentColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.field.color", &pResolved->iFieldColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.field.border_color", &pResolved->iFieldBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.separator.color", &pResolved->iSeparatorColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.field.error_border_color", &pResolved->iErrorBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.selection.color", &pResolved->iSelectionColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.selection.text_color", &pResolved->iSelectionTextColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.track.color", &pResolved->iTrackColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.knob.color", &pResolved->iKnobColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.marker.color", &pResolved->iMarkerColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.marker.border_color", &pResolved->iMarkerBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.checker.light_color", &pResolved->iCheckerLightColor);
+	(void)xuiInternalStyleColor(pWidget, "colorpicker.checker.dark_color", &pResolved->iCheckerDarkColor);
 	(void)__xuiColorPickerStyleFloat(pWidget, "colorpicker.border.width", &pResolved->fBorderWidth);
 }
 

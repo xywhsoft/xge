@@ -131,27 +131,11 @@ static xui_resource_group __xuiCanvasGroup(xui_widget pWidget)
 	return xuiInternalContextGroup(pWidget ? pWidget->pContext:NULL);
 }
 
-static int __xuiCanvasStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pColor == NULL) ) return 0;
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static xui_canvas_viewport_colors_t __xuiCanvasResolveViewportColors(xui_widget pWidget, const xui_canvas_data_t* pData)
 {
 	xui_canvas_viewport_colors_t tColors = {pData->iBackgroundColor, pData->iBorderColor};
-	(void)__xuiCanvasStyleColor(pWidget, "canvas.background.color", &tColors.iBackgroundColor);
-	(void)__xuiCanvasStyleColor(pWidget, "canvas.border.color", &tColors.iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "canvas.background.color", &tColors.iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "canvas.border.color", &tColors.iBorderColor);
 	return tColors;
 }
 
@@ -159,7 +143,7 @@ static uint32_t __xuiCanvasResolvePenColor(xui_widget pWidget, const xui_canvas_
 {
 	uint32_t iColor = pData->iPenColor;
 	if ( !pData->bPenColorExplicit ) {
-		(void)__xuiCanvasStyleColor(pWidget, "canvas.pen.color", &iColor);
+		(void)xuiInternalStyleColor(pWidget, "canvas.pen.color", &iColor);
 	}
 	return iColor;
 }

@@ -165,21 +165,6 @@ static XUI_NOINLINE xui_accordion_data_t* __xuiAccordionGetData(xui_widget pWidg
 	return xuiInternalWidgetDataAs(pWidget, "accordion");
 }
 
-static int __xuiAccordionStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiAccordionStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -216,17 +201,17 @@ static void __xuiAccordionResolve(xui_widget pWidget, const xui_accordion_data_t
 	(void)__xuiAccordionStyleFloat(pWidget, "accordion.header.height", &pOut->fHeaderHeight);
 	(void)__xuiAccordionStyleFloat(pWidget, "accordion.spacing", &pOut->fSpacing);
 	(void)__xuiAccordionStyleFloat(pWidget, "accordion.content.padding", &pOut->fContentPadding);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.background.color", &pOut->iBackgroundColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.header.color", &pOut->iHeaderColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.header.hover_color", &pOut->iHoverColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.header.expanded_color", &pOut->iExpandedColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.content.color", &pOut->iContentColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.border.color", &pOut->iBorderColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.text.color", &pOut->iTextColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.text.active_color", &pOut->iActiveTextColor);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.text.disabled_color", &pOut->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.background.color", &pOut->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.header.color", &pOut->iHeaderColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.header.hover_color", &pOut->iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.header.expanded_color", &pOut->iExpandedColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.content.color", &pOut->iContentColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.border.color", &pOut->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.text.color", &pOut->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.text.active_color", &pOut->iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.text.disabled_color", &pOut->iDisabledTextColor);
 	pOut->iIndicatorColor = __xuiAccordionIndicatorColor(pOut);
-	(void)__xuiAccordionStyleColor(pWidget, "accordion.indicator.color", &pOut->iIndicatorColor);
+	(void)xuiInternalStyleColor(pWidget, "accordion.indicator.color", &pOut->iIndicatorColor);
 	if ( pOut->fHeaderHeight < 18.0f ) pOut->fHeaderHeight = 18.0f;
 	if ( pOut->fSpacing < 0.0f ) pOut->fSpacing = 0.0f;
 	if ( pOut->fContentPadding < 0.0f ) pOut->fContentPadding = 0.0f;

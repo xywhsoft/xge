@@ -124,21 +124,6 @@ static XUI_NOINLINE xui_panel_data_t* __xuiPanelGetData(xui_widget pWidget)
 	return xuiInternalWidgetDataAs(pWidget, "panel");
 }
 
-static int __xuiPanelStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiPanelStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -170,40 +155,20 @@ static int __xuiPanelStyleInt(xui_widget pWidget, const char* sName, int* pValue
 	return 0;
 }
 
-static xui_font __xuiPanelStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiPanelResolve(xui_widget pWidget, const xui_panel_data_t* pData,
 	xui_panel_resolved_t* pResolved, uint32_t iMask)
 {
 	if ( (iMask & XUI_PANEL_SYNC_TITLE_FONT) != 0u ) {
 		/* Leave an inherited title font unset in the child Label. */
-		pResolved->pFont = __xuiPanelStyleFont(pWidget, pData->pFont);
+		pResolved->pFont = xuiInternalStyleFont(pWidget, pData->pFont);
 	}
 	if ( (iMask & XUI_PANEL_SYNC_TITLE_COLOR) != 0u ) {
 		pResolved->iTitleColor = pData->iTitleColor;
-		(void)__xuiPanelStyleColor(pWidget, "text.color", &pResolved->iTitleColor);
+		(void)xuiInternalStyleColor(pWidget, "text.color", &pResolved->iTitleColor);
 	}
 	if ( (iMask & XUI_PANEL_SYNC_TITLE_DISABLED) != 0u ) {
 		pResolved->iDisabledTitleColor = pData->iDisabledTitleColor;
-		(void)__xuiPanelStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTitleColor);
+		(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTitleColor);
 	}
 	if ( (iMask & XUI_PANEL_SYNC_TITLE_FLAGS) != 0u ) {
 		int iValue = (int)pData->iTitleFlags;
@@ -233,10 +198,10 @@ static void __xuiPanelResolve(xui_widget pWidget, const xui_panel_data_t* pData,
 		pResolved->iClientColor = pData->iClientColor;
 		pResolved->iBorderColor = pData->iBorderColor;
 		pResolved->fBorderWidth = pData->fBorderWidth;
-		(void)__xuiPanelStyleColor(pWidget, "panel.background.color", &pResolved->iBackgroundColor);
-		(void)__xuiPanelStyleColor(pWidget, "panel.header.color", &pResolved->iHeaderColor);
-		(void)__xuiPanelStyleColor(pWidget, "panel.client.color", &pResolved->iClientColor);
-		(void)__xuiPanelStyleColor(pWidget, "panel.border.color", &pResolved->iBorderColor);
+		(void)xuiInternalStyleColor(pWidget, "panel.background.color", &pResolved->iBackgroundColor);
+		(void)xuiInternalStyleColor(pWidget, "panel.header.color", &pResolved->iHeaderColor);
+		(void)xuiInternalStyleColor(pWidget, "panel.client.color", &pResolved->iClientColor);
+		(void)xuiInternalStyleColor(pWidget, "panel.border.color", &pResolved->iBorderColor);
 		(void)__xuiPanelStyleFloat(pWidget, "panel.border.width", &pResolved->fBorderWidth);
 	}
 }

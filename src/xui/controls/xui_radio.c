@@ -209,21 +209,6 @@ static int __xuiRadioGroupDataAlive(xui_widget pWidget, const xui_radio_group_da
 
 
 #endif
-static int __xuiRadioStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiRadioStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -256,28 +241,6 @@ static int __xuiRadioStyleInt(xui_widget pWidget, const char* sName, int* pValue
 	return 0;
 }
 
-static xui_font __xuiRadioStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_context pContext;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pContext = xuiWidgetGetContext(pWidget);
-		pFont = xuiFindFont(pContext, tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiRadioResolve(xui_widget pWidget, xui_radio_data_t* pData, xui_radio_data_t* pResolved)
 {
 	int iTextFlags;
@@ -289,23 +252,23 @@ static void __xuiRadioResolve(xui_widget pWidget, xui_radio_data_t* pData, xui_r
 	pResolved->fGap = (pData->fGap >= 0.0f) ? pData->fGap : 8.0f;
 	pResolved->fFocusWidth = (pData->fFocusWidth > 0.0f) ? pData->fFocusWidth : 2.0f;
 	pResolved->fDotScale = (pData->fDotScale > 0.0f) ? pData->fDotScale : 0.42f;
-	(void)__xuiRadioStyleColor(pWidget, "choice.text.color", &pResolved->iTextColor);
-	(void)__xuiRadioStyleColor(pWidget, "text.color", &pResolved->iTextColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiRadioStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.accent.color", &pResolved->iAccentColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.accent.hover_color", &pResolved->iAccentHoverColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.accent.active_color", &pResolved->iAccentActiveColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.border.color", &pResolved->iBorderColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.border.hover_color", &pResolved->iBorderHoverColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.focus.color", &pResolved->iFocusColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.background.color", &pResolved->iUncheckedFillColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.background.hover_color", &pResolved->iUncheckedHoverFillColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.background.active_color", &pResolved->iUncheckedActiveFillColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.background.disabled_color", &pResolved->iDisabledFillColor);
-	(void)__xuiRadioStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)__xuiRadioStyleColor(pWidget, "radio.dot.color", &pResolved->iDotColor);
-	(void)__xuiRadioStyleColor(pWidget, "radio.dot.disabled_color", &pResolved->iDisabledDotColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.accent.color", &pResolved->iAccentColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.accent.hover_color", &pResolved->iAccentHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.accent.active_color", &pResolved->iAccentActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.border.hover_color", &pResolved->iBorderHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.color", &pResolved->iUncheckedFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.hover_color", &pResolved->iUncheckedHoverFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.active_color", &pResolved->iUncheckedActiveFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.disabled_color", &pResolved->iDisabledFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "radio.dot.color", &pResolved->iDotColor);
+	(void)xuiInternalStyleColor(pWidget, "radio.dot.disabled_color", &pResolved->iDisabledDotColor);
 	(void)__xuiRadioStyleFloat(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
 	(void)__xuiRadioStyleFloat(pWidget, "choice.indicator.gap", &pResolved->fGap);
 	(void)__xuiRadioStyleFloat(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
@@ -316,7 +279,7 @@ static void __xuiRadioResolve(xui_widget pWidget, xui_radio_data_t* pData, xui_r
 	if ( __xuiRadioStyleInt(pWidget, "text.flags", &iTextFlags) ) {
 		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
 	}
-	pResolved->pFont = __xuiRadioStyleFont(pWidget, pResolved->pFont);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
 }
 
 static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pData)

@@ -207,21 +207,6 @@ static int __xuiPageWidgetAlive(xui_widget pWidget, xui_page_data_t* pData)
 		__xuiPageGetData(pWidget) == pData;
 }
 
-static int __xuiPageStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiPageStyleFloat(xui_widget pWidget, const char* sName,
 	float fMax, float* pValue)
 {
@@ -239,28 +224,10 @@ static int __xuiPageStyleFloat(xui_widget pWidget, const char* sName,
 	return 0;
 }
 
-static xui_font __xuiPageStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) && (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiPageResolve(xui_widget pWidget, const xui_page_data_t* pData, xui_page_style_t* pResolved)
 {
 	memset(pResolved, 0, sizeof(*pResolved));
-	pResolved->pFont = __xuiPageStyleFont(pWidget, (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
+	pResolved->pFont = xuiInternalStyleFont(pWidget, (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
 	pResolved->fItemHeight = pData->fItemHeight;
 	pResolved->fPageWidth = pData->fPageWidth;
 	pResolved->fTextWidth = pData->fTextWidth;
@@ -275,15 +242,15 @@ static void __xuiPageResolve(xui_widget pWidget, const xui_page_data_t* pData, x
 	pResolved->iCurrentTextColor = pData->iCurrentTextColor;
 	pResolved->iDisabledTextColor = pData->iDisabledTextColor;
 	pResolved->iFocusColor = pData->iFocusColor;
-	(void)__xuiPageStyleColor(pWidget, "page.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiPageStyleColor(pWidget, "page.border.color", &pResolved->iBorderColor);
-	(void)__xuiPageStyleColor(pWidget, "page.text.color", &pResolved->iTextColor);
-	(void)__xuiPageStyleColor(pWidget, "page.hover.color", &pResolved->iHoverColor);
-	(void)__xuiPageStyleColor(pWidget, "page.active.color", &pResolved->iActiveColor);
-	(void)__xuiPageStyleColor(pWidget, "page.current.color", &pResolved->iCurrentColor);
-	(void)__xuiPageStyleColor(pWidget, "page.current_text.color", &pResolved->iCurrentTextColor);
-	(void)__xuiPageStyleColor(pWidget, "page.disabled_text.color", &pResolved->iDisabledTextColor);
-	(void)__xuiPageStyleColor(pWidget, "page.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "page.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "page.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "page.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "page.hover.color", &pResolved->iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "page.active.color", &pResolved->iActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "page.current.color", &pResolved->iCurrentColor);
+	(void)xuiInternalStyleColor(pWidget, "page.current_text.color", &pResolved->iCurrentTextColor);
+	(void)xuiInternalStyleColor(pWidget, "page.disabled_text.color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "page.focus.color", &pResolved->iFocusColor);
 	(void)__xuiPageStyleFloat(pWidget, "page.item.height", XUI_LAYOUT_UNBOUNDED,
 		&pResolved->fItemHeight);
 	(void)__xuiPageStyleFloat(pWidget, "page.width.page", XUI_PAGE_MAX_ITEM_WIDTH,

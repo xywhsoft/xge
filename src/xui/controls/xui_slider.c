@@ -201,21 +201,6 @@ static int __xuiSliderPointerMatches(const xui_slider_data_t* pData,
 	       pData->iActivePointerType == pEvent->iPointerType;
 }
 
-static int __xuiSliderStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiSliderStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -235,16 +220,16 @@ static int __xuiSliderStyleFloat(xui_widget pWidget, const char* sName, float* p
 static void __xuiSliderResolve(xui_widget pWidget, const xui_slider_data_t* pData, xui_slider_data_t* pResolved)
 {
 	*pResolved = *pData;
-	(void)__xuiSliderStyleColor(pWidget, "slider.track.color", &pResolved->iTrackColor);
-	(void)__xuiSliderStyleColor(pWidget, "slider.fill.color", &pResolved->iFillColor);
-	(void)__xuiSliderStyleColor(pWidget, "slider.fill.hover_color", &pResolved->iFillHoverColor);
-	(void)__xuiSliderStyleColor(pWidget, "slider.fill.active_color", &pResolved->iFillActiveColor);
-	(void)__xuiSliderStyleColor(pWidget, "slider.knob.color", &pResolved->iKnobColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.track.color", &pResolved->iTrackColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.fill.color", &pResolved->iFillColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.fill.hover_color", &pResolved->iFillHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.fill.active_color", &pResolved->iFillActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.knob.color", &pResolved->iKnobColor);
 	pResolved->iDisabledKnobColor = XUI_COLOR_RGBA(232, 237, 244, 255);
-	(void)__xuiSliderStyleColor(pWidget, "slider.knob.disabled_color", &pResolved->iDisabledKnobColor);
-	(void)__xuiSliderStyleColor(pWidget, "slider.knob.border_color", &pResolved->iKnobBorderColor);
-	(void)__xuiSliderStyleColor(pWidget, "slider.focus.color", &pResolved->iFocusColor);
-	(void)__xuiSliderStyleColor(pWidget, "slider.disabled.color", &pResolved->iDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.knob.disabled_color", &pResolved->iDisabledKnobColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.knob.border_color", &pResolved->iKnobBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "slider.disabled.color", &pResolved->iDisabledColor);
 	(void)__xuiSliderStyleFloat(pWidget, "slider.track.size", &pResolved->fTrackSize);
 	(void)__xuiSliderStyleFloat(pWidget, "slider.knob.size", &pResolved->fKnobSize);
 	if ( pResolved->fTrackSize <= 0.0f ) {

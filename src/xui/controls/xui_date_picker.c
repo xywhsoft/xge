@@ -931,22 +931,6 @@ static void __xuiDatePickerApplyDesc(xui_date_picker_data_t* pData, const xui_da
 	__xuiDatePickerSyncText(pData);
 }
 
-static int __xuiDatePickerStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pColor == NULL) ) return 0;
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiDatePickerStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -986,38 +970,38 @@ static void __xuiDatePickerResolve(xui_widget pWidget, xui_date_picker_data_t* p
 {
 	*pResolved = *pData;
 	pResolved->pFont = __xuiDatePickerStyleFont(pWidget, pResolved->pFont);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.text.color", &pResolved->iTextColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.background.open_color", &pResolved->iOpenBackgroundColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.border.color", &pResolved->iBorderColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.border.focus_color", &pResolved->iFocusBorderColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.arrow.color", &pResolved->iArrowColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.arrow.disabled_color", &pResolved->iDisabledArrowColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.popup.panel_color", &pResolved->iPopupPanelColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.popup.border_color", &pResolved->iPopupBorderColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.popup.shadow_color", &pResolved->iPopupShadowColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.popup.text_color", &pResolved->iPopupTextColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.accent.color", &pResolved->iAccentColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.field.color", &pResolved->iFieldColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.field.border_color", &pResolved->iFieldBorderColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.day.selected_text_color", &pResolved->iSelectedTextColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.day.disabled_color", &pResolved->iDisabledDayColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.separator.color", &pResolved->iSeparatorColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.button.color", &pResolved->iButtonColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.button.hover_color", &pResolved->iButtonHoverColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.button.open_color", &pResolved->iButtonOpenColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.button.disabled_color", &pResolved->iButtonDisabledColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.calendar.color", &pResolved->iCalendarColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.time.color", &pResolved->iTimePanelColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.day.range_color", &pResolved->iRangeColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.selection.color", &pResolved->iSelectionColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.field.error_border_color", &pResolved->iErrorBorderColor);
-	(void)__xuiDatePickerStyleColor(pWidget, "datepicker.option.hover_color", &pResolved->iOptionHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.background.hover_color", &pResolved->iHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.background.open_color", &pResolved->iOpenBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.background.disabled_color", &pResolved->iDisabledBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.border.hover_color", &pResolved->iHoverBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.border.focus_color", &pResolved->iFocusBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.arrow.color", &pResolved->iArrowColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.arrow.disabled_color", &pResolved->iDisabledArrowColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.popup.panel_color", &pResolved->iPopupPanelColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.popup.border_color", &pResolved->iPopupBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.popup.shadow_color", &pResolved->iPopupShadowColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.popup.text_color", &pResolved->iPopupTextColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.popup.muted_text_color", &pResolved->iPopupMutedTextColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.accent.color", &pResolved->iAccentColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.field.color", &pResolved->iFieldColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.field.border_color", &pResolved->iFieldBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.day.selected_text_color", &pResolved->iSelectedTextColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.day.disabled_color", &pResolved->iDisabledDayColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.separator.color", &pResolved->iSeparatorColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.button.color", &pResolved->iButtonColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.button.hover_color", &pResolved->iButtonHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.button.open_color", &pResolved->iButtonOpenColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.button.disabled_color", &pResolved->iButtonDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.calendar.color", &pResolved->iCalendarColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.time.color", &pResolved->iTimePanelColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.day.range_color", &pResolved->iRangeColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.selection.color", &pResolved->iSelectionColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.field.error_border_color", &pResolved->iErrorBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "datepicker.option.hover_color", &pResolved->iOptionHoverColor);
 	(void)__xuiDatePickerStyleFloat(pWidget, "datepicker.border.width", &pResolved->fBorderWidth);
 }
 

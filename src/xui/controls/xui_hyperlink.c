@@ -126,21 +126,6 @@ static int __xuiHyperlinkQueryCursor(xui_widget pWidget, int iX, int iY, void* p
 	return xuiWidgetGetEffectiveEnabled(pWidget) ? XUI_CURSOR_HAND : XUI_CURSOR_NOT_ALLOWED;
 }
 
-static int __xuiHyperlinkStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiHyperlinkStyleInt(xui_widget pWidget, const char* sName, int* pValue)
 {
 	xui_style_property_t tProperty;
@@ -171,28 +156,6 @@ static int __xuiHyperlinkStyleFloat(xui_widget pWidget, const char* sName, float
 		return 1;
 	}
 	return 0;
-}
-
-static xui_font __xuiHyperlinkStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_context pContext;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pContext = xuiWidgetGetContext(pWidget);
-		pFont = xuiFindFont(pContext, tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
 }
 
 static int __xuiHyperlinkVisualIndexFromStateId(uint32_t iStateId)
@@ -280,8 +243,8 @@ static void __xuiHyperlinkResolve(xui_widget pWidget, xui_hyperlink_data_t* pDat
 	fParagraphGap = pData->fParagraphGap;
 	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 
-	(void)__xuiHyperlinkStyleColor(pWidget, "text.color", &iTextColor);
-	(void)__xuiHyperlinkStyleColor(pWidget, "text.disabled_color", &iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.color", &iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &iDisabledTextColor);
 	if ( __xuiHyperlinkStyleInt(pWidget, "text.flags", &iStyleTextFlags) ) {
 		iTextFlags = (uint32_t)iStyleTextFlags;
 	}
@@ -290,13 +253,13 @@ static void __xuiHyperlinkResolve(xui_widget pWidget, xui_hyperlink_data_t* pDat
 	(void)__xuiHyperlinkStyleFloat(pWidget, "text.line_gap", &fLineGap);
 	(void)__xuiHyperlinkStyleFloat(pWidget, "text.paragraph_gap", &fParagraphGap);
 
-	(void)__xuiHyperlinkStyleColor(pWidget, "hyperlink.text.color", &iTextColor);
-	(void)__xuiHyperlinkStyleColor(pWidget, "hyperlink.text.hover_color", &iHoverTextColor);
-	(void)__xuiHyperlinkStyleColor(pWidget, "hyperlink.text.active_color", &iActiveTextColor);
-	(void)__xuiHyperlinkStyleColor(pWidget, "hyperlink.text.disabled_color", &iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.color", &iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.hover_color", &iHoverTextColor);
+	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.active_color", &iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.disabled_color", &iDisabledTextColor);
 	(void)__xuiHyperlinkStyleInt(pWidget, "hyperlink.text.hover_underline", &bHoverUnderline);
 	(void)__xuiHyperlinkStyleInt(pWidget, "hyperlink.text.active_underline", &bActiveUnderline);
-	pFont = __xuiHyperlinkStyleFont(pWidget, pFont);
+	pFont = xuiInternalStyleFont(pWidget, pFont);
 
 	if ( !__xuiHyperlinkWrapModeValid(iWrapMode) ) {
 		iWrapMode = XUI_TEXT_WRAP_NONE;
@@ -441,7 +404,7 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) {
 		iFocusColor = pData->iFocusColor;
 		fFocusWidth = pData->fFocusWidth;
-		(void)__xuiHyperlinkStyleColor(pWidget, "hyperlink.focus.color", &iFocusColor);
+		(void)xuiInternalStyleColor(pWidget, "hyperlink.focus.color", &iFocusColor);
 		(void)__xuiHyperlinkStyleFloat(pWidget, "hyperlink.focus.width", &fFocusWidth);
 		if ( fFocusWidth > 0.0f && (iFocusColor & 0xffu) != 0u ) {
 			if ( tContent.fW > fFocusWidth && tContent.fH > fFocusWidth ) {

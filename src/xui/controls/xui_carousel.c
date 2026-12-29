@@ -188,21 +188,6 @@ static int __xuiCarouselWidgetAlive(xui_widget pWidget, xui_carousel_data_t* pDa
 		__xuiCarouselGetData(pWidget) == pData;
 }
 
-static int __xuiCarouselStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiCarouselStyleFloat(xui_widget pWidget, const char* sName,
 	float fMax, float* pValue)
 {
@@ -255,16 +240,16 @@ static void __xuiCarouselResolve(xui_widget pWidget, const xui_carousel_data_t* 
 	pResolved->iIndicatorActiveColor = pData->iIndicatorActiveColor;
 	pResolved->iIndicatorHoverColor = pData->iIndicatorHoverColor;
 	pResolved->iFocusColor = pData->iFocusColor;
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.arrow.color", &pResolved->iArrowColor);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.arrow.hover_color", &pResolved->iArrowHoverColor);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.arrow.text_color", &pResolved->iArrowTextColor);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.indicator.color", &pResolved->iIndicatorColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.arrow.color", &pResolved->iArrowColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.arrow.hover_color", &pResolved->iArrowHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.arrow.text_color", &pResolved->iArrowTextColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.color", &pResolved->iIndicatorColor);
 	pResolved->iIndicatorBackgroundColor = XUI_COLOR_RGBA(0, 0, 0, 62);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.indicator.background_color", &pResolved->iIndicatorBackgroundColor);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.indicator.active_color", &pResolved->iIndicatorActiveColor);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.indicator.hover_color", &pResolved->iIndicatorHoverColor);
-	(void)__xuiCarouselStyleColor(pWidget, "carousel.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.background_color", &pResolved->iIndicatorBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.active_color", &pResolved->iIndicatorActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.hover_color", &pResolved->iIndicatorHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "carousel.focus.color", &pResolved->iFocusColor);
 	(void)__xuiCarouselStyleFloat(pWidget, "carousel.arrow.size",
 		XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &pResolved->fArrowSize);
 	(void)__xuiCarouselStyleFloat(pWidget, "carousel.indicator.size",

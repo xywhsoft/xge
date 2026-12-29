@@ -188,50 +188,41 @@ static int __xuiTimeLineSyncMenuFonts(xui_timeline_view_data_t* pData, xui_font 
 	return iRet;
 }
 
-static void __xuiTimeLineStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-    xui_style_property_t tProperty;
-    memset(&tProperty, 0, sizeof(tProperty));
-    tProperty.iSize = sizeof(tProperty);
-    if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty) == XUI_OK &&
-         tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR ) *pColor = tProperty.tValue.iColor;
-}
-
 static void __xuiTimeLineResolvePaint(xui_widget pWidget, const xui_timeline_view_data_t* pData, xui_timeline_paint_t* pPaint)
 {
     pPaint->tColors = pData->tColors;
     pPaint->pFont = __xuiTimeLineResolveFont(pWidget, pData->pFont);
     pPaint->iLayerAccentColor = XUI_COLOR_RGBA(74, 144, 226, 255);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.background.color", &pPaint->tColors.iBackgroundColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.corner.color", &pPaint->tColors.iCornerColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.ruler.color", &pPaint->tColors.iRulerColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.layer.color", &pPaint->tColors.iLayerColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.layer.alt_color", &pPaint->tColors.iLayerAltColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.grid.color", &pPaint->tColors.iGridColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.grid.strong_color", &pPaint->tColors.iGridStrongColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.text.color", &pPaint->tColors.iTextColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.text.muted_color", &pPaint->tColors.iMutedTextColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.selection.color", &pPaint->tColors.iSelectedColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.hover.color", &pPaint->tColors.iHoverColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.current.color", &pPaint->tColors.iCurrentColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.frame.color", &pPaint->tColors.iFrameColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.frame.key_color", &pPaint->tColors.iKeyFrameColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.frame.blank_key_color", &pPaint->tColors.iBlankKeyFrameColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.span.color", &pPaint->tColors.iSpanColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.span.text_color", &pPaint->tColors.iSpanTextColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.icon.color", &pPaint->tColors.iIconColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.icon.hidden_color", &pPaint->tColors.iHiddenIconColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.icon.locked_color", &pPaint->tColors.iLockedIconColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.border.color", &pPaint->tColors.iBorderColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.focus.color", &pPaint->tColors.iFocusColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.disabled.color", &pPaint->tColors.iDisabledColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.scrollbar.track_color", &pPaint->tColors.iTrackColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.scrollbar.thumb_color", &pPaint->tColors.iThumbColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.scrollbar.hover_color", &pPaint->tColors.iScrollbarHoverColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.scrollbar.active_color", &pPaint->tColors.iScrollbarActiveColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.scrollbar.focus_color", &pPaint->tColors.iScrollbarFocusColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.scrollbar.disabled_color", &pPaint->tColors.iScrollbarDisabledColor);
-    __xuiTimeLineStyleColor(pWidget, "timelineview.layer.accent_color", &pPaint->iLayerAccentColor);
+    xuiInternalStyleColor(pWidget, "timelineview.background.color", &pPaint->tColors.iBackgroundColor);
+    xuiInternalStyleColor(pWidget, "timelineview.corner.color", &pPaint->tColors.iCornerColor);
+    xuiInternalStyleColor(pWidget, "timelineview.ruler.color", &pPaint->tColors.iRulerColor);
+    xuiInternalStyleColor(pWidget, "timelineview.layer.color", &pPaint->tColors.iLayerColor);
+    xuiInternalStyleColor(pWidget, "timelineview.layer.alt_color", &pPaint->tColors.iLayerAltColor);
+    xuiInternalStyleColor(pWidget, "timelineview.grid.color", &pPaint->tColors.iGridColor);
+    xuiInternalStyleColor(pWidget, "timelineview.grid.strong_color", &pPaint->tColors.iGridStrongColor);
+    xuiInternalStyleColor(pWidget, "timelineview.text.color", &pPaint->tColors.iTextColor);
+    xuiInternalStyleColor(pWidget, "timelineview.text.muted_color", &pPaint->tColors.iMutedTextColor);
+    xuiInternalStyleColor(pWidget, "timelineview.selection.color", &pPaint->tColors.iSelectedColor);
+    xuiInternalStyleColor(pWidget, "timelineview.hover.color", &pPaint->tColors.iHoverColor);
+    xuiInternalStyleColor(pWidget, "timelineview.current.color", &pPaint->tColors.iCurrentColor);
+    xuiInternalStyleColor(pWidget, "timelineview.frame.color", &pPaint->tColors.iFrameColor);
+    xuiInternalStyleColor(pWidget, "timelineview.frame.key_color", &pPaint->tColors.iKeyFrameColor);
+    xuiInternalStyleColor(pWidget, "timelineview.frame.blank_key_color", &pPaint->tColors.iBlankKeyFrameColor);
+    xuiInternalStyleColor(pWidget, "timelineview.span.color", &pPaint->tColors.iSpanColor);
+    xuiInternalStyleColor(pWidget, "timelineview.span.text_color", &pPaint->tColors.iSpanTextColor);
+    xuiInternalStyleColor(pWidget, "timelineview.icon.color", &pPaint->tColors.iIconColor);
+    xuiInternalStyleColor(pWidget, "timelineview.icon.hidden_color", &pPaint->tColors.iHiddenIconColor);
+    xuiInternalStyleColor(pWidget, "timelineview.icon.locked_color", &pPaint->tColors.iLockedIconColor);
+    xuiInternalStyleColor(pWidget, "timelineview.border.color", &pPaint->tColors.iBorderColor);
+    xuiInternalStyleColor(pWidget, "timelineview.focus.color", &pPaint->tColors.iFocusColor);
+    xuiInternalStyleColor(pWidget, "timelineview.disabled.color", &pPaint->tColors.iDisabledColor);
+    xuiInternalStyleColor(pWidget, "timelineview.scrollbar.track_color", &pPaint->tColors.iTrackColor);
+    xuiInternalStyleColor(pWidget, "timelineview.scrollbar.thumb_color", &pPaint->tColors.iThumbColor);
+    xuiInternalStyleColor(pWidget, "timelineview.scrollbar.hover_color", &pPaint->tColors.iScrollbarHoverColor);
+    xuiInternalStyleColor(pWidget, "timelineview.scrollbar.active_color", &pPaint->tColors.iScrollbarActiveColor);
+    xuiInternalStyleColor(pWidget, "timelineview.scrollbar.focus_color", &pPaint->tColors.iScrollbarFocusColor);
+    xuiInternalStyleColor(pWidget, "timelineview.scrollbar.disabled_color", &pPaint->tColors.iScrollbarDisabledColor);
+    xuiInternalStyleColor(pWidget, "timelineview.layer.accent_color", &pPaint->iLayerAccentColor);
 }
 
 static void __xuiTimeLineRegisterStyleProperties(xui_context pContext, xui_widget_type pType)

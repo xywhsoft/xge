@@ -106,21 +106,6 @@ static XUI_NOINLINE xui_label_data_t* __xuiLabelGetData(xui_widget pWidget)
 	return data && !pWidget->pContext->bCloseRequested ? data : NULL;
 }
 
-static int __xuiLabelStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiLabelStyleInt(xui_widget pWidget, const char* sName, int* pValue)
 {
 	xui_style_property_t tProperty;
@@ -154,28 +139,6 @@ static int __xuiLabelStyleFloat(xui_widget pWidget, const char* sName, float* pV
 	return 0;
 }
 
-static xui_font __xuiLabelStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_context pContext;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pContext = xuiWidgetGetContext(pWidget);
-		pFont = xuiFindFont(pContext, tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiLabelResolve(xui_widget pWidget, xui_label_data_t* pData, xui_text_layout_desc_t* pDesc, uint32_t* pTextColor)
 {
 	uint32_t iTextColor;
@@ -198,8 +161,8 @@ static void __xuiLabelResolve(xui_widget pWidget, xui_label_data_t* pData, xui_t
 	fParagraphGap = pData->fParagraphGap;
 	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 
-	(void)__xuiLabelStyleColor(pWidget, "text.color", &iTextColor);
-	(void)__xuiLabelStyleColor(pWidget, "text.disabled_color", &iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.color", &iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &iDisabledTextColor);
 	if ( __xuiLabelStyleInt(pWidget, "text.flags", &iStyleTextFlags) ) {
 		iTextFlags = (uint32_t)iStyleTextFlags;
 	}
@@ -207,7 +170,7 @@ static void __xuiLabelResolve(xui_widget pWidget, xui_label_data_t* pData, xui_t
 	(void)__xuiLabelStyleInt(pWidget, "text.underline", &bUnderline);
 	(void)__xuiLabelStyleFloat(pWidget, "text.line_gap", &fLineGap);
 	(void)__xuiLabelStyleFloat(pWidget, "text.paragraph_gap", &fParagraphGap);
-	pFont = __xuiLabelStyleFont(pWidget, pFont);
+	pFont = xuiInternalStyleFont(pWidget, pFont);
 
 	if ( !__xuiLabelWrapModeValid(iWrapMode) ) {
 		iWrapMode = XUI_TEXT_WRAP_NONE;

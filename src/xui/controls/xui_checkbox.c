@@ -175,21 +175,6 @@ static int __xuiCheckBoxDataAlive(xui_widget pWidget, const xui_checkbox_data_t*
 	return (pData != NULL) && (__xuiCheckBoxGetData(pWidget) == pData);
 }
 
-static int __xuiCheckBoxStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiCheckBoxStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -222,28 +207,6 @@ static int __xuiCheckBoxStyleInt(xui_widget pWidget, const char* sName, int* pVa
 	return 0;
 }
 
-static xui_font __xuiCheckBoxStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_context pContext;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pContext = xuiWidgetGetContext(pWidget);
-		pFont = xuiFindFont(pContext, tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiCheckBoxResolve(xui_widget pWidget, xui_checkbox_data_t* pData, xui_checkbox_data_t* pResolved)
 {
 	int iTextFlags;
@@ -254,23 +217,23 @@ static void __xuiCheckBoxResolve(xui_widget pWidget, xui_checkbox_data_t* pData,
 	pResolved->fIndicatorSize = (pData->fIndicatorSize > 0.0f) ? pData->fIndicatorSize : 18.0f;
 	pResolved->fGap = (pData->fGap >= 0.0f) ? pData->fGap : 8.0f;
 	pResolved->fFocusWidth = (pData->fFocusWidth > 0.0f) ? pData->fFocusWidth : 2.0f;
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.text.color", &pResolved->iTextColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "text.color", &pResolved->iTextColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.accent.color", &pResolved->iAccentColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.accent.hover_color", &pResolved->iAccentHoverColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.accent.active_color", &pResolved->iAccentActiveColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.border.color", &pResolved->iBorderColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.border.hover_color", &pResolved->iBorderHoverColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.focus.color", &pResolved->iFocusColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.background.color", &pResolved->iUncheckedFillColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.background.hover_color", &pResolved->iUncheckedHoverFillColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.background.active_color", &pResolved->iUncheckedActiveFillColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.background.disabled_color", &pResolved->iDisabledFillColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "checkbox.check.color", &pResolved->iCheckColor);
-	(void)__xuiCheckBoxStyleColor(pWidget, "checkbox.check.disabled_color", &pResolved->iDisabledCheckColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.accent.color", &pResolved->iAccentColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.accent.hover_color", &pResolved->iAccentHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.accent.active_color", &pResolved->iAccentActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.border.hover_color", &pResolved->iBorderHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.color", &pResolved->iUncheckedFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.hover_color", &pResolved->iUncheckedHoverFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.active_color", &pResolved->iUncheckedActiveFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.background.disabled_color", &pResolved->iDisabledFillColor);
+	(void)xuiInternalStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "checkbox.check.color", &pResolved->iCheckColor);
+	(void)xuiInternalStyleColor(pWidget, "checkbox.check.disabled_color", &pResolved->iDisabledCheckColor);
 	(void)__xuiCheckBoxStyleFloat(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
 	(void)__xuiCheckBoxStyleFloat(pWidget, "choice.indicator.gap", &pResolved->fGap);
 	(void)__xuiCheckBoxStyleFloat(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
@@ -278,7 +241,7 @@ static void __xuiCheckBoxResolve(xui_widget pWidget, xui_checkbox_data_t* pData,
 	if ( __xuiCheckBoxStyleInt(pWidget, "text.flags", &iTextFlags) ) {
 		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
 	}
-	pResolved->pFont = __xuiCheckBoxStyleFont(pWidget, pResolved->pFont);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
 }
 
 static uint32_t __xuiCheckBoxComputeState(xui_widget pWidget, xui_checkbox_data_t* pData)

@@ -226,24 +226,6 @@ static XUI_NOINLINE xui_step_bar_data_t* __xuiStepBarGetData(xui_widget pWidget)
 	return xuiInternalWidgetDataAs(pWidget, "stepbar");
 }
 
-static int __xuiStepBarStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pColor == NULL) ) {
-		return 0;
-	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiStepBarStyleInt(xui_widget pWidget, const char* sName, int* pValue)
 {
 	xui_style_property_t tProperty;
@@ -286,44 +268,24 @@ static xui_font __xuiStepBarFont(xui_widget pWidget, const xui_step_bar_data_t* 
 	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
-static xui_font __xuiStepBarStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiStepBarResolve(xui_widget pWidget, const xui_step_bar_data_t* pData, xui_step_bar_data_t* pResolved)
 {
 	int iStyle;
 
 	*pResolved = *pData;
-	pResolved->pFont = __xuiStepBarStyleFont(pWidget, __xuiStepBarFont(pWidget, pData));
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.done.color", &pResolved->iDoneColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.active.color", &pResolved->iActiveColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.pending.color", &pResolved->iPendingColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.line.color", &pResolved->iLineColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.text.color", &pResolved->iTextColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.text.active_color", &pResolved->iActiveTextColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.text.pending_color", &pResolved->iPendingTextColor);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, __xuiStepBarFont(pWidget, pData));
+	(void)xuiInternalStyleColor(pWidget, "stepbar.done.color", &pResolved->iDoneColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.active.color", &pResolved->iActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.pending.color", &pResolved->iPendingColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.line.color", &pResolved->iLineColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.text.active_color", &pResolved->iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.text.pending_color", &pResolved->iPendingTextColor);
 	pResolved->iArrowTextColor = XUI_COLOR_WHITE;
 	pResolved->iActiveCheckColor = XUI_COLOR_WHITE;
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.arrow.text_color", &pResolved->iArrowTextColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.check.active_color", &pResolved->iActiveCheckColor);
-	(void)__xuiStepBarStyleColor(pWidget, "stepbar.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.arrow.text_color", &pResolved->iArrowTextColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.check.active_color", &pResolved->iActiveCheckColor);
+	(void)xuiInternalStyleColor(pWidget, "stepbar.background.color", &pResolved->iBackgroundColor);
 	(void)__xuiStepBarStyleFloat(pWidget, "stepbar.bar_height", &pResolved->fBarHeight);
 	(void)__xuiStepBarStyleFloat(pWidget, "stepbar.dot_radius", &pResolved->fDotRadius);
 	(void)__xuiStepBarStyleFloat(pWidget, "stepbar.line_width", &pResolved->fLineWidth);

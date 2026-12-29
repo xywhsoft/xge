@@ -128,24 +128,6 @@ static int __xuiImageSetSourceData(xui_widget pWidget, xui_image_rect_t tSource)
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-static int __xuiImageStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pColor == NULL) ) {
-		return 0;
-	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiImageStyleInt(xui_widget pWidget, const char* sName, int* pValue)
 {
 	xui_style_property_t tProperty;
@@ -249,8 +231,8 @@ static void __xuiImageResolve(xui_widget pWidget, const xui_image_data_t* pData,
 	int iValue;
 
 	*pResolved = *pData;
-	(void)__xuiImageStyleColor(pWidget, "image.color", &pResolved->iColor);
-	(void)__xuiImageStyleColor(pWidget, "image.tint", &pResolved->iColor);
+	(void)xuiInternalStyleColor(pWidget, "image.color", &pResolved->iColor);
+	(void)xuiInternalStyleColor(pWidget, "image.tint", &pResolved->iColor);
 	iValue = pResolved->iMode;
 	if ( __xuiImageStyleInt(pWidget, "image.mode", &iValue) && __xuiImageModeValid(iValue) ) {
 		pResolved->iMode = iValue;

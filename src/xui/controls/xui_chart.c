@@ -435,36 +435,18 @@ static XUI_NOINLINE xui_chart_data_t* __xuiChartGetData(xui_widget pWidget)
 	return xuiInternalWidgetDataAs(pWidget, "chart");
 }
 
-static int __xuiChartStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( pColor == NULL ) {
-		return 0;
-	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiChartApplyStyleColors(xui_widget pWidget, xui_chart_data_t* pData)
 {
 	if ( pData == NULL ) {
 		return;
 	}
-	(void)__xuiChartStyleColor(pWidget, "chart.background.color", &pData->iBackgroundColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.plot.color", &pData->iPlotColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.grid.color", &pData->iGridColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.axis.color", &pData->iAxisColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.text.color", &pData->iTextColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.tooltip.color", &pData->iTooltipColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.tooltip.text_color", &pData->iTooltipTextColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.background.color", &pData->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.plot.color", &pData->iPlotColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.grid.color", &pData->iGridColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.axis.color", &pData->iAxisColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.text.color", &pData->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.tooltip.color", &pData->iTooltipColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.tooltip.text_color", &pData->iTooltipTextColor);
 }
 
 static void __xuiChartFreePoints(xui_chart_point_t* pPoints, int iCount)
@@ -1936,7 +1918,7 @@ static int __xuiChartDrawLegend(xui_widget pWidget, xui_draw_context pDraw, xui_
 		return XUI_OK;
 	}
 	fX = tContent.fX + tContent.fW - 108.0f;
-	(void)__xuiChartStyleColor(pWidget, "chart.legend.hidden_color", &iHiddenColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.legend.hidden_color", &iHiddenColor);
 	fY = tContent.fY + 36.0f;
 	for ( i = 0; i < pData->iSeriesCount; i++ ) {
 		xui_rect_t tSwatch = {fX, fY + (float)i * 20.0f + 4.0f, 10.0f, 10.0f};
@@ -2201,9 +2183,9 @@ static int __xuiChartDrawSelection(xui_widget pWidget, xui_draw_context pDraw,
 	xui_rect_t tBrush;
 	int iRet;
 
-	(void)__xuiChartStyleColor(pWidget, "chart.brush.color", &iBrushColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.brush.border_color", &iBrushBorderColor);
-	(void)__xuiChartStyleColor(pWidget, "chart.selection.color", &iSelectionColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.brush.color", &iBrushColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.brush.border_color", &iBrushBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "chart.selection.color", &iSelectionColor);
 	if ( bDrawOverlay && pData->bBrushRange && !__xuiChartHasVisiblePie(pData) ) {
 		tBrush = __xuiChartRangeToRect(pData, pData->fBrushMinX, pData->fBrushMaxX, pData->fBrushMinY, pData->fBrushMaxY);
 		if ( (tBrush.fW > 0.0f) && (tBrush.fH > 0.0f) ) {

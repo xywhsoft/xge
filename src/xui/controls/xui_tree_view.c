@@ -506,21 +506,6 @@ static void __xuiTreeViewApplyDesc(xui_tree_view_data_t* pData, const xui_tree_v
 	if ( __xuiTreeViewAlpha(pDesc->iScrollbarDisabledColor) != 0 ) pData->iScrollbarDisabledColor = pDesc->iScrollbarDisabledColor;
 }
 
-static int __xuiTreeViewStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiTreeViewStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -536,30 +521,10 @@ static int __xuiTreeViewStyleFloat(xui_widget pWidget, const char* sName, float*
 	return 0;
 }
 
-static xui_font __xuiTreeViewStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static xui_font __xuiTreeViewResolveFont(xui_widget pWidget, xui_tree_view_data_t* pData)
 {
 	xui_font pFont = pData->pFont ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	return __xuiTreeViewStyleFont(pWidget, pFont);
+	return xuiInternalStyleFont(pWidget, pFont);
 }
 
 static void __xuiTreeViewResolve(xui_widget pWidget, xui_tree_view_data_t* pData, xui_tree_view_data_t* pResolved)
@@ -570,37 +535,37 @@ static void __xuiTreeViewResolve(xui_widget pWidget, xui_tree_view_data_t* pData
 	pResolved->fPadding = pData->fBasePadding;
 	pResolved->fBorderWidth = pData->fBaseBorderWidth;
 	pResolved->pFont = __xuiTreeViewResolveFont(pWidget, pData);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.border.color", &pResolved->iBorderColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.focus.color", &pResolved->iFocusColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.row.color", &pResolved->iRowColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.row.hover_color", &pResolved->iHoverColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.row.selected_color", &pResolved->iSelectedColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.text.color", &pResolved->iTextColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.color", &pResolved->iExpanderColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.icon.color", &pResolved->iIconColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.check.color", &pResolved->iCheckColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.text.selected_color", &pResolved->iSelectedTextColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.selected_color", &pResolved->iSelectedExpanderColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.background_color", &pResolved->iExpanderBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.disabled_background_color", &pResolved->iExpanderDisabledBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.selected_background_color", &pResolved->iExpanderSelectedBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.selected_active_background_color", &pResolved->iExpanderSelectedActiveBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.active_background_color", &pResolved->iExpanderActiveBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.expander.hover_background_color", &pResolved->iExpanderHoverBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.check.background_color", &pResolved->iCheckBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.check.mark_color", &pResolved->iCheckMarkColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.icon.folder_tab_color", &pResolved->iFolderTabColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.icon.folder_body_color", &pResolved->iFolderBodyColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.icon.file_background_color", &pResolved->iFileBackgroundColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.icon.file_line_color", &pResolved->iFileLineColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.scrollbar.track_color", &pResolved->iTrackColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.scrollbar.thumb_color", &pResolved->iThumbColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.scrollbar.hover_color", &pResolved->iScrollbarHoverColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.scrollbar.active_color", &pResolved->iScrollbarActiveColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.scrollbar.focus_color", &pResolved->iScrollbarFocusColor);
-	(void)__xuiTreeViewStyleColor(pWidget, "treeview.scrollbar.disabled_color", &pResolved->iScrollbarDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.row.color", &pResolved->iRowColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.row.hover_color", &pResolved->iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.row.selected_color", &pResolved->iSelectedColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.color", &pResolved->iExpanderColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.icon.color", &pResolved->iIconColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.check.color", &pResolved->iCheckColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.text.selected_color", &pResolved->iSelectedTextColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.selected_color", &pResolved->iSelectedExpanderColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.background_color", &pResolved->iExpanderBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.disabled_background_color", &pResolved->iExpanderDisabledBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.selected_background_color", &pResolved->iExpanderSelectedBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.selected_active_background_color", &pResolved->iExpanderSelectedActiveBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.active_background_color", &pResolved->iExpanderActiveBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.expander.hover_background_color", &pResolved->iExpanderHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.check.background_color", &pResolved->iCheckBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.check.mark_color", &pResolved->iCheckMarkColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.icon.folder_tab_color", &pResolved->iFolderTabColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.icon.folder_body_color", &pResolved->iFolderBodyColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.icon.file_background_color", &pResolved->iFileBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.icon.file_line_color", &pResolved->iFileLineColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.track_color", &pResolved->iTrackColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.thumb_color", &pResolved->iThumbColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.hover_color", &pResolved->iScrollbarHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.active_color", &pResolved->iScrollbarActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.focus_color", &pResolved->iScrollbarFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.disabled_color", &pResolved->iScrollbarDisabledColor);
 	(void)__xuiTreeViewStyleFloat(pWidget, "treeview.item.height", &pResolved->fItemHeight);
 	(void)__xuiTreeViewStyleFloat(pWidget, "treeview.indent", &pResolved->fIndent);
 	(void)__xuiTreeViewStyleFloat(pWidget, "treeview.padding", &pResolved->fPadding);

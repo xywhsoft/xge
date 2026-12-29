@@ -129,24 +129,6 @@ static int __xuiQrCodeAlpha(uint32_t iColor)
 	return (int)(iColor & 0xffu);
 }
 
-static int __xuiQrCodeStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pColor == NULL) ) {
-		return 0;
-	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiQrCodeStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -169,8 +151,8 @@ static int __xuiQrCodeStyleFloat(xui_widget pWidget, const char* sName, float* p
 static void __xuiQrCodeResolve(xui_widget pWidget, const xui_qrcode_data_t* pData, xui_qrcode_data_t* pResolved)
 {
 	*pResolved = *pData;
-	(void)__xuiQrCodeStyleColor(pWidget, "qrcode.foreground_color", &pResolved->iForegroundColor);
-	(void)__xuiQrCodeStyleColor(pWidget, "qrcode.background_color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "qrcode.foreground_color", &pResolved->iForegroundColor);
+	(void)xuiInternalStyleColor(pWidget, "qrcode.background_color", &pResolved->iBackgroundColor);
 	(void)__xuiQrCodeStyleFloat(pWidget, "qrcode.padding", &pResolved->fPadding);
 	(void)__xuiQrCodeStyleFloat(pWidget, "qrcode.icon_size", &pResolved->fIconSize);
 }

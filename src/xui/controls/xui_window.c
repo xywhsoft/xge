@@ -313,21 +313,6 @@ static int __xuiWindowRectContains(xui_rect_t tRect, float fX, float fY)
 	       (fY < (tRect.fY + tRect.fH));
 }
 
-static int __xuiWindowStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiWindowStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -386,23 +371,23 @@ static void __xuiWindowResolve(xui_widget pWidget, const xui_window_data_t* pDat
 	pResolved->iCloseHoverColor = pData->iCloseHoverColor;
 	pResolved->iCloseActiveColor = pData->iCloseActiveColor;
 
-	(void)__xuiWindowStyleColor(pWidget, "window.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.client.color", &pResolved->iClientColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.titlebar.color", &pResolved->iTitleBarColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.titlebar.inactive_color", &pResolved->iInactiveTitleBarColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.title.text_color", &pResolved->iTitleTextColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.title.inactive_text_color", &pResolved->iInactiveTitleTextColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.border.color", &pResolved->iBorderColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.border.active_color", &pResolved->iActiveBorderColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.button.color", &pResolved->iButtonColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.button.hover_color", &pResolved->iButtonHoverColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.button.active_color", &pResolved->iButtonActiveColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.close.hover_color", &pResolved->iCloseHoverColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.close.active_color", &pResolved->iCloseActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "window.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "window.client.color", &pResolved->iClientColor);
+	(void)xuiInternalStyleColor(pWidget, "window.titlebar.color", &pResolved->iTitleBarColor);
+	(void)xuiInternalStyleColor(pWidget, "window.titlebar.inactive_color", &pResolved->iInactiveTitleBarColor);
+	(void)xuiInternalStyleColor(pWidget, "window.title.text_color", &pResolved->iTitleTextColor);
+	(void)xuiInternalStyleColor(pWidget, "window.title.inactive_text_color", &pResolved->iInactiveTitleTextColor);
+	(void)xuiInternalStyleColor(pWidget, "window.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "window.border.active_color", &pResolved->iActiveBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "window.button.color", &pResolved->iButtonColor);
+	(void)xuiInternalStyleColor(pWidget, "window.button.hover_color", &pResolved->iButtonHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "window.button.active_color", &pResolved->iButtonActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "window.close.hover_color", &pResolved->iCloseHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "window.close.active_color", &pResolved->iCloseActiveColor);
 	pResolved->iCloseIconColor = XUI_COLOR_RGBA(171, 72, 76, 255);
 	pResolved->iTopMostColor = XUI_COLOR_RGBA(47, 128, 208, 255);
-	(void)__xuiWindowStyleColor(pWidget, "window.close.icon_color", &pResolved->iCloseIconColor);
-	(void)__xuiWindowStyleColor(pWidget, "window.titlebar.topmost_color", &pResolved->iTopMostColor);
+	(void)xuiInternalStyleColor(pWidget, "window.close.icon_color", &pResolved->iCloseIconColor);
+	(void)xuiInternalStyleColor(pWidget, "window.titlebar.topmost_color", &pResolved->iTopMostColor);
 	(void)__xuiWindowStyleFloat(pWidget, "window.titlebar.height", &pResolved->fTitleBarHeight);
 	(void)__xuiWindowStyleFloat(pWidget, "window.border.width", &pResolved->fBorderWidth);
 	(void)__xuiWindowStyleFloat(pWidget, "window.button.size", &pResolved->fButtonSize);
@@ -816,7 +801,7 @@ static int __xuiWindowUpdateInteractionAdorner(xui_widget pWidget, xui_window_da
 	tPrimitive.tRect = __xuiWindowInteractionWorldRect(pWidget, tRect);
 	tPrimitive.fWidth = 2.0f;
 	tPrimitive.iColor = pData->iActiveBorderColor;
-	(void)__xuiWindowStyleColor(pWidget, "window.border.active_color", &tPrimitive.iColor);
+	(void)xuiInternalStyleColor(pWidget, "window.border.active_color", &tPrimitive.iColor);
 	return xuiInternalDragAdornerSet(xuiWidgetGetContext(pWidget), pWidget, &tPrimitive, 1);
 }
 
@@ -1911,7 +1896,7 @@ static int __xuiWindowPreparePaint(xui_widget pWidget)
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pContext->pDragAdornerOwner == pWidget && pContext->iDragAdornerPrimitiveCount == 1 ) {
 		uint32_t iColor = pData->iActiveBorderColor;
-		(void)__xuiWindowStyleColor(pWidget, "window.border.active_color", &iColor);
+		(void)xuiInternalStyleColor(pWidget, "window.border.active_color", &iColor);
 		(void)xuiInternalDragAdornerSetColor(pContext, pWidget, 0, iColor);
 	}
 	if ( pData->iChromeStyleVersion == pWidget->iStyleVersion ) return XUI_OK;

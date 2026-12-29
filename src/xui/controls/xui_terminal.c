@@ -6344,22 +6344,6 @@ static int __xuiTerminalFloatValid(float fValue)
 	return (fValue == fValue) && (fValue >= 0.0f) && (fValue <= XUI_LAYOUT_UNBOUNDED);
 }
 
-static int __xuiTerminalStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pColor == NULL) ) return 0;
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiTerminalStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -6467,18 +6451,18 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	pData->fPadding = pData->fBasePadding;
 	memcpy(pData->arrPalette, pData->arrBasePalette, sizeof(pData->arrPalette));
 
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.background.color", &pData->iBackgroundColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.foreground.color", &pData->iForegroundColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.cursor.color", &pData->iCursorColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.selection.color", &pData->iSelectionColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.selection.text_color", &pData->iSelectionTextColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.search.highlight_color", &pData->iSearchHighlightColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.focus.color", &pData->iFocusColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.focus.disabled_color", &pData->iDisabledFocusColor);
-	(void)__xuiTerminalStyleColor(pWidget, "terminal.link.hover_color", &pData->iLinkHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.background.color", &pData->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.foreground.color", &pData->iForegroundColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.cursor.color", &pData->iCursorColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.selection.color", &pData->iSelectionColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.selection.text_color", &pData->iSelectionTextColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.search.highlight_color", &pData->iSearchHighlightColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.focus.color", &pData->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.focus.disabled_color", &pData->iDisabledFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "terminal.link.hover_color", &pData->iLinkHoverColor);
 	for ( i = 0; i < 16; i++ ) {
 		snprintf(sName, sizeof(sName), "terminal.palette.%d", i);
-		(void)__xuiTerminalStyleColor(pWidget, sName, &pData->arrPalette[i]);
+		(void)xuiInternalStyleColor(pWidget, sName, &pData->arrPalette[i]);
 	}
 	(void)__xuiTerminalStyleFloat(pWidget, "terminal.cell.width", &pData->fCellWidth);
 	(void)__xuiTerminalStyleFloat(pWidget, "terminal.cell.height", &pData->fCellHeight);

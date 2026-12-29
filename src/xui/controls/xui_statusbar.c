@@ -363,21 +363,6 @@ static float __xuiStatusBarMeasureTextWidth(xui_widget pWidget, xui_statusbar_da
 	return tSize.fX;
 }
 
-static int __xuiStatusBarStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiStatusBarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -392,24 +377,6 @@ static int __xuiStatusBarStyleFloat(xui_widget pWidget, const char* sName, float
 		return 1;
 	}
 	return 0;
-}
-
-static xui_font __xuiStatusBarStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) return pFont;
-	}
-	return pBaseFont;
 }
 
 static void __xuiStatusBarResolve(xui_widget pWidget, const xui_statusbar_data_t* pData, xui_statusbar_resolved_t* pOut)
@@ -431,20 +398,20 @@ static void __xuiStatusBarResolve(xui_widget pWidget, const xui_statusbar_data_t
 	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.progress.height", &tMetrics.fProgressHeight);
 	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.border.width", &tMetrics.fBorderWidth);
 	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.top_border.width", &tMetrics.fTopBorderWidth);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.background.color", &pOut->tColors.iBackgroundColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.border.color", &pOut->tColors.iBorderColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.highlight.color", &pOut->tColors.iHighlightColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.item.color", &pOut->tColors.iItemColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.item.hover_color", &pOut->tColors.iHoverColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.item.active_color", &pOut->tColors.iActiveColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.focus.color", &pOut->tColors.iFocusColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.text.color", &pOut->tColors.iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.background.color", &pOut->tColors.iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.border.color", &pOut->tColors.iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.highlight.color", &pOut->tColors.iHighlightColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.item.color", &pOut->tColors.iItemColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.item.hover_color", &pOut->tColors.iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.item.active_color", &pOut->tColors.iActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.focus.color", &pOut->tColors.iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.text.color", &pOut->tColors.iTextColor);
 	pOut->iActiveTextColor = XUI_COLOR_WHITE;
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.text.active_color", &pOut->iActiveTextColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.text.disabled_color", &pOut->tColors.iDisabledTextColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.progress.track_color", &pOut->tColors.iProgressTrackColor);
-	(void)__xuiStatusBarStyleColor(pWidget, "statusbar.progress.fill_color", &pOut->tColors.iProgressFillColor);
-	pOut->pFont = __xuiStatusBarStyleFont(pWidget, pOut->pFont);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.text.active_color", &pOut->iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.text.disabled_color", &pOut->tColors.iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.progress.track_color", &pOut->tColors.iProgressTrackColor);
+	(void)xuiInternalStyleColor(pWidget, "statusbar.progress.fill_color", &pOut->tColors.iProgressFillColor);
+	pOut->pFont = xuiInternalStyleFont(pWidget, pOut->pFont);
 	if ( tMetrics.fHeight <= 0.0f ) tMetrics.fHeight = 1.0f;
 	if ( tMetrics.fProgressHeight <= 0.0f ) tMetrics.fProgressHeight = 1.0f;
 	pOut->tMetrics = __xuiStatusBarMetricsValid(&tMetrics) ? tMetrics : pData->tMetrics;

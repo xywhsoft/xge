@@ -553,21 +553,6 @@ static void __xuiTableViewApplyDesc(xui_table_view_data_t* pData, const xui_tabl
 	if ( __xuiTableViewAlpha(pDesc->iScrollbarDisabledColor) != 0 ) pData->iScrollbarDisabledColor = pDesc->iScrollbarDisabledColor;
 }
 
-static int __xuiTableViewStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiTableViewStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -583,26 +568,6 @@ static int __xuiTableViewStyleFloat(xui_widget pWidget, const char* sName, float
 	return 0;
 }
 
-static xui_font __xuiTableViewStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
-}
-
 static void __xuiTableViewResolve(xui_widget pWidget, const xui_table_view_data_t* pData, xui_table_view_data_t* pOut)
 {
 	if ( (pData == NULL) || (pOut == NULL) ) {
@@ -615,41 +580,41 @@ static void __xuiTableViewResolve(xui_widget pWidget, const xui_table_view_data_
 	pOut->fHeaderHeight = pData->fBaseHeaderHeight;
 	pOut->fBorderWidth = pData->fBaseBorderWidth;
 	pOut->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pOut->pFont = __xuiTableViewStyleFont(pWidget, pOut->pFont);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.background.color", &pOut->iBackgroundColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.header.color", &pOut->iHeaderColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.header.text_color", &pOut->iHeaderTextColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.row.color", &pOut->iRowColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.row.alt_color", &pOut->iAltRowColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.row.hover_color", &pOut->iHoverColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.row.selected_color", &pOut->iSelectedColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.row.disabled_color", &pOut->iDisabledColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.grid.color", &pOut->iGridColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.text.color", &pOut->iTextColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.text.disabled_color", &pOut->iDisabledTextColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.focus.color", &pOut->iFocusRingColor);
+	pOut->pFont = xuiInternalStyleFont(pWidget, pOut->pFont);
+	(void)xuiInternalStyleColor(pWidget, "tableview.background.color", &pOut->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.header.color", &pOut->iHeaderColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.header.text_color", &pOut->iHeaderTextColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.row.color", &pOut->iRowColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.row.alt_color", &pOut->iAltRowColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.row.hover_color", &pOut->iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.row.selected_color", &pOut->iSelectedColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.row.disabled_color", &pOut->iDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.grid.color", &pOut->iGridColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.text.color", &pOut->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.text.disabled_color", &pOut->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.focus.color", &pOut->iFocusRingColor);
 	/* The owner has already resolved its role palette and any child overrides. */
 	if ( pData->tPaintAdapter.bHasBackground ) pOut->iBackgroundColor = pData->tPaintAdapter.iBackgroundColor;
 	if ( pData->tPaintAdapter.bHasGrid ) pOut->iGridColor = pData->tPaintAdapter.iGridColor;
 	pOut->iPickerBackgroundColor = __xuiTableViewColorWithAlpha(pOut->iHeaderColor, (uint8_t)(__xuiTableViewAlpha(pOut->iHeaderColor) * 220 / 255));
 	pOut->iPickerBorderColor = __xuiTableViewColorWithAlpha(pOut->iGridColor, (uint8_t)(__xuiTableViewAlpha(pOut->iGridColor) * 220 / 255));
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.text.selected_color", &pOut->iSelectedTextColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.check.background_color", &pOut->iCheckBackgroundColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.check.mark_color", &pOut->iCheckMarkColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.checker.primary_color", &pOut->iCheckerPrimaryColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.checker.secondary_color", &pOut->iCheckerSecondaryColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.color.fallback_color", &pOut->iColorFallbackColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.cell.invalid_color", &pOut->iInvalidColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.cell.dirty_color", &pOut->iDirtyColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.cell.editing_color", &pOut->iEditingColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.picker.background_color", &pOut->iPickerBackgroundColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.picker.border_color", &pOut->iPickerBorderColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.scrollbar.track_color", &pOut->iBarColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.scrollbar.thumb_color", &pOut->iThumbColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.scrollbar.hover_color", &pOut->iScrollbarHoverColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.scrollbar.active_color", &pOut->iScrollbarActiveColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.scrollbar.focus_color", &pOut->iScrollbarFocusColor);
-	(void)__xuiTableViewStyleColor(pWidget, "tableview.scrollbar.disabled_color", &pOut->iScrollbarDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.text.selected_color", &pOut->iSelectedTextColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.check.background_color", &pOut->iCheckBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.check.mark_color", &pOut->iCheckMarkColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.checker.primary_color", &pOut->iCheckerPrimaryColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.checker.secondary_color", &pOut->iCheckerSecondaryColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.color.fallback_color", &pOut->iColorFallbackColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.cell.invalid_color", &pOut->iInvalidColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.cell.dirty_color", &pOut->iDirtyColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.cell.editing_color", &pOut->iEditingColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.picker.background_color", &pOut->iPickerBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.picker.border_color", &pOut->iPickerBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.scrollbar.track_color", &pOut->iBarColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.scrollbar.thumb_color", &pOut->iThumbColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.scrollbar.hover_color", &pOut->iScrollbarHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.scrollbar.active_color", &pOut->iScrollbarActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.scrollbar.focus_color", &pOut->iScrollbarFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "tableview.scrollbar.disabled_color", &pOut->iScrollbarDisabledColor);
 	(void)__xuiTableViewStyleFloat(pWidget, "tableview.default.column_width", &pOut->fDefaultColumnWidth);
 	(void)__xuiTableViewStyleFloat(pWidget, "tableview.default.row_height", &pOut->fDefaultRowHeight);
 	(void)__xuiTableViewStyleFloat(pWidget, "tableview.header.height", &pOut->fHeaderHeight);

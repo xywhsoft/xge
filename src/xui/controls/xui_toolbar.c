@@ -392,21 +392,6 @@ static xui_vec2_t __xuiToolbarMeasureText(xui_widget pWidget, xui_font pFont, co
 	return tSize;
 }
 
-static int __xuiToolbarStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiToolbarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -439,24 +424,6 @@ static int __xuiToolbarStyleInt(xui_widget pWidget, const char* sName, int* pVal
 	return 0;
 }
 
-static xui_font __xuiToolbarStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) return pFont;
-	}
-	return pBaseFont;
-}
-
 static void __xuiToolbarResolve(xui_widget pWidget, const xui_toolbar_data_t* pData, xui_toolbar_resolved_t* pOut)
 {
 	xui_toolbar_metrics_t tMetrics;
@@ -484,24 +451,24 @@ static void __xuiToolbarResolve(xui_widget pWidget, const xui_toolbar_data_t* pD
 	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.size", &tMetrics.fIconSize);
 	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.gap", &tMetrics.fIconGap);
 
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.background.color", &pOut->tColors.iBackgroundColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.border.color", &pOut->tColors.iBorderColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.item.color", &pOut->tColors.iItemColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.item.hover_color", &pOut->tColors.iHoverColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.item.active_color", &pOut->tColors.iActiveColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.item.checked_color", &pOut->tColors.iCheckedColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.focus.color", &pOut->tColors.iFocusColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.item.disabled_color", &pOut->tColors.iDisabledColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.separator.color", &pOut->tColors.iSeparatorColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.text.color", &pOut->tColors.iTextColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.text.disabled_color", &pOut->tColors.iDisabledTextColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.icon.color", &pOut->tColors.iIconColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.background.color", &pOut->tColors.iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.border.color", &pOut->tColors.iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.item.color", &pOut->tColors.iItemColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.item.hover_color", &pOut->tColors.iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.item.active_color", &pOut->tColors.iActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.item.checked_color", &pOut->tColors.iCheckedColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.focus.color", &pOut->tColors.iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.item.disabled_color", &pOut->tColors.iDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.separator.color", &pOut->tColors.iSeparatorColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.text.color", &pOut->tColors.iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.text.disabled_color", &pOut->tColors.iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.icon.color", &pOut->tColors.iIconColor);
 	pOut->iActiveTextColor = XUI_COLOR_WHITE;
 	pOut->iActiveIconColor = XUI_COLOR_WHITE;
 	pOut->iSeparatorHighlightColor = XUI_COLOR_RGBA(255, 255, 255, 112);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.text.active_color", &pOut->iActiveTextColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.icon.active_color", &pOut->iActiveIconColor);
-	(void)__xuiToolbarStyleColor(pWidget, "toolbar.separator.highlight_color", &pOut->iSeparatorHighlightColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.text.active_color", &pOut->iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.icon.active_color", &pOut->iActiveIconColor);
+	(void)xuiInternalStyleColor(pWidget, "toolbar.separator.highlight_color", &pOut->iSeparatorHighlightColor);
 
 	if ( tMetrics.fItemWidth < 1.0f ) tMetrics.fItemWidth = 1.0f;
 	if ( tMetrics.fItemHeight < 1.0f ) tMetrics.fItemHeight = 1.0f;
@@ -509,7 +476,7 @@ static void __xuiToolbarResolve(xui_widget pWidget, const xui_toolbar_data_t* pD
 	if ( tMetrics.fOverflowSize < 1.0f ) tMetrics.fOverflowSize = 1.0f;
 	pOut->tMetrics = __xuiToolbarMetricsValid(&tMetrics) ? tMetrics : pData->tMetrics;
 	pOut->tMetrics.iSize = sizeof(pOut->tMetrics);
-	pOut->pFont = __xuiToolbarStyleFont(pWidget, pOut->pFont);
+	pOut->pFont = xuiInternalStyleFont(pWidget, pOut->pFont);
 }
 
 static float __xuiToolbarItemSize(const xui_toolbar_item_t* pItem, const xui_toolbar_resolved_t* pResolved)

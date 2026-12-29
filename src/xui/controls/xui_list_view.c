@@ -338,13 +338,6 @@ static void __xuiListViewApplyDesc(xui_list_view_data_t* pData, const xui_list_v
 	if ( __xuiListViewAlpha(pDesc->iScrollbarDisabledColor) != 0 ) pData->scrollbar.disabled = pDesc->iScrollbarDisabledColor;
 }
 
-static void __xuiListViewStyleColor(xui_widget w, const char* name, uint32_t* color)
-{
-	xui_style_property_t prop = {.iSize = sizeof(prop)};
-	if ( xuiWidgetGetResolvedStyleProperty(w, name, &prop) == XUI_OK &&
-	     prop.tValue.iType == XUI_STYLE_VALUE_COLOR ) *color = prop.tValue.iColor;
-}
-
 static float __xuiListViewStyleFloat(xui_widget w, const char* name, float fallback)
 {
 	if ( !w->iResolvedStyleCount ) return fallback;
@@ -385,17 +378,17 @@ static xui_list_view_metrics_t __xuiListViewMetrics(xui_widget w, xui_list_view_
 static xui_list_view_colors_t __xuiListViewColors(xui_widget w, xui_list_view_colors_t c, bool rows)
 {
 	if ( !w->iResolvedStyleCount ) return c;
-	__xuiListViewStyleColor(w, "listview.background.color", &c.background);
-	__xuiListViewStyleColor(w, "listview.focus.color", &c.focus);
+	xuiInternalStyleColor(w, "listview.background.color", &c.background);
+	xuiInternalStyleColor(w, "listview.focus.color", &c.focus);
 	if ( rows ) {
-		__xuiListViewStyleColor(w, "listview.row.color", &c.row);
-		__xuiListViewStyleColor(w, "listview.row.hover_color", &c.hover);
-		__xuiListViewStyleColor(w, "listview.row.selected_color", &c.selected);
-		__xuiListViewStyleColor(w, "listview.text.color", &c.text);
-		__xuiListViewStyleColor(w, "listview.text.disabled_color", &c.disabledText);
-		__xuiListViewStyleColor(w, "listview.text.selected_color", &c.selectedText);
+		xuiInternalStyleColor(w, "listview.row.color", &c.row);
+		xuiInternalStyleColor(w, "listview.row.hover_color", &c.hover);
+		xuiInternalStyleColor(w, "listview.row.selected_color", &c.selected);
+		xuiInternalStyleColor(w, "listview.text.color", &c.text);
+		xuiInternalStyleColor(w, "listview.text.disabled_color", &c.disabledText);
+		xuiInternalStyleColor(w, "listview.text.selected_color", &c.selectedText);
 	} else {
-		__xuiListViewStyleColor(w, "listview.border.color", &c.border);
+		xuiInternalStyleColor(w, "listview.border.color", &c.border);
 	}
 	return c;
 }
@@ -403,12 +396,12 @@ static xui_list_view_colors_t __xuiListViewColors(xui_widget w, xui_list_view_co
 static xui_list_view_scroll_colors_t __xuiListViewScrollColors(xui_widget w, xui_list_view_scroll_colors_t c)
 {
 	if ( !w->iResolvedStyleCount ) return c;
-	__xuiListViewStyleColor(w, "listview.scrollbar.track_color", &c.track);
-	__xuiListViewStyleColor(w, "listview.scrollbar.thumb_color", &c.thumb);
-	__xuiListViewStyleColor(w, "listview.scrollbar.hover_color", &c.hover);
-	__xuiListViewStyleColor(w, "listview.scrollbar.active_color", &c.active);
-	__xuiListViewStyleColor(w, "listview.scrollbar.focus_color", &c.focus);
-	__xuiListViewStyleColor(w, "listview.scrollbar.disabled_color", &c.disabled);
+	xuiInternalStyleColor(w, "listview.scrollbar.track_color", &c.track);
+	xuiInternalStyleColor(w, "listview.scrollbar.thumb_color", &c.thumb);
+	xuiInternalStyleColor(w, "listview.scrollbar.hover_color", &c.hover);
+	xuiInternalStyleColor(w, "listview.scrollbar.active_color", &c.active);
+	xuiInternalStyleColor(w, "listview.scrollbar.focus_color", &c.focus);
+	xuiInternalStyleColor(w, "listview.scrollbar.disabled_color", &c.disabled);
 	return c;
 }
 

@@ -269,21 +269,6 @@ static int __xuiTabsIconRectValid(xui_rect_t tRect)
 		tRect.fH >= 0 && tRect.fH <= (int)XUI_LAYOUT_UNBOUNDED;
 }
 
-static int __xuiTabsStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiTabsStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -334,30 +319,30 @@ static void __xuiTabsResolveColors(xui_widget pWidget, const xui_tabs_data_t* pD
 	pOut->iActiveTextColor = pData->iActiveTextColor;
 	pOut->iBorderColor = pData->iBorderColor;
 	pOut->iClientColor = pData->iClientColor;
-	(void)__xuiTabsStyleColor(pWidget, "tabs.background.color", &pOut->iBackgroundColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.tab.color", &pOut->iTabColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.tab.hover_color", &pOut->iHoverColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.tab.active_color", &pOut->iActiveColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.tab.focus_color", &pOut->iFocusColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.tab.disabled_color", &pOut->iDisabledColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.text.color", &pOut->iTextColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.text.active_color", &pOut->iActiveTextColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.border.color", &pOut->iBorderColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.client.color", &pOut->iClientColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.background.color", &pOut->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.tab.color", &pOut->iTabColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.tab.hover_color", &pOut->iHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.tab.active_color", &pOut->iActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.tab.focus_color", &pOut->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.tab.disabled_color", &pOut->iDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.text.color", &pOut->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.text.active_color", &pOut->iActiveTextColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.border.color", &pOut->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.client.color", &pOut->iClientColor);
 	pOut->iDisabledTextColor = __xuiTabsAlpha(pOut->iTextColor) ? (pOut->iTextColor & 0xffffff00u) | 120u : pOut->iTextColor;
 	pOut->iCloseColor = pOut->iTextColor;
 	pOut->iCloseDisabledColor = __xuiTabsAlpha(pOut->iTextColor) ? (pOut->iTextColor & 0xffffff00u) | 100u : pOut->iTextColor;
 	pOut->iCloseHoverBackgroundColor = XUI_COLOR_RGBA(220, 232, 246, 255);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.text.disabled_color", &pOut->iDisabledTextColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.close.color", &pOut->iCloseColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.close.disabled_color", &pOut->iCloseDisabledColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.close.hover_background_color", &pOut->iCloseHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.text.disabled_color", &pOut->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.close.color", &pOut->iCloseColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.close.disabled_color", &pOut->iCloseDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.close.hover_background_color", &pOut->iCloseHoverBackgroundColor);
 	pOut->iCloseHoverColor = pOut->iCloseColor;
-	(void)__xuiTabsStyleColor(pWidget, "tabs.close.hover_color", &pOut->iCloseHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.close.hover_color", &pOut->iCloseHoverColor);
 	pOut->iCloseActiveColor = pOut->iCloseHoverColor;
 	pOut->iCloseActiveBackgroundColor = pOut->iCloseHoverBackgroundColor;
-	(void)__xuiTabsStyleColor(pWidget, "tabs.close.active_color", &pOut->iCloseActiveColor);
-	(void)__xuiTabsStyleColor(pWidget, "tabs.close.active_background_color", &pOut->iCloseActiveBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.close.active_color", &pOut->iCloseActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "tabs.close.active_background_color", &pOut->iCloseActiveBackgroundColor);
 }
 
 static int __xuiTabsDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)

@@ -161,21 +161,6 @@ static int __xuiSplitLayoutWidgetAlive(xui_widget pWidget)
 	return xuiInternalContextIsValid(pContext) && !xuiInternalContextDestroyPending(pContext);
 }
 
-static int __xuiSplitLayoutStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiSplitLayoutStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -221,10 +206,10 @@ static void __xuiSplitLayoutResolveColors(xui_widget pWidget, const xui_split_la
 	*pHover = pData->iDividerHoverColor;
 	*pActive = pData->iDividerActiveColor;
 	*pShadow = pData->iShadowColor;
-	(void)__xuiSplitLayoutStyleColor(pWidget, "splitlayout.divider.color", pDivider);
-	(void)__xuiSplitLayoutStyleColor(pWidget, "splitlayout.divider.hover_color", pHover);
-	(void)__xuiSplitLayoutStyleColor(pWidget, "splitlayout.divider.active_color", pActive);
-	(void)__xuiSplitLayoutStyleColor(pWidget, "splitlayout.shadow.color", pShadow);
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.color", pDivider);
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.hover_color", pHover);
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.active_color", pActive);
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.shadow.color", pShadow);
 }
 
 static float __xuiSplitLayoutAxisSize(const xui_split_layout_data_t* pData, xui_rect_t tRect)

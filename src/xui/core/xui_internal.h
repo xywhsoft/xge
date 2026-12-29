@@ -641,6 +641,7 @@ struct xui_context_t {
 	xui_style_rule_t* pStyleRules;
 	xui_style_property_entry_t* pStyleProperties;
 	/* Intrusive indexes; the list remains the sole owner and iteration order. */
+	xui_style_property_entry_t* pStylePropertiesWithDefault;
 	xui_style_property_entry_t* pStylePropertiesById[256];
 	xui_style_property_entry_t* pStylePropertiesByName[256];
 	xui_style_token_t* pStyleTokens;
@@ -1330,6 +1331,8 @@ int xuiInternalWidgetIsValid(xui_widget pWidget);
 #endif
 xui_widget_type xuiInternalWidgetMatchType(xui_widget pWidget, const char* sName);
 void* xuiInternalWidgetDataAs(xui_widget pWidget, const char* sName);
+int xuiInternalStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor);
+xui_font xuiInternalStyleFont(xui_widget pWidget, xui_font pBaseFont);
 int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int bParentLocal);
 int xuiInternalWidgetEffectiveCachePolicy(xui_widget pWidget);
 int xuiInternalWidgetUsesTransientPaint(xui_widget pWidget);

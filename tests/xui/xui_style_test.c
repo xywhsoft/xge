@@ -309,6 +309,37 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "default style clear failed");
 	XUI_TEST_CHECK(xuiWidgetGetResolvedStyleProperty(pChild, "ua.padding", &tProp) == XUI_ERROR_FILE_NOT_FOUND, "default style clear property failed");
 
+	/* Moving a definition in and out of the default set must not reorder it. */
+	{
+		xui_widget_type pType = NULL;
+		xui_widget_type_desc_t tType = {.iSize = sizeof(tType), .sName = "style.local"};
+		xui_style_property_info_t tKey = {.iSize = sizeof(tKey), .iValueType = XUI_STYLE_VALUE_INT};
+		const char* keys[] = {"test.a", "test.b", "test.c", "test.d", "test.e", "test.f"};
+		XUI_TEST_CHECK(xuiWidgetRegisterType(pContext, &pType, &tType) == XUI_OK, "register local type");
+		for ( int i = 0; i < 6; ++i ) {
+			tKey.sName = keys[i];
+			tKey.pWidgetType = i == 2 ? pType : NULL;
+			tKey.tDefaultValue = __xuiTestInt(i);
+			XUI_TEST_CHECK(xuiStyleRegisterProperty(pContext, &tKey, NULL) == XUI_OK, "register default");
+		}
+		iHashBefore = xuiWidgetGetStyleHash(pChild);
+		tKey.sName = keys[1];
+		tKey.tDefaultValue = (xui_style_value_t){0};
+		XUI_TEST_CHECK(xuiStyleRegisterProperty(pContext, &tKey, NULL) == XUI_OK &&
+		               xuiWidgetGetResolvedStyleProperty(pChild, keys[1], &tProp) == XUI_ERROR_FILE_NOT_FOUND, "remove default");
+		tKey.tDefaultValue = __xuiTestInt(1);
+		XUI_TEST_CHECK(xuiStyleRegisterProperty(pContext, &tKey, NULL) == XUI_OK &&
+		               xuiWidgetGetStyleHash(pChild) == iHashBefore, "restore default at original position");
+		XUI_TEST_CHECK(xuiWidgetUnregisterType(pType) == XUI_OK && xuiStyleRefresh(pContext) == XUI_OK &&
+		               !xuiStyleFindProperty(pContext, keys[2]), "retire local default");
+		for ( int i = 5, at = 0; i >= 0; --i ) {
+			if ( i == 2 ) continue;
+			XUI_TEST_CHECK(xuiWidgetGetResolvedStylePropertyAt(pChild, at++, &tProp) == XUI_OK &&
+			               !strcmp(tProp.sName, keys[i]) && xuiWidgetGetResolvedStyleProperty(pChild, keys[i], &tProp) == XUI_OK &&
+			               tProp.tValue.iInt == i, "default order or name changed");
+		}
+	}
+
 	xuiThemeDefault(&tTheme);
 	tTheme.iAccentColor = XUI_COLOR_RGBA(1, 2, 3, 255);
 	iRet = xuiSetTheme(pContext, &tTheme);

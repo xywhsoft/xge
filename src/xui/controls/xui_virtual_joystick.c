@@ -177,21 +177,6 @@ static int __xuiVirtualJoystickWidgetAlive(xui_widget pWidget, xui_virtual_joyst
 		__xuiVirtualJoystickGetData(pWidget) == pData;
 }
 
-static int __xuiVirtualJoystickStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiVirtualJoystickStyleFloat(xui_widget pWidget, const char* sName,
 	float fMax, float* pValue)
 {
@@ -276,15 +261,15 @@ static void __xuiVirtualJoystickResolve(xui_widget pWidget, const xui_virtual_jo
 	pResolved->iRippleColor = pData->iRippleColor;
 	pResolved->iFocusColor = pData->iFocusColor;
 	pResolved->iDisabledColor = pData->iDisabledColor;
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.base.color", &pResolved->iBaseColor);
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.base.active_color", &pResolved->iBaseActiveColor);
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.knob.color", &pResolved->iKnobColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.base.color", &pResolved->iBaseColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.base.active_color", &pResolved->iBaseActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.knob.color", &pResolved->iKnobColor);
 	pResolved->iKnobBorderColor = XUI_COLOR_RGBA(255, 255, 255, 170);
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.knob.border_color", &pResolved->iKnobBorderColor);
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.knob.active_color", &pResolved->iKnobActiveColor);
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.ripple.color", &pResolved->iRippleColor);
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.focus.color", &pResolved->iFocusColor);
-	(void)__xuiVirtualJoystickStyleColor(pWidget, "virtual_joystick.disabled.color", &pResolved->iDisabledColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.knob.border_color", &pResolved->iKnobBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.knob.active_color", &pResolved->iKnobActiveColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.ripple.color", &pResolved->iRippleColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.focus.color", &pResolved->iFocusColor);
+	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.disabled.color", &pResolved->iDisabledColor);
 	iUseAtlas = pResolved->bUseBuiltinAtlas;
 	if ( __xuiVirtualJoystickStyleInt(pWidget, "virtual_joystick.atlas.enabled", &iUseAtlas) ) {
 		pResolved->bUseBuiltinAtlas = iUseAtlas ? 1 : 0;

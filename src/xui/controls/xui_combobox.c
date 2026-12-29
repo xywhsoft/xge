@@ -298,21 +298,6 @@ static int __xuiComboBoxItemsEqual(const xui_combobox_data_t* pData,
 	return 1;
 }
 
-static int __xuiComboBoxStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiComboBoxStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
 	xui_style_property_t tProperty;
@@ -328,26 +313,6 @@ static int __xuiComboBoxStyleFloat(xui_widget pWidget, const char* sName, float*
 		return 1;
 	}
 	return 0;
-}
-
-static xui_font __xuiComboBoxStyleFont(xui_widget pWidget, xui_font pBaseFont)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pBaseFont;
 }
 
 static void __xuiComboBoxDefaults(xui_combobox_data_t* pData)
@@ -424,30 +389,30 @@ static void __xuiComboBoxApplyDesc(xui_combobox_data_t* pData, const xui_combobo
 static void __xuiComboBoxResolve(xui_widget pWidget, xui_combobox_data_t* pData, xui_combobox_data_t* pResolved)
 {
 	*pResolved = *pData;
-	pResolved->pFont = __xuiComboBoxStyleFont(pWidget, pData->pFont);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, pData->pFont);
 	if ( pResolved->pFont == NULL ) pResolved->pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.text.color", &pResolved->iTextColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.background.open_color", &pResolved->iOpenBackgroundColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.border.color", &pResolved->iBorderColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.border.focus_color", &pResolved->iFocusBorderColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.arrow.color", &pResolved->iArrowColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.arrow.disabled_color", &pResolved->iDisabledArrowColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.button.color", &pResolved->iButtonColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.button.hover_color", &pResolved->iButtonHoverColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.button.open_color", &pResolved->iButtonOpenColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.panel_color", &pResolved->iPopupPanelColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.border_color", &pResolved->iPopupBorderColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.shadow_color", &pResolved->iPopupShadowColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.hover_color", &pResolved->iPopupHoverColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.text_color", &pResolved->iPopupTextColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.hover_text_color", &pResolved->iPopupHoverTextColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.disabled_text_color", &pResolved->iPopupDisabledTextColor);
-	(void)__xuiComboBoxStyleColor(pWidget, "combobox.popup.separator_color", &pResolved->iPopupSeparatorColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.text.color", &pResolved->iTextColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.text.disabled_color", &pResolved->iDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.background.color", &pResolved->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.background.hover_color", &pResolved->iHoverBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.background.open_color", &pResolved->iOpenBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.background.disabled_color", &pResolved->iDisabledBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.border.color", &pResolved->iBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.border.hover_color", &pResolved->iHoverBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.border.focus_color", &pResolved->iFocusBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.arrow.color", &pResolved->iArrowColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.arrow.disabled_color", &pResolved->iDisabledArrowColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.button.color", &pResolved->iButtonColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.button.hover_color", &pResolved->iButtonHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.button.open_color", &pResolved->iButtonOpenColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.panel_color", &pResolved->iPopupPanelColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.border_color", &pResolved->iPopupBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.shadow_color", &pResolved->iPopupShadowColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.hover_color", &pResolved->iPopupHoverColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.text_color", &pResolved->iPopupTextColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.hover_text_color", &pResolved->iPopupHoverTextColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.disabled_text_color", &pResolved->iPopupDisabledTextColor);
+	(void)xuiInternalStyleColor(pWidget, "combobox.popup.separator_color", &pResolved->iPopupSeparatorColor);
 	(void)__xuiComboBoxStyleFloat(pWidget, "combobox.border.width", &pResolved->fBorderWidth);
 }
 
@@ -795,7 +760,7 @@ static int __xuiComboBoxApplyMenuStyle(xui_widget pWidget, xui_combobox_data_t* 
 
 	iRet = __xuiComboBoxApplyMenuColors(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiMenuSetFont(pData->pMenu, __xuiComboBoxStyleFont(pWidget, pData->pFont));
+	iRet = xuiMenuSetFont(pData->pMenu, xuiInternalStyleFont(pWidget, pData->pFont));
 	if ( iRet != XUI_OK ) return iRet;
 	pPopup = xuiMenuGetPopupWidget(pData->pMenu);
 	if ( pPopup != NULL ) {
@@ -896,7 +861,7 @@ static int __xuiComboBoxSyncInputStyleForMode(xui_widget pWidget, xui_combobox_d
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	pInput = pData->pInput;
-	pFont = __xuiComboBoxStyleFont(pWidget, pData->pFont);
+	pFont = xuiInternalStyleFont(pWidget, pData->pFont);
 	bEdit = (iMode == XUI_COMBOBOX_MODE_EDIT);
 	bEnabled = xuiWidgetGetEffectiveEnabled(pWidget);
 	iMaxLength = pData->iMaxLength;
@@ -1664,7 +1629,7 @@ static int __xuiComboBoxLayoutPrepare(xui_widget pWidget, void* pUser)
 	if ( iRet != XUI_OK || !__xuiComboBoxAlive(pContext, pWidget, pData) ) return iRet;
 	/* The overlay menu does not inherit the owner's font through the widget tree. */
 	if ( pData->pMenu != NULL && xuiMenuIsOpen(pData->pMenu) )
-		return xuiMenuSetFont(pData->pMenu, __xuiComboBoxStyleFont(pWidget, pData->pFont));
+		return xuiMenuSetFont(pData->pMenu, xuiInternalStyleFont(pWidget, pData->pFont));
 	return XUI_OK;
 }
 

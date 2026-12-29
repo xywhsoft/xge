@@ -284,21 +284,12 @@ typedef struct xui_message_paint_t {
     uint32_t iTextSelectionColor;
 } xui_message_paint_t;
 
-static void __xuiMessageStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-    xui_style_property_t tProperty;
-    memset(&tProperty, 0, sizeof(tProperty));
-    tProperty.iSize = sizeof(tProperty);
-    if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty) == XUI_OK &&
-         tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR ) *pColor = tProperty.tValue.iColor;
-}
-
 static uint32_t __xuiMessageTextColor(xui_widget pWidget, const xui_message_list_data_t* pData, int iType)
 {
 	bool bSelf = iType == XUI_MESSAGE_NODE_SELF, bSystem = iType == XUI_MESSAGE_NODE_SYSTEM;
 	uint32_t iColor = bSelf ? pData->tColors.iSelfTextColor :
 		bSystem ? pData->tColors.iSystemTextColor : pData->tColors.iOtherTextColor;
-	__xuiMessageStyleColor(pWidget, bSelf ? "messagelist.text.self_color" :
+	xuiInternalStyleColor(pWidget, bSelf ? "messagelist.text.self_color" :
 		bSystem ? "messagelist.text.system_color" : "messagelist.text.other_color", &iColor);
 	return iColor;
 }
@@ -309,22 +300,22 @@ static void __xuiMessageResolvePaint(xui_widget pWidget, const xui_message_list_
     pPaint->iAuxiliaryColor = XUI_COLOR_RGBA(255, 255, 255, 226);
     pPaint->iAuxiliaryHeaderColor = XUI_COLOR_RGBA(232, 237, 243, 220);
     pPaint->iTextSelectionColor = XUI_COLOR_RGBA(68, 130, 205, 104);
-    __xuiMessageStyleColor(pWidget, "messagelist.background.color", &pPaint->tColors.iBackgroundColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.bubble.self_color", &pPaint->tColors.iSelfBubbleColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.bubble.other_color", &pPaint->tColors.iOtherBubbleColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.bubble.system_color", &pPaint->tColors.iSystemBubbleColor);
+    xuiInternalStyleColor(pWidget, "messagelist.background.color", &pPaint->tColors.iBackgroundColor);
+    xuiInternalStyleColor(pWidget, "messagelist.bubble.self_color", &pPaint->tColors.iSelfBubbleColor);
+    xuiInternalStyleColor(pWidget, "messagelist.bubble.other_color", &pPaint->tColors.iOtherBubbleColor);
+    xuiInternalStyleColor(pWidget, "messagelist.bubble.system_color", &pPaint->tColors.iSystemBubbleColor);
     pPaint->tColors.iSelfTextColor = __xuiMessageTextColor(pWidget, pData, XUI_MESSAGE_NODE_SELF);
     pPaint->tColors.iOtherTextColor = __xuiMessageTextColor(pWidget, pData, XUI_MESSAGE_NODE_OTHER);
     pPaint->tColors.iSystemTextColor = __xuiMessageTextColor(pWidget, pData, XUI_MESSAGE_NODE_SYSTEM);
-    __xuiMessageStyleColor(pWidget, "messagelist.text.meta_color", &pPaint->tColors.iMetaTextColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.avatar.self_color", &pPaint->tColors.iAvatarSelfColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.avatar.other_color", &pPaint->tColors.iAvatarOtherColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.row.hover_color", &pPaint->tColors.iHoverColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.row.selected_color", &pPaint->tColors.iSelectedColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.border.color", &pPaint->tColors.iBorderColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.auxiliary.background_color", &pPaint->iAuxiliaryColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.auxiliary.header_color", &pPaint->iAuxiliaryHeaderColor);
-    __xuiMessageStyleColor(pWidget, "messagelist.text.selection_color", &pPaint->iTextSelectionColor);
+    xuiInternalStyleColor(pWidget, "messagelist.text.meta_color", &pPaint->tColors.iMetaTextColor);
+    xuiInternalStyleColor(pWidget, "messagelist.avatar.self_color", &pPaint->tColors.iAvatarSelfColor);
+    xuiInternalStyleColor(pWidget, "messagelist.avatar.other_color", &pPaint->tColors.iAvatarOtherColor);
+    xuiInternalStyleColor(pWidget, "messagelist.row.hover_color", &pPaint->tColors.iHoverColor);
+    xuiInternalStyleColor(pWidget, "messagelist.row.selected_color", &pPaint->tColors.iSelectedColor);
+    xuiInternalStyleColor(pWidget, "messagelist.border.color", &pPaint->tColors.iBorderColor);
+    xuiInternalStyleColor(pWidget, "messagelist.auxiliary.background_color", &pPaint->iAuxiliaryColor);
+    xuiInternalStyleColor(pWidget, "messagelist.auxiliary.header_color", &pPaint->iAuxiliaryHeaderColor);
+    xuiInternalStyleColor(pWidget, "messagelist.text.selection_color", &pPaint->iTextSelectionColor);
 }
 
 static void __xuiMessageRegisterStyleProperties(xui_context pContext, xui_widget_type pType)

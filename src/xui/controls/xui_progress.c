@@ -189,21 +189,6 @@ static XUI_NOINLINE xui_progress_data_t* __xuiProgressGetData(xui_widget pWidget
 	return xuiInternalWidgetDataAs(pWidget, "progress");
 }
 
-static int __xuiProgressStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiProgressStyleInt(xui_widget pWidget, const char* sName, int* pValue)
 {
 	xui_style_property_t tProperty;
@@ -222,8 +207,8 @@ static int __xuiProgressStyleInt(xui_widget pWidget, const char* sName, int* pVa
 
 static uint32_t __xuiProgressResolveTextColor(xui_widget pWidget, uint32_t iColor)
 {
-	(void)__xuiProgressStyleColor(pWidget, "text.color", &iColor);
-	(void)__xuiProgressStyleColor(pWidget, "progress.text_color", &iColor);
+	(void)xuiInternalStyleColor(pWidget, "text.color", &iColor);
+	(void)xuiInternalStyleColor(pWidget, "progress.text_color", &iColor);
 	return iColor;
 }
 
@@ -284,9 +269,9 @@ static void __xuiProgressResolve(xui_widget pWidget, const xui_progress_data_t* 
 	pResolved->iFillDirection = __xuiProgressResolveDirection(pWidget, pData->iFillDirection);
 	pResolved->iFillPatchMode = pData->iFillPatchMode;
 
-	(void)__xuiProgressStyleColor(pWidget, "progress.track_color", &pResolved->iTrackColor);
-	(void)__xuiProgressStyleColor(pWidget, "progress.fill_color", &pResolved->iFillColor);
-	(void)__xuiProgressStyleColor(pWidget, "progress.fill_text_color", &pResolved->iFillTextColor);
+	(void)xuiInternalStyleColor(pWidget, "progress.track_color", &pResolved->iTrackColor);
+	(void)xuiInternalStyleColor(pWidget, "progress.fill_color", &pResolved->iFillColor);
+	(void)xuiInternalStyleColor(pWidget, "progress.fill_text_color", &pResolved->iFillTextColor);
 	if ( __xuiProgressStyleInt(pWidget, "progress.fill_patch_mode", &iValue) && __xuiProgressPatchModeValid(iValue) ) {
 		pResolved->iFillPatchMode = iValue;
 	}
@@ -890,11 +875,11 @@ static const char* __xuiProgressAccessibleText(xui_widget pWidget,
 	if ( pFont == NULL ) return NULL;
 	if ( __xuiProgressColorAlpha(__xuiProgressResolveTextColor(pWidget, pData->iTextColor)) != 0 ) return pData->tValue.sDisplayText;
 	iColor = pData->iFillTextColor;
-	(void)__xuiProgressStyleColor(pWidget, "progress.fill_text_color", &iColor);
+	(void)xuiInternalStyleColor(pWidget, "progress.fill_text_color", &iColor);
 	if ( __xuiProgressColorAlpha(iColor) == 0 ) return NULL;
 	if ( !pData->bHasFillPatch ) {
 		iColor = pData->iFillColor;
-		(void)__xuiProgressStyleColor(pWidget, "progress.fill_color", &iColor);
+		(void)xuiInternalStyleColor(pWidget, "progress.fill_color", &iColor);
 		if ( __xuiProgressColorAlpha(iColor) == 0 ) return NULL;
 	}
 	iDirection = pDirection != NULL ? *pDirection : __xuiProgressResolveDirection(pWidget, pData->iFillDirection);
