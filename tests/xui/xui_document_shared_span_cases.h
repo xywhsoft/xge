@@ -1,7 +1,7 @@
 /* Portable shared-result ownership, errors and optional-backend contracts. */
 static xui_text_shape_proc shared_base_shape;
 static unsigned shared_created,shared_freed,shared_draws;
-static int shared_shape_fail,shared_query_fail,shared_query_reject;
+static int shared_shape_fail,shared_query_fail,shared_query_reject,shared_reject_prefix;
 static const char* shared_text;
 static const int* shared_offsets;
 static int shared_bytes;
@@ -53,7 +53,7 @@ static int shared_measure(xui_test_hooks p,const xui_text_shape_t* shape,int sta
     }
     if(shared_query_fail_at && shared_queries==shared_query_fail_at){shared_query_fail_at=0;return XUI_ERROR_OUT_OF_MEMORY;}
     if(shared_query_fail){shared_query_fail=0;return XUI_ERROR_OUT_OF_MEMORY;}
-    if(shared_query_reject)return XUI_ERROR_UNSUPPORTED;
+    if(shared_query_reject || (shared_reject_prefix && end<shared_bytes))return XUI_ERROR_UNSUPPORTED;
     if(variant){
         static const float values[]={10,10,10,36};
         for(int i=start;i<end;i++)if(i!=2 || shared_terminal_mode!=2)size->fX+=values[i];
@@ -126,6 +126,17 @@ static void document_shared_span_sample(xui_test_recorder_t* state,const char* t
                 (xui_rect_t){0,0,160,160},NULL,0)==XUI_OK && p.drawEnd(&p,draw)==XUI_OK);
     }
     CHECK(shared_draws==2*narrow_groups+1);
+    /* With a locally shaped first row, 20 + 36 fits. Reusing the whole
+     * seed restores 32 + 10 + 36, so a retry must reconsider the cuts. */
+    if(parts==3 && text[0]=='a'){
+        shared_reject_prefix=1;
+        CHECK(xuiDocumentRendererLayout(r,58,0,160)==XUI_OK);
+        const doc_render_block* block=&r->blocks[0];
+        CHECK(block->line_count==2 && block->paint_group_count==2 &&
+            !block->paint_groups[0].shared_seed && block->paint_groups[1].shared_seed &&
+            block->fragments[0].width==10 && block->fragments[2].width==36);
+        shared_reject_prefix=0;
+    }
     shared_query_reject=1;
     CHECK(xuiDocumentRendererLayout(r,30,0,160)==XUI_OK);
     for(size_t i=0;i<r->blocks[0].paint_group_count;i++)CHECK(!r->blocks[0].paint_groups[i].shared_seed);

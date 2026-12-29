@@ -995,19 +995,23 @@ static size_t doc_layout_line_stop(const doc_render_block* block,
     }
     return stop == first ? first + 1 : stop;
 }
-static size_t doc_layout_plan_lines(const doc_render_block* block,
+/* Each line consumes at least one fragment. The previous cuts are dead as
+ * soon as shaping finishes, so compare and replace them in a single pass. */
+static int doc_layout_plan_lines(const doc_render_block* block,
     size_t first, size_t end, double width, const double* widths,
-    size_t* cuts, size_t capacity, doc_line_plan_context* context)
+    size_t* cuts, size_t* count, doc_line_plan_context* context)
 {
-    size_t count = 0, at = first;
+    size_t lines = 0, at = first;
+    int changed = 0;
     while (at < end) {
-        if (count == capacity) return 0;
         at = doc_layout_line_stop(block, at, end, width, 1,
             widths, first, context);
         if (context && context->result != XUI_OK) return 0;
-        cuts[count++] = at;
+        if (lines >= *count || cuts[lines] != at) changed = 1;
+        cuts[lines++] = at;
     }
-    return count;
+    *count = lines;
+    return changed;
 }
 static int doc_layout_pending_paint_free(xui_document_renderer r,doc_render_paint_group* groups,size_t count)
 {
@@ -1194,7 +1198,14 @@ static int doc_layout_paint_input(xui_document_renderer r,
     doc_render_paint_group* group, size_t hyphen, doc_render_paint_variant* variant)
 {
     size_t bytes = 0, at = 0, i; int projected = 0;
-    for (i = first; i < end; i++) {
+    const doc_fragment* head = &block->fragments[first];
+    const doc_fragment* tail = &block->fragments[end - 1];
+    const doc_render_run* initial = &block->runs[doc_fragment_paint_run(head)];
+    /* The paragraph pass already checked adjacent offsets. Without display
+     * substitutions a slice of a single text run is one contiguous range. */
+    int contiguous = !variant && !initial->split_paint && head->run != UINT32_MAX && head->run == tail->run;
+    if (contiguous) bytes = (size_t)(tail->end - head->start);
+    else for (i = first; i < end; i++) {
         size_t length = variant?variant->offsets[i+1-variant->first_fragment]-variant->offsets[i-variant->first_fragment]:
             i == hyphen ? 1 : (size_t)doc_layout_display_bytes(block, &block->fragments[i]);
         if (length > (size_t)INT_MAX - bytes) return XUI_DOC_ERROR_LIMIT;
@@ -1208,10 +1219,13 @@ static int doc_layout_paint_input(xui_document_renderer r,
         if (!group->display_ends) return XUI_ERROR_OUT_OF_MEMORY;
     }
     group->origin_fragment = first;
-    group->font = block->runs[doc_fragment_paint_run(&block->fragments[first])].font;
-    group->vertical_marks = doc_layout_vertical_marks(
-        block->runs[doc_fragment_paint_run(&block->fragments[first])].attrs.iMarks);
-    for (i = first; i < end; i++) {
+    group->font = initial->font;
+    group->vertical_marks = doc_layout_vertical_marks(initial->attrs.iMarks);
+    if (contiguous) {
+        group->decorations = initial->attrs.iMarks & DOC_DECORATION_MARKS;
+        memcpy(group->text, initial->text + (head->start - initial->base_offset), bytes);
+        at = bytes;
+    } else for (i = first; i < end; i++) {
         const doc_fragment* fragment = &block->fragments[i];
         const doc_render_run* run = &block->runs[doc_fragment_paint_run(fragment)];
         size_t length = (size_t)doc_layout_display_bytes(block, fragment);
@@ -1480,7 +1494,7 @@ static int doc_layout_exact_cuts(xui_document_renderer r, const doc_render_block
 static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_block* block,
     size_t first, size_t end, const size_t* cuts, size_t count,
     double* widths, doc_render_paint_group* pending, size_t* group_count, int* match,
-    const size_t* shared)
+    const size_t* shared, int uniform, int* recheck)
 {
     size_t line_first = first, line;
     *group_count = 0; *match = 1;
@@ -1493,11 +1507,14 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
             size_t span_end; int result;
             doc_render_paint_group* group;
             if (!doc_layout_paintable(block, &block->fragments[line_first])) { line_first++; continue; }
-            span_end = doc_layout_shape_stop(block, line_first, line_end, hyphen,NULL);
+            const doc_render_paint_seed* seed = shared && shared[line_first-first] && hyphen == SIZE_MAX ?
+                &block->paint_seeds[shared[line_first-first]-1] : NULL;
+            /* A row within one unidirectional span already has a single font and script. */
+            span_end = uniform || (seed && !block->layout_bidi && line_end <= seed->end_fragment) ?
+                line_end : doc_layout_shape_stop(block, line_first, line_end, hyphen, NULL);
             group=&pending[(*group_count)++];
             result=XUI_ERROR_UNSUPPORTED;
-            if(shared && shared[line_first-first] && hyphen==SIZE_MAX){
-                const doc_render_paint_seed* seed=&block->paint_seeds[shared[line_first-first]-1];
+            if (seed) {
                 /* UBA L1 can reset trailing whitespace at this line boundary.
                  * A seed shaped with a different direction/level cannot supply
                  * this row; its intact neighbours may still share the seed. */
@@ -1513,8 +1530,11 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
                             return XUI_ERROR_INVALID_STATE;
                         result=doc_layout_paint_input(r,block,line_first,span_end,group,SIZE_MAX,NULL);
                         if(result!=XUI_OK)return result;
-                        memcpy(widths+line_first-first,seed->widths+line_first-seed->first_fragment,
-                            (span_end-line_first)*sizeof(*widths));
+                        /* The first plan starts with these exact seed widths.
+                         * After a retry, a prior row may have overwritten them. */
+                        if (!recheck || *recheck)
+                            memcpy(widths + (line_first - first), seed->widths + (line_first - seed->first_fragment),
+                                (span_end - line_first) * sizeof(*widths));
                         for(at=line_first;at<span_end;at++)advance+=widths[at-first];
                         group->paint_width=fmax(advance,size.fX);
                         group->line_height=shape->fLineHeight;group->ascent=shape->fAscent;
@@ -1525,10 +1545,12 @@ static int doc_layout_shape_lines(xui_document_renderer r, const doc_render_bloc
             }
             /* A row cutting through a ligature needs a distinct shaped result.
              * An intact range shares the full span's substitutions and carets. */
-            if(result==XUI_ERROR_UNSUPPORTED)
+            if (result == XUI_ERROR_UNSUPPORTED) {
+                if (recheck) *recheck = 1;
                 result = doc_layout_shape_paint(r, block, line_first, span_end,
                     widths, first, group, match, hyphen,
                     &group->shape,NULL);
+            }
             if (result != XUI_OK || !*match) return result;
             line_first = span_end;
         }
@@ -1664,7 +1686,7 @@ static int doc_layout_variant_lines(xui_document_renderer r,doc_render_block* bl
         result=doc_layout_pending_paint_allocate(r,n,&pending);if(result!=XUI_OK)goto done;
         at=first;
         if(!variant){int match;size_t groups_base=0;
-            result=doc_layout_shape_lines(r,block,first,end,cuts,count,widths,pending,&groups_base,&match,shared);
+            result=doc_layout_shape_lines(r,block,first,end,cuts,count,widths,pending,&groups_base,&match,shared,0,NULL);
             groups=groups_base;
             if(result==XUI_OK && !match)result=XUI_ERROR_UNSUPPORTED;
             if(result!=XUI_OK)goto pending_done;
@@ -1733,15 +1755,16 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
     size_t first, size_t end, double width)
 {
     enum { fast_replans = 8 };
-    size_t *cuts = NULL, *next_cuts = NULL;
+    size_t* cuts = NULL;
+    size_t count = 0, group_count = 0;
     size_t* shared = NULL;
-    double *widths = NULL, *next_widths = NULL;
+    double* widths = NULL;
     doc_line_plan_context plan_context = {0};
     doc_line_plan_context* contextual = NULL;
     doc_render_paint_group* pending = NULL;
     uint32_t previous_run = UINT32_MAX;
     size_t i, runs = 0, spans = 0, fragments = end - first;
-    int iteration, result = XUI_OK, projected = 0, can_hyphenate = 0, any_shared = 0;
+    int iteration, result = XUI_OK, projected = 0, can_hyphenate = 0, uniform = 0;
     if (first >= end) return XUI_OK;
     block->fragments[first].flags &= ~DOC_CONTEXT_LAYOUT;
     if (block->layout_bidi) {
@@ -1768,7 +1791,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         const doc_render_run* run;
         size_t length;
         if (fragment->run == UINT32_MAX && fragment->kind != XUI_DOC_SOFT_BREAK) {
-            if (fragment->kind == XUI_DOC_SOFT_BREAK || fragment->kind == XUI_DOC_HARD_BREAK) {
+            if (fragment->kind == XUI_DOC_HARD_BREAK) {
                 runs++;
                 previous_run = fragment->break_style_run;
             }
@@ -1791,23 +1814,18 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         }
         if (i > first && doc_fragment_paint_run(&block->fragments[i - 1]) == doc_fragment_paint_run(fragment) &&
             block->fragments[i - 1].end != fragment->start) return XUI_OK;
-        if (memchr(run->text + fragment->start - run->base_offset,
-                '\r', length) ||
-            memchr(run->text + fragment->start - run->base_offset,
-                '\n', length)) return XUI_OK;
+        /* Single CR and LF fragments were excluded by doc_layout_paintable. */
+        if (length > 1 && (memchr(run->text + (fragment->start - run->base_offset), '\r', length) ||
+            memchr(run->text + (fragment->start - run->base_offset), '\n', length))) return XUI_OK;
     }
     if (!runs) return XUI_OK;
-    /* A single line needs no scratch arrays. Soft hyphens still need the
-     * candidate widths below to distinguish their displayed advances. */
     int simple = runs == 1 && !projected && !block->layout_bidi &&
         (!block->layout_context || !block->layout_context->scripts);
-    if (simple && !can_hyphenate && doc_layout_line_stop(block, first, end, width, 1, NULL, first, NULL) == end)
+    if (simple && doc_layout_line_stop(block, first, end, width, 1, NULL, first, NULL) == end)
         return XUI_OK;
     widths = calloc(fragments, sizeof(*widths));
-    next_widths = calloc(fragments, sizeof(*next_widths));
     cuts = calloc(fragments, sizeof(*cuts));
-    next_cuts = calloc(fragments, sizeof(*next_cuts));
-    if (!widths || !next_widths || !cuts || !next_cuts) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }
+    if (!widths || !cuts) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }
     if (can_hyphenate) {
         plan_context.renderer = r; plan_context.block = block; plan_context.base = first;
         plan_context.scratch = calloc(fragments, sizeof(*plan_context.scratch));
@@ -1815,12 +1833,6 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         contextual = &plan_context;
     }
     for (i = first; i < end; i++) widths[i - first] = block->fragments[i].width;
-    if (simple && can_hyphenate && doc_layout_line_stop(block, first, end, width, 1, widths, first, NULL) == end)
-        goto done;
-    /* A deleted, unselected SHY belongs to the base displayed span. Rows
-     * selecting it still build their own insertion variant in shape_lines. */
-    shared=calloc(fragments,sizeof(*shared));
-    if(!shared){result=XUI_ERROR_OUT_OF_MEMORY;goto done;}
     for (i = first; i < end; ) {
         doc_render_paint_group seed = {0}; int match;
         xui_text_shape_t* captured=NULL;uint32_t source_run=0;
@@ -1829,6 +1841,7 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         size_t span_end;
         if (!doc_layout_paintable(block, &block->fragments[i])) { i++; continue; }
         span_end = doc_layout_shape_stop(block, i, end, SIZE_MAX,NULL);
+        if (i == first && span_end == end && !block->layout_bidi && !can_hyphenate) uniform = 1;
         /* A multi-fragment script run can cross a soft wrap. Retain its
          * complete shaping span just as for multiple styled nodes. Shaping
          * each final row alone loses contextual substitutions across spaces. */
@@ -1897,88 +1910,53 @@ static int doc_layout_paint_group(xui_document_renderer r, doc_render_block* blo
         }
         if(block->paint_seeds[cached].offsets){
             size_t at;
+            if (!shared) {
+                shared = calloc(fragments, sizeof(*shared));
+                if (!shared) { result = XUI_ERROR_OUT_OF_MEMORY; goto done; }
+            }
             for(at=i;at<span_end;at++)shared[at-first]=cached+1;
-            any_shared=1;
         }
         i = span_end; spans++;
     }
     if (!spans) goto done;
-    if (can_hyphenate && any_shared && block->layout_context) {
+    if (can_hyphenate && shared && block->layout_context) {
         result=doc_layout_variant_lines(r,block,first,end,width,shared,plan_context.scratch,cuts);
         if(result!=XUI_ERROR_NOT_FOUND)goto done;
         result=XUI_OK;
     }
-    for (iteration = 0; iteration < fast_replans; iteration++) {
-        size_t count = doc_layout_plan_lines(block, first, end, width,
-            widths, cuts, fragments, contextual);
-        size_t group_count = 0;
-        int match = 1;
-        if (plan_context.result != XUI_OK) { result = plan_context.result; goto done; }
-        if (!count || (!any_shared && simple && count == 1)) break;
-        /* Each visual cut can also expose a differently styled discretionary
-         * hyphen that was invisible in the seed span. Budget both groups. */
-        if (count > (SIZE_MAX - spans) / 2 ||
-            count * 2 + spans > SIZE_MAX / sizeof(*pending)) { result = XUI_DOC_ERROR_LIMIT; goto done; }
-        result=doc_layout_pending_paint_allocate(r,block->layout_bidi ? fragments:count*2+spans,&pending);
-        if(result!=XUI_OK)goto done;
-        /* Text shaping replaces only text advances. Measured object widths,
-         * soft-break spaces and zero-width controls survive every replan. */
-        memcpy(next_widths, widths, fragments * sizeof(*widths));
+    doc_layout_plan_lines(block, first, end, width, widths, cuts, &count, contextual);
+    for (iteration = 0; iteration <= fast_replans; iteration++) {
+        size_t capacity = fragments;
+        int match = 1, exact = iteration == fast_replans, recheck = iteration != 0;
+        if (plan_context.result != XUI_OK) { result = plan_context.result; break; }
+        if (exact) {
+            result = doc_layout_exact_cuts(r, block, first, end, width, widths, cuts, &count, &match, shared);
+            if (result != XUI_OK || !match) break;
+        } else if (!shared && simple && count == 1) break;
+        /* A cut can split a span and expose a separately styled hyphen.
+         * Even with bidi level changes each group owns at least one fragment. */
+        if (!block->layout_bidi && count < (fragments - spans) / 2)
+            capacity = spans + 2 * count;
+        result = doc_layout_pending_paint_allocate(r, capacity, &pending);
+        if (result != XUI_OK) break;
+        /* Only paintable advances are overwritten. Inline object widths
+         * stay in place across row shaping and exact measurement. */
         result = doc_layout_shape_lines(r, block, first, end, cuts, count,
-            next_widths, pending, &group_count, &match, shared);
-        if (result != XUI_OK || !match) {
-            doc_layout_pending_paint_free(r,pending, group_count);
-            pending = NULL;
-            if (result == XUI_OK) break;
-            goto done;
+            widths, pending, &group_count, &match, shared, uniform, &recheck);
+        if (result != XUI_OK || !match) break;
+        /* A first pass entirely backed by the original seed advances cannot change the cuts. */
+        if (exact || !recheck || !doc_layout_plan_lines(block, first, end, width, widths, cuts, &count, contextual)) {
+            result = plan_context.result;
+            if (result == XUI_OK) result = doc_layout_publish_lines(block, first, widths, cuts, count, pending, group_count);
+            if (result == XUI_OK) { doc_layout_pending_paint_moved(r, pending); pending = NULL; }
+            break;
         }
-        {
-            size_t next_count = doc_layout_plan_lines(block, first, end,
-                width, next_widths, next_cuts, fragments, contextual);
-            if (plan_context.result != XUI_OK) {
-                result = plan_context.result;
-                doc_layout_pending_paint_free(r,pending, group_count);
-                pending = NULL;
-                goto done;
-            }
-            if (next_count == count &&
-                memcmp(cuts, next_cuts, count * sizeof(*cuts)) == 0) {
-                result = doc_layout_publish_lines(block, first, next_widths,
-                    cuts, count, pending, group_count);
-                if (result != XUI_OK) {
-                    doc_layout_pending_paint_free(r,pending, group_count);
-                    pending = NULL;
-                    goto done;
-                }
-                doc_layout_pending_paint_moved(r,pending); pending = NULL;
-                break;
-            }
-        }
-        doc_layout_pending_paint_free(r,pending, group_count);
+        doc_layout_pending_paint_free(r, pending, group_count);
         pending = NULL;
-        { double* swap = widths; widths = next_widths; next_widths = swap; }
-    }
-    if (iteration == fast_replans) {
-        size_t count = 0, group_count = 0; int match;
-        result = doc_layout_exact_cuts(r, block, first, end, width, next_widths, cuts, &count, &match,shared);
-        if (result != XUI_OK || !match) goto done;
-        if (count > (SIZE_MAX - spans) / 2 || count * 2 + spans > SIZE_MAX / sizeof(*pending)) {
-            result = XUI_DOC_ERROR_LIMIT; goto done;
-        }
-        result=doc_layout_pending_paint_allocate(r,block->layout_bidi ? fragments:count*2+spans,&pending);
-        if(result!=XUI_OK)goto done;
-        memcpy(next_widths, widths, fragments * sizeof(*widths));
-        result = doc_layout_shape_lines(r, block, first, end, cuts, count,
-            next_widths, pending, &group_count, &match, shared);
-        if (result == XUI_OK && match) {
-            result = doc_layout_publish_lines(block, first, next_widths,
-                cuts, count, pending, group_count);
-            if (result == XUI_OK) { doc_layout_pending_paint_moved(r,pending); pending = NULL; }
-        }
-        if (pending) { doc_layout_pending_paint_free(r,pending, group_count); pending = NULL; }
     }
 done:
-    free(widths); free(next_widths); free(cuts); free(next_cuts); free(plan_context.scratch);free(shared);
+    if (pending) doc_layout_pending_paint_free(r, pending, group_count);
+    free(widths); free(cuts); free(plan_context.scratch); free(shared);
     return result;
 }
 /* Replace provisional groups only after their new tail has been shaped.
