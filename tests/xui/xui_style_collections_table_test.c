@@ -32,7 +32,11 @@ static const collection_key_t keys[]={
     K("scrollbar.focus_color",iScrollbarFocusColor),
     K("scrollbar.disabled_color",iScrollbarDisabledColor),
 };
-static void resolve(xui_widget w,void* b,void* e) { __xuiTableViewResolve(w,b,e); }
+static void resolve(xui_widget w,void* b,void* e)
+{
+    __xuiTableViewResolve(w,b,e);
+    __xuiTableViewResolveScrollColors(w,e);
+}
 static int cell(xui_widget w,int row,int col,xui_table_view_cell_t* c,void* user)
 {
     c->sText=col==0 ? "table row" : (col==1 ? "1" : (col==2 ? "#19375180" : "file"));

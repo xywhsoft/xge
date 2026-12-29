@@ -37,7 +37,11 @@ static const collection_key_t keys[]={
     K("scrollbar.focus_color",iScrollbarFocusColor),
     K("scrollbar.disabled_color",iScrollbarDisabledColor),
 };
-static void resolve(xui_widget w,void* b,void* e) { __xuiTreeViewResolve(w,b,e); }
+static void resolve(xui_widget w,void* b,void* e)
+{
+    __xuiTreeViewResolve(w,b,e);
+    __xuiTreeViewResolveScrollColors(w,e);
+}
 int main(void)
 {
     xui_widget w; xui_tree_view_data_t* d; xui_tree_view_desc_t desc={0};

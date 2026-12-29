@@ -521,23 +521,46 @@ static int __xuiTreeViewStyleFloat(xui_widget pWidget, const char* sName, float*
 	return 0;
 }
 
-static xui_font __xuiTreeViewResolveFont(xui_widget pWidget, xui_tree_view_data_t* pData)
+static xui_font __xuiTreeViewBaseFont(xui_widget pWidget, const xui_tree_view_data_t* pData)
 {
-	xui_font pFont = pData->pFont ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	return xuiInternalStyleFont(pWidget, pFont);
+	return pData->pFont ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
-static void __xuiTreeViewResolve(xui_widget pWidget, xui_tree_view_data_t* pData, xui_tree_view_data_t* pResolved)
+static void __xuiTreeViewResolveMetrics(xui_widget pWidget, xui_tree_view_data_t* pData, xui_tree_view_data_t* pResolved)
 {
 	*pResolved = *pData;
 	pResolved->fItemHeight = pData->fBaseItemHeight;
 	pResolved->fIndent = pData->fBaseIndent;
 	pResolved->fPadding = pData->fBasePadding;
 	pResolved->fBorderWidth = pData->fBaseBorderWidth;
-	pResolved->pFont = __xuiTreeViewResolveFont(pWidget, pData);
-	(void)xuiInternalStyleColor(pWidget, "treeview.background.color", &pResolved->iBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "treeview.border.color", &pResolved->iBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "treeview.focus.color", &pResolved->iFocusColor);
+	/* First access can install the system font and invalidate layout. */
+	pResolved->pFont = __xuiTreeViewBaseFont(pWidget, pData);
+	if ( pWidget->iResolvedStyleCount ) {
+		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.item.height", &pResolved->fItemHeight);
+		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.indent", &pResolved->fIndent);
+		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.padding", &pResolved->fPadding);
+		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.border.width", &pResolved->fBorderWidth);
+	}
+	if ( pResolved->fItemHeight < 1.0f ) {
+		pResolved->fItemHeight = XUI_TREE_VIEW_DEFAULT_ITEM_HEIGHT;
+	}
+}
+
+static void __xuiTreeViewResolveFrame(xui_widget pWidget, xui_tree_view_data_t* pData, xui_tree_view_data_t* pResolved)
+{
+	__xuiTreeViewResolveMetrics(pWidget, pData, pResolved);
+	if ( pWidget->iResolvedStyleCount ) {
+		(void)xuiInternalStyleColor(pWidget, "treeview.background.color", &pResolved->iBackgroundColor);
+		(void)xuiInternalStyleColor(pWidget, "treeview.border.color", &pResolved->iBorderColor);
+		(void)xuiInternalStyleColor(pWidget, "treeview.focus.color", &pResolved->iFocusColor);
+	}
+}
+
+static void __xuiTreeViewResolve(xui_widget pWidget, xui_tree_view_data_t* pData, xui_tree_view_data_t* pResolved)
+{
+	__xuiTreeViewResolveFrame(pWidget, pData, pResolved);
+	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
+	if ( !pWidget->iResolvedStyleCount ) return;
 	(void)xuiInternalStyleColor(pWidget, "treeview.row.color", &pResolved->iRowColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.row.hover_color", &pResolved->iHoverColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.row.selected_color", &pResolved->iSelectedColor);
@@ -560,19 +583,26 @@ static void __xuiTreeViewResolve(xui_widget pWidget, xui_tree_view_data_t* pData
 	(void)xuiInternalStyleColor(pWidget, "treeview.icon.folder_body_color", &pResolved->iFolderBodyColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.icon.file_background_color", &pResolved->iFileBackgroundColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.icon.file_line_color", &pResolved->iFileLineColor);
+}
+
+static void __xuiTreeViewResolveScrollColors(xui_widget pWidget, xui_tree_view_data_t* pResolved)
+{
+	if ( !pWidget->iResolvedStyleCount ) return;
 	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.track_color", &pResolved->iTrackColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.thumb_color", &pResolved->iThumbColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.hover_color", &pResolved->iScrollbarHoverColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.active_color", &pResolved->iScrollbarActiveColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.focus_color", &pResolved->iScrollbarFocusColor);
 	(void)xuiInternalStyleColor(pWidget, "treeview.scrollbar.disabled_color", &pResolved->iScrollbarDisabledColor);
-	(void)__xuiTreeViewStyleFloat(pWidget, "treeview.item.height", &pResolved->fItemHeight);
-	(void)__xuiTreeViewStyleFloat(pWidget, "treeview.indent", &pResolved->fIndent);
-	(void)__xuiTreeViewStyleFloat(pWidget, "treeview.padding", &pResolved->fPadding);
-	(void)__xuiTreeViewStyleFloat(pWidget, "treeview.border.width", &pResolved->fBorderWidth);
-	if ( pResolved->fItemHeight < 1.0f ) {
-		pResolved->fItemHeight = XUI_TREE_VIEW_DEFAULT_ITEM_HEIGHT;
-	}
+}
+
+static int __xuiTreeViewApplyScrollColors(xui_widget pWidget, const xui_tree_view_data_t* pData)
+{
+	xui_tree_view_data_t tResolved = *pData;
+	__xuiTreeViewResolveScrollColors(pWidget, &tResolved);
+	return xuiScrollFrameSetColors(pData->pFrame, tResolved.iTrackColor, tResolved.iThumbColor,
+		tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor,
+		tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
 }
 
 static int __xuiTreeViewEnsureNodeCapacity(xui_tree_view_data_t* pData, int iCount)
@@ -1453,10 +1483,8 @@ static int __xuiTreeViewHitPart(xui_widget pWidget, xui_tree_view_data_t* pData,
 
 static int __xuiTreeViewApplyFrameStyle(xui_widget pWidget, xui_tree_view_data_t* pData)
 {
-	xui_tree_view_data_t tResolved;
 	int iRet;
 
-	(void)pWidget;
 	if ( (pData == NULL) || (pData->pFrame == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -1466,8 +1494,7 @@ static int __xuiTreeViewApplyFrameStyle(xui_widget pWidget, xui_tree_view_data_t
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetWheelStep(pData->pFrame, pData->fItemHeight * 3.0f);
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetContentDragEnabled(pData->pFrame, 0);
 	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetMetrics(pData->pFrame, 8.0f, 18.0f, 0.0f);
-	__xuiTreeViewResolve(pWidget, pData, &tResolved);
-	if ( iRet == XUI_OK ) iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iTrackColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
+	if ( iRet == XUI_OK ) iRet = __xuiTreeViewApplyScrollColors(pWidget, pData);
 	return iRet;
 }
 
@@ -1954,7 +1981,7 @@ static int __xuiTreeViewContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	if ( (pWidget == NULL) || (pData == NULL) || (pSize == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiTreeViewResolve(pWidget, pData, &tResolved);
+	__xuiTreeViewResolveMetrics(pWidget, pData, &tResolved);
 	fRows = (float)((pData->iVisibleCount > 0 && pData->iVisibleCount < XUI_TREE_VIEW_DEFAULT_ROWS) ? pData->iVisibleCount : XUI_TREE_VIEW_DEFAULT_ROWS);
 	if ( fRows < 3.0f ) {
 		fRows = 3.0f;
@@ -1976,7 +2003,7 @@ static int __xuiTreeViewPrepare(xui_widget pWidget, void* pUser)
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiTreeViewResolve(pWidget, pData, &tResolved);
+	__xuiTreeViewResolveMetrics(pWidget, pData, &tResolved);
 	if ( (double)pData->iVisibleCount * (double)tResolved.fItemHeight >
 	     (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
 	/* Context font invalidation marks the host; the viewport owns the row cache. */
@@ -2030,12 +2057,10 @@ static int __xuiTreeViewDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect,
 static int __xuiTreeViewPreparePaint(xui_widget pWidget)
 {
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
-	xui_tree_view_data_t tResolved;
 	int iRet;
 	if ( pData == NULL || pData->pFrame == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->bPaintStylePrepared && pData->iPreparedStyleHash == xuiWidgetGetStyleHash(pWidget) ) return XUI_OK;
-	__xuiTreeViewResolve(pWidget, pData, &tResolved);
-	iRet = xuiScrollFrameSetColors(pData->pFrame, tResolved.iTrackColor, tResolved.iThumbColor, tResolved.iScrollbarHoverColor, tResolved.iScrollbarActiveColor, tResolved.iScrollbarFocusColor, tResolved.iScrollbarDisabledColor);
+	iRet = __xuiTreeViewApplyScrollColors(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pData->pViewport);
 	if ( iRet != XUI_OK ) return iRet;
@@ -2061,7 +2086,7 @@ static int __xuiTreeViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiTreeViewResolve(pWidget, pData, &tResolved);
+	__xuiTreeViewResolveFrame(pWidget, pData, &tResolved);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
@@ -2303,7 +2328,7 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		if ( (iState & XUI_TREE_ITEM_SELECTED) != 0 ) {
 			iTextColor = tResolved.iSelectedTextColor;
 		}
-		if ( bRanPainter ) tResolved.pFont = __xuiTreeViewResolveFont(pWidget, pData);
+		if ( bRanPainter ) tResolved.pFont = xuiInternalStyleFont(pWidget, __xuiTreeViewBaseFont(pWidget, pData));
 		if ( (tResolved.pFont != NULL) && (__xuiTreeViewAlpha(iTextColor) != 0) ) {
 			tText = xuiInternalSnapRect((xui_rect_t){fTextX, tRow.fY, __xuiTreeViewMaxFloat(1.0f, tRow.fW - fTextX - tResolved.fPadding), tRow.fH});
 			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=__xuiTreeViewText(pNode->sText), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
@@ -3889,7 +3914,7 @@ XUI_API int xuiTreeViewSetMetrics(xui_widget pWidget, float fItemHeight, float f
 	tCandidate.fBaseIndent = fNewBaseIndent;
 	tCandidate.fBasePadding = fNewBasePadding;
 	tCandidate.fBaseBorderWidth = fNewBaseBorderWidth;
-	__xuiTreeViewResolve(pWidget, &tCandidate, &tCandidate);
+	__xuiTreeViewResolveMetrics(pWidget, &tCandidate, &tCandidate);
 	if ( (double)pData->iVisibleCount * (double)tCandidate.fItemHeight >
 	     (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
 	iRet = __xuiTreeViewInvalidateLayoutRows(pWidget, pData);
@@ -4171,7 +4196,7 @@ XUI_API int xuiTreeViewSetScrollbarColors(xui_widget pWidget, uint32_t iTrack, u
 	tCandidate.iScrollbarActiveColor = iActive;
 	tCandidate.iScrollbarFocusColor = iFocus;
 	tCandidate.iScrollbarDisabledColor = iDisabled;
-	__xuiTreeViewResolve(pWidget, &tCandidate, &tCandidate);
+	__xuiTreeViewResolveScrollColors(pWidget, &tCandidate);
 	iRet = __xuiTreeViewInvalidateRows(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	iRet = xuiScrollFrameSetColors(pData->pFrame, tCandidate.iTrackColor,
