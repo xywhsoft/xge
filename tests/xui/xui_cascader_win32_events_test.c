@@ -29,6 +29,8 @@ static const xui_cascader_item_t items[] = {
 	{"Second leaf", 12, 0, XUI_CASCADER_ITEM_LEAF, NULL},
 	{"Other leaf", 21, 1, XUI_CASCADER_ITEM_LEAF, NULL}
 };
+static HMODULE provider_module;
+static ULONGLONG last_step;
 static xui_context context;
 static xui_widget root, owner, popup, panel, control, overlay_probe;
 static uint32_t dpi_layout_generation;
@@ -56,6 +58,7 @@ static int cancel_overlay_show(xui_widget widget, const xui_event_t* event, void
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
 	if (message != AUDIT_STEP) return DefWindowProcA(window, message, wp, lp);
+	last_step = GetTickCount64();
 	switch (wp) {
 	case POS_TREE: {
 		xui_widget child;
@@ -190,7 +193,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 	case GET_SELECTION_READS: {
 		typedef unsigned (*read_count_proc)(int);
 		union { FARPROC raw; read_count_proc count; } read_count;
-		read_count.raw = GetProcAddress(GetModuleHandleW(L"xge.dll"), "xuiTestNativeSelectionReadCount");
+		read_count.raw = GetProcAddress(provider_module, "xuiTestNativeSelectionReadCount");
 		return read_count.raw ? (LRESULT)read_count.count(wp == RESET_SELECTION_READS) : -1;
 	}
 	case FLUSH:
@@ -858,11 +861,12 @@ int main(int argc, char** argv)
 	SetFocus(window);
 	OK(xuiUpdate(context, 0));
 	OK(xuiSetAccessibilityEventCallback(context, semantic_event, NULL));
-	printf("provider DLL: ");
-	HMODULE xge = GetModuleHandleW(L"xge.dll");
-	CHECK(xge && GetModuleFileNameW(xge, exe, COUNT(exe)));
-	printf("%ls\n", exe);
-	DWORD length = GetModuleFileNameW(NULL, exe, COUNT(exe));
+	CHECK(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		(LPCWSTR)&xuiCascaderCreate, &provider_module));
+	DWORD length = GetModuleFileNameW(provider_module, exe, COUNT(exe));
+	CHECK(length && length < COUNT(exe));
+	printf("provider %s: %ls\n", provider_module == GetModuleHandleW(NULL) ? "module" : "DLL", exe);
+	length = GetModuleFileNameW(NULL, exe, COUNT(exe));
 	CHECK(length && length < COUNT(exe));
 	CHECK(swprintf(command, COUNT(command), L"\"%ls\" --client %llu", exe, (unsigned long long)(UINT_PTR)window) > 0);
 	STARTUPINFOW startup = {.cb = sizeof(startup), .lpDesktop = desktop_name};
@@ -871,9 +875,12 @@ int main(int argc, char** argv)
 	CloseHandle(child.hThread);
 	DWORD wait, code;
 	ULONGLONG start = GetTickCount64();
+	last_step = start;
 	while ((wait = MsgWaitForMultipleObjects(1, &child.hProcess, FALSE, 50, QS_ALLINPUT)) != WAIT_OBJECT_0) {
 		CHECK(wait == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 1);
-		if (GetTickCount64() - start > 45000) {
+		/* Forty event windows can each wait up to two seconds. Detect a stalled client separately. */
+		ULONGLONG now = GetTickCount64();
+		if (now - last_step > 45000 || now - start > 120000) {
 			TerminateProcess(child.hProcess, 2);
 			CHECK(0 && "cross-process UIA client timed out");
 		}

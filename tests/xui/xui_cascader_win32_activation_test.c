@@ -234,6 +234,9 @@ static int frame(void* pUser)
 	REQUIRE(xuiPumpInput(p->pContext) == XUI_OK && xuiDispatchPendingEvents(p->pContext) == XUI_OK);
 	REQUIRE(xuiLayout(p->pContext) == XUI_OK);
 	if ( p->pWorker == NULL ) {
+		/* The host reports UIA focus only while its HWND has keyboard focus. */
+		SetFocus(p->pWindow);
+		REQUIRE(GetFocus() == p->pWindow);
 		p->pWorker = CreateThread(NULL, 0, accessibility, p, 0, NULL);
 		REQUIRE(p->pWorker != NULL);
 	} else if ( WaitForSingleObject(p->pWorker, 0) == WAIT_OBJECT_0 ) {
