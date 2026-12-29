@@ -799,6 +799,22 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT &&
 		__xuiListViewNear(xuiListViewGetItemHeight(pList), fOldItemHeight),
 		"oversized row height is rejected transactionally");
+	/* Measure and arrange the same two rounded border edges. */
+	XUI_TEST_CHECK(xuiListViewSetMetrics(pList, 22.5f, 9.0f, 1.75f) == XUI_OK &&
+		xuiListViewSetScroll(pList, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK, "fractional border layout");
+	xui_rect_t view = xuiListViewGetViewportRect(pList);
+	xui_accessible_node_t first = {.iSize = sizeof(first)};
+	tListWorld = xuiWidgetGetWorldRect(pList);
+	XUI_TEST_CHECK(view.fX == 2 && view.fY == 2 && view.fH == tListWorld.fH - 4 &&
+		xuiListViewGetItemAt(pList, 2, 1) == -1 && xuiListViewGetItemAt(pList, 2, 2) == 0,
+		"border is outside the hittable viewport");
+	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pList, 1, &first) == XUI_OK &&
+		first.tBounds.fX == tListWorld.fX + 2 && first.tBounds.fY == tListWorld.fY + 2 &&
+		first.tBounds.fH == 23, "first accessible row follows the painted border");
+	XUI_TEST_CHECK(xuiListViewSetMetrics(pList, 22.5f, 9.0f, 0.25f) == XUI_OK &&
+		xuiWidgetMeasureContent(pList, (xui_vec2_t){420, 280}, &tMeasured) == XUI_OK &&
+		tMeasured.fY == 137 && xuiLayout(pContext) == XUI_OK && xuiListViewGetViewportRect(pList).fY == 1,
+		"positive subpixel borders consume a pixel on both sides");
 	iRet = xuiListViewSetMetrics(pList, 22.5f, 9.0f, 1.0f);
 	if ( iRet == XUI_OK ) iRet = xuiListViewSetScroll(pList, 0.0f);
 	tItem = xuiListViewGetItemRect(pList, 1);
@@ -823,6 +839,17 @@ int main(int argc, char** argv)
 
 	iRet = xuiListViewSetScroll(pList, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK && __xuiListViewNear(xuiListViewGetScroll(pList), 0.0f), "set scroll");
+	XUI_TEST_CHECK(xuiListViewSetMetrics(pList, 19.7f, 0, 1) == XUI_OK &&
+		xuiListViewSetSelected(pList, 0) == XUI_OK && xuiSetFocusWidget(pContext, pList) == XUI_OK &&
+		xuiListViewSetScroll(pList, 0) == XUI_OK && xuiLayout(pContext) == XUI_OK,
+		"fractional page setup");
+	xui_rect_t page = xuiListViewGetViewportRect(pList);
+	tItem = xuiListViewGetItemRect(pList, 5);
+	XUI_TEST_CHECK(tItem.fY + tItem.fH == page.fY + page.fH &&
+		__xuiListViewPressKey(pContext, XUI_KEY_PAGE_DOWN, 0) && xuiListViewGetSelected(pList) == 6 &&
+		__xuiListViewPressKey(pContext, XUI_KEY_PAGE_UP, 0) && xuiListViewGetSelected(pList) == 0,
+		"PageDown and PageUp use all six fully drawn rows");
+
 
 	memset(&tInvalidDesc, 0, sizeof(tInvalidDesc));
 	tInvalidDesc.iSize = sizeof(tInvalidDesc);

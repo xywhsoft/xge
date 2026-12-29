@@ -598,21 +598,6 @@ static int __xuiListViewFindNearestEnabled(const xui_list_view_data_t* pData, in
 	return __xuiListViewFindEnabled(pData, iIndex, -iStep);
 }
 
-static xui_rect_t __xuiListViewFrameRect(xui_widget pWidget, const xui_list_view_data_t* pData)
-{
-	xui_rect_t tRect;
-	float fInset;
-
-	tRect = xuiWidgetGetContentRect(pWidget);
-	fInset = (pData != NULL && pData->metrics.border > 0.0f) ? pData->metrics.border : 0.0f;
-	if ( fInset > 0.0f ) {
-		tRect = xuiInternalInsetRect(tRect, fInset);
-	}
-	if ( tRect.fW < 0.0f ) tRect.fW = 0.0f;
-	if ( tRect.fH < 0.0f ) tRect.fH = 0.0f;
-	return xuiInternalSnapRect(tRect);
-}
-
 static int __xuiListViewApplyFrameStyle(xui_widget pWidget, const xui_list_view_data_t* pData, float height)
 {
 	xui_widget frame = pData->pFrame;
@@ -627,16 +612,14 @@ static int __xuiListViewApplyFrameStyle(xui_widget pWidget, const xui_list_view_
 
 static int __xuiListViewUpdateContentSizeForCount(xui_widget pWidget, xui_list_view_data_t* pData, int iCount)
 {
-	xui_rect_t tFrame;
-	float fHeight;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	tFrame = __xuiListViewFrameRect(pWidget, pData);
-	fHeight = pData->metrics.height * (float)iCount;
-	iRet = xuiScrollFrameSetContentSize(pData->pFrame, __xuiListViewMaxFloat(0.0f, tFrame.fW), __xuiListViewMaxFloat(0.0f, fHeight));
+	float width = xuiWidgetGetContentRect(pWidget).fW - 2.0f * xuiInternalSnapSize(pData->metrics.border);
+	float height = (float)((double)pData->metrics.height * iCount);
+	iRet = xuiScrollFrameSetContentSize(pData->pFrame, __xuiListViewMaxFloat(0, width), height);
 	if ( iRet != XUI_OK ) return iRet;
 	return xuiScrollFrameSetWheelStep(pData->pFrame, pData->metrics.height);
 }
@@ -1207,10 +1190,8 @@ static int __xuiListViewMoveKeyboard(xui_widget pWidget, xui_list_view_data_t* p
 
 static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData, const xui_event_t* pEvent)
 {
-	xui_rect_t tViewport;
 	int iCurrent;
 	int iTarget;
-	int iRows;
 	int iRet;
 
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) {
@@ -1244,39 +1225,26 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 		break;
 	}
 	case XUI_KEY_PAGE_UP:
-		tViewport = xuiListViewGetViewportRect(pWidget);
-		iRows = (pData->metrics.height > 0.0f) ? (int)(tViewport.fH / pData->metrics.height) : 1;
-		if ( iRows < 1 ) iRows = 1;
-		iTarget = (iCurrent >= 0) ? __xuiListViewFindNearestEnabled(pData, iCurrent - iRows, -1) : __xuiListViewFindEnabled(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
 	case XUI_KEY_PAGE_DOWN:
-		tViewport = xuiListViewGetViewportRect(pWidget);
-		iRows = (pData->metrics.height > 0.0f) ? (int)(tViewport.fH / pData->metrics.height) : 1;
-		if ( iRows < 1 ) iRows = 1;
-		iTarget = (iCurrent >= 0) ? __xuiListViewFindNearestEnabled(pData, iCurrent + iRows, 1) : __xuiListViewFindEnabled(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
 	case XUI_KEY_HOME:
-		iTarget = __xuiListViewFindEnabled(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	case XUI_KEY_END: {
+		if ( pEvent->iKey == XUI_KEY_END ) {
+			iTarget = __xuiListViewFindEnabled(pData, pData->iItemCount - 1, -1);
+		} else if ( pEvent->iKey == XUI_KEY_HOME || iCurrent < 0 ) {
+			iTarget = __xuiListViewFindEnabled(pData, 0, 1);
+		} else {
+			/* The first pixel past the viewport counts complete, snapped rows. */
+			int step = pEvent->iKey == XUI_KEY_PAGE_UP ? -1 : 1;
+			int height = xuiListViewGetViewportRect(pWidget).fH;
+			int rows = xuiFixedRowIndex(pData->iItemCount, pData->metrics.height, 0, height);
+			if ( rows < 0 ) rows = pData->iItemCount;
+			if ( rows < 1 ) rows = 1;
+			iTarget = __xuiListViewFindNearestEnabled(pData, iCurrent + step * rows, step);
 		}
-		break;
-	case XUI_KEY_END:
-		iTarget = __xuiListViewFindEnabled(pData, pData->iItemCount - 1, -1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
+		if ( iTarget < 0 ) break;
+		iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
+		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	}
 	case XUI_KEY_ENTER:
 		iTarget = __xuiListViewItemEnabledData(pData, pData->iFocus) ? pData->iFocus : pData->iSelected;
 		if ( __xuiListViewItemEnabledData(pData, iTarget) ) {
@@ -1410,7 +1378,8 @@ static int __xuiListViewContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 		fRows = 3.0f;
 	}
 	pSize->fX = xuiInternalSnapSize(XUI_LIST_VIEW_DEFAULT_WIDTH);
-	pSize->fY = xuiInternalSnapSize((metrics.height * fRows) + metrics.border * 2.0f);
+	double height = (double)metrics.height * fRows + 2.0 * xuiInternalSnapSize(metrics.border);
+	pSize->fY = height >= XUI_LAYOUT_UNBOUNDED ? XUI_LAYOUT_UNBOUNDED : xuiFixedPixelEdge(height);
 	return XUI_OK;
 }
 
@@ -1434,7 +1403,8 @@ static int __xuiListViewPrepare(xui_widget pWidget, void* pUser)
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	tOldMargin = xuiWidgetGetMargin(pData->pFrame);
-	tMargin = (xui_thickness_t){metrics.border, metrics.border, metrics.border, metrics.border};
+	int border = xuiInternalSnapSize(metrics.border);
+	tMargin = (xui_thickness_t){border, border, border, border};
 	iRet = xuiWidgetSetMargin(pData->pFrame, tMargin);
 	if ( iRet == XUI_OK ) iRet = __xuiListViewApplyFrameStyle(pWidget, pData, metrics.height);
 	if ( iRet != XUI_OK ) {
