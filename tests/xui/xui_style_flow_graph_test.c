@@ -5,13 +5,18 @@
 
 #define CHECK(e,m) do { if(!(e)) { printf("flow graph style: %s (%d)\n",m,__LINE__); failed=1; goto cleanup; } } while(0)
 static uint32_t seen[4096];
-static int count;
+enum { NODE_WIDTH = 160, NODE_HEIGHT = 100 };
+static int count, nodeFills;
 static int (*baseFill)(xui_test_hooks,xui_draw_context,xui_rect_t,uint32_t);
 static int (*baseLine)(xui_test_hooks,xui_draw_context,float,float,float,float,float,uint32_t);
 static xui_draw_text_proc baseText;
 static int has(uint32_t c) { int i; for(i=0;i<count;i++) if(seen[i]==c) return 1; return 0; }
 static int fill(xui_test_hooks p,xui_draw_context d,xui_rect_t r,uint32_t c)
-{ if(count<4096) seen[count++]=c; return baseFill(p,d,r,c); }
+{
+	if (r.fW == NODE_WIDTH && r.fH == NODE_HEIGHT) ++nodeFills;
+	if (count < 4096) seen[count++] = c;
+	return baseFill(p,d,r,c);
+}
 static int line(xui_test_hooks p,xui_draw_context d,float x,float y,float x2,float y2,float w,uint32_t c)
 { if(count<4096) seen[count++]=c; return baseLine(p,d,x,y,x2,y2,w,c); }
 static int text(xui_test_hooks p, xui_draw_context d, const xui_text_item_t* pTextItem, xui_rect_t r, uint32_t c, uint32_t flags)
@@ -86,7 +91,7 @@ int main(void)
 	CHECK(xuiSetDefaultFont(ctx,font)==XUI_OK && xuiInputViewport(ctx,640,400)==XUI_OK,"viewport");
 	CHECK(xuiFlowGraphCreate(&graph)==XUI_OK,"graph");
 	memset(&node,0,sizeof(node)); node.iSize=sizeof(node); node.sId="a"; node.sType="start"; node.sTitle="Node";
-	node.fX=30; node.fY=30; node.fW=160; node.fH=100;
+	node.fX=30; node.fY=30; node.fW=NODE_WIDTH; node.fH=NODE_HEIGHT;
 	CHECK(xuiFlowGraphAddNode(graph,&node,&a)==XUI_OK,"node a");
 	node.sId="b"; node.fX=320;
 	CHECK(xuiFlowGraphAddNode(graph,&node,&b)==XUI_OK,"node b");
@@ -101,7 +106,7 @@ int main(void)
 	memset(&desc,0,sizeof(desc)); desc.iSize=sizeof(desc); desc.pGraph=graph; desc.iNodeColor=0xa1b2c3ff;
 	CHECK(xuiFlowGraphWidgetCreate(ctx,&widget,&desc)==XUI_OK,"widget");
 	CHECK(xuiSetRootWidget(ctx,widget)==XUI_OK && xuiWidgetSetRect(widget,(xui_rect_t){0,0,640,400})==XUI_OK,"root");
-	CHECK(xuiRenderPrepare(ctx)==XUI_OK && has(desc.iNodeColor),"initial API color");
+	CHECK(xuiRenderPrepare(ctx)==XUI_OK && nodeFills==2 && has(desc.iNodeColor),"initial API color");
 	for(i=0;i<(int)(sizeof(newKeys)/sizeof(newKeys[0]));i++) CHECK(xuiStyleFindProperty(ctx,newKeys[i])!=0,newKeys[i]);
 	for(i=0;i<11;i++) {
 		memset(&props[i],0,sizeof(props[i])); props[i].iSize=sizeof(props[i]); props[i].sName=keys[i];
@@ -130,10 +135,12 @@ int main(void)
 	CHECK(xuiFlowGraphAddDiagnostic(graph,&diagnostic,NULL)==XUI_OK && xuiUpdate(ctx,0)==XUI_OK,"diagnostic"); count=0;
 	CHECK(xuiRenderPrepare(ctx)==XUI_OK && has(props[9].tValue.iColor) && has(props[10].tValue.iColor),"diagnostic badge theme");
 	props[0].tValue.iColor=0;
-	CHECK(xuiStyleSetDefault(ctx,props,11)==XUI_OK,"transparent"); count=0;
-	CHECK(xuiRenderPrepare(ctx)==XUI_OK && has(0) && !has(0x893645ff),"transparent is not replaced with default");
-	CHECK(xuiStyleClearDefault(ctx)==XUI_OK,"clear theme"); count=0;
-	CHECK(xuiRenderPrepare(ctx)==XUI_OK && has(desc.iNodeColor),"clear restores API paint and cache");
+	CHECK(xuiStyleSetDefault(ctx,props,11)==XUI_OK,"transparent"); count=nodeFills=0;
+	/* Transparent boxes skip the fill hook. Only the successful node is filled. */
+	CHECK(xuiRenderPrepare(ctx)==XUI_OK && nodeFills==1 && has(props[2].tValue.iColor) &&
+	      has(props[9].tValue.iColor) && !has(0x893645ff) && !has(desc.iNodeColor),"transparent node retains its badge without a fill");
+	CHECK(xuiStyleClearDefault(ctx)==XUI_OK,"clear theme"); count=nodeFills=0;
+	CHECK(xuiRenderPrepare(ctx)==XUI_OK && nodeFills==2 && has(desc.iNodeColor),"clear restores API paint and cache");
 	puts("flow graph global style colors passed");
 cleanup:
 	if(ctx) xuiDestroy(ctx);

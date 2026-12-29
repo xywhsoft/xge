@@ -293,24 +293,6 @@ static uint32_t __xuiFlowGraphWidgetColor(uint32_t iColor, uint32_t iFallback)
 	return (iColor != 0u) ? iColor : iFallback;
 }
 
-static int __xuiFlowGraphWidgetStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( pColor == NULL ) {
-		return 0;
-	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_COLOR) ) {
-		*pColor = tProperty.tValue.iColor;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiFlowGraphWidgetSaveColors(const xui_flow_graph_widget_data_t* pData, uint32_t arrColors[8])
 {
 	if ( (pData == NULL) || (arrColors == NULL) ) {
@@ -346,14 +328,14 @@ static void __xuiFlowGraphWidgetApplyStyleColors(xui_widget pWidget, xui_flow_gr
 	if ( pData == NULL ) {
 		return;
 	}
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.background.color", &pData->iBackgroundColor);
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.grid.color", &pData->iGridColor);
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.node.color", &pData->iNodeColor);
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.node.selected_color", &pData->iSelectedNodeColor);
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.node.border_color", &pData->iNodeBorderColor);
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.port.color", &pData->iPortColor);
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.edge.color", &pData->iEdgeColor);
-	(void)__xuiFlowGraphWidgetStyleColor(pWidget, "flowgraph.edge.selected_color", &pData->iSelectedEdgeColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.background.color", &pData->iBackgroundColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.grid.color", &pData->iGridColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.node.color", &pData->iNodeColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.node.selected_color", &pData->iSelectedNodeColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.node.border_color", &pData->iNodeBorderColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.port.color", &pData->iPortColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.edge.color", &pData->iEdgeColor);
+	(void)xuiInternalStyleColor(pWidget, "flowgraph.edge.selected_color", &pData->iSelectedEdgeColor);
 }
 
 static uint32_t __xuiFlowGraphWidgetNodeRunColor(const xui_flow_graph_widget_data_t* pData, int iRunState, uint32_t iFallback)
@@ -1547,7 +1529,7 @@ static void __xuiFlowGraphWidgetResolveExtraColors(xui_widget pWidget, xui_flow_
 	int i;
 	for ( i = 0; i < XUI_FLOW_COLOR_COUNT; i++ ) {
 		arrColors[i] = g_xuiFlowExtraColors[i].iDefault;
-		(void)__xuiFlowGraphWidgetStyleColor(pWidget, g_xuiFlowExtraColors[i].sName, &arrColors[i]);
+		(void)xuiInternalStyleColor(pWidget, g_xuiFlowExtraColors[i].sName, &arrColors[i]);
 	}
 	__xuiFlowGraphWidgetSaveColors(pData, arrBase);
 	if ( memcmp(arrBase, pData->arrLastPaintColors, sizeof(arrBase)) == 0 &&
