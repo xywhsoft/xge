@@ -11,7 +11,7 @@
 #define DOC_NORMAL_BREAK UINT32_C(0x40000000)
 #define DOC_EMERGENCY_BREAK UINT32_C(0x20000000)
 #define DOC_WRAP_SPACE UINT32_C(0x00020000)
-#define DOC_JUSTIFY_CJK UINT32_C(0x00010000)
+#define DOC_JUSTIFY_GAP UINT32_C(0x00010000)
 /* SOURCE rows use a temporary, nonpersistent node; it never enters a state. */
 static const xui_doc_attributes_t doc_source_line_attrs = { .iMarks = XUI_DOC_CODE };
 #include "xui_document_shape_context.inl"
@@ -752,7 +752,7 @@ static int doc_layout_break_flags(doc_render_block* block, doc_fragment* f,
         }
     }
     f->flags &= ~(DOC_NORMAL_BREAK | DOC_EMERGENCY_BREAK | DOC_GRAPHEME_JOIN |
-        DOC_GRAPHEME_MEMBER | DOC_WRAP_SPACE | DOC_JUSTIFY_CJK);
+        DOC_GRAPHEME_MEMBER | DOC_WRAP_SPACE | DOC_JUSTIFY_GAP);
     if (f->run != UINT32_MAX && end > 0 && end < bytes && !(map[end] & XUI_LB_GRAPHEME))
         f->flags |= DOC_GRAPHEME_JOIN;
     if (previous_join || (f->flags & DOC_GRAPHEME_JOIN)) f->flags |= DOC_GRAPHEME_MEMBER;
@@ -834,6 +834,7 @@ static int doc_layout_paragraph_inlines(xui_document_renderer r,
                     next = projection->cuts[cut_index];
                 result = doc_layout_run(r, block, child, heading, projection->text + at,
                     next - at, at - span->start, projection);
+                if (result == XUI_OK) block->runs[block->run_cursor - 1].aligned = alignment == 1 || alignment == 2;
                 at = next;
             } while (result == XUI_OK && at < end);
         } else if (span->end <= cutoff)
@@ -846,11 +847,12 @@ static int doc_layout_paragraph_inlines(xui_document_renderer r,
             if (at > span->end) return XUI_DOC_ERROR_SCHEMA;
             previous_join = doc_layout_break_flags(block, fragment, projection->breaks,
                 span->start + fragment->start, at, projection->bytes, previous_join, projection->bidi);
-            /* Keep terminal whitespace on the last line at its natural advance. */
-            if (alignment && at < projection->bytes &&
-                (fragment->kind == XUI_DOC_SOFT_BREAK ||
-                 (fragment->run != UINT32_MAX && fragment->end == fragment->start + 1 &&
-                  !(fragment->flags & DOC_GRAPHEME_MEMBER) && projection->text[at - 1] == ' ')))
+            /* A ZWSP can finish a run of hanging spaces. Keep terminal
+             * whitespace and spaces inside graphemes at their natural width. */
+            if (!alignment || at == projection->bytes || (fragment->flags & DOC_GRAPHEME_MEMBER)) continue;
+            uint64_t length = fragment->run == UINT32_MAX ? 0 : fragment->end - fragment->start;
+            if (fragment->kind == XUI_DOC_SOFT_BREAK || (length == 1 && projection->text[at - 1] == ' ') ||
+                (length == 3 && (fragment->flags & DOC_INVISIBLE) && !memcmp(projection->text + at - 3, "\xe2\x80\x8b", 3)))
                 fragment->flags |= DOC_WRAP_SPACE;
         }
     }
@@ -2049,8 +2051,11 @@ static double doc_layout_align_wrap(doc_render_block* b, size_t first, size_t en
      * and never expand an emergency break or a joined grapheme. */
     for (i = first; justify && i + 1 < last; i++) {
         doc_fragment* f = &b->fragments[i];
-        if (!(f->flags & DOC_NORMAL_BREAK) || (f->flags & DOC_GRAPHEME_JOIN)) continue;
-        if (f->flags & DOC_WRAP_SPACE) { words++; continue; }
+        if (!(f->flags & DOC_NORMAL_BREAK)) continue;
+        /* A zero-width space carries the break, never the extra advance. */
+        while (f > b->fragments + first && (f->flags & DOC_INVISIBLE) && (f->flags & DOC_WRAP_SPACE)) f--;
+        if (f->flags & (DOC_INVISIBLE | DOC_GRAPHEME_JOIN)) continue;
+        if (f->flags & DOC_WRAP_SPACE) { f->flags |= DOC_JUSTIFY_GAP; words++; continue; }
         if (words) continue;
         /* The head determines eligibility; only the tail owns the gap. */
         const doc_fragment* base = f;
@@ -2061,11 +2066,11 @@ static double doc_layout_align_wrap(doc_render_block* b, size_t first, size_t en
         const doc_render_run* run = &b->runs[base->run];
         if (xuiInternalTextCjkJustifyAfter(run->text + (base->start - run->base_offset),
                 (int)(base->end - base->start))) {
-            f->flags |= DOC_JUSTIFY_CJK;
+            f->flags |= DOC_JUSTIFY_GAP;
             cjk++;
         }
     }
-    uint32_t mask = DOC_NORMAL_BREAK | (words ? DOC_WRAP_SPACE : DOC_JUSTIFY_CJK);
+    uint32_t mask = DOC_JUSTIFY_GAP | (words ? DOC_WRAP_SPACE : 0);
     size_t gaps = words ? words : cjk;
     /* Keep the natural shape and line cuts. The published advances drive
      * caret, hit, selection and decoration geometry together. */

@@ -4554,7 +4554,8 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
             size_t stop = i;
             do {
                 const doc_fragment* f = &block->fragments[stop++];
-                left = fmin(left, f->x); right = fmax(right, f->x + f->width);
+                if (f->x < left) left = f->x;
+                if (f->x + f->width > right) right = f->x + f->width;
                 if (f->flags & DOC_JUSTIFY_CUT) break;
             } while (stop < end);
             r->stats.iDrawFragmentsExamined += stop - i;
@@ -4575,8 +4576,9 @@ static int doc_render_draw_paint_group(xui_document_renderer r,
                 left = DBL_MAX; right = -DBL_MAX;
             }
             if (count && (!group->justified || rect.fW > 0)) {
+                /* Match the snapped origin of a plain centred or right-aligned run. */
                 result = doc_render_group_text(block, group, draw, rect, r->desc.iTextColor,
-                    (float)(x - rect.fX), spans, (int)count, (int)from, (int)at, pending);
+                    run->aligned ? 0 : (float)(x - rect.fX), spans, (int)count, (int)from, (int)at, pending);
                 if (result != XUI_OK) break;
             }
             from = at; count = 0;
@@ -4865,11 +4867,13 @@ static int doc_impl_Draw(xui_document_renderer r, xui_draw_context draw, double 
                 }
                 rect = doc_render_rect(ox + f->x, top + f->y, width, f->height);
                 /* Reuse the full cached run's ink extent without reshaping.
-                 * Decorations and selection still use logical advances. */
+                 * Measure aligned ink from its snapped origin so the final
+                 * pixel survives. Selection and decorations keep logical advances. */
                 xui_rect_t paint_rect = rect;
-                if (run->shape.fWidth > width && !projected && f->start == run->base_offset &&
+                if (run->shape.fWidth > (run->aligned ? rect.fW : width) && !projected &&
+                    f->start == run->base_offset &&
                     text_end - run->base_offset == run->bytes)
-                    paint_rect = doc_render_rect(ox + f->x, top + f->y,
+                    paint_rect = doc_render_rect(run->aligned ? rect.fX : ox + f->x, top + f->y,
                         run->shape.fWidth, f->height);
                 if (doc_render_visible(paint_rect, clip) && text_end > f->start) {
                     int from = (int)(f->start - run->base_offset), to = (int)(text_end - run->base_offset);

@@ -702,8 +702,9 @@ static void native_soft_wrap_pixels(xui_context context, xui_font font,
 static void native_format_pixels(xui_context context, xui_font font,
     unsigned char* first_pixels, unsigned char* second_pixels)
 {
-    unsigned sample, variant;
-    for (sample = 0; sample < 8; sample++) {
+    unsigned test, variant;
+    for (test = 0; test < 10; test++) {
+        unsigned sample = test < 8 ? test : 1; /* Repeat ZWSP at fractional centre and right origins. */
         xui_document document[2]; xui_document_renderer renderer[2]; xui_surface surface[2];
         xui_doc_renderer_desc_t desc = {0}; uint64_t control[2], next[2]; size_t offsets[2]; double width = 120;
         xui_doc_rect_t before[2], after, reference;
@@ -721,6 +722,11 @@ static void native_format_pixels(xui_context context, xui_font font,
             uint64_t paragraph; char text[16];
             CHECK(xuiDocumentCreate(NULL, &document[variant]) == XUI_OK && xuiDocumentBeginTransaction(document[variant], NULL, &transaction) == XUI_OK);
             paragraph = decoration_insert(transaction, 1, NULL, 0, 0);
+            if (test >= 8) {
+                xui_doc_attributes_t attrs = {.iAlignment = test - 7};
+                CHECK(xuiDocumentTxnSetAttributes(transaction, paragraph, &attrs) == XUI_OK);
+                width = 120.25;
+            }
             if (sample < 4) {
                 snprintf(text, sizeof(text), "A%sV", variant ? "" : document_formats[sample]);
                 control[variant] = decoration_insert(transaction, paragraph, text, XUI_DOC_UNDERLINE, XUI_COLOR_RGBA(20, 40, 180, 255));
@@ -1121,6 +1127,12 @@ static void aligned_rows(int retained)
         /* Align the visible words when one or both spaces fall outside the row. */
         {1, NULL, "aaa bbb  ccc ddd", 51, 4, 7, 50, 1, 50, 73, 24, 136},
         {2, "aaa ", "bbb  ccc ddd", 58, 0, 3, 58, 9, 58, 97, 48, 160},
+        /* A zero-width break must not push the last word onto the next line
+         * or absorb the space added to the preceding visible grapheme. */
+        {1, NULL, "aaa bbb \xe2\x80\x8b" "ccc ddd", 51, 4, 7, 50, 1, 50, 76.5, 28, 132.5},
+        {2, "aaa ", "bbb \xe2\x80\x8b" "ccc ddd", 60, 0, 3, 60, 11, 60, 104, 55, 160},
+        {3, NULL, "aaa \xe2\x80\x8b\xe2\x80\x8b" "bbb ccc ddd", 51, 3, 4, 30, 30, 49, 28, 0, 105},
+        {3, "\xe4\xb8\xad", "\xcc\x81\xe2\x80\x8b\xe6\x96\x87\xe6\x8e\x92\xe7\x89\x88", 25, 0, 2, 18, 18, 14, 14, 0, 35},
         /* Even when both spaces fit, they do not shift the visible text. */
         {1, NULL, "aaa bbb  ccc ddd", 64, 4, 7, 56.5, 8, 56.5, 73, 24, 136},
         {2, NULL, "aaa bbb  ccc ddd", 65, 4, 7, 65, 16, 65, 97, 48, 160},
@@ -1183,7 +1195,7 @@ static void aligned_rows(int retained)
             xui_rect_t ink = xuiTestSurfaceGetLastTextRect(target);
             CHECK(ink.fX == (pass == 1 ? row->wide_ink : row->ink));
             double edge = row->alignment == 3 ? width : floor(row->caret + .5);
-            CHECK(ink.fX + ink.fW == (pass == 1 ? row->wide_last : edge));
+            CHECK(ink.fX + ink.fW == (pass == 1 ? floor(row->wide_last + .5) : edge));
             range.tCaret = position(d, tail, 3);
             double tail_edge = row->alignment == 1 ? (width + 21) / 2 : row->alignment == 2 ? width : 21;
             CHECK(xuiDocumentRendererGetCaretRect(r, &range.tCaret, &rect) == XUI_OK && fabs(rect.x - tail_edge) < .001);

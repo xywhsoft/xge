@@ -31,7 +31,7 @@ typedef struct doc_render_run {
     xui_font font;
     xui_text_shape_t shape;
     double hyphen_width;
-    bool hyphen_measured, contextual_shape, split_paint;
+    bool hyphen_measured, contextual_shape, split_paint, aligned;
 } doc_render_run;
 typedef struct doc_fragment {
     uint64_t node, start, end;
