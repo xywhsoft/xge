@@ -145,6 +145,8 @@ typedef struct xui_table_view_data_t {
 	xui_widget pFrame;
 	xui_widget pViewport;
 	xui_table_view_column_t arrColumns[XUI_TABLE_VIEW_COLUMN_CAPACITY];
+	int arrColumnEdges[XUI_TABLE_VIEW_COLUMN_CAPACITY + 1];
+	float fContentWidth;
     xui_table_column_storage_t* pColumnStorage;
     xui_table_column_callbacks_t* pColumnCallbacks;
     bool bColumnSetup;
@@ -711,6 +713,13 @@ int xuiInternalTableViewSetSortIndicator(xui_widget view, int column, int descen
 }
 #endif
 
+/* Scroll stays fractional in the model. All pixel consumers translate the
+ * same content edges, including hit tests and accessibility bounds. */
+static int __xuiTableViewScrollX(float fOffsetX)
+{
+	return (int)((double)fOffsetX + 0.5);
+}
+
 static int __xuiTableViewInvalidateViewportRect(xui_table_view_data_t* pData, xui_rect_t tRect)
 {
 	xui_rect_t tViewport;
@@ -768,7 +777,7 @@ static int __xuiTableViewInvalidateHoverCell(xui_widget pWidget, xui_table_view_
 	}
 	if ( __xuiTableViewGetCell(pWidget, pData, iRow, iColumn, &tCell,&lease) != XUI_OK ) return XUI_ERROR_INVALID_STATE;
 	tContent = __xuiTableViewCellContentRectData(pData, iRow, iColumn, tCell.iRowSpan, tCell.iColSpan);
-	tLocal.fX = tContent.fX - fOffsetX;
+	tLocal.fX = tContent.fX - __xuiTableViewScrollX(fOffsetX);
 	tLocal.fY = tContent.fY - fOffsetY;
 	tLocal.fW = tContent.fW;
 	tLocal.fH = tContent.fH;
@@ -808,19 +817,17 @@ static void __xuiTableViewInvalidateMerges(xui_table_view_data_t* pData)
 	}
 }
 
+/* Published columns already have their default, minimum and maximum applied.
+ * Round each cumulative edge once, including repeats for hidden columns. */
 static double __xuiTableViewContentWidthFor(const xui_table_view_column_t* arrColumns,
-	int iColumnCount, float fDefaultColumnWidth)
+	int iColumnCount, int* arrEdges)
 {
 	double fWidth = 0.0;
-	int i;
-
-	if ( arrColumns == NULL || iColumnCount <= 0 ) return 0.0;
-	for ( i = 0; i < iColumnCount; i++ ) {
-		float fColumnWidth;
-		if ( arrColumns[i].bVisible == 0 ) continue;
-		fColumnWidth = arrColumns[i].fWidth;
-		if ( fColumnWidth <= 0.0f ) fColumnWidth = fDefaultColumnWidth;
-		fWidth += (double)fColumnWidth;
+	if ( arrEdges ) arrEdges[0] = 0;
+	for ( int i = 0; i < iColumnCount; ++i ) {
+		if ( arrColumns[i].bVisible ) fWidth += arrColumns[i].fWidth;
+		if ( !(fWidth <= XUI_LAYOUT_UNBOUNDED) ) break;
+		if ( arrEdges ) arrEdges[i + 1] = (int)(fWidth + 0.5);
 	}
 	return fWidth;
 }
@@ -853,7 +860,7 @@ static int __xuiTableViewDimensionsValid(const xui_table_view_column_t* arrColum
 	if ( !__xuiTableViewFloatValid(fDefaultColumnWidth) || fDefaultColumnWidth <= 0.0f ||
 	     !__xuiTableViewFloatValid(fDefaultRowHeight) || fDefaultRowHeight <= 0.0f ||
 	     iColumnCount < 0 || iRowStateCount < 0 || iRowCount < 0 ) return 0;
-	fWidth = __xuiTableViewContentWidthFor(arrColumns, iColumnCount, fDefaultColumnWidth);
+	fWidth = __xuiTableViewContentWidthFor(arrColumns, iColumnCount, NULL);
 	fHeight = __xuiTableViewContentHeightFor(arrPrefix, iRowStateCount, iRowCount, fDefaultRowHeight);
 	return fWidth >= 0.0 && fWidth <= (double)XUI_LAYOUT_UNBOUNDED &&
 		fHeight >= 0.0 && fHeight <= (double)XUI_LAYOUT_UNBOUNDED;
@@ -957,10 +964,12 @@ static int __xuiTableViewSyncRowCountInternal(xui_widget pWidget, xui_table_view
 	} else {
 		iCount = pData->iRowStateCount;
 	}
-	if ( !__xuiTableViewDimensionsValid(pData->arrColumns, pData->iColumnCount,
-	     pData->fDefaultColumnWidth, pData->arrRowPrefix, pData->iRowStateCount,
-	     iCount, pData->fDefaultRowHeight) ) return XUI_ERROR_INVALID_STATE;
 	if ( pData->iRowCount != iCount ) {
+		/* Column and row edits validate their dimensions on publication.
+		 * Only a new adapter count can extend the committed row range here. */
+		if ( !__xuiTableViewDimensionsValid(pData->arrColumns, pData->iColumnCount,
+		     pData->fDefaultColumnWidth, pData->arrRowPrefix, pData->iRowStateCount,
+		     iCount, pData->fDefaultRowHeight) ) return XUI_ERROR_INVALID_STATE;
 		if ( pData->iActiveRow >= iCount ) {
 			uint64_t iMerge = pData->iMergeGeneration;
 			__xuiTableViewCancelPointer(pWidget, pData, 1);
@@ -997,18 +1006,8 @@ static int __xuiTableViewSyncRowCount(xui_widget pWidget, xui_table_view_data_t*
 
 static float __xuiTableViewColumnWidth(const xui_table_view_data_t* pData, int iColumn)
 {
-	float fWidth;
-
-	if ( (pData == NULL) || (iColumn < 0) || (iColumn >= pData->iColumnCount) ) {
-		return 0.0f;
-	}
-	if ( pData->arrColumns[iColumn].bVisible == 0 ) {
-		return 0.0f;
-	}
-	fWidth = pData->arrColumns[iColumn].fWidth;
-	if ( fWidth <= 0.0f ) fWidth = pData->fDefaultColumnWidth;
-	if ( fWidth <= 0.0f ) fWidth = XUI_TABLE_VIEW_DEFAULT_COLUMN_WIDTH;
-	return fWidth;
+	if ( !pData || iColumn < 0 || iColumn >= pData->iColumnCount ) return 0.0f;
+	return pData->arrColumns[iColumn].bVisible ? pData->arrColumns[iColumn].fWidth : 0.0f;
 }
 
 static float __xuiTableViewRowHeight(const xui_table_view_data_t* pData, int iRow)
@@ -1054,18 +1053,12 @@ static int __xuiTableViewRowSelected(const xui_table_view_data_t* pData, int iRo
 	return 0;
 }
 
-static float __xuiTableViewContentWidth(const xui_table_view_data_t* pData)
+static int __xuiTableViewIndexColumns(xui_table_view_data_t* pData)
 {
-	float fW;
-	int i;
-
-	fW = 0.0f;
-	if ( pData != NULL ) {
-		for ( i = 0; i < pData->iColumnCount; i++ ) {
-			fW += __xuiTableViewColumnWidth(pData, i);
-		}
-	}
-	return fW;
+	double fWidth = __xuiTableViewContentWidthFor(pData->arrColumns, pData->iColumnCount, pData->arrColumnEdges);
+	if ( !(fWidth <= XUI_LAYOUT_UNBOUNDED) ) return XUI_ERROR_INVALID_ARGUMENT;
+	pData->fContentWidth = (float)fWidth;
+	return XUI_OK;
 }
 
 static double __xuiTableViewRowOffset(const xui_table_view_data_t* pData, int iRow)
@@ -1099,6 +1092,17 @@ static int __xuiTableViewPaintRowBound(const xui_table_view_data_t* pData, float
 {
 	int iLow = 0;
 	int iHigh = pData->iRowCount;
+	/* For a uniform body, verify the estimated hit against both painted edges.
+	 * Fractional scrolling and large coordinates can shift a boundary by a pixel. */
+	if ( bAfter && !pData->arrRowPrefix ) {
+		double fRow = ((double)fOffsetY + fViewportY) / pData->fDefaultRowHeight;
+		if ( fRow >= 0 && fRow < iHigh ) {
+			int i = (int)fRow;
+			XUI_TABLE_VIEW_INDEX_STEP(ROW_PROBE);
+			if ( __xuiTableViewProjectRowTop(__xuiTableViewPaintRowTop(pData, i), fOffsetY) <= fViewportY &&
+			     __xuiTableViewProjectRowTop(__xuiTableViewPaintRowTop(pData, i + 1), fOffsetY) > fViewportY ) return i + 1;
+		}
+	}
 	while ( iLow < iHigh ) {
 		XUI_TABLE_VIEW_INDEX_STEP(ROW_PROBE);
 		int iMid = iLow + (iHigh - iLow) / 2;
@@ -1115,42 +1119,21 @@ static float __xuiTableViewContentHeight(xui_widget pWidget, xui_table_view_data
 	return (iCount < 0) ? -1.0f : __xuiTableViewRowTop(pData, iCount);
 }
 
-static float __xuiTableViewColumnLeft(const xui_table_view_data_t* pData, int iColumn)
+static int __xuiTableViewColumnBound(const xui_table_view_data_t* pData, double fX)
 {
-	float fX;
-	int i;
-
-	fX = 0.0f;
-	if ( pData == NULL ) {
-		return 0.0f;
+	int iLow = 0, iHigh = pData->iColumnCount;
+	while ( iLow < iHigh ) {
+		int iMid = iLow + (iHigh - iLow) / 2;
+		if ( pData->arrColumnEdges[iMid + 1] <= fX ) iLow = iMid + 1;
+		else iHigh = iMid;
 	}
-	for ( i = 0; (i < iColumn) && (i < pData->iColumnCount); i++ ) {
-		fX += __xuiTableViewColumnWidth(pData, i);
-	}
-	return fX;
+	return iLow;
 }
 
-static int __xuiTableViewColumnAtContentX(const xui_table_view_data_t* pData, float fContentX)
+static int __xuiTableViewColumnAtContentX(const xui_table_view_data_t* pData, double fContentX)
 {
-	float fX;
-	float fW;
-	int i;
-
-	if ( pData == NULL ) {
-		return -1;
-	}
-	fX = 0.0f;
-	for ( i = 0; i < pData->iColumnCount; i++ ) {
-		fW = __xuiTableViewColumnWidth(pData, i);
-		if ( fW <= 0.0f ) {
-			continue;
-		}
-		if ( (fContentX >= fX) && (fContentX < fX + fW) ) {
-			return i;
-		}
-		fX += fW;
-	}
-	return -1;
+	if ( !(fContentX >= 0 && fContentX < pData->arrColumnEdges[pData->iColumnCount]) ) return -1;
+	return __xuiTableViewColumnBound(pData, fContentX);
 }
 
 static int __xuiTableViewRowAtContentY(const xui_table_view_data_t* pData, double fContentY)
@@ -1527,19 +1510,6 @@ static int __xuiTableViewMergeOwner(xui_widget pWidget, xui_table_view_data_t* p
 	return __xuiTableViewMergeOwnerWithSpan(pWidget, pData, iRow, iColumn, pOwnerRow, pOwnerColumn, NULL, NULL);
 }
 
-static float __xuiTableViewSpanWidth(const xui_table_view_data_t* pData, int iColumn, int iColSpan)
-{
-	float fW;
-	int i;
-
-	fW = 0.0f;
-	if ( iColSpan <= 0 ) iColSpan = 1;
-	for ( i = 0; (i < iColSpan) && (iColumn + i < pData->iColumnCount); i++ ) {
-		fW += __xuiTableViewColumnWidth(pData, iColumn + i);
-	}
-	return fW;
-}
-
 static float __xuiTableViewSpanHeight(const xui_table_view_data_t* pData, int iRow, int iRowSpan)
 {
 	if ( (pData == NULL) || (iRow < 0) || (iRow >= pData->iRowCount) ) return 0.0f;
@@ -1563,8 +1533,11 @@ static xui_rect_t __xuiTableViewCellContentRectData(xui_table_view_data_t* pData
 	if ( pData == NULL ) {
 		return tRect;
 	}
-	tRect.fX = __xuiTableViewColumnLeft(pData, iColumn);
-	tRect.fW = __xuiTableViewSpanWidth(pData, iColumn, iColSpan);
+	if ( iColumn < 0 || iColumn >= pData->iColumnCount ) return tRect;
+	if ( iColSpan <= 0 ) iColSpan = 1;
+	if ( iColSpan > pData->iColumnCount - iColumn ) iColSpan = pData->iColumnCount - iColumn;
+	tRect.fX = pData->arrColumnEdges[iColumn];
+	tRect.fW = pData->arrColumnEdges[iColumn + iColSpan] - tRect.fX;
 	__xuiTableViewSetRowRect(pData, iRow, iRowSpan, &tRect);
 	return tRect;
 }
@@ -1614,12 +1587,11 @@ static int __xuiTableViewHeaderDividerX(xui_rect_t tCell)
 }
 
 static xui_rect_t __xuiTableViewHeaderColumnRect(const xui_table_view_data_t* pData,
-	xui_rect_t tHeader, int iColumn, float fOffsetX, float fWidth)
+	xui_rect_t tHeader, int iColumn, int iOffsetX)
 {
-	float fLeft = __xuiTableViewColumnLeft(pData, iColumn);
-	int iLeft = xuiInternalSnapPixel(tHeader.fX + fLeft - fOffsetX);
-	int iRight = xuiInternalSnapPixel(tHeader.fX + (fLeft + fWidth) - fOffsetX);
-	return (xui_rect_t){iLeft, tHeader.fY, iRight - iLeft, tHeader.fH};
+	int iLeft = pData->arrColumnEdges[iColumn];
+	return (xui_rect_t){tHeader.fX + iLeft - iOffsetX, tHeader.fY,
+		pData->arrColumnEdges[iColumn + 1] - iLeft, tHeader.fH};
 }
 
 static int __xuiTableViewUpdateContentSizeInternal(xui_widget pWidget,
@@ -1643,12 +1615,12 @@ static int __xuiTableViewUpdateContentSizeInternal(xui_widget pWidget,
 
 static int __xuiTableViewUpdateContentSize(xui_widget pWidget, xui_table_view_data_t* pData)
 {
-	return __xuiTableViewUpdateContentSizeInternal(pWidget, pData, 1, __xuiTableViewContentWidth(pData));
+	return __xuiTableViewUpdateContentSizeInternal(pWidget, pData, 1, pData->fContentWidth);
 }
 
 static int __xuiTableViewUpdateContentSizeCommitted(xui_widget pWidget, xui_table_view_data_t* pData)
 {
-	return __xuiTableViewUpdateContentSizeInternal(pWidget, pData, 0, __xuiTableViewContentWidth(pData));
+	return __xuiTableViewUpdateContentSizeInternal(pWidget, pData, 0, pData->fContentWidth);
 }
 
 static void __xuiTableViewMakeTextSummary(const char* sText, char* sBuffer, int iCapacity)
@@ -2493,7 +2465,7 @@ static int __xuiTableViewHitBody(xui_widget pWidget, xui_table_view_data_t* pDat
 	int iRet;
 
 	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
-	iColumn = __xuiTableViewColumnAtContentX(pData, fX + fOffsetX);
+	iColumn = __xuiTableViewColumnAtContentX(pData, (double)fX + __xuiTableViewScrollX(fOffsetX));
 	if ( iColumn < 0 || fY >= (double)__xuiTableViewPaintRowTop(pData, pData->iRowCount) - fOffsetY + 1.0 ) return 0;
 	iRow = __xuiTableViewPaintRowBound(pData, fOffsetY, fY, 1) - 1;
 	if ( iRow < 0 ) return 0;
@@ -2527,7 +2499,7 @@ static int __xuiTableViewHeaderColumnAtWorld(xui_widget pWidget, xui_table_view_
 	xui_rect_t tHeader;
 	xui_rect_t tWorld;
 	float fOffsetX;
-	float fContentX;
+	double fContentX;
 
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return -1;
@@ -2542,7 +2514,7 @@ static int __xuiTableViewHeaderColumnAtWorld(xui_widget pWidget, xui_table_view_
 	}
 	fOffsetX = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, NULL);
-	fContentX = fX - tHeader.fX + fOffsetX;
+	fContentX = (double)fX - tHeader.fX + __xuiTableViewScrollX(fOffsetX);
 	return __xuiTableViewColumnAtContentX(pData, fContentX);
 }
 
@@ -2573,8 +2545,7 @@ static int __xuiTableViewHeaderResizeAtWorld(xui_widget pWidget, xui_table_view_
 		if ( (pData->arrColumns[i].bVisible == 0) || (pData->arrColumns[i].bResizable == 0) ) {
 			continue;
 		}
-		xui_rect_t tCell = __xuiTableViewHeaderColumnRect(pData, tHeader, i, fOffsetX,
-			__xuiTableViewColumnWidth(pData, i));
+		xui_rect_t tCell = __xuiTableViewHeaderColumnRect(pData, tHeader, i, __xuiTableViewScrollX(fOffsetX));
 		float fRight = tCell.fX + tCell.fW;
 		/* A clipped divider must not steal the sort target within its hit slop. */
 		int iDivider = __xuiTableViewHeaderDividerX(tCell);
@@ -2677,6 +2648,28 @@ static int __xuiTableViewActivateSort(xui_widget pWidget,
 	return XUI_OK;
 }
 
+static int __xuiTableViewApplyWidth(xui_widget pWidget, xui_table_view_data_t* pData,
+	int iColumn, float fWidth)
+{
+	float fOldWidth = pData->arrColumns[iColumn].fWidth;
+	pData->arrColumns[iColumn].fWidth = fWidth;
+	int iRet = __xuiTableViewIndexColumns(pData);
+	if ( iRet != XUI_OK ) {
+		pData->arrColumns[iColumn].fWidth = fOldWidth;
+		(void)__xuiTableViewIndexColumns(pData);
+		return iRet;
+	}
+	__xuiTableViewInvalidateMerges(pData);
+	iRet = __xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
+	if ( iRet != XUI_OK && __xuiTableViewWidgetAlive(pWidget, pData) && iColumn < pData->iColumnCount ) {
+		pData->arrColumns[iColumn].fWidth = fOldWidth;
+		(void)__xuiTableViewIndexColumns(pData);
+		__xuiTableViewInvalidateMerges(pData);
+		(void)__xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
+	}
+	return iRet;
+}
+
 static int __xuiTableViewResizeAt(xui_widget pWidget, xui_table_view_data_t* pData,
 	int iColumn, float fX)
 {
@@ -2692,17 +2685,8 @@ static int __xuiTableViewResizeAt(xui_widget pWidget, xui_table_view_data_t* pDa
 	if ( fWidth < fMin ) fWidth = fMin;
 	if ( fMax > 0.0f && fWidth > fMax ) fWidth = fMax;
 	if ( fOldWidth == fWidth ) return XUI_OK;
-	pData->arrColumns[iColumn].fWidth = fWidth;
-	__xuiTableViewInvalidateMerges(pData);
-	iRet = __xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		if ( __xuiTableViewWidgetAlive(pWidget, pData) && iColumn < pData->iColumnCount ) {
-			pData->arrColumns[iColumn].fWidth = fOldWidth;
-			__xuiTableViewInvalidateMerges(pData);
-			(void)__xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
-		}
-		return iRet;
-	}
+	iRet = __xuiTableViewApplyWidth(pWidget, pData, iColumn, fWidth);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iColumnResizeCount++;
 	pData->iChangeCount++;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
@@ -2931,9 +2915,9 @@ static int __xuiTableViewKeyboardContextAnchor(xui_widget pWidget, xui_table_vie
 		tContent.fX = tViewport.fX;
 		tContent.fW = tViewport.fW;
 	} else {
-		tContent.fX += tViewport.fX - fOffsetX;
+		tContent.fX += tViewport.fX - __xuiTableViewScrollX(fOffsetX);
 	}
-	tContent.fY += tViewport.fY - fOffsetY;
+	tContent.fY = tViewport.fY + __xuiTableViewProjectRowTop(tContent.fY, fOffsetY);
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tContent.fX += tWorld.fX;
 	tContent.fY += tWorld.fY;
@@ -3352,7 +3336,6 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 	xui_rect_t tText;
 	xui_rect_t tVisible;
 	float fOffsetX;
-	float fW;
 	int i;
 	int iState;
 	int iHandled;
@@ -3381,20 +3364,13 @@ static int __xuiTableViewCacheRenderOperation(xui_widget pWidget, xui_draw_conte
 		if ( iRet != XUI_OK ) return iRet;
 		fOffsetX = 0.0f;
 		(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, NULL);
+		int iOffsetX = __xuiTableViewScrollX(fOffsetX);
 		for ( i = 0; i < pData->iColumnCount; i++ ) {
-			fW = __xuiTableViewColumnWidth(pData, i);
-			if ( fW <= 0.0f ) continue;
-			tCell = __xuiTableViewHeaderColumnRect(pData, tHeader, i, fOffsetX, fW);
+			if ( !pData->arrColumns[i].bVisible ) continue;
+			tCell = __xuiTableViewHeaderColumnRect(pData, tHeader, i, iOffsetX);
 			pData->arrColumns[i].tRect = tCell;
-			tVisible = tCell;
-			if ( tVisible.fX < tHeader.fX ) {
-				tVisible.fW -= (tHeader.fX - tVisible.fX);
-				tVisible.fX = tHeader.fX;
-			}
-			if ( tVisible.fX + tVisible.fW > tHeader.fX + tHeader.fW ) {
-				tVisible.fW = tHeader.fX + tHeader.fW - tVisible.fX;
-			}
-			if ( tVisible.fW <= 0.0f ) continue;
+			tVisible = xuiInternalRectIntersect(tCell, tHeader);
+			if ( tVisible.fW <= 0 ) continue;
 			iState = XUI_TABLE_CELL_HEADER;
 			if ( i == pData->iSortColumn ) iState |= XUI_TABLE_CELL_FOCUS;
 			if ( pData->onHeaderRender != NULL ) {
@@ -3449,7 +3425,7 @@ static int __xuiTableViewInvokeCellRenderer(xui_widget widget, xui_table_view_da
 
 static int __xuiTableViewPaintCellBody(xui_widget pWidget,xui_table_view_data_t* pData,
     const xui_table_view_data_t* pResolved,xui_draw_context pDraw,
-    int i,int j,float fOffsetX,float fOffsetY,xui_rect_t tViewportContent,uint64_t iCallbackGeneration,
+    int i,int j,float fOffsetY,xui_rect_t tViewportContent,uint64_t iCallbackGeneration,
     const xui_table_view_cell_t* pCell,xui_table_view_cell_lease_t* pLease)
 {
     xui_table_view_cell_t tCellData=*pCell;
@@ -3457,10 +3433,9 @@ static int __xuiTableViewPaintCellBody(xui_widget pWidget,xui_table_view_data_t*
     int iState,iHandled,iRet;
     uint32_t iBackground,iGrid;
 	tCellContent = __xuiTableViewCellContentRectData(pData, i, j, tCellData.iRowSpan, tCellData.iColSpan);
-	tCell = xuiInternalSnapRect((xui_rect_t){tCellContent.fX - fOffsetX,
+	tCell = xuiInternalSnapRect((xui_rect_t){tCellContent.fX - tViewportContent.fX,
 		__xuiTableViewProjectRowTop(tCellContent.fY, fOffsetY), tCellContent.fW, tCellContent.fH});
-	if ( tCellContent.fX >= tViewportContent.fX + tViewportContent.fW ||
-	     tCellContent.fX + tCellContent.fW <= tViewportContent.fX ||
+	if ( tCell.fW <= 0 || tCell.fX >= tViewportContent.fW || tCell.fX + tCell.fW <= 0 ||
 	     tCell.fH <= 0 || tCell.fY >= tViewportContent.fH || tCell.fY + tCell.fH <= 0 ) {
 		return XUI_OK;
 	}
@@ -3586,11 +3561,11 @@ static int __xuiTableViewPaintCellBody(xui_widget pWidget,xui_table_view_data_t*
 }
 static int __xuiTableViewPaintCell(xui_widget widget,xui_table_view_data_t* data,
     const xui_table_view_data_t* resolved,xui_draw_context draw,
-    int row,int column,float offsetX,float offsetY,xui_rect_t viewport,uint64_t generation)
+    int row,int column,float offsetY,xui_rect_t viewport,uint64_t generation)
 {
     xui_table_view_cell_t cell;xui_table_view_cell_lease_t lease={0};
     int result=__xuiTableViewGetCell(widget,data,row,column,&cell,&lease);
-    if(result==XUI_OK)result=__xuiTableViewPaintCellBody(widget,data,resolved,draw,row,column,offsetX,offsetY,viewport,generation,&cell,&lease);
+    if(result==XUI_OK)result=__xuiTableViewPaintCellBody(widget,data,resolved,draw,row,column,offsetY,viewport,generation,&cell,&lease);
     return __xuiTableViewLeaseEnd(&lease,result);
 }
 
@@ -3607,8 +3582,6 @@ static int __xuiTableViewViewportRenderOperation(xui_widget pViewport, xui_draw_
 	float fOffsetY;
 	float fViewportW;
 	float fViewportH;
-	float fColumnLeft;
-	float fColumnWidth;
 	int iStart;
 	int iEnd;
 	int iCounterEnd;
@@ -3647,7 +3620,7 @@ static int __xuiTableViewViewportRenderOperation(xui_widget pViewport, xui_draw_
 	fOffsetX = 0.0f;
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
-	tViewportContent = (xui_rect_t){fOffsetX, fOffsetY, fViewportW, fViewportH};
+	tViewportContent = (xui_rect_t){__xuiTableViewScrollX(fOffsetX), 0, fViewportW, fViewportH};
 	iStart = __xuiTableViewRowAtContentY(pData, fOffsetY);
 	if ( iStart < 0 ) iStart = pData->iRowCount;
 	iEnd = __xuiTableViewPaintRowBound(pData, fOffsetY, fViewportH, 0);
@@ -3655,17 +3628,10 @@ static int __xuiTableViewViewportRenderOperation(xui_widget pViewport, xui_draw_
 	iCounterEnd = __xuiTableViewRowEndAtContentY(pData, fOffsetY + fViewportH + pData->fDefaultRowHeight);
 	pData->iFirstVisible = iStart;
 	pData->iPaintVisibleCount = (iCounterEnd > iStart) ? (iCounterEnd - iStart) : 0;
-	iColumnStart = pData->iColumnCount;
-	iColumnEnd = 0;
-	fColumnLeft = 0.0f;
-	for ( j = 0; j < pData->iColumnCount; j++ ) {
-		fColumnWidth = __xuiTableViewColumnWidth(pData, j);
-		if ( fColumnWidth > 0.0f && fColumnLeft + fColumnWidth > fOffsetX && fColumnLeft < fOffsetX + fViewportW ) {
-			if ( iColumnStart == pData->iColumnCount ) iColumnStart = j;
-			iColumnEnd = j + 1;
-		}
-		fColumnLeft += fColumnWidth;
-	}
+	iColumnStart = __xuiTableViewColumnBound(pData, tViewportContent.fX);
+	iColumnEnd = iColumnStart;
+	while ( iColumnEnd < pData->iColumnCount &&
+	        pData->arrColumnEdges[iColumnEnd] - tViewportContent.fX < tViewportContent.fW ) ++iColumnEnd;
 	if ( iStart == iEnd || iColumnStart >= iColumnEnd || fViewportH <= 0.0f ) return XUI_OK;
 	iCallbackGeneration = pData->iCallbackGeneration;
 	iRet = __xuiTableViewIndexMerges(pWidget, pData, iEnd - 1, NULL, NULL);
@@ -3702,7 +3668,7 @@ static int __xuiTableViewViewportRenderOperation(xui_widget pViewport, xui_draw_
 				j = pMerge->iColumn;
 				if ( __xuiTableViewColumnWidth(pData, j) <= 0.0f ) continue;
 			}
-            iRet=__xuiTableViewPaintCell(pWidget,pData,&tResolved,pDraw,i,j,fOffsetX,fOffsetY,tViewportContent,iCallbackGeneration);
+            iRet=__xuiTableViewPaintCell(pWidget,pData,&tResolved,pDraw,i,j,fOffsetY,tViewportContent,iCallbackGeneration);
             if(iRet!=XUI_OK)return iRet;
 		}
 	}
@@ -3944,7 +3910,7 @@ static int __xuiTableViewAccessibleGetBody(xui_widget pWidget, int iIndex,
 		fOffsetX = 0.0f;
 		fOffsetY = 0.0f;
 		(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
-		tCellWorld.fX += tViewport.fX - fOffsetX;
+		tCellWorld.fX += tViewport.fX - __xuiTableViewScrollX(fOffsetX);
 		tCellWorld.fY = tViewport.fY + __xuiTableViewProjectRowTop(tCellWorld.fY, fOffsetY);
 		/* Use the same visible body as hit testing, excluding the header and scrollbars. */
 		pNode->tBounds = xuiInternalRectIntersect(tCellWorld,
@@ -4713,7 +4679,7 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
     }
     if (setup != NULL) {
         (void)xuiScrollFrameGetOffset(pData->pFrame, &oldOffsetX, &oldOffsetY);
-        float width = (float)__xuiTableViewContentWidthFor(arrNewColumns, iCount, pData->fDefaultColumnWidth);
+        float width = (float)__xuiTableViewContentWidthFor(arrNewColumns, iCount, NULL);
         /* Viewport resize can cancel a captured drag. Keep both old columns
          * and old callback slots visible until all preparations return. */
         iRet = __xuiTableViewUpdateContentSizeInternal(pWidget, pData, 0, width);
@@ -4743,6 +4709,7 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
     __xuiTableColumnStorageRelease(previousStorage);
 	memcpy(pData->arrColumns, arrNewColumns, sizeof(arrNewColumns));
 	pData->iColumnCount = iCount;
+	(void)__xuiTableViewIndexColumns(pData);
 	/* Row selections use column -1 and survive a change to the column count. */
 	bool bSelectionRemoved = pData->iSelectedColumn >= iCount;
 	bool bFocusRemoved = pData->iFocusColumn >= iCount;
@@ -4772,6 +4739,7 @@ static int __xuiTableViewSetColumnsOperation(xui_widget pWidget, const xui_table
         __xuiTableColumnStorageRelease(previousStorage);
 		memcpy(pData->arrColumns, arrOldColumns, sizeof(arrOldColumns));
 		pData->iColumnCount = iOldColumnCount;
+		(void)__xuiTableViewIndexColumns(pData);
 		pData->iAccessibleCellEpoch = iOldAccessibleEpoch;
 		pData->iSelectedRow = iOldSelectedRow;
 		pData->iSelectedColumn = iOldSelectedColumn;
@@ -5812,24 +5780,9 @@ static int __xuiTableViewSetColumnWidthOperation(xui_widget pWidget, int iColumn
 	if ( (fMax > 0.0f) && (fWidth > fMax) ) fWidth = fMax;
 	if ( pData->arrColumns[iColumn].fWidth == fWidth ) return XUI_OK;
 	__xuiTableViewCancelPointer(pWidget, pData, 1);
-	{
-		float fOldWidth = pData->arrColumns[iColumn].fWidth;
-		pData->arrColumns[iColumn].fWidth = fWidth;
-		if ( !__xuiTableViewDimensionsValid(pData->arrColumns, pData->iColumnCount,
-		     pData->fDefaultColumnWidth, pData->arrRowPrefix, pData->iRowStateCount,
-		     pData->iRowCount, pData->fDefaultRowHeight) ) {
-			pData->arrColumns[iColumn].fWidth = fOldWidth;
-			return XUI_ERROR_INVALID_ARGUMENT;
-		}
-		__xuiTableViewInvalidateMerges(pData);
-		iRet = __xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
-		if ( iRet != XUI_OK ) {
-			pData->arrColumns[iColumn].fWidth = fOldWidth;
-			__xuiTableViewInvalidateMerges(pData);
-			(void)__xuiTableViewUpdateContentSizeCommitted(pWidget, pData);
-			return iRet;
-		}
-	}
+	if ( !__xuiTableViewWidgetAlive(pWidget, pData) || iColumn >= pData->iColumnCount ) return XUI_ERROR_INVALID_STATE;
+	iRet = __xuiTableViewApplyWidth(pWidget, pData, iColumn, fWidth);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iChangeCount++;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	return __xuiTableViewInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -5872,41 +5825,23 @@ XUI_API int xuiTableViewGetHoverCell(xui_widget pWidget, int* pRow, int* pColumn
 	return XUI_OK;
 }
 
-static int __xuiTableViewGetCellContentRectOperation(xui_widget pWidget, int iRow, int iColumn, xui_rect_t* pRect)
+static int __xuiTableViewGetCellRectOperation(xui_widget pWidget, int iRow, int iColumn, xui_rect_t* pRect, bool bLocal)
 {
-	xui_table_view_data_t* pData;
-	int iRet;
-
 	if ( pRect != NULL ) memset(pRect, 0, sizeof(*pRect));
-	pData = __xuiTableViewGetData(pWidget);
-	if ( (pData == NULL) || (pRect == NULL) || (iRow < 0) || (iColumn < 0) ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = __xuiTableViewSyncRowCount(pWidget, pData);
+	xui_table_view_data_t* pData = __xuiTableViewGetData(pWidget);
+	if ( !pData || !pRect || iRow < 0 || iColumn < 0 || (bLocal && !pData->pFrame) ) return XUI_ERROR_INVALID_ARGUMENT;
+	int iRet = __xuiTableViewSyncRowCount(pWidget, pData);
 	if ( iRet < 0 ) return iRet;
 	if ( iRow >= iRet || iColumn >= pData->iColumnCount ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiTableViewReadCellContentRect(pWidget, pData, iRow, iColumn, pRect);
-}
-
-static int __xuiTableViewGetCellRectOperation(xui_widget pWidget, int iRow, int iColumn, xui_rect_t* pRect)
-{
-	xui_table_view_data_t* pData;
-	xui_rect_t tContent;
-	xui_rect_t tViewport;
-	float fOffsetX;
-	float fOffsetY;
-	int iRet;
-
-	if ( pRect != NULL ) memset(pRect, 0, sizeof(*pRect));
-	pData = __xuiTableViewGetData(pWidget);
-	if ( (pData == NULL) || (pRect == NULL) || (pData->pFrame == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = xuiTableViewGetCellContentRect(pWidget, iRow, iColumn, &tContent);
-	if ( iRet != XUI_OK ) return iRet;
-	tViewport = __xuiTableViewViewportRectLocal(pWidget, pData);
-	fOffsetX = 0.0f;
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
-	*pRect = (xui_rect_t){tViewport.fX + tContent.fX - fOffsetX,
-		tViewport.fY + __xuiTableViewProjectRowTop(tContent.fY, fOffsetY), tContent.fW, tContent.fH};
-	return XUI_OK;
+	iRet = __xuiTableViewReadCellContentRect(pWidget, pData, iRow, iColumn, pRect);
+	if ( iRet == XUI_OK && bLocal ) {
+		xui_rect_t tViewport = __xuiTableViewViewportRectLocal(pWidget, pData);
+		float fOffsetX = 0, fOffsetY = 0;
+		(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
+		pRect->fX += tViewport.fX - __xuiTableViewScrollX(fOffsetX);
+		pRect->fY = tViewport.fY + __xuiTableViewProjectRowTop(pRect->fY, fOffsetY);
+	}
+	return iRet;
 }
 
 XUI_API xui_widget xuiTableViewGetFrameWidget(xui_widget pWidget)
@@ -6479,7 +6414,7 @@ XUI_API int xuiTableViewGetCellContentRect(xui_widget pWidget, int iRow, int iCo
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	int iRet;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiTableViewGetCellContentRectOperation(pWidget, iRow, iColumn, pRect);
+	iRet = __xuiTableViewGetCellRectOperation(pWidget, iRow, iColumn, pRect, false);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
@@ -6489,7 +6424,7 @@ XUI_API int xuiTableViewGetCellRect(xui_widget pWidget, int iRow, int iColumn, x
 	xui_context pContext = xuiWidgetGetContext(pWidget);
 	int iRet;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiTableViewGetCellRectOperation(pWidget, iRow, iColumn, pRect);
+	iRet = __xuiTableViewGetCellRectOperation(pWidget, iRow, iColumn, pRect, true);
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }

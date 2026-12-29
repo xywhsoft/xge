@@ -391,9 +391,17 @@ static int row_index_case(void)
 	tAdapter.iRows = 2;
 	CHECK(xuiTableViewGetRowCount(pTable) == 2);
 	CHECK(__xuiTableViewContentHeight(pTable, pData) == 27.5f + arrRows[1].fHeight);
+	tAdapter.iRows = INT_MAX;
+	CHECK(xuiInternalTableViewGetRowCountChecked(pTable) == XUI_ERROR_INVALID_STATE);
+	CHECK(xuiTableViewGetRowCount(pTable) == 0 && pData->iRowCount == 2);
 	tAdapter.iRows = 1000000;
 	CHECK(xuiTableViewSetRows(pTable, NULL, 0) == XUI_OK);
 	CHECK(pData->arrRowPrefix == NULL);
+	memset(arrSteps, 0, sizeof(arrSteps));
+	CHECK(__xuiTableViewPaintRowBound(pData, 999999 * 27.5f, 8, 1) == 1000000 && arrSteps[ROW_PROBE] <= 2);
+	/* The second row starts at pixel 26 after both truncations. */
+	CHECK(__xuiTableViewPaintRowBound(pData, 0.5f, 25.75f, 1) == 1);
+	CHECK(__xuiTableViewPaintRowBound(pData, 0.5f, 26, 1) == 2);
 	memset(arrSteps, 0, sizeof(arrSteps));
 	CHECK(__xuiTableViewMergeOwner(pTable, pData, 999999, 0, NULL, NULL) == 0);
 	CHECK(pData->arrMerges == NULL && pData->iMergeIndexedRows == 0);
@@ -541,6 +549,28 @@ static int covered_paint_case(void)
 	xui_rect_t tView = xuiTableViewGetViewportRect(pTable);
 	CHECK(xuiTableViewGetItemAt(pTable, tView.fX + 161, tView.fY + 1, &r, &c) == XUI_OK);
 	CHECK(r == 1 && c == 1);
+	/* Check one fully visible cell between fractional columns after scrolling. */
+	for ( i = 0; i < 3; ++i ) arrColumns[i].fWidth = 128.5f;
+	CHECK(xuiTableViewSetColumns(pTable, arrColumns, 3) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	tView = xuiTableViewGetViewportRect(pTable);
+	tCapture = (paint_capture_t){.iBase = 5};
+	CHECK(xuiTableViewSetOffset(pTable, 20.5f, 100) == XUI_OK && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK);
+	xui_rect_t cell, next;
+	CHECK(xuiTableViewGetCellRect(pTable, 5, 1, &cell) == XUI_OK &&
+		xuiTableViewGetCellRect(pTable, 5, 2, &next) == XUI_OK);
+	xui_rect_t header = xuiTableViewGetColumn(pTable, 1)->tRect;
+	CHECK(cell.fX == tView.fX + 108 && cell.fW == 128 && cell.fX + cell.fW == next.fX);
+	CHECK(header.fX == cell.fX && header.fW == cell.fW);
+	CHECK(tCapture.iTargetCount == 1 && tCapture.tTarget.fX + tView.fX == cell.fX && tCapture.tTarget.fW == cell.fW);
+	CHECK(xuiTableViewGetItemAt(pTable, cell.fX - 0.25f, cell.fY, &r, &c) == XUI_OK && r == 5 && c == 0);
+	CHECK(xuiTableViewGetItemAt(pTable, cell.fX, cell.fY, &r, &c) == XUI_OK && r == 5 && c == 1);
+	CHECK(xuiTableViewSetColumnWidth(pTable, 1, XUI_LAYOUT_UNBOUNDED) == XUI_ERROR_INVALID_ARGUMENT);
+	CHECK(xuiTableViewGetCellContentRect(pTable, 0, 1, &cell) == XUI_OK && cell.fX == 0 && cell.fW == 257);
+	arrColumns[1].bVisibleSet = 1;
+	CHECK(xuiTableViewSetColumns(pTable, arrColumns, 3) == XUI_OK && xuiLayout(pContext) == XUI_OK);
+	CHECK(xuiTableViewSetOffset(pTable, 0, 100) == XUI_OK);
+	tView = xuiTableViewGetViewportRect(pTable);
+	CHECK(xuiTableViewGetItemAt(pTable, tView.fX + 129, tView.fY, &r, &c) == XUI_OK && r == 5 && c == 2);
 	xuiDestroy(pContext);
 	hooks.hooks.surfaceDestroy(&hooks.hooks, pTarget);
 	return iFailed;
@@ -609,7 +639,7 @@ static int viewport_case(int iRows, int bMerge)
 	fAnchorTop = __xuiTableViewRowTop(pData, base);
 	fRowTop = fAnchorTop + 30.0f;
 	CHECK(xuiTableViewSetOffset(pTable, 165.0f, fRowTop + 4.0f) == XUI_OK);
-	/* Warm once, then invalidate only painting: refresh intentionally invalidates data. */
+	/* Only the initial unchanged offset needs explicit invalidation. */
 	memset(&tCapture, 0, sizeof(tCapture));
 	tCapture.iBase = base;
 	CHECK(xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK);
@@ -619,7 +649,7 @@ static int viewport_case(int iRows, int bMerge)
 		tAdapter.iCells = tAdapter.iMerges = 0;
 		memset(arrSteps, 0, sizeof(arrSteps));
 		CHECK(xuiTableViewSetOffset(pTable, 165.0f, fRowTop + 4.0f + (pass & 1)) == XUI_OK);
-		CHECK(xuiWidgetInvalidate(pData->pViewport, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) == XUI_OK);
+		if ( pass == 0 ) CHECK(xuiWidgetInvalidate(pData->pViewport, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) == XUI_OK);
 		CHECK(xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK);
 		CHECK(xuiTableViewGetFirstVisible(pTable) == base + 1);
 		CHECK(xuiTableViewGetPaintVisibleCount(pTable) > 0 && xuiTableViewGetPaintVisibleCount(pTable) <= 10);
