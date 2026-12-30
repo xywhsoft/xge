@@ -288,6 +288,10 @@ static inline double doc_render_group_x(const doc_render_block* block,
 }
 typedef struct doc_sized_font { xui_font source, font; float size; } doc_sized_font;
 typedef struct doc_source_row doc_source_row;
+typedef struct doc_block_index {
+    size_t* slots; /* One-based block positions in the height allocation. */
+    size_t mask;
+} doc_block_index;
 struct xui_document_renderer_t {
     xui_context context;
     struct xui_document_renderer_t* lifecycle; /* Canonical owner; temporaries borrow it. */
@@ -335,7 +339,7 @@ struct xui_document_renderer_t {
     int source_height_hint_valid;
     size_t count, capacity;
     double* heights;
-    xmap block_index;
+    doc_block_index block_index;
     double width, viewport_top, viewport_height;
     double size_width;
     int size_exact, size_dirty;

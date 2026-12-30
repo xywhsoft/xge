@@ -412,46 +412,6 @@ static int __xuiMessageStyleAffectsMetrics(xui_message_document_binding_t* pBind
 	return bChanged;
 }
 
-static size_t __xuiMessageDocumentFindBlock(xui_document_renderer pRenderer,
-	xui_doc_node_id iNodeId)
-{
-	xui_doc_node_info_t tNode = {0};
-	while ( iNodeId != 0 ) {
-		size_t* pIndex = xrtMapGet(&pRenderer->block_index,
-			xuiXrtBytes(&iNodeId, sizeof(iNodeId)));
-		if ( pIndex != NULL ) return *pIndex;
-		tNode.iSize = sizeof(tNode);
-		if ( xuiDocumentSnapshotGetNode(pRenderer->snapshot,
-			iNodeId, &tNode) != XUI_OK ) return SIZE_MAX;
-		iNodeId = tNode.iParentId;
-	}
-	return SIZE_MAX;
-}
-
-static int __xuiMessageInlineStyleSplits(xui_document_change_set pChanges)
-{
-	uint64_t i;
-	if ( pChanges == NULL || !(pChanges->flags & XUI_DOC_CHANGE_STYLE) ||
-	     !(pChanges->flags & XUI_DOC_CHANGE_STRUCTURE) ) return 0;
-	for ( i = 0; i < pChanges->count; i++ ) {
-		const xui_doc_operation_t* pOp = &pChanges->ops[i];
-		if ( !(pOp->iFlags & XUI_DOC_CHANGE_STRUCTURE) ) continue;
-		if ( pOp->iKind == XUI_DOC_OP_INSERT ) {
-			const xui_doc_operation_t* pNext = i + 1 < pChanges->count ?
-				&pChanges->ops[i + 1] : NULL;
-			if ( pNext == NULL || pNext->iKind != XUI_DOC_OP_SPLIT ||
-			     pNext->iParentId != 0 || pNext->iOtherNodeId != pOp->iNodeId ||
-			     pOp->iParentId == 0 ) return 0;
-		} else if ( pOp->iKind == XUI_DOC_OP_SPLIT ) {
-			const xui_doc_operation_t* pPrevious = i ? &pChanges->ops[i - 1] : NULL;
-			if ( pPrevious == NULL || pPrevious->iKind != XUI_DOC_OP_INSERT ||
-			     pOp->iParentId != 0 || pPrevious->iNodeId != pOp->iOtherNodeId )
-				return 0;
-		} else return 0;
-	}
-	return 1;
-}
-
 static void __xuiMessageDocumentChangedImpl(xui_document pDocument, xui_document_change_set pChanges, void* pUser, bool deferRenderer)
 {
 	xui_message_document_binding_t* pBinding = (xui_message_document_binding_t*)pUser;
@@ -554,10 +514,10 @@ static void __xuiMessageDocumentChangedImpl(xui_document pDocument, xui_document
 		if ( tAnchor.arrMeasuredPrefix != NULL && pChanges != NULL &&
 		     tAnchor.iOldBlockCount == pBinding->pRenderer->count ) {
 			if ( (pChanges->flags & XUI_DOC_CHANGE_STRUCTURE) &&
-			     !__xuiMessageInlineStyleSplits(pChanges) )
+			     !doc_render_inline_style_splits(pChanges) ) {
 				memset(tAnchor.arrMeasuredPrefix, 1, tAnchor.iPrefixCount);
-			for ( i = 0; i < pChanges->count; i++ ) {
-				size_t iBlock = __xuiMessageDocumentFindBlock(pBinding->pRenderer,
+			} else for ( i = 0; i < pChanges->count; i++ ) {
+				size_t iBlock = doc_render_find(pBinding->pRenderer,
 					pChanges->ops[i].iNodeId);
 				if ( iBlock < tAnchor.iPrefixCount )
 					tAnchor.arrMeasuredPrefix[iBlock] = 1;

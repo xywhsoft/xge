@@ -858,7 +858,7 @@ static void doc_rows_trim_cache(xui_document_renderer r, doc_source_row* n, doub
     else doc_rows_trim_cache(r, n->right, row_y + n->block.height, reverse);
     doc_rows_update(n);
 }
-static uint64_t doc_rows_priority(uint64_t serial)
+static uint64_t doc_render_mix(uint64_t serial)
 {
     serial += UINT64_C(0x9e3779b97f4a7c15);
     serial = (serial ^ (serial >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
@@ -984,7 +984,7 @@ static int doc_render_clear_checked(xui_document_renderer r,bool* completed)
     r->partial_hint_valid = 0;
     r->source_height_hint_valid = 0;
     r->has_named_images = 0;
-    xrtMapClear(&r->block_index);
+    r->block_index = (doc_block_index){0};
     return xuiInternalCleanupEnd(NULL,&receipt);
 }
 static int doc_render_clear(xui_document_renderer renderer)
@@ -1083,7 +1083,7 @@ static int doc_render_collect_code(xui_document_renderer r, doc_node* node, doub
     r->blocks[r->count - 1].height -= r->desc.fLineGap * r->desc.fZoom;
     r->blocks[r->count - 1].height += ((node->attrs->iFlags & XUI_DOC_SPACING_EXPLICIT) || node->attrs->fParagraphSpacing > 0 ?
         node->attrs->fParagraphSpacing : r->desc.fParagraphGap) * r->desc.fZoom;
-    return xrtMapSet(&r->block_index, xuiXrtBytes(&node->id, sizeof(node->id)), &first) ? XUI_OK : XUI_ERROR_OUT_OF_MEMORY;
+    return XUI_OK;
 }
 static int doc_render_collect_object_dependencies(xui_document_renderer r, doc_node* node)
 {
@@ -1115,9 +1115,12 @@ static int doc_render_collect(xui_document_renderer r, uint64_t id, double inden
             title = &r->blocks[r->count]; memset(title, 0, sizeof(*title));
             title->node = id; title->indent = indent; title->admonition_title = 1;
             title->height = 24 * r->desc.fZoom;
-            if (!xrtMapSet(&r->block_index,
-                xuiXrtBytes(&id, sizeof(id)), &r->count)) return XUI_ERROR_OUT_OF_MEMORY;
             r->count++;
+        }
+        if (n->kind == XUI_DOC_ROOT && doc_seq_size(n->children) > 16) {
+            result = doc_render_reserve((void**)&r->blocks, &r->capacity,
+                (size_t)doc_seq_size(n->children), sizeof(*r->blocks));
+            if (result != XUI_OK) return result;
         }
         for (i = 0; i < doc_seq_size(n->children); i++) {
             result = doc_render_collect(r, doc_seq_get_id(n->children, i), indent);
@@ -1141,7 +1144,6 @@ static int doc_render_collect(xui_document_renderer r, uint64_t id, double inden
     r->blocks[r->count].node = id; r->blocks[r->count].indent = indent;
     r->blocks[r->count].object_dependent = doc_render_collect_object_dependencies(r, n);
     r->blocks[r->count].height = (24 + r->desc.fParagraphGap) * r->desc.fZoom;
-    if (!xrtMapSet(&r->block_index, xuiXrtBytes(&id, sizeof(id)), &r->count)) return XUI_ERROR_OUT_OF_MEMORY;
     r->count++; return XUI_OK;
 }
 /* Build a new treap in source order. Until the next row fixes its right
@@ -1171,7 +1173,7 @@ static int doc_render_source_line(xui_document_renderer r, uint64_t start,
     if (r->mode == XUI_DOC_SOURCE_TEXT) {
         row = calloc(1, sizeof(*row));
         if (!row) return XUI_ERROR_OUT_OF_MEMORY;
-        row->priority = doc_rows_priority(++r->source_row_serial);
+        row->priority = doc_render_mix(++r->source_row_serial);
         b = &row->block;
     } else {
         int result = doc_render_reserve((void**)&r->blocks, &r->capacity, r->count + 1, sizeof(*r->blocks));
@@ -1233,16 +1235,36 @@ done:
     if (r->source_rows) r->source_rows = doc_rows_append(r->source_rows, NULL);
     return result;
 }
-static double* doc_render_build_heights(const doc_render_block* blocks, size_t count)
+/* Block IDs are immutable until the next directory rebuild. Empty slots are
+ * zero; at most half the slots are occupied, so a miss always terminates. */
+static size_t* doc_render_slot(const doc_block_index* index, const doc_render_block* blocks, uint64_t id)
 {
-    size_t groups = doc_render_group_count(count), i;
-    double* heights = calloc(1, (count + 1 + groups) * sizeof(*heights) + groups);
-    if (heights) for (i = 1; i <= count; i++) {
+    size_t at = doc_render_mix(id) & index->mask;
+    while (index->slots[at] && blocks[index->slots[at] - 1].node != id)
+        at = (at + 1) & index->mask;
+    return &index->slots[at];
+}
+static double* doc_render_build_heights(const doc_render_block* blocks, size_t count,
+    size_t semantic_count, doc_block_index* index)
+{
+    size_t groups = doc_render_group_count(count), i, slots = 1;
+    /* Pad the group flags to keep the trailing index aligned. Both arrays
+     * are bounded by the much larger, already allocated block array. */
+    size_t words = count + 1 + groups + (groups + sizeof(double) - 1) / sizeof(double);
+    while (slots < 2 * semantic_count) slots *= 2;
+    double* heights = calloc(1, words * sizeof(double) + slots * sizeof(size_t));
+    if (!heights) return NULL;
+    index->slots = (size_t*)(heights + words);
+    index->mask = slots - 1;
+    for (i = 1; i <= count; i++) {
+        const doc_render_block* block = &blocks[i - 1];
+        if (!block->source_line && (!block->code_slice || block->slice_count))
+            *doc_render_slot(index, blocks, block->node) = i;
         size_t parent = i + (i & (~i + 1));
         /* LIVE splices move retained rows, including evicted rows with a width. */
-        if (blocks[i - 1].ever_measured || blocks[i - 1].width || blocks[i - 1].cache_bytes)
+        if (block->ever_measured || block->width || block->cache_bytes)
             doc_render_layout_groups(heights, count)[(i - 1) / DOC_LAYOUT_GROUP] = DOC_GROUP_DIRTY;
-        heights[i] += blocks[i - 1].height;
+        heights[i] += block->height;
         if (parent <= count) heights[parent] += heights[i];
     }
     return heights;
@@ -1464,7 +1486,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     struct xui_document_renderer_t part = {0};
     doc_render_block *new_blocks = NULL, *old_blocks = r->blocks;
     double* new_heights = NULL;
-    xmap new_index = {0}; xmapiter iter; xbytesview key;
+    doc_block_index new_index;
     size_t first, last, first_abs, last_abs, new_count, i;
     size_t old_count = r->count, old_live_rows = r->live_rows;
     uint64_t old_end, new_end, old_size = doc_seq_size(doc_render_source(r));
@@ -1524,22 +1546,8 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     memcpy(new_blocks + first_abs, part.blocks, part.count * sizeof(*new_blocks));
     memcpy(new_blocks + first_abs + part.count, old_blocks + last_abs,
         (old_count - last_abs) * sizeof(*new_blocks));
-    new_heights = doc_render_build_heights(new_blocks, new_count);
-    if (!new_heights || !xrtMapInit(&new_index, sizeof(size_t))) {
-        result = XUI_ERROR_OUT_OF_MEMORY; goto fail;
-    }
-    if (!xrtMapIterBegin(&r->block_index, &iter)) { result = XUI_DOC_ERROR_STALE; goto fail; }
-    for (;;) {
-        const size_t* old_slot = xrtMapIterNext(&iter, &key);
-        size_t index;
-        if (!old_slot) break;
-        if (*old_slot < first_abs) index = *old_slot;
-        else if (*old_slot >= last_abs) index = first_abs + part.count + (*old_slot - last_abs);
-        else { result = XUI_DOC_ERROR_STALE; break; }
-        if (!xrtMapSet(&new_index, key, &index)) { result = XUI_ERROR_OUT_OF_MEMORY; break; }
-    }
-    xrtMapIterEnd(&iter);
-    if (result != XUI_OK) goto fail;
+    new_heights = doc_render_build_heights(new_blocks, new_count, old_count - old_live_rows, &new_index);
+    if (!new_heights) { result = XUI_ERROR_OUT_OF_MEMORY; goto fail; }
     /* No fallible operation remains. The shallow copies now take ownership of
      * the reused layout buffers; rebase retained row geometry in place. */
     for (i = first_abs; i < last_abs; i++)
@@ -1547,7 +1555,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     if (shift) for (i = first_abs + part.count;
         i < first_abs + part.count + old_live_rows - last; i++)
         doc_render_live_shift_row(&new_blocks[i], shift);
-    free(old_blocks); free(r->heights); xrtMapUnit(&r->block_index);
+    free(old_blocks); free(r->heights);
     free(part.blocks);
     r->blocks = new_blocks; r->heights = new_heights; r->block_index = new_index;
     r->count = r->capacity = new_count;
@@ -1568,7 +1576,7 @@ static int doc_render_live_splice(xui_document_renderer r, xui_document_prepare 
     xuiDocumentPrepareRetain(p); xuiDocumentPrepareRelease(r->input); r->input = p;
     return XUI_OK;
 fail:
-    free(new_blocks); free(new_heights); xrtMapUnit(&new_index);
+    free(new_blocks); free(new_heights);
     for (i = 0; i < part.count; i++) doc_render_block_free(r,&part.blocks[i]);
     free(part.blocks);
     return result;
@@ -1584,11 +1592,10 @@ static int doc_render_empty_tail(xui_document_renderer r)
         previous = c;
     }
     if (breaks >= 2) {
-        uint64_t id = DOC_ROOT; int result = doc_render_reserve((void**)&r->blocks, &r->capacity, r->count + 1, sizeof(*r->blocks));
+        int result = doc_render_reserve((void**)&r->blocks, &r->capacity, r->count + 1, sizeof(*r->blocks));
         if (result != XUI_OK) return result;
         memset(&r->blocks[r->count], 0, sizeof(*r->blocks)); r->blocks[r->count].node = DOC_ROOT;
         r->blocks[r->count].virtual_gap = 1; r->blocks[r->count].height = 20 * r->desc.fZoom;
-        if (!xrtMapSet(&r->block_index, xuiXrtBytes(&id, sizeof(id)), &r->count)) return XUI_ERROR_OUT_OF_MEMORY;
         r->count++;
     }
     return XUI_OK;
@@ -1782,11 +1789,13 @@ static int doc_render_resolve_partial_before_y(xui_document_renderer r, double y
 }
 size_t doc_render_find(xui_document_renderer r, uint64_t id)
 {
-    doc_node* n = doc_index_get(r->snapshot->state->index, id);
-    for (; n; n = doc_index_get(r->snapshot->state->index, n->parent)) {
-        if (n->kind == XUI_DOC_TEXT) continue;
-        size_t* index = xrtMapGet(&r->block_index, xuiXrtBytes(&n->id, sizeof(n->id)));
-        if (index) return *index;
+    if (!r->block_index.slots) return SIZE_MAX;
+    while (id) {
+        size_t slot = *doc_render_slot(&r->block_index, r->blocks, id);
+        if (slot) return slot - 1;
+        doc_node* n = doc_index_get(r->snapshot->state->index, id);
+        if (!n) break;
+        id = n->parent;
     }
     return SIZE_MAX;
 }
@@ -1898,7 +1907,6 @@ XUI_API int xuiDocumentRendererCreate(xui_context context, const xui_doc_rendere
     if (!r->desc.iImageBorderColor) r->desc.iImageBorderColor = XUI_COLOR_RGBA(170, 180, 192, 255);
     if (!r->desc.iImageTextColor) r->desc.iImageTextColor = XUI_COLOR_RGBA(90, 100, 112, 255);
     r->width = 640; r->mode = XUI_DOC_VISUAL; r->size_dirty = 1;
-    if (!xrtMapInit(&r->block_index, sizeof(size_t))) { free(r); return XUI_ERROR_OUT_OF_MEMORY; }
     int admission=xuiInternalGroupAddRef(context->pGroup);
     if(admission==XUI_OK){
         r->group=context->pGroup;
@@ -1912,7 +1920,7 @@ XUI_API int xuiDocumentRendererCreate(xui_context context, const xui_doc_rendere
         xerror* first=xrtTakeError();
         for(unsigned i=5;i>0;--i)if(r->owned_font_mask&(1u<<(i-1)))(void)xuiFontReleaseChecked(*doc_renderer_font_slot(r,i-1));
         if(r->group)(void)xuiInternalGroupReleaseChecked(r->group);
-        xrtMapUnit(&r->block_index);free(r);xrtSetErrorTake(first);return admission;
+        free(r);xrtSetErrorTake(first);return admission;
     }
     *out = r; return XUI_OK;
 }
@@ -1958,7 +1966,7 @@ XUI_API int xuiDocumentRendererReleaseOwnerChecked(xui_document_renderer r,bool*
     r->destroying=true;*consumed=true;
     xuiLifetimeUnwatch(&r->context_link);xuiInternalLifetimeInvalidateAll(&r->lifetime_links);
     xuiInternalContextCleanupOutcome(context,XUI_OK,&receipt.status,&receipt.error);
-    xrtMapUnit(&r->block_index);xuiDocumentSnapshotRelease(r->snapshot);xuiDocumentPrepareRelease(r->input);free(r->fonts);
+    xuiDocumentSnapshotRelease(r->snapshot);xuiDocumentPrepareRelease(r->input);free(r->fonts);
     for(unsigned i=3;i>0;--i){
         xui_callback_owner_t owner=r->callback_owners[i-1];r->callback_owners[i-1]=(xui_callback_owner_t){0};
         xuiInternalCleanupAdd(&receipt,xuiInternalCallbackOwnerDropOutcome(context,&owner,receipt.status,receipt.error));
@@ -1980,7 +1988,6 @@ static int doc_render_build_directory(xui_document_renderer r, xui_document_rend
     next->lifecycle = doc_renderer_root(r); next->context = r->context; next->group = r->group;
     next->width = r->width;
     if (!next->mode) { next->mode = r->mode; next->active_source = r->active_source; }
-    if (!xrtMapInit(&next->block_index, sizeof(size_t))) return XUI_ERROR_OUT_OF_MEMORY;
     if (next->mode == XUI_DOC_SOURCE_TEXT)
         return doc_render_collect_source_range(next, 0, doc_seq_size(doc_render_source(next)));
     if (next->mode == XUI_DOC_LIVE_MARKDOWN) result = doc_render_collect_live(next);
@@ -1989,7 +1996,8 @@ static int doc_render_build_directory(xui_document_renderer r, xui_document_rend
         if (result == XUI_OK) result = doc_render_empty_tail(next);
     }
     if (result != XUI_OK) return result;
-    next->heights = doc_render_build_heights(next->blocks, next->count);
+    next->heights = doc_render_build_heights(next->blocks, next->count,
+        next->count - next->live_rows, &next->block_index);
     return next->heights ? XUI_OK : XUI_ERROR_OUT_OF_MEMORY;
 }
 static int doc_render_install_directory(xui_document_renderer r, xui_document_renderer next)
@@ -1997,7 +2005,6 @@ static int doc_render_install_directory(xui_document_renderer r, xui_document_re
     bool complete = false;
     int status = doc_render_clear_checked(r, &complete);
     if (!complete) return status == XUI_STATUS_DEFERRED ? XUI_ERROR_BUSY : status;
-    xrtMapUnit(&r->block_index);
     r->blocks = next->blocks; r->heights = next->heights; r->block_index = next->block_index;
     r->count = next->count; r->capacity = next->capacity;
     r->source_rows = next->source_rows; r->source_row_serial = next->source_row_serial;
@@ -2020,7 +2027,7 @@ static int doc_render_rebuild_directory(xui_document_renderer r, xui_document_re
     if (result == XUI_OK) result = doc_render_install_directory(r, next);
     if (result != XUI_OK) {
         xerror* first = xrtTakeError();
-        (void)doc_render_clear(next); xrtMapUnit(&next->block_index);
+        (void)doc_render_clear(next);
         xrtErrorFree(xrtTakeError()); xrtSetErrorTake(first);
     }
     return result;
@@ -2319,7 +2326,6 @@ rollback:
     xuiInternalCleanupStart(&receipt,result);
     if(receipt.status!=XUI_OK)xuiInternalCleanupAdd(&receipt,xuiInternalCleanupPrefixBegin(r->context,&prefix,receipt.status,receipt.error));
     xuiInternalContextCleanupOutcome(r->context,doc_render_clear(&next),&receipt.status,&receipt.error);
-    xrtMapUnit(&next.block_index);
     while(r->font_count>old_font_count){
         xui_font font=r->fonts[--r->font_count].font;int cleanup=xuiFontReleaseChecked(font);
         xuiInternalContextCleanupOutcome(r->context,cleanup,&receipt.status,&receipt.error);

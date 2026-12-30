@@ -2200,12 +2200,13 @@ static void renderer_size_after_edits(xui_context context)
     xui_document d; xui_document_transaction t; xui_document_change_set changes;
     xui_document_snapshot s; xui_document_renderer r;
     xui_doc_renderer_desc_t desc = {.iSize = sizeof(desc), .iLayoutCacheBudgetBytes = 1024, .fParagraphGap = 1e-6f};
-    xui_doc_rect_t size; int exact; uint64_t widest[2] = {0};
+    xui_doc_rect_t size; int exact; uint64_t widest[2] = {0}, paragraphs[129];
     CHECK(xuiDocumentCreate(NULL, &d) == XUI_OK && xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK);
     for (int i = 0; i < 129; i++) {
         uint64_t p = add(t, 1, XUI_DOC_PARAGRAPH, NULL);
         uint64_t id = add(t, p, XUI_DOC_TEXT, i == 63 ? "aaaaaaaaaaaa" :
             i == 127 ? "aaaaaaaa" : i == 128 ? "aaaa" : "a");
+        paragraphs[i] = p;
         if (i == 63 || i == 127) widest[i / 64] = id;
     }
     CHECK(xuiDocumentTxnCommit(t, NULL) == XUI_OK); xuiDocumentTxnRelease(t);
@@ -2262,6 +2263,24 @@ static void renderer_size_after_edits(xui_context context)
         xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact && size.width == 28);
     CHECK(xuiDocumentRendererLayout(r, 200, 0, 10000) == XUI_OK &&
         xuiDocumentRendererGetSize(r, &size, &exact) == XUI_OK && exact && size.width == 56);
+    /* Keep IDs fixed while the tail crosses every layout group. Check the
+     * full directory in non-sequential order after each history change. */
+    CHECK(xuiDocumentBeginTransaction(d, NULL, &t) == XUI_OK &&
+        xuiDocumentTxnMoveNode(t, paragraphs[128], 1, 0) == XUI_OK &&
+        xuiDocumentTxnCommit(t, &changes) == XUI_OK);
+    xuiDocumentTxnRelease(t);
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 1) CHECK(xuiDocumentUndo(d, &changes) == XUI_OK);
+        if (pass == 2) CHECK(xuiDocumentRedo(d, &changes) == XUI_OK);
+        renderer_accept_change(d, r, changes);
+        CHECK(xuiDocumentRendererLayout(r, 200, 0, 10000) == XUI_OK);
+        for (int i = 0; i < 129; i++) {
+            int id = (65 * i) % 129, row = pass == 1 ? id : (id + 1) % 129;
+            xui_doc_rect_t rect;
+            CHECK(xuiDocumentRendererGetNodeRect(r, paragraphs[id], &rect) == XUI_OK &&
+                fabs(rect.y - row * line) < .001);
+        }
+    }
     xuiDocumentRendererRelease(r); xuiDocumentRelease(d);
 }
 static void renderer_inline_style_split_cache(xui_context context)
