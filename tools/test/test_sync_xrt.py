@@ -99,6 +99,15 @@ class ExtensionClosure(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.closure({"a": {"dependency_manifests": value}}, ("a",))
 
+    def test_bundled_headers_without_a_module_manifest(self):
+        headers = ["extlibs/xcp936/xcp936_table.h", "extlibs/xcp936/xcp936.h"]
+        self.assertEqual(sync.bundled_headers({}), [])
+        self.assertEqual(sync.bundled_headers({"bundled_internal_headers": headers}), headers)
+        for value in (None, headers[0], [None], ["extlibs/../x.h"], ["include/x.h"],
+                      ["extlibs/x/file.c"], [r"extlibs/x/..\file.h"]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                sync.bundled_headers({"bundled_internal_headers": value})
+
 
 if __name__ == "__main__":
     unittest.main()

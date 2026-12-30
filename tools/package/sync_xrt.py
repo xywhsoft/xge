@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,17 @@ def extension_closure(read_manifest, requested=EXTENSIONS):
     for name in requested:
         visit(name)
     return tuple(ordered)
+
+
+def bundled_headers(manifest):
+    # Some extensions bundle headers from a sibling without a module manifest.
+    names = manifest.get("bundled_internal_headers", [])
+    if not isinstance(names, list):
+        raise ValueError("bundled_internal_headers must be an array")
+    for name in names:
+        if not isinstance(name, str) or not re.fullmatch(r"extlibs/(?:[\w-][\w.-]*/)+[\w-][\w.-]*\.h", name, re.ASCII):
+            raise ValueError(f"Invalid bundled header: {name}")
+    return names
 
 
 def canonical_bytes(path: Path) -> bytes:
@@ -113,6 +125,7 @@ def main() -> int:
         snapshot = Path(directory)
         commit = subprocess.check_output(["git", "rev-parse", f"{args.base_ref or 'HEAD'}^{{commit}}"], cwd=source, text=True).strip()
         manifest_overlays = {}
+        bundled = set()
         def read_manifest(name):
             if args.base_ref and name not in args.overlay:
                 data = subprocess.check_output(["git", "show", f"{commit}:{name}"], cwd=source)
@@ -123,11 +136,12 @@ def main() -> int:
             result = json.loads(data.decode("utf-8-sig"))
             if not isinstance(result, dict):
                 raise ValueError("Extension manifest must be an object: " + name)
+            bundled.update(bundled_headers(result))
             return result
         extensions = extension_closure(read_manifest)
+        roots = ["include", "src", "tools", "config", "LICENSE", *[f"extlibs/{p}" for p in extensions], *sorted(bundled)]
         overlays = {}
         if args.base_ref:
-            roots = ["include", "src", "tools", "config", "LICENSE", *[f"extlibs/{p}" for p in extensions]]
             archive = archive_snapshot(source, commit, roots)
             with zipfile.ZipFile(io.BytesIO(archive)) as files:
                 for item in files.infolist():
@@ -155,6 +169,9 @@ def main() -> int:
             for product in extensions:
                 shutil.copytree(source / "extlibs" / product, snapshot / "extlibs" / product,
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "build"))
+            for name in bundled:
+                (snapshot / name).parent.mkdir(parents=True, exist_ok=True)
+                (snapshot / name).write_bytes(overlay_bytes(source, name, None))
         digest = hashlib.sha256()
         for path in snapshot_files(snapshot):
             relative = path.relative_to(snapshot)
@@ -172,15 +189,14 @@ def main() -> int:
         # checkout must not invalidate the dependency's recorded identity.
         content = canonical_bytes(snapshot / "single" / "xrt.h")
         declarations = canonical_bytes(snapshot / "single" / "xrt_decl.h")
-        copied = {}
+        copied = {target / name: canonical_bytes(snapshot / name) for name in sorted(bundled)}
         trees = [(snapshot / "include", target / "include")]
         trees += [(snapshot / "extlibs" / product / name, target / "extlibs" / product / name)
                   for product in extensions for name in ("include", "src", "config")]
         for origin, destination in trees:
             for path in sorted(p for p in origin.rglob("*") if p.is_file()):
                 copied[destination / path.relative_to(origin)] = canonical_bytes(path)
-        dirty = subprocess.check_output(["git", "status", "--porcelain", "--", "include", "src", "tools", "config", "LICENSE",
-                                         *[f"extlibs/{p}" for p in extensions]], cwd=source, text=True)
+        dirty = subprocess.check_output(["git", "status", "--porcelain", "--", *roots], cwd=source, text=True)
         branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=source, text=True).strip()
         record = {"source_repository": str(source), "source_branch": branch,
                   "source_commit": commit, "source_worktree_dirty": bool(dirty),

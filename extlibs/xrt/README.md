@@ -14,6 +14,8 @@ python tools/package/sync_xrt.py D:\GIT\xrt
 
 工具把 include/src/tools/config/LICENSE 复制到隔离临时目录，核对源文件是否在复制时变化，调用上游 amalgamate 和 `--check`，然后更新本目录的头文件及记录。**不修改上游源码、single 目录或未提交改动**。不直接复制可能过期的上游 `single/xrt.h`；XGE 的裁剪配置也不会被上游配置覆盖。
 
+同步范围还包括扩展清单的传递依赖和 `bundled_internal_headers` 列出的头文件。例如，`xwork` 使用的两个 `xcp936` 头文件会按原目录结构同步。升级时需对照上游删除清单，核实并移除已废弃的快照文件，`--check` 只检查当前版本要求的文件。
+
 依赖修复需要保留当前基线时，可以使用 `--base-ref <提交>`，并用多个
 `--overlay <仓库相对文件>` 明确选择要合入的源码。工具从该不可变提交生成
 临时快照，只覆盖列出的文件，不带入工作区中其他正在开发的内容；来源记录
