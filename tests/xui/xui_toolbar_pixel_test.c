@@ -175,6 +175,40 @@ static void verify_draw(xui_context c, xui_widget bar, const xui_toolbar_metrics
         for (i = 0; i < 3; ++i) { CHECK(same(dotSeen[i], expected)); expected.fX += 4; }
     }
 }
+static void fractional_edges(xui_widget bar, int vertical)
+{
+    xui_toolbar_item_t items[16] = {0};
+    xui_toolbar_metrics_t m;
+    for (int i = 0; i < 16; ++i) {
+        items[i].iType = XUI_TOOLBAR_ITEM_BUTTON;
+        items[i].iState = XUI_TOOLBAR_ITEM_ENABLED;
+    }
+    CHECK(xuiToolbarSetItems(bar, items, 16) == XUI_OK);
+    CHECK(xuiToolbarGetMetrics(bar, &m) == XUI_OK);
+    m.iOrientation = vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL;
+    m.fItemWidth = m.fItemHeight = 22.3f;
+    m.fPaddingX = m.fPaddingY = 0;
+    CHECK(xuiToolbarSetMetrics(bar, &m) == XUI_OK);
+    CHECK(xuiWidgetSetRect(bar, (xui_rect_t){0, 0, vertical ? 40 : 357, vertical ? 357 : 40}) == XUI_OK);
+    /* The same 334.5 px edge must end button 14 and start button 15. */
+    xui_rect_t a = xuiToolbarGetItemRect(bar, 14), b = xuiToolbarGetItemRect(bar, 15);
+    CHECK(vertical ? a.fY + a.fH == b.fY : a.fX + a.fW == b.fX);
+    CHECK(xuiToolbarGetItemAt(bar, vertical ? 1 : 334, vertical ? 334 : 1) == 14);
+    CHECK(xuiToolbarGetItemAt(bar, vertical ? 1 : 335, vertical ? 335 : 1) == 15);
+
+    /* 5 * 33.4f is slightly above 167 in double precision. */
+    CHECK(xuiToolbarSetItems(bar, items, 5) == XUI_OK);
+    CHECK(xuiToolbarSetOverflow(bar, 1, 18, overflow_selected, NULL) == XUI_OK);
+    CHECK(xuiToolbarSetItemSize(bar, 33.4f, 33.4f, 6) == XUI_OK);
+    CHECK(xuiWidgetSetRect(bar, (xui_rect_t){0, 0, vertical ? 40 : 167, vertical ? 167 : 40}) == XUI_OK);
+    CHECK(xuiToolbarGetOverflowCount(bar) == 0);
+    CHECK(xuiToolbarSetItems(bar, items, 6) == XUI_OK);
+    for (int length = 185; length >= 184; --length) {
+        CHECK(xuiWidgetSetRect(bar, (xui_rect_t){0, 0, vertical ? 40 : length, vertical ? length : 40}) == XUI_OK);
+        CHECK(xuiToolbarGetOverflowFirst(bar) == (length == 185 ? 5 : 4));
+        CHECK(xuiToolbarGetItemAt(bar, vertical ? 1 : 166, vertical ? 166 : 1) == (length == 185 ? 4 : -1));
+    }
+}
 static void geometry(int odd, int offset, int vertical)
 {
     xui_test_recorder_t p;
@@ -298,6 +332,7 @@ static void geometry(int odd, int offset, int vertical)
     verify_layout(bar, &m, w, h, 0); verify_draw(c, bar, &m, -1);
     CHECK(xuiToolbarSetItemGroup(bar, 5, 1) == XUI_OK);
     verify_layout(bar, &m, w, h, 0); verify_draw(c, bar, &m, -1);
+    if (!odd && offset > 0) fractional_edges(bar, vertical);
     tracked = NULL; xuiDestroy(c);
     p.hooks.surfaceDestroy(&p.hooks, target);
     for (i = 0; i < 2; ++i) { p.hooks.surfaceDestroy(&p.hooks, icons[i]); icons[i] = NULL; }

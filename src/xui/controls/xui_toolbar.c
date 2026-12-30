@@ -551,8 +551,18 @@ static int __xuiToolbarRectFromDouble(double fX, double fY, double fW, double fH
 	fBottom = fY + fH;
 	if ( fRight < -fBound || fRight > fBound ||
 	     fBottom < -fBound || fBottom > fBound ) return XUI_ERROR_INVALID_ARGUMENT;
-	*pRect = xuiInternalRectFromFloatNearest((float)fX, (float)fY, (float)fW, (float)fH);
+	/* Round the shared endpoint once, before a narrowed origin can shift it. */
+	pRect->fX = xuiInternalSnapPixel((float)fX);
+	pRect->fY = xuiInternalSnapPixel((float)fY);
+	pRect->fW = xuiInternalSnapPixel((float)fRight) - pRect->fX;
+	pRect->fH = xuiInternalSnapPixel((float)fBottom) - pRect->fY;
 	return XUI_OK;
+}
+
+static int __xuiToolbarPastEdge(double fEnd, double fLimit)
+{
+	return fEnd > fLimit && (fEnd > XUI_LAYOUT_UNBOUNDED ||
+		xuiInternalSnapPixel((float)fEnd) > xuiInternalSnapPixel((float)fLimit));
 }
 
 static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData, const xui_toolbar_resolved_t* pResolved)
@@ -571,9 +581,7 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	double fCursor;
 	double fSize;
 	double fVisibleSize;
-	double fAxisSize;
 	double fOverflowSize;
-	double fItemsAxisSize;
 	int bVertical;
 	int bNeedsOverflow;
 	int bSelectionChanged;
@@ -614,18 +622,16 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	iOverflowFirst = -1;
 	iOverflowCount = 0;
 	bVertical = (pResolved->tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL);
-	fAxisSize = bVertical ? fInnerH : fInnerW;
-	fItemsAxisSize = __xuiToolbarItemsAxisSize(pData, pResolved);
+	fCursor = bVertical ? fInnerY : fInnerX;
+	fAxisEnd = bVertical ? (fInnerY + fInnerH) : (fInnerX + fInnerW);
 	bNeedsOverflow = pData->bOverflowEnabled && pData->iItemCount > 0 &&
-		fItemsAxisSize > fAxisSize;
+		__xuiToolbarPastEdge(fCursor + __xuiToolbarItemsAxisSize(pData, pResolved), fAxisEnd);
 	fOverflowSize = 0.0;
 	if ( bNeedsOverflow ) {
 		fOverflowSize = pResolved->tMetrics.fOverflowSize;
-		if ( fOverflowSize > fAxisSize ) fOverflowSize = fAxisSize;
+		if ( fOverflowSize > fAxisEnd - fCursor ) fOverflowSize = fAxisEnd - fCursor;
 	}
-	fAxisEnd = bVertical ? (fInnerY + fInnerH) : (fInnerX + fInnerW);
 	fLimit = fAxisEnd - fOverflowSize;
-	fCursor = bVertical ? fInnerY : fInnerX;
 	iPrevGroup = 0;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( (i > 0) &&
@@ -635,7 +641,7 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 		}
 		fSize = (double)__xuiToolbarItemSize(&pData->arrItems[i], pResolved);
 		if ( fSize < 1.0 ) fSize = 1.0;
-		if ( bNeedsOverflow && ((fCursor + fSize) > fLimit) ) {
+		if ( bNeedsOverflow && __xuiToolbarPastEdge(fCursor + fSize, fLimit) ) {
 			iOverflowFirst = i;
 			iOverflowCount = pData->iItemCount - i;
 			break;
@@ -663,9 +669,9 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	}
 	if ( iOverflowCount > 0 && fOverflowSize > 0.0 && fInnerW > 0.0 && fInnerH > 0.0 ) {
 		iRet = bVertical ?
-			__xuiToolbarRectFromDouble(fInnerX, fInnerY + fInnerH - fOverflowSize,
+			__xuiToolbarRectFromDouble(fInnerX, fLimit,
 				fInnerW, fOverflowSize, &tOverflowRect) :
-			__xuiToolbarRectFromDouble(fInnerX + fInnerW - fOverflowSize, fInnerY,
+			__xuiToolbarRectFromDouble(fLimit, fInnerY,
 				fOverflowSize, fInnerH, &tOverflowRect);
 		if ( iRet != XUI_OK ) return iRet;
 	}
