@@ -1060,29 +1060,24 @@ static int __xuiStylePropEqualExceptName(const xui_style_prop_t* pA, const xui_s
 	       __xuiStyleValueEqual(&pA->tValue, &pB->tValue);
 }
 
-static int __xuiStyleLongListIndex(const xui_style_prop_t* pProps, int iCount, const char* sName)
+static XUI_NOINLINE const xui_style_prop_t* __xuiStyleFindLongList(const xui_style_prop_t* pProps, int iCount, const char* sName)
 {
 	size_t iLength = strlen(sName);
 	for ( int i = 0; i < iCount; ++i ) {
-		if ( pProps[i].iNameLength == iLength && memcmp(pProps[i].sName, sName, iLength) == 0 ) return i;
+		if ( pProps[i].iNameLength == iLength && memcmp(pProps[i].sName, sName, iLength) == 0 ) return &pProps[i];
 	}
-	return -1;
-}
-
-static inline int __xuiStylePropIndex(const xui_style_prop_t* pProps, int iCount, const char* sName)
-{
-	/* Short lists cost less to scan directly than to measure the search key. */
-	if ( iCount > 4 ) return __xuiStyleLongListIndex(pProps, iCount, sName);
-	for ( int i = 0; i < iCount; ++i ) {
-		if ( strcmp(pProps[i].sName, sName) == 0 ) return i;
-	}
-	return -1;
+	return NULL;
 }
 
 static inline const xui_style_prop_t* __xuiStyleFindPropConst(const xui_style_prop_t* pProps, int iCount, const char* sName)
 {
-	int i = __xuiStylePropIndex(pProps, iCount, sName);
-	return i >= 0 ? &pProps[i] : NULL;
+	/* Short lists cost less to scan directly than to measure the search key. */
+	if ( iCount <= 0 ) return NULL;
+	if ( iCount > 4 ) return __xuiStyleFindLongList(pProps, iCount, sName);
+	for ( int i = 0; i < iCount; ++i ) {
+		if ( strcmp(pProps[i].sName, sName) == 0 ) return &pProps[i];
+	}
+	return NULL;
 }
 
 static uint32_t __xuiStyleHashBytes(uint32_t iHash, const void* pData, size_t iSize)
@@ -1150,10 +1145,8 @@ static int __xuiStyleBuilderUpsert(xui_context pContext, xui_style_prop_t** ppPr
 		xui_style_token_t* pToken = __xuiStyleFindToken(pContext, tProperty.tValue.sText);
 		if ( pToken != NULL ) tProperty.tValue = pToken->tValue;
 	}
-	int i = __xuiStylePropIndex(*ppProps, *pCount, pSrc->sName);
-	xui_style_prop_t* pProp;
-	if ( i >= 0 ) {
-		pProp = &(*ppProps)[i];
+	xui_style_prop_t* pProp = (xui_style_prop_t*)__xuiStyleFindPropConst(*ppProps, *pCount, pSrc->sName);
+	if ( pProp != NULL ) {
 		__xuiStylePropReset(pProp);
 	} else {
 		xui_style_prop_t* pNew = (xui_style_prop_t*)xrtRealloc(*ppProps, ((size_t)*pCount + 1) * sizeof(*pNew));
