@@ -20,8 +20,10 @@ static void xwork__recovery_call_entry_unit(xwork_recovery_call_entry *pEntry)
 
 static bool xwork__recovery_call_entry_copy(xwork_recovery_call_entry *pTarget,
                                             const xllm_pending_tool_call *pSource,
-                                            const xwork_agent *pAgent)
+                                            const xwork_agent *pAgent, xwork_error *pError)
 {
+    xwork_delivery Delivery;
+    xllm_tool_call Call = {0};
     const xwork_tool_entry *pTool;
     if (!pTarget || !pSource || !pAgent)
         return false;
@@ -39,6 +41,18 @@ static bool xwork__recovery_call_entry_copy(xwork_recovery_call_entry *pTarget,
     pTarget->tInfo.uSize = (uint32_t)sizeof(pTarget->tInfo);
     pTarget->tInfo.uAbiVersion = XWORK_ABI_VERSION;
     pTarget->tInfo.uTurn = pSource->uTurn;
+    pTarget->tInfo.uAssistantSequence = pSource->uAssistantSequence;
+    pTarget->tInfo.uIssuedWindow = pSource->uIssuedWindow;
+    Call.sId = pTarget->sToolCallId;
+    Call.sName = pTarget->sToolName;
+    Call.sArgumentsJson = pTarget->sArgumentsJson;
+    if (!xwork__delivery_init(pAgent, pTool, &Call, pSource->uTurn, pSource, &Delivery) ||
+        !xwork__receipt_present(pAgent, &Delivery, &pTarget->tInfo.bResultSaved, pError))
+    {
+        xwork__recovery_call_entry_unit(pTarget);
+        return false;
+    }
+    memcpy(pTarget->tInfo.sExecutionId, Delivery.Key, sizeof(Delivery.Key));
     pTarget->tInfo.uCatalogGeneration = pAgent->uToolRegistryGeneration;
     pTarget->tInfo.sToolCallId = pTarget->sToolCallId;
     pTarget->tInfo.sToolName = pTarget->sToolName;
@@ -84,8 +98,13 @@ static xwork_recovery_snapshot *xwork__recovery_snapshot_create_unlocked(xwork_a
             xworkRecoverySnapshotRelease(pSnapshot);
             return NULL;
         }
-        if (!xwork__recovery_call_entry_copy(&pSnapshot->pCalls[i], &tPending, pAgent))
-            goto oom;
+        if (!xwork__recovery_call_entry_copy(&pSnapshot->pCalls[i], &tPending, pAgent, pError))
+        {
+            if (!pError || pError->eCode == XWORK_ERROR_NONE)
+                goto oom;
+            xworkRecoverySnapshotRelease(pSnapshot);
+            return NULL;
+        }
         ++pSnapshot->iCallCount;
     }
     return pSnapshot;
@@ -147,6 +166,8 @@ bool xwork__resume_options_clone(xwork_resume_options *pTarget,
     size_t j;
     if (!pTarget || !ppOwnedDecisions || !pSource || pSource->uAbiVersion != XWORK_ABI_VERSION ||
         (size_t)pSource->uSize < sizeof(*pSource) ||
+        pSource->sStoppedBatch[64] || (pSource->sStoppedBatch[0] &&
+         strspn(pSource->sStoppedBatch, "0123456789abcdef") != 64u) ||
         (pSource->iDecisionCount && !pSource->pDecisions) || pSource->iDecisionCount > 4096u)
     {
         xwork__set_error(pError, XWORK_ERROR_INVALID_ARGUMENT,
@@ -162,14 +183,16 @@ bool xwork__resume_options_clone(xwork_resume_options *pTarget,
             goto oom;
     }
     xworkResumeOptionsInit(pTarget);
+    memcpy(pTarget->sStoppedBatch, pSource->sStoppedBatch, sizeof(pTarget->sStoppedBatch));
     pTarget->pDecisions = pCopy;
     for (i = 0u; i < pSource->iDecisionCount; ++i)
     {
         const xwork_recovery_decision *pDecision = &pSource->pDecisions[i];
         if (pDecision->uAbiVersion != XWORK_ABI_VERSION ||
             (size_t)pDecision->uSize < sizeof(*pDecision) || !pDecision->sToolCallId ||
-            !pDecision->sToolCallId[0] || pDecision->eAction < XWORK_RECOVERY_DEFAULT ||
-            pDecision->eAction > XWORK_RECOVERY_RECORD_UNCERTAIN)
+            !pDecision->sToolCallId[0] || !pDecision->sExecutionId[0] ||
+            pDecision->sExecutionId[64] || pDecision->eAction < XWORK_RECOVERY_DEFAULT ||
+            pDecision->eAction > XWORK_RECOVERY_RESTORE)
         {
             xwork__set_error(pError, XWORK_ERROR_INVALID_ARGUMENT,
                              "a recovery decision is invalid");
@@ -186,6 +209,7 @@ bool xwork__resume_options_clone(xwork_resume_options *pTarget,
         }
         xworkRecoveryDecisionInit(&pCopy[i]);
         pCopy[i].sToolCallId = xwork__strdup(pDecision->sToolCallId);
+        memcpy(pCopy[i].sExecutionId, pDecision->sExecutionId, sizeof(pCopy[i].sExecutionId));
         pCopy[i].eAction = pDecision->eAction;
         if (!pCopy[i].sToolCallId)
             goto oom;
@@ -256,15 +280,22 @@ bool xworkRecoverySnapshotAt(const xwork_recovery_snapshot *pSnapshot, size_t iI
     return true;
 }
 
-static bool xwork__recovery_decisions_valid(const xwork_resume_options *pOptions,
-                                            const xwork_recovery_snapshot *pSnapshot,
-                                            xwork_error *pError)
+bool xworkRecoverySnapshotValidate(const xwork_recovery_snapshot *pSnapshot,
+                                   const xwork_resume_options *pOptions, xwork_error *pError)
 {
     size_t i;
     size_t j;
+    xworkErrorInit(pError);
+    if (!pSnapshot)
+    {
+        xwork__set_error(pError, XWORK_ERROR_INVALID_ARGUMENT, "missing recovery snapshot");
+        return false;
+    }
     if (!pOptions)
         return true;
     if (pOptions->uAbiVersion != XWORK_ABI_VERSION || (size_t)pOptions->uSize < sizeof(*pOptions) ||
+        pOptions->sStoppedBatch[64] || (pOptions->sStoppedBatch[0] &&
+         strspn(pOptions->sStoppedBatch, "0123456789abcdef") != 64u) ||
         (pOptions->iDecisionCount && !pOptions->pDecisions) || pOptions->iDecisionCount > 4096u)
     {
         xwork__set_error(pError, XWORK_ERROR_INVALID_ARGUMENT,
@@ -277,8 +308,9 @@ static bool xwork__recovery_decisions_valid(const xwork_resume_options *pOptions
         bool bMatched = false;
         if (pDecision->uAbiVersion != XWORK_ABI_VERSION ||
             (size_t)pDecision->uSize < sizeof(*pDecision) || !pDecision->sToolCallId ||
-            !pDecision->sToolCallId[0] || pDecision->eAction < XWORK_RECOVERY_DEFAULT ||
-            pDecision->eAction > XWORK_RECOVERY_RECORD_UNCERTAIN)
+            !pDecision->sToolCallId[0] || !pDecision->sExecutionId[0] ||
+            pDecision->sExecutionId[64] || pDecision->eAction < XWORK_RECOVERY_DEFAULT ||
+            pDecision->eAction > XWORK_RECOVERY_RESTORE)
         {
             xwork__set_error(pError, XWORK_ERROR_INVALID_ARGUMENT,
                              "a recovery decision is invalid");
@@ -295,8 +327,15 @@ static bool xwork__recovery_decisions_valid(const xwork_resume_options *pOptions
         }
         for (j = 0u; j < pSnapshot->iCallCount; ++j)
         {
-            if (strcmp(pDecision->sToolCallId, pSnapshot->pCalls[j].sToolCallId) == 0)
+            if (strcmp(pDecision->sToolCallId, pSnapshot->pCalls[j].sToolCallId) == 0 &&
+                !memcmp(pDecision->sExecutionId, pSnapshot->pCalls[j].tInfo.sExecutionId,
+                        sizeof(pDecision->sExecutionId)))
             {
+                if (pDecision->eAction == XWORK_RECOVERY_RESTORE && !pSnapshot->pCalls[j].tInfo.bResultSaved)
+                {
+                    xwork__set_error(pError, XWORK_ERROR_RECOVERY_REQUIRED, "the inspected tool receipt is unavailable");
+                    return false;
+                }
                 bMatched = true;
                 break;
             }
@@ -304,7 +343,7 @@ static bool xwork__recovery_decisions_valid(const xwork_resume_options *pOptions
         if (!bMatched)
         {
             xwork__set_error(pError, XWORK_ERROR_INVALID_ARGUMENT,
-                             "a recovery decision does not match a pending tool-call ID");
+                             "a recovery decision does not match the current tool execution identity");
             return false;
         }
     }
@@ -327,6 +366,33 @@ static xwork_recovery_action xwork__recovery_decision_for(const xwork_resume_opt
     return XWORK_RECOVERY_DEFAULT;
 }
 
+/* A partially committed batch keeps its original width and order. Already
+ * sealed results are never re-budgeted, even after a host policy change. */
+static size_t xwork__recovery_budget(const xwork_agent *Agent,
+                                     const xwork_recovery_call_info *Info)
+{
+    size_t i = xllmSessionEntryCount(Agent->pSession);
+    while (i)
+    {
+        xllm_session_entry_view View = {0};
+        size_t j;
+        View.iSize = sizeof(View);
+        if (!xllmSessionEntryAt(Agent->pSession, --i, &View))
+            return 0u;
+        if (View.uSequence != Info->uAssistantSequence || !View.pMessage)
+            continue;
+        for (j = 0; j < View.pMessage->iToolCallCount; ++j)
+        {
+            const char *Id = View.pMessage->pToolCalls[j].sId;
+            if (Id && !strcmp(Id, Info->sToolCallId))
+                return xwork__result_budget(Agent, Info->sToolName, j,
+                                            View.pMessage->iToolCallCount);
+        }
+        break;
+    }
+    return 0u;
+}
+
 xwork_recovery_plan *xwork__recovery_plan_create(xwork_agent *pAgent,
                                                  const xwork_resume_options *pOptions,
                                                  xwork_error *pError)
@@ -337,7 +403,7 @@ xwork_recovery_plan *xwork__recovery_plan_create(xwork_agent *pAgent,
     pSnapshot = xwork__recovery_snapshot_create_unlocked(pAgent, pError);
     if (!pSnapshot)
         return NULL;
-    if (!xwork__recovery_decisions_valid(pOptions, pSnapshot, pError))
+    if (!xworkRecoverySnapshotValidate(pSnapshot, pOptions, pError))
     {
         xworkRecoverySnapshotRelease(pSnapshot);
         return NULL;
@@ -378,20 +444,32 @@ xwork_recovery_plan *xwork__recovery_plan_create(xwork_agent *pAgent,
         xwork_recovery_plan_entry *pEntry = &pPlan->pEntries[i];
         xwork_recovery_action eAction =
             xwork__recovery_decision_for(pOptions, pSnapshot->pCalls[i].sToolCallId);
-        xllm_pending_tool_call tPending;
-        tPending.uTurn = pSnapshot->pCalls[i].tInfo.uTurn;
-        tPending.sId = pSnapshot->pCalls[i].sToolCallId;
-        tPending.sName = pSnapshot->pCalls[i].sToolName;
-        tPending.sArgumentsJson = pSnapshot->pCalls[i].sArgumentsJson;
-        if (!xwork__recovery_call_entry_copy(&pEntry->tCall, &tPending, pAgent))
-            goto oom;
+        /* Transfer the exact inspected snapshot, including its receipt probe. */
+        pEntry->tCall = pSnapshot->pCalls[i];
+        memset(&pSnapshot->pCalls[i], 0, sizeof(pSnapshot->pCalls[i]));
         ++pPlan->iEntryCount;
+        if (pEntry->tCall.tInfo.bResultSaved && eAction != XWORK_RECOVERY_RECORD_UNCERTAIN)
+        {
+            eAction = XWORK_RECOVERY_RESTORE;
+            pEntry->bAutomatic = true;
+        }
         if (eAction == XWORK_RECOVERY_DEFAULT && pEntry->tCall.tInfo.bAutomaticRetrySafe)
         {
             eAction = XWORK_RECOVERY_RETRY;
             pEntry->bAutomatic = true;
         }
         pEntry->eAction = eAction;
+        if (eAction == XWORK_RECOVERY_RETRY)
+        {
+            pEntry->iInlineBytes = xwork__recovery_budget(pAgent, &pEntry->tCall.tInfo);
+            if (!pEntry->iInlineBytes)
+            {
+                xwork__set_error(pError, XWORK_ERROR_LIMIT, "insufficient recovery result budget");
+                xworkRecoverySnapshotRelease(pSnapshot);
+                xwork__recovery_plan_destroy(pPlan);
+                return NULL;
+            }
+        }
         if (eAction == XWORK_RECOVERY_DEFAULT)
         {
             xwork_event tEvent;
@@ -402,6 +480,8 @@ xwork_recovery_plan *xwork__recovery_plan_create(xwork_agent *pAgent,
             xwork__set_error(pError, XWORK_ERROR_RECOVERY_REQUIRED, sMessage);
             memset(&tEvent, 0, sizeof(tEvent));
             tEvent.eKind = XWORK_EVENT_RECOVERY_REQUIRED;
+            memcpy(tEvent.sExecutionId, pEntry->tCall.tInfo.sExecutionId,
+                   sizeof(tEvent.sExecutionId));
             tEvent.uAgentTurn = pEntry->tCall.tInfo.uTurn;
             tEvent.sText = pError ? pError->sMessage : sMessage;
             tEvent.iTextLength = strlen(tEvent.sText);

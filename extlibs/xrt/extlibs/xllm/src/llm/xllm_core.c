@@ -325,6 +325,18 @@ void xllm__copy_view(char *sDst, size_t iCap, xstrview tValue)
     sDst[iCopy] = 0;
 }
 
+bool xllmErrorIsContextLimit(const xllm_error *error)
+{
+    if (!error || error->eCode == XLLM_ERROR_CANCELLED || error->eCode == XLLM_ERROR_TIMEOUT ||
+        error->eCode == XLLM_ERROR_OUTPUT_LIMIT || error->eCode == XLLM_ERROR_TOOL_ARGUMENTS ||
+        error->tDiagnostics.bModelDataDelivered)
+        return false;
+    return (error->eCode == XLLM_ERROR_LIMIT && !strcmp(error->sProviderCode, "request_too_large")) ||
+           error->iHttpStatus == 413 || !strcmp(error->sProviderCode, "context_length_exceeded") ||
+           !strcmp(error->sProviderCode, "model_context_window_exceeded") ||
+           !strcmp(error->sProviderCode, "context_limit") || !strcmp(error->sProviderCode, "1261");
+}
+
 void xllmErrorInit(xllm_error *pError)
 {
     if (pError)
@@ -356,6 +368,7 @@ static xllm_error_domain xllm__error_default_domain(xllm_error_code eCode)
     case XLLM_ERROR_OUTPUT_LIMIT:
     case XLLM_ERROR_PROTOCOL:
     case XLLM_ERROR_PARSE:
+    case XLLM_ERROR_TOOL_ARGUMENTS:
         return XLLM_ERROR_DOMAIN_PARSER;
     case XLLM_ERROR_HOOK:
         return XLLM_ERROR_DOMAIN_HOOK;
@@ -389,6 +402,7 @@ static xllm_error_stage xllm__error_default_stage(xllm_error_code eCode)
     case XLLM_ERROR_OUTPUT_LIMIT:
     case XLLM_ERROR_PROTOCOL:
     case XLLM_ERROR_PARSE:
+    case XLLM_ERROR_TOOL_ARGUMENTS:
         return XLLM_ERROR_STAGE_PARSE;
     case XLLM_ERROR_HOOK:
         return XLLM_ERROR_STAGE_HOOK;
@@ -422,6 +436,7 @@ static const char *xllm__error_default_operation(xllm_error_code eCode)
     case XLLM_ERROR_OUTPUT_LIMIT:
     case XLLM_ERROR_PROTOCOL:
     case XLLM_ERROR_PARSE:
+    case XLLM_ERROR_TOOL_ARGUMENTS:
         return "parse-response";
     case XLLM_ERROR_HOOK:
         return "host-hook";
@@ -520,6 +535,8 @@ const char *xllmErrorCodeName(xllm_error_code eCode)
         return "incomplete_response";
     case XLLM_ERROR_OUTPUT_LIMIT:
         return "output_limit";
+    case XLLM_ERROR_TOOL_ARGUMENTS:
+        return "invalid_tool_arguments";
     case XLLM_ERROR_PARSE:
         return "parse";
     case XLLM_ERROR_LIMIT:
@@ -601,6 +618,8 @@ const char *xllmFinishReasonName(xllm_finish eFinish)
     {
     case XLLM_FINISH_STOP:
         return "stop";
+    case XLLM_FINISH_CONTEXT_LIMIT:
+        return "context_limit";
     case XLLM_FINISH_LENGTH:
         return "length";
     case XLLM_FINISH_TOOL_CALLS:
@@ -620,7 +639,8 @@ bool xllmErrorRetryable(const xllm_error *pError)
 {
     int32_t iHttpStatus;
     bool bSafeToRepeat;
-    if (!pError || pError->eCode == XLLM_ERROR_NONE || pError->tDiagnostics.bModelDataDelivered)
+    if (!pError || pError->eCode == XLLM_ERROR_NONE || pError->eCode == XLLM_ERROR_TOOL_ARGUMENTS ||
+        pError->tDiagnostics.bModelDataDelivered)
     {
         return false;
     }
@@ -633,13 +653,24 @@ bool xllmErrorRetryable(const xllm_error *pError)
     {
         return false;
     }
-    /* Provider policy code 1313 requires an explicit account-side review.
-       Retrying it as a transient 429 only creates avoidable traffic. */
-    if (strcmp(pError->sProviderCode, "1313") == 0)
-    {
+    /* Structured refusals take precedence over a generic rate-limit
+     * envelope. Never classify by matching prose in a provider message. */
+    const char *code = pError->sProviderCode;
+    const char *type = pError->sProviderType;
+    if (!strcmp(code, "1313") || !strcmp(code, "insufficient_quota") ||
+        !strcmp(type, "insufficient_quota") || !strcmp(code, "quota_exceeded") ||
+        !strcmp(type, "quota_exceeded"))
         return false;
-    }
     iHttpStatus = pError->iHttpStatus;
+    /* A stream can reject a request after returning HTTP 200. This same
+     * decision is used by the single-attempt diagnostics and by xwork. */
+    if (pError->eCode == XLLM_ERROR_UPSTREAM &&
+        (!iHttpStatus || (iHttpStatus >= 200 && iHttpStatus < 300))) {
+        const char *tag = *code ? code : type;
+        return !strcmp(tag, "rate_limit_error") || !strcmp(tag, "rate_limit_exceeded") ||
+               !strcmp(tag, "overloaded_error") || !strcmp(tag, "server_error") ||
+               !strcmp(tag, "internal_server_error") || !strcmp(tag, "service_unavailable");
+    }
     if (iHttpStatus == 408 || iHttpStatus == 409 || iHttpStatus == 425 || iHttpStatus == 429 ||
         iHttpStatus == 500 || iHttpStatus == 502 || iHttpStatus == 503 || iHttpStatus == 504)
     {

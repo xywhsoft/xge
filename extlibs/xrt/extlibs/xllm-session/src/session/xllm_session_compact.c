@@ -133,147 +133,127 @@ bool xllm_session__turn_is_safe(const xllm_session *pSession, uint64_t uTurn)
     return true;
 }
 
-/* A cut after uThrough is pair-complete when no tool result <= uThrough answers
- * a tool call > uThrough and vice versa. */
-bool xllm_session__plan_pair_safe(const xllm_session *pSession, uint64_t uThrough)
+/* Build the safe boundaries for one pass. Entries have increasing sequence
+ * numbers. A matched pair excludes [first,last), an unresolved call excludes
+ * [first,end). A prefix maximum merges overlapping ranges, including batches
+ * whose results arrive out of order. Never retain borrowed IDs across hooks. */
+typedef struct xllm_session_pair_ref
 {
-    size_t i;
-    if (!pSession)
-    {
-        return false;
-    }
-    for (i = 0u; i < pSession->iEntryCount; ++i)
-    {
-        const xllm_session_entry *pEntry = &pSession->pEntries[i];
-        size_t j;
-        if (pEntry->tMessage.eRole != XLLM_ROLE_ASSISTANT)
-            continue;
-        for (j = 0u; j < pEntry->tMessage.iToolCallCount; ++j)
-        {
-            const char *sId = pEntry->tMessage.pToolCalls[j].sId;
-            bool bCallSide = pEntry->uSequence <= uThrough;
-            size_t iResults = 0u;
-            size_t k;
-            if (!sId || !sId[0])
-            {
-                return false;
-            }
-            for (k = 0u; k < pSession->iEntryCount; ++k)
-            {
-                const xllm_session_entry *pTool = &pSession->pEntries[k];
-                if (pTool->uTurn != pEntry->uTurn || pTool->tMessage.eRole != XLLM_ROLE_TOOL ||
-                    !pTool->tMessage.sToolCallId || strcmp(pTool->tMessage.sToolCallId, sId) != 0)
-                    continue;
-                ++iResults;
-                if ((pTool->uSequence <= uThrough) != bCallSide)
-                {
-                    return false;
-                }
-            }
-            if (iResults > 1u || (bCallSide && iResults != 1u))
-            {
-                return false;
-            }
-        }
-    }
-    /* Fail closed for orphan results even if a malformed ledger reached this
-     * defensive boundary from an older host. */
-    for (i = 0u; i < pSession->iEntryCount; ++i)
-    {
-        const xllm_session_entry *pTool = &pSession->pEntries[i];
-        size_t iCalls = 0u;
-        size_t k;
-        if (pTool->tMessage.eRole != XLLM_ROLE_TOOL || !pTool->tMessage.sToolCallId ||
-            !pTool->tMessage.sToolCallId[0])
-        {
-            continue;
-        }
-        for (k = 0u; k < pSession->iEntryCount; ++k)
-        {
-            const xllm_session_entry *pCallEntry = &pSession->pEntries[k];
-            size_t j;
-            if (pCallEntry->uTurn != pTool->uTurn ||
-                pCallEntry->tMessage.eRole != XLLM_ROLE_ASSISTANT)
-            {
-                continue;
-            }
-            for (j = 0u; j < pCallEntry->tMessage.iToolCallCount; ++j)
-            {
-                const char *sId = pCallEntry->tMessage.pToolCalls[j].sId;
-                if (sId && strcmp(sId, pTool->tMessage.sToolCallId) == 0)
-                {
-                    ++iCalls;
-                }
-            }
-        }
-        if (iCalls != 1u)
-        {
-            return false;
-        }
-    }
-    return true;
+    uint64_t uTurn;
+    const char *sId;
+    size_t iEntry;
+    bool bResult;
+} xllm_session_pair_ref;
+
+static int xllm_session__pair_compare(const void *a, const void *b)
+{
+    const xllm_session_pair_ref *p = a, *q = b;
+    if (p->uTurn != q->uTurn)
+        return p->uTurn < q->uTurn ? -1 : 1;
+    return strcmp(p->sId, q->sId);
 }
 
-/* Shrink uThrough (candidates shrink, tail grows) until the cut no longer
- * splits an assistant tool call from its result. Returns 0 when nothing
- * pair-safe remains above uFloor. */
+static size_t *xllm_session__pair_limits(const xllm_session *pSession, bool keepSources)
+{
+    size_t n = pSession->iEntryCount, count = 0u;
+    xllm_session_pair_ref *refs = NULL;
+    size_t *limits = NULL;
+    for (size_t i = 0u; i < n; ++i)
+    {
+        const xllm_session_entry *e = &pSession->pEntries[i];
+        size_t add = e->tMessage.eRole == XLLM_ROLE_ASSISTANT ? e->tMessage.iToolCallCount :
+                     (e->tMessage.eRole == XLLM_ROLE_TOOL && e->tMessage.sToolCallId &&
+                      e->tMessage.sToolCallId[0] ? 1u : 0u);
+        if ((i && e->uSequence <= pSession->pEntries[i-1u].uSequence) || add > SIZE_MAX-count)
+            return NULL;
+        count += add;
+    }
+    limits = (size_t *)xllm_session__calloc(n ? n : 1u, sizeof(*limits));
+    if (!limits || !count)
+        return limits;
+    refs = (xllm_session_pair_ref *)xllm_session__calloc(count, sizeof(*refs));
+    if (!refs)
+        goto invalid;
+    size_t pos = 0u;
+    for (size_t i = 0u; i < n; ++i)
+    {
+        const xllm_session_entry *e = &pSession->pEntries[i];
+        if (e->pResultRef && e->pResultRef->uBaseSequence)
+        {
+            size_t base = xllm_session__reference_index(pSession, e->pResultRef->uBaseSequence);
+            if (base >= i)
+                goto invalid;
+            if (keepSources && limits[base] < i)
+                limits[base] = i;
+        }
+        if (e->tMessage.eRole == XLLM_ROLE_ASSISTANT)
+        {
+            for (size_t j = 0u; j < e->tMessage.iToolCallCount; ++j)
+            {
+                const char *id = e->tMessage.pToolCalls[j].sId;
+                if (!id || !id[0])
+                    goto invalid;
+                refs[pos++] = (xllm_session_pair_ref){e->uTurn, id, i, false};
+            }
+        }
+        else if (e->tMessage.eRole == XLLM_ROLE_TOOL && e->tMessage.sToolCallId && e->tMessage.sToolCallId[0])
+            refs[pos++] = (xllm_session_pair_ref){e->uTurn, e->tMessage.sToolCallId, i, true};
+    }
+    qsort(refs, count, sizeof(*refs), xllm_session__pair_compare);
+    for (size_t i = 0u; i < count; )
+    {
+        size_t end = i, results = 0u, first = n, last = 0u;
+        do
+        {
+            const xllm_session_pair_ref *r = &refs[end++];
+            if (r->bResult) ++results;
+            if (r->iEntry < first) first = r->iEntry;
+            if (r->iEntry > last) last = r->iEntry;
+        } while (end < count && !xllm_session__pair_compare(&refs[i], &refs[end]));
+        /* Each result must have exactly one matching call, and vice versa
+         * except for pending calls which may only stay in the live tail. */
+        if (results && (results != 1u || end-i != 2u))
+            goto invalid;
+        if (!results) last = n;
+        if (limits[first] < last) limits[first] = last;
+        i = end;
+    }
+    free(refs);
+    for (size_t i = 1u; i < n; ++i)
+        if (limits[i] < limits[i-1u]) limits[i] = limits[i-1u];
+    return limits;
+invalid:
+    free(refs);
+    free(limits);
+    return NULL;
+}
+
+bool xllm_session__plan_pair_safe(const xllm_session *pSession, uint64_t uThrough)
+{
+    if (!pSession) return false;
+    size_t *limits = xllm_session__pair_limits(pSession, false);
+    if (!limits) return false;
+    size_t i = pSession->iEntryCount;
+    while (i && pSession->pEntries[i-1u].uSequence > uThrough) --i;
+    bool safe = !i || limits[i-1u] < i;
+    free(limits);
+    return safe;
+}
+
 static uint64_t xllm_session__pair_fix(const xllm_session *pSession, uint64_t uThrough,
                                        uint64_t uFloor)
 {
-    while (uThrough > uFloor)
+    size_t *limits = xllm_session__pair_limits(pSession, true);
+    if (!limits) return 0u;
+    for (size_t i = pSession->iEntryCount; i && uThrough > uFloor; --i)
     {
-        uint64_t uMinOffending = UINT64_MAX;
-        size_t i;
-        for (i = 0u; i < pSession->iEntryCount; ++i)
-        {
-            const xllm_session_entry *pEntry = &pSession->pEntries[i];
-            size_t j;
-            if (pEntry->tMessage.eRole != XLLM_ROLE_ASSISTANT || pEntry->uSequence > uThrough)
-                continue;
-            for (j = 0u; j < pEntry->tMessage.iToolCallCount; ++j)
-            {
-                const char *sId = pEntry->tMessage.pToolCalls[j].sId;
-                bool bResolved = false;
-                size_t k;
-                if (!sId || !sId[0])
-                {
-                    if (pEntry->uSequence < uMinOffending)
-                    {
-                        uMinOffending = pEntry->uSequence;
-                    }
-                    continue;
-                }
-                for (k = 0u; k < pSession->iEntryCount; ++k)
-                {
-                    const xllm_session_entry *pTool = &pSession->pEntries[k];
-                    if (pTool->uTurn != pEntry->uTurn || pTool->tMessage.eRole != XLLM_ROLE_TOOL ||
-                        !pTool->tMessage.sToolCallId ||
-                        strcmp(pTool->tMessage.sToolCallId, sId) != 0)
-                        continue;
-                    bResolved = true;
-                    if (pTool->uSequence <= uThrough)
-                    {
-                        continue;
-                    }
-                    /* this call sits in the candidates while its result is in the tail */
-                    if (pEntry->uSequence < uMinOffending)
-                    {
-                        uMinOffending = pEntry->uSequence;
-                    }
-                }
-                if (!bResolved && pEntry->uSequence < uMinOffending)
-                {
-                    uMinOffending = pEntry->uSequence;
-                }
-            }
-        }
-        if (uMinOffending == UINT64_MAX)
-        {
-            return uThrough;
-        }
-        uThrough = uMinOffending - 1u; /* push the call out to the tail */
+        uint64_t seq = pSession->pEntries[i-1u].uSequence;
+        if (seq > uThrough) continue;
+        if (limits[i-1u] < i) break;
+        uThrough = seq ? seq-1u : 0u;
     }
-    return 0u;
+    free(limits);
+    return uThrough > uFloor ? uThrough : 0u;
 }
 
 /* ------------------------------------------------------------------ */
@@ -310,7 +290,7 @@ uint64_t xllm_session__tail_cut(const xllm_session *pSession, uint64_t uKeepToke
         {
             break;
         }
-        uTotal += pEntry->uEstimatedTokens;
+        uTotal += xllm_session__render_cost(pSession, pEntry);
         k = i - 1u;
     }
     /* Snap the boundary forward to the first entry of its turn so the tail
@@ -383,7 +363,7 @@ static uint64_t xllm_session__split_prefix(const xllm_session *pSession, uint64_
         {
             break;
         }
-        uTurnTokens += pEntry->uEstimatedTokens;
+        uTurnTokens += xllm_session__render_cost(pSession, pEntry);
     }
     if (uTurnTokens <= uKeep || uKeep == 0u)
     {
@@ -397,7 +377,7 @@ static uint64_t xllm_session__split_prefix(const xllm_session *pSession, uint64_
         {
             continue;
         }
-        uSuffixTokens += pEntry->uEstimatedTokens;
+        uSuffixTokens += xllm_session__render_cost(pSession, pEntry);
         if (uSuffixTokens >= uKeep)
         {
             break;
@@ -410,6 +390,9 @@ static uint64_t xllm_session__split_prefix(const xllm_session *pSession, uint64_
     } /* prefix would be empty */
     /* Pi rule: the prefix ends on an assistant entry, never between a tool
      * call and its result (pair-completeness checked per candidate). */
+    size_t *limits = xllm_session__pair_limits(pSession, true);
+    if (!limits) return 0u;
+    uint64_t prefix = 0u;
     for (i = iSuffixStart - 1u; i > iFirst; --i)
     {
         const xllm_session_entry *pEntry = &pSession->pEntries[i];
@@ -417,21 +400,20 @@ static uint64_t xllm_session__split_prefix(const xllm_session *pSession, uint64_
         {
             continue;
         }
-        if (!xllm_session__plan_pair_safe(pSession, pEntry->uSequence))
+        if (limits[i] <= i)
         {
-            continue;
+            prefix = pEntry->uSequence;
+            break;
         }
-        return pEntry->uSequence;
     }
-    return 0u;
+    free(limits);
+    return prefix;
 }
 
 static bool xllm_session__default_plan(xllm_session *pSession, uint64_t uPrevThrough,
                                        xllm_compaction_plan *pPlan, void *pUserData)
 {
-    uint64_t uFloor = pSession->uCompactedThrough > pSession->uTailFloor
-                          ? pSession->uCompactedThrough
-                          : pSession->uTailFloor;
+    uint64_t uFloor = pSession->uCompactedThrough;
     uint64_t uThrough =
         xllm_session__tail_cut(pSession, pSession->tConfig.uKeepRecentTokens, uFloor);
     (void)pUserData;
@@ -573,8 +555,9 @@ char *xllm_session__serialize_candidates(const xllm_session *pSession, uint64_t 
                              xllm_session__buf_cstr(&tBuf, pEntry->tMessage.sToolCallId)
                        : true) &&
                   xllm_session__buf_cstr(&tBuf, "]: ") &&
+                  xllm_session__append_source(&tBuf, xllm_session__carried_source(pSession, pEntry)) &&
                   xllm_session__serialize_body(&tBuf, &pEntry->tMessage,
-                                                pSession->tConfig.uToolResultCapBytes) &&
+                                                0u) &&
                   xllm_session__buf_cstr(&tBuf, "\n");
             break;
         }
@@ -712,7 +695,7 @@ static void xllm_session__quality_of(xllm_session *pSession, const char *sSummar
     pQuality->uPresentSections = uPresent;
     pQuality->uMissingSections = uRequired & ~uPresent;
     pQuality->bAccepted = sSummary != NULL && sSummary[0] != '\0' &&
-                          pQuality->uSummaryBytes <= pQuality->uMaximumSummaryBytes &&
+                          (!pQuality->uMaximumSummaryBytes || pQuality->uSummaryBytes <= pQuality->uMaximumSummaryBytes) &&
                           pQuality->uMissingSections == 0u;
 }
 
@@ -735,24 +718,12 @@ static bool xllm_session__default_evaluate(xllm_session *pSession, const char *s
 /* The default ops table: each entry is the Pi implementation stage.    */
 /* ------------------------------------------------------------------ */
 
-static xllm_compact_decision xllm_session__default_should_compact(xllm_session *pSession,
-                                                                  const xllm_session_stats *pStats,
-                                                                  void *pUserData)
-{
-    (void)pSession;
-    (void)pUserData;
-    return pStats && pStats->ePressure >= XLLM_SESSION_PRESSURE_COMPACT ? XLLM_COMPACT_YES
-                                                                        : XLLM_COMPACT_NO;
-}
-
 const xllm_compaction_ops *xllmSessionDefaultCompactionOps(void)
 {
     static const xllm_compaction_ops tDefault = {
-        xllm_session__default_should_compact,
         xllm_session__default_plan,
         xllm_session__default_serialize,
         xllm_session__default_build_prompt,
-        NULL, /* pSummarize: the easy layer falls back to the bound client */
         xllm_session__default_evaluate,
         NULL, /* pOnCommitted: observation only */
         NULL, /* pUserData */
@@ -828,20 +799,6 @@ static bool xllm_session__ops_build_prompt(xllm_session *pSession, const char *s
     return bOk;
 }
 
-static xllm_compact_decision xllm_session__ops_should(xllm_session *pSession,
-                                                      const xllm_session_stats *pStats)
-{
-    xllm_compact_decision eDecision;
-    if (!xllm_session__hook_enter(pSession, NULL, "ops.should_compact"))
-    {
-        return XLLM_COMPACT_NO;
-    }
-    eDecision = XLLM_SESSION_OPS(pSession, pShouldCompact)(pSession, pStats,
-                                                           XLLM_SESSION_OPS_DATA(pSession));
-    xllm_session__hook_leave(pSession);
-    return eDecision;
-}
-
 static bool xllm_session__ops_evaluate(xllm_session *pSession, const char *sSummary,
                                        xllm_compaction_quality *pQuality, xllm_error *pError)
 {
@@ -856,24 +813,6 @@ static bool xllm_session__ops_evaluate(xllm_session *pSession, const char *sSumm
     return bOk;
 }
 
-static bool xllm_session__ops_summarize(xllm_session *pSession, const char *sPrompt,
-                                        char **psSummary, xllm_usage *pUsage, xllm_error *pError)
-{
-    bool bOk;
-    if (!xllm_session__hook_enter(pSession, pError, "ops.summarize"))
-    {
-        return false;
-    }
-    bOk =
-        pSession->pOps->pSummarize(pSession, sPrompt, psSummary, pUsage, pSession->pOps->pUserData);
-    xllm_session__hook_leave(pSession);
-    return bOk;
-}
-
-/* ------------------------------------------------------------------ */
-/* Two-phase transaction (v2 API shape, ops-driven inside)              */
-/* ------------------------------------------------------------------ */
-
 static void xllm_session__compaction_no_prefix(xllm_error *pError)
 {
     xllm_session__error(pError, XLLM_ERROR_PROTOCOL, "no completed prefix is safe to compact yet");
@@ -882,19 +821,86 @@ static void xllm_session__compaction_no_prefix(xllm_error *pError)
                  "%s", XLLM_SESSION_COMPACTION_NO_PREFIX);
 }
 
+/* The prefix request contains the original messages. Score every legal cut
+ * in one walk after indexing the tool pairs. A source remains in the suffix
+ * cost until its LAST reference crosses the cut, even across checkpoints. */
+static bool xllm_session__budget_plan(xllm_session *s, const xllm_session_stats *stats,
+    uint64_t budget, xllm_compaction_plan *plan, uint64_t *projected, xllm_error *error)
+{
+    size_t *limits = xllm_session__pair_limits(s, false);
+    if (!limits) {
+        xllm_session__error(error, XLLM_ERROR_PROTOCOL, "cannot index compaction tool pairs");
+        return false;
+    }
+    const xllm_session_entry *system = xllm_session__latest_pinned_system(s);
+    const xllm_session_entry *user = xllm_session__latest_user(s);
+    uint64_t fixed = xllmEstimateTextTokens(xllm_session__style(s)->sInstruction);
+    uint64_t summary = s->sSummary ? xllmEstimateMessageTokens(&s->tSummaryMessage) : 0;
+    uint64_t retained = stats->uActiveTokens - summary, tail = 0, input = 0;
+    uint64_t best = UINT64_MAX, through = 0;
+    unsigned bestRank = 0;
+    bool over = false;
+    fixed += summary;
+    if (user && user->uSequence <= s->uCompactedThrough) fixed += user->uEstimatedTokens;
+    for (size_t i = 0; i < s->iEntryCount; ++i) {
+        const xllm_session_entry *e = &s->pEntries[i];
+        if (!xllm_session__entry_is_rendered(s, e, system)) continue;
+        if (e->uFlags & XLLM_SESSION_ENTRY_PINNED) fixed += e->uEstimatedTokens;
+        else tail += e->uEstimatedTokens;
+    }
+    for (size_t i = 0; i < s->iEntryCount; ++i) {
+        const xllm_session_entry *e = &s->pEntries[i];
+        if (e->uSequence <= s->uCompactedThrough || (e->uFlags & XLLM_SESSION_ENTRY_PINNED)) continue;
+        input += xllm_session__render_cost(s, e);
+        tail -= e->uEstimatedTokens;
+        if (e != user) retained -= e->uEstimatedTokens;
+        if (e->pResultRef && e->pResultRef->uBaseSequence) {
+            size_t b = xllm_session__reference_index(s, e->pResultRef->uBaseSequence);
+            if (s->pEntries[b].iSourceLink == i+1u)
+                retained -= s->pEntries[b].uEstimatedTokens + 32u;
+        } else if (e->iSourceLink) {
+            retained += e->uEstimatedTokens + 32u;
+        }
+        if (!tail || limits[i] > i || e == user) continue;
+        bool whole = i+1u < s->iEntryCount && s->pEntries[i+1u].uTurn != e->uTurn;
+        if (e->tMessage.eRole == XLLM_ROLE_USER && !whole) continue;
+        if (fixed > budget || input > budget-fixed) { over = true; break; }
+        /* Respect the recent tail. Prefer whole turns once the projected
+         * request is below half the input budget; otherwise maximize relief. */
+        unsigned rank = (tail >= s->tConfig.uKeepRecentTokens ? 4u : 0u) + 1u;
+        if (retained <= stats->uInputBudgetTokens/2u && whole) ++rank;
+        if (rank > bestRank || (rank == bestRank && retained < best)) {
+            through = e->uSequence;
+            best = retained;
+            bestRank = rank;
+        }
+    }
+    free(limits);
+    if (!through) {
+        if (over) xllm_session__error(error, XLLM_ERROR_LIMIT,
+            "no complete compaction prefix fits the summary input budget");
+        else xllm_session__compaction_no_prefix(error);
+        return false;
+    }
+    plan->uThroughSequence = through;
+    if (bestRank >= 5u) *projected = best;
+    return true;
+}
+
 xllm_compaction *xllmSessionPrepareCompaction(xllm_session *pSession, bool bForce,
                                               xllm_error *pError)
 {
     return xllmSessionPrepareCompactionWithBudget(pSession, bForce, 0u, pError);
 }
 
-xllm_compaction *xllmSessionPrepareCompactionWithBudget(xllm_session *pSession, bool bForce,
+static xllm_compaction *xllm_session__prepare(xllm_session *pSession, bool bForce, bool prefix,
                                                         uint64_t uPromptBudgetTokens,
                                                         xllm_error *pError)
 {
     xllm_session_stats tStats;
     xllm_compaction *pCompaction = NULL;
     xllm_compaction_plan tPlan = {0};
+    uint64_t estimate=0, projected=UINT64_MAX;
     char *sCandidates = NULL;
     char *sPrompt = NULL;
     if (pError)
@@ -910,7 +916,21 @@ xllm_compaction *xllmSessionPrepareCompactionWithBudget(xllm_session *pSession, 
         xllm_session__error(pError, XLLM_ERROR_INVALID_ARGUMENT, "session is required");
         return NULL;
     }
-    if (pSession->uCompactionCount == UINT64_MAX || pSession->uSummaryGeneration == UINT32_MAX) {
+    if (pSession->pOps && ((pSession->pOps->pSerialize &&
+        pSession->pOps->pSerialize!=xllm_session__default_serialize) ||
+        (pSession->pOps->pBuildPrompt && pSession->pOps->pBuildPrompt!=xllm_session__default_build_prompt)))
+        prefix=false;
+    if (!prefix && pSession->tSummaryMessage.sNative) {
+        xllm_session__error(pError,XLLM_ERROR_INVALID_ARGUMENT,"opaque history requires prefix compaction");
+        return NULL;
+    }
+    if (pSession->bDeferredCompaction && pSession->uDeferredWindow == pSession->uRenderGeneration &&
+        !bForce && tStats.ePressure != XLLM_SESSION_PRESSURE_OVERFLOW) {
+        xllm_session__compaction_no_prefix(pError);
+        return NULL;
+    }
+    if (pSession->uCompactionCount == UINT64_MAX || pSession->uSummaryGeneration == UINT32_MAX ||
+        pSession->uRenderGeneration == UINT64_MAX) {
         xllm_session__error(pError, XLLM_ERROR_LIMIT, "compaction counter is exhausted");
         return NULL;
     }
@@ -931,14 +951,22 @@ xllm_compaction *xllmSessionPrepareCompactionWithBudget(xllm_session *pSession, 
                             "compaction threshold has not been reached");
         return NULL;
     }
-    if (!xllm_session__ops_plan(pSession, pSession->uCompactedThrough, &tPlan, pError))
+    uint64_t uBudget = xllm_session__input_budget(pSession);
+    if (uPromptBudgetTokens && uPromptBudgetTokens < uBudget) uBudget = uPromptBudgetTokens;
+    bool measured = prefix && (!pSession->pOps || !pSession->pOps->pPlan ||
+                               pSession->pOps->pPlan == xllm_session__default_plan);
+    if (measured) {
+        if (!xllm_session__budget_plan(pSession, &tStats, uBudget, &tPlan, &projected, pError))
+            return NULL;
+    }
+    else if (!xllm_session__ops_plan(pSession, pSession->uCompactedThrough, &tPlan, pError))
     {
         /* A provider rejection can arrive below our estimated threshold. In
          * forced recovery the default keep-recent target is a preference, not
          * a prohibition on compacting an otherwise complete safe prefix. */
         bool bDefault = !pSession->pOps || !pSession->pOps->pPlan ||
             pSession->pOps->pPlan == xllm_session__default_plan;
-        uint64_t uFloor = pSession->uCompactedThrough > pSession->uTailFloor ? pSession->uCompactedThrough : pSession->uTailFloor;
+        uint64_t uFloor = pSession->uCompactedThrough;
         uint64_t uLastUser = 0u;
         for (size_t i=0u; i<pSession->iEntryCount; ++i)
             if (pSession->pEntries[i].tMessage.eRole==XLLM_ROLE_USER &&
@@ -946,6 +974,12 @@ xllm_compaction *xllmSessionPrepareCompactionWithBudget(xllm_session *pSession, 
         if ((bForce || tStats.ePressure>=XLLM_SESSION_PRESSURE_COMPACT) && bDefault)
         {
             tPlan.uThroughSequence=0u; tPlan.uPrefixThroughSequence=0u;
+            size_t *limits = xllm_session__pair_limits(pSession, false);
+            if (!limits)
+            {
+                xllm_session__error(pError, XLLM_ERROR_PROTOCOL, "cannot index compaction tool pairs");
+                return NULL;
+            }
             /* Prefer keeping the newest user request verbatim. If the entire
              * task is one long turn, retain its newest complete tail instead. */
             for (unsigned pass=0u; pass<2u && !tPlan.uThroughSequence; ++pass)
@@ -957,10 +991,11 @@ xllm_compaction *xllmSessionPrepareCompactionWithBudget(xllm_session *pSession, 
                     if (pEntry->uSequence<=uFloor || pEntry->uSequence>=uCeiling ||
                         (pEntry->uFlags&XLLM_SESSION_ENTRY_PINNED) ||
                         (pEntry->tMessage.eRole!=XLLM_ROLE_ASSISTANT && pEntry->tMessage.eRole!=XLLM_ROLE_TOOL) ||
-                        !xllm_session__plan_pair_safe(pSession,pEntry->uSequence)) continue;
+                        limits[i] > i) continue;
                     tPlan.uThroughSequence=pEntry->uSequence;
                 }
             }
+            free(limits);
         }
         if (tPlan.uThroughSequence<=pSession->uCompactedThrough)
         {
@@ -972,8 +1007,6 @@ xllm_compaction *xllmSessionPrepareCompactionWithBudget(xllm_session *pSession, 
             return NULL;
         }
     }
-    uint64_t uBudget = xllm_session__input_budget(pSession);
-    if (uPromptBudgetTokens && uPromptBudgetTokens < uBudget) uBudget = uPromptBudgetTokens;
 retry_smaller_prefix:
     if (tPlan.uPrefixThroughSequence != 0u)
     {
@@ -993,7 +1026,7 @@ retry_smaller_prefix:
         uint64_t uEffectiveThrough = tPlan.uPrefixThroughSequence != 0u
                                          ? tPlan.uPrefixThroughSequence
                                          : tPlan.uThroughSequence;
-        if (!xllm_session__plan_pair_safe(pSession, uEffectiveThrough))
+        if (!measured && !xllm_session__plan_pair_safe(pSession, uEffectiveThrough))
         {
             xllm_session__error(pError, XLLM_ERROR_PROTOCOL,
                                 "compaction plan breaks or captures an unresolved tool-call pair");
@@ -1004,6 +1037,26 @@ retry_smaller_prefix:
                         tPlan.uPrefixThroughSequence != 0u ? tPlan.uPrefixThroughSequence
                                                            : tPlan.uThroughSequence,
                         NULL);
+    if (prefix) {
+        const xllm_session_entry *system=xllm_session__latest_pinned_system(pSession);
+        uint64_t through=tPlan.uPrefixThroughSequence ? tPlan.uPrefixThroughSequence : tPlan.uThroughSequence;
+        sPrompt=xllm_session__strdup(xllm_session__style(pSession)->sInstruction);
+        if (!sPrompt) {
+            xllm_session__error(pError,XLLM_ERROR_OUT_OF_MEMORY,"cannot freeze handoff instruction");
+            return NULL;
+        }
+        estimate=xllmEstimateTextTokens(sPrompt);
+        if (pSession->sSummary) estimate+=xllmEstimateMessageTokens(&pSession->tSummaryMessage);
+        const xllm_session_entry *user=xllm_session__latest_user(pSession);
+        if (user && user->uSequence<=pSession->uCompactedThrough) estimate+=user->uEstimatedTokens;
+        for (size_t i=0; i<pSession->iEntryCount; ++i) {
+            const xllm_session_entry *entry=&pSession->pEntries[i];
+            if ((entry->uSequence<=through || (entry->uFlags & XLLM_SESSION_ENTRY_PINNED)) &&
+                xllm_session__entry_is_rendered(pSession,entry,system))
+                estimate+=xllm_session__render_cost(pSession,entry);
+        }
+        goto check_budget;
+    }
     if (tPlan.uThroughSequence > pSession->uCompactedThrough &&
         !xllm_session__ops_serialize(pSession, pSession->uCompactedThrough, tPlan.uThroughSequence,
                                      &sCandidates, pError))
@@ -1066,22 +1119,33 @@ retry_smaller_prefix:
     }
     free(sCandidates);
     sCandidates = NULL;
-    if (xllmEstimateTextTokens(sPrompt) > uBudget)
+    estimate=xllmEstimateTextTokens(sPrompt);
+check_budget:
+    if (estimate > uBudget)
     {
         free(sPrompt); sPrompt = NULL;
         uint64_t uThrough = tPlan.uPrefixThroughSequence ? tPlan.uPrefixThroughSequence : tPlan.uThroughSequence;
-        uint64_t uFloor = pSession->uCompactedThrough > pSession->uTailFloor ? pSession->uCompactedThrough : pSession->uTailFloor;
+        uint64_t uFloor = pSession->uCompactedThrough;
         uint64_t uMid = uFloor + (uThrough - uFloor) / 2u, uSmaller = 0u;
-        /* Never split a tool pair or truncate a large user message to fit. */
+        size_t *limits = xllm_session__pair_limits(pSession, false);
+        if (!limits)
+        {
+            xllm_session__error(pError, XLLM_ERROR_PROTOCOL, "cannot index compaction tool pairs");
+            return NULL;
+        }
+        /* Prefer intact sources in the normal tail walk. When the prefix
+         * exceeds budget, allow a retained reference to carry its source.
+         * Never split a tool pair or truncate a user message to fit. */
         for (size_t i = 0u; i < pSession->iEntryCount; ++i)
         {
             const xllm_session_entry *pEntry = &pSession->pEntries[i];
             if (pEntry->uSequence <= uFloor || pEntry->uSequence >= uThrough ||
                 (pEntry->uFlags & XLLM_SESSION_ENTRY_PINNED) || pEntry->tMessage.eRole == XLLM_ROLE_USER ||
-                !xllm_session__plan_pair_safe(pSession, pEntry->uSequence)) continue;
+                limits[i] > i) continue;
             if (!uSmaller || pEntry->uSequence <= uMid) uSmaller = pEntry->uSequence;
             if (pEntry->uSequence > uMid) break;
         }
+        free(limits);
         if (!uSmaller)
         {
             xllm_session__error(pError, XLLM_ERROR_LIMIT, "no complete compaction prefix fits the summary input budget");
@@ -1105,13 +1169,29 @@ retry_smaller_prefix:
     pCompaction->uThroughSequence =
         tPlan.uPrefixThroughSequence != 0u ? tPlan.uPrefixThroughSequence : tPlan.uThroughSequence;
     pCompaction->sPrompt = sPrompt;
-    pCompaction->uEstimatedTokens = xllmEstimateTextTokens(sPrompt);
+    pCompaction->uEstimatedTokens = estimate;
+    pCompaction->uRetainedTokens = projected;
+    pCompaction->bPrefix = prefix;
+    pCompaction->uBaseGeneration = pSession->uRenderGeneration;
+    pCompaction->uBaseNext = pSession->uNextSequence;
     pSession->eCompactionResumeState = pSession->eState;
     pSession->pActiveCompaction = pCompaction;
     xllm_session__state_set(pSession, XLLM_SESSION_STATE_COMPACTION_PREPARED);
     xllm_session__event(pSession, XLLM_SESSION_EVENT_COMPACT_PROMPT, 0u,
                         pCompaction->uEstimatedTokens, NULL);
     return pCompaction;
+}
+
+xllm_compaction *xllmSessionPrepareCompactionWithBudget(xllm_session *session, bool force,
+                                                        uint64_t budget, xllm_error *error)
+{
+    return xllm_session__prepare(session,force,false,budget,error);
+}
+
+xllm_compaction *xllmSessionPreparePrefixCompaction(xllm_session *session, bool force,
+                                                     uint64_t budget, xllm_error *error)
+{
+    return xllm_session__prepare(session,force,true,budget,error);
 }
 
 bool xllmCompactionBegin(xllm_compaction *pCompaction, xllm_error *pError)
@@ -1190,6 +1270,11 @@ uint64_t xllmCompactionEstimatedTokens(const xllm_compaction *pCompaction)
     return pCompaction ? pCompaction->uEstimatedTokens : 0u;
 }
 
+uint64_t xllmCompactionRetainedTokens(const xllm_compaction *pCompaction)
+{
+    return pCompaction ? pCompaction->uRetainedTokens : UINT64_MAX;
+}
+
 bool xllmCompactionSetUsage(xllm_compaction *pCompaction, const xllm_usage *pUsage)
 {
     xllm_session *pSession;
@@ -1235,7 +1320,8 @@ bool xllmCompactionNormalizeSummary(const xllm_compaction *C,const char *Candida
     if(Output)*Output=NULL;
     if(!Output||!xllmCompactionEvaluateSummary(C,Candidate,&Q,Error)||
         Q.bAccepted||!Q.uMissingSections||Q.uSummaryTokens<Q.uMinimumSummaryTokens||
-        Q.uSummaryTokens>Q.uMaximumSummaryTokens||Q.uSummaryBytes>Q.uMaximumSummaryBytes)return false;
+        (Q.uMaximumSummaryTokens&&Q.uSummaryTokens>Q.uMaximumSummaryTokens)||
+        (Q.uMaximumSummaryBytes&&Q.uSummaryBytes>Q.uMaximumSummaryBytes))return false;
     const xllm_session_style *Style=xllm_session__style(C->pSession);
     for(size_t I=0;I<Style->iSectionCount;I++){
         if(!(Q.uMissingSections&Style->pSections[I].uFlag))continue;
@@ -1248,8 +1334,8 @@ bool xllmCompactionNormalizeSummary(const xllm_compaction *C,const char *Candida
 fail:xllm_session__buf_unit(&B);return false;
 }
 
-bool xllmSessionCommitCompaction(xllm_session *pSession, xllm_compaction *pCompaction,
-                                 const char *sSummary, xllm_error *pError)
+static bool xllm_session__commit_checkpoint(xllm_session *pSession, xllm_compaction *pCompaction,
+                                 const char *sSummary, const xllm_response *response, xllm_error *pError)
 {
     xllm_compaction_quality tQuality;
     char *sCopy;
@@ -1272,12 +1358,22 @@ bool xllmSessionCommitCompaction(xllm_session *pSession, xllm_compaction *pCompa
                             "invalid or stale compaction transaction");
         return false;
     }
+    if (pCompaction->uBaseGeneration != pSession->uRenderGeneration ||
+        pCompaction->uBaseNext != pSession->uNextSequence) {
+        xllm_session__error(pError,XLLM_ERROR_INVALID_ARGUMENT,"compaction snapshot changed");
+        return false;
+    }
     if (!xllm_session__plan_pair_safe(pSession, pCompaction->uThroughSequence))
     {
         xllm_session__error(pError, XLLM_ERROR_HOOK, "compaction plan breaks tool-call pairing");
         return false;
     }
-    if (!xllmCompactionEvaluateSummary(pCompaction, sSummary, &tQuality, pError))
+    const char *checkpoint = response ? response->sCheckpoint : NULL;
+    if (checkpoint) {
+        memset(&tQuality,0,sizeof(tQuality));
+        tQuality.bAccepted = xllmCheckpointValid(checkpoint);
+    }
+    else if (!xllmCompactionEvaluateSummary(pCompaction, sSummary, &tQuality, pError))
     {
         return false;
     }
@@ -1288,28 +1384,88 @@ bool xllmSessionCommitCompaction(xllm_session *pSession, xllm_compaction *pCompa
                             "compaction summary failed the configured quality policy");
         return false;
     }
-    if (pSession->uCompactionCount == UINT64_MAX || pSession->uSummaryGeneration == UINT32_MAX)
+    if (pSession->uCompactionCount == UINT64_MAX || pSession->uSummaryGeneration == UINT32_MAX ||
+        pSession->uRenderGeneration == UINT64_MAX)
     {
         xllm_session__error(pError, XLLM_ERROR_LIMIT,
                             "compaction generation or count is exhausted");
         return false;
     }
+    xllm_message bridge;
     sCopy = xllm_session__strdup(sSummary);
-    if (!sCopy)
+    if (!sCopy || !xllm_session__freeze_summary(pSession, sSummary,
+                                                pCompaction->uThroughSequence, NULL, checkpoint, &bridge))
     {
+        free(sCopy);
         xllm_session__error(pError, XLLM_ERROR_OUT_OF_MEMORY, "failed to store compaction summary");
         return false;
     }
+    uint64_t discount = 0;
+    bool defer = false;
+    if (response) {
+        xllm_session_stats before, after;
+        /* The projection borrows the unchanged ledger. No hooks, journal,
+         * allocation or mutation of the live window during measurement. */
+        xllm_session preview = *pSession;
+        preview.sSummary = sCopy;
+        preview.tSummaryMessage = bridge;
+        preview.uCompactedThrough = pCompaction->uThroughSequence;
+        preview.bStatsDirty = true;
+        preview.bFillExactValid = false;
+        preview.uRetainedDiscount = 0;
+        if (!xllmSessionGetStats(pSession, &before) || !xllmSessionGetStats(&preview, &after)) {
+            xllmMessageUnit(&bridge);
+            free(sCopy);
+            xllm_session__error(pError, XLLM_ERROR_PROTOCOL, "cannot measure checkpoint");
+            return false;
+        }
+        /* Credit overestimation only on surviving entries present when the
+         * provider reported usage. Charge new summary, tools and suffix in full. */
+        bool inherited = !pSession->bFillExactValid && pSession->uRetainedDiscount &&
+            pSession->uCalibratedWindow == pSession->uRenderGeneration;
+        if ((pSession->bFillExactValid || inherited) && before.uActiveTokens > before.uDemandTokens) {
+            uint64_t retained = 0, measured = 0;
+            const xllm_session_entry *system = xllm_session__latest_pinned_system(&preview);
+            for (size_t i=0;i<preview.iEntryCount;i++) {
+                const xllm_session_entry *e=&preview.pEntries[i];
+                if (e->uSequence > pSession->uFillSequence) break;
+                if (!xllm_session__entry_is_rendered(pSession,e,system)) continue;
+                measured += e->uEstimatedTokens;
+                if (xllm_session__entry_is_rendered(&preview,e,system))
+                    retained += e->uEstimatedTokens;
+            }
+            /* A second segment can only retain a fraction of the previous
+             * credit. New messages and any newly carried source stay full cost. */
+            uint64_t basis = inherited ? measured : before.uActiveTokens;
+            if (basis) discount = (uint64_t)((long double)retained *
+                (before.uActiveTokens - before.uDemandTokens) / basis);
+        }
+        if (discount >= after.uActiveTokens) discount = 0;
+        if (after.uActiveTokens >= before.uActiveTokens ||
+            after.uActiveTokens - discount >= before.uDemandTokens) {
+            pSession->uDeferredWindow = pSession->uRenderGeneration;
+            pSession->bDeferredCompaction = true;
+            xllmMessageUnit(&bridge);
+            free(sCopy);
+            xllm_session__error(pError, XLLM_ERROR_LIMIT, "checkpoint would not reduce context usage");
+            if (pError) strcpy(pError->sProviderCode, "compaction_no_gain");
+            return false;
+        }
+        defer = after.uActiveTokens - discount >= after.uCompactThresholdTokens;
+    }
     if (!xllm_session__journal_append_compaction(
             pSession, pCompaction->uThroughSequence, pSession->uSummaryGeneration + 1u,
-            pCompaction->uUsagePromptTokens, pCompaction->uUsageOutputTokens, sSummary))
+            pCompaction->uUsagePromptTokens, pCompaction->uUsageOutputTokens, sSummary, checkpoint))
     {
+        xllmMessageUnit(&bridge);
         free(sCopy);
         xllm_session__storage_error_copy(pSession, pError, XLLM_ERROR_NETWORK,
                                          "failed to append compaction to the session journal");
         return false;
     }
     xllm_session__state_set(pSession, XLLM_SESSION_STATE_COMPACTION_COMMITTING);
+    xllmMessageUnit(&pSession->tSummaryMessage);
+    pSession->tSummaryMessage = bridge;
     free(pSession->sSummary);
     pSession->sSummary = sCopy;
     pSession->uCompactedThrough = pCompaction->uThroughSequence;
@@ -1317,10 +1473,12 @@ bool xllmSessionCommitCompaction(xllm_session *pSession, xllm_compaction *pCompa
     ++pSession->uSummaryGeneration;
     pSession->bStatsDirty = true;
     ++pSession->uRenderGeneration;
+    pSession->uCalibratedWindow = pSession->uRenderGeneration;
+    pSession->uRetainedDiscount = discount;
+    pSession->uDeferredWindow = pSession->uRenderGeneration;
+    pSession->bDeferredCompaction = defer;
     pSession->uSummaryPromptAtBirth = pCompaction->uUsagePromptTokens;
     pSession->uSummaryOutputAtBirth = pCompaction->uUsageOutputTokens;
-    /* Streak anchor: compactions from here need a new user entry to reset. */
-    pSession->uLastUserSequence = pSession->uNextSequence;
     pCompaction->bCommitted = true;
     pSession->pActiveCompaction = NULL;
     pCompaction->pSession = NULL;
@@ -1342,6 +1500,25 @@ bool xllmSessionCommitCompaction(xllm_session *pSession, xllm_compaction *pCompa
     return true;
 }
 
+bool xllmSessionCommitCompaction(xllm_session *session, xllm_compaction *plan,
+                                 const char *summary, xllm_error *error)
+{
+    return xllm_session__commit_checkpoint(session,plan,summary,NULL,error);
+}
+
+bool xllmSessionCommitCompactResponse(xllm_session *session, xllm_compaction *plan,
+                                      const xllm_response *response, xllm_error *error)
+{
+    if (!response || response->iToolCallCount || response->sRefusal ||
+        response->eFinish != XLLM_FINISH_STOP) {
+        xllm_session__error(error,XLLM_ERROR_PROTOCOL,"incomplete checkpoint response");
+        return false;
+    }
+    xllmCompactionSetUsage(plan,&response->tUsage);
+    return xllm_session__commit_checkpoint(session,plan,
+        response->sCheckpoint ? XLLM_SESSION_CHECKPOINT_LABEL : response->sContent,response,error);
+}
+
 void xllmCompactionDestroy(xllm_compaction *pCompaction)
 {
     if (!pCompaction)
@@ -1356,205 +1533,12 @@ void xllmCompactionDestroy(xllm_compaction *pCompaction)
     free(pCompaction);
 }
 
-/* ------------------------------------------------------------------ */
-/* Auto compaction (threshold/overflow path through the current ops)    */
-/* ------------------------------------------------------------------ */
-
-static bool xllm_session__new_user_since(const xllm_session *pSession, uint64_t uSinceSequence)
+void xllmCompactionDefer(xllm_compaction *plan)
 {
-    size_t i;
-    for (i = 0u; i < pSession->iEntryCount; ++i)
-    {
-        const xllm_session_entry *pEntry = &pSession->pEntries[i];
-        if (pEntry->uSequence > uSinceSequence && pEntry->tMessage.eRole == XLLM_ROLE_USER &&
-            (pEntry->uFlags & XLLM_SESSION_ENTRY_PINNED) == 0u)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool xllm_session__auto_compact(xllm_session *pSession, xllm_error *pError)
-{
-    xllm_compaction *pCompaction = NULL;
-    xllm_usage tUsage;
-    char *sSummary = NULL;
-    bool bOk = false;
-    if (pSession->uAutoCompactStreak >= 2u)
-    {
-        xllm_session__error(
-            pError, XLLM_ERROR_LIMIT,
-            "auto-compaction loop guard engaged; widen the window or lower keep-recent");
-        return false;
-    }
-    if (!xllm_session__new_user_since(pSession, pSession->uLastUserSequence) &&
-        pSession->uCompactionCount != 0u)
-    {
-        ++pSession->uAutoCompactStreak;
-    }
-    else
-    {
-        pSession->uAutoCompactStreak = 0u;
-    }
-    pCompaction = xllmSessionPrepareCompaction(pSession, true, pError);
-    if (!pCompaction)
-    {
-        return false;
-    }
-    if (!xllmCompactionBegin(pCompaction, pError))
-    {
-        goto done;
-    }
-    memset(&tUsage, 0, sizeof(tUsage));
-    if (pSession->pOps && pSession->pOps->pSummarize)
-    {
-        if (!xllm_session__ops_summarize(pSession, pCompaction->sPrompt, &sSummary, &tUsage,
-                                         pError) ||
-            !sSummary)
-        {
-            xllm_session__event(pSession, XLLM_SESSION_EVENT_COMPACT_ABORT, 0u, 0u, "summarize");
-            xllm_session__error(pError, XLLM_ERROR_HOOK, "compaction summarize hook failed");
-            goto done;
-        }
-    }
-    else if (pSession->pClient || pSession->pTestCall)
-    {
-        if (!xllm_session__client_summarize(pSession, pCompaction->sPrompt, &sSummary, &tUsage,
-                                            pError))
-        {
-            xllm_session__event(pSession, XLLM_SESSION_EVENT_COMPACT_ABORT, 0u, 0u, "summarize");
-            goto done;
-        }
-    }
-    else
-    {
-        xllm_session__event(pSession, XLLM_SESSION_EVENT_COMPACT_ABORT, 0u, 0u, "no_meta_call");
-        xllm_session__error(
-            pError, XLLM_ERROR_HOOK,
-            "auto compaction needs a bound client or a custom pSummarize; drive it manually");
-        goto done;
-    }
-    xllm_session__event(pSession, XLLM_SESSION_EVENT_COMPACT_SUMMARY, 0u, 0u, sSummary);
-    (void)xllmCompactionSetUsage(pCompaction, &tUsage);
-    bOk = xllmSessionCommitCompaction(pSession, pCompaction, sSummary, pError);
-done:
-    free(sSummary);
-    xllmCompactionDestroy(pCompaction);
-    return bOk;
-}
-
-bool xllmSessionMaybeCompact(xllm_session *pSession, bool *pbCompact, xllm_error *pError)
-{
-    xllm_session_stats tStats;
-    if (pError)
-    {
-        xllmErrorInit(pError);
-    }
-    if (pbCompact)
-    {
-        *pbCompact = false;
-    }
-    if (pSession && pSession->bInHook) {
-        xllm_session__error(pError, XLLM_ERROR_HOOK, "compaction cannot re-enter a session hook");
-        return false;
-    }
-    if (!pSession || !xllmSessionGetStats(pSession, &tStats))
-    {
-        xllm_session__error(pError, XLLM_ERROR_INVALID_ARGUMENT, "session is required");
-        return false;
-    }
-    if (tStats.ePressure < XLLM_SESSION_PRESSURE_COMPACT)
-    {
-        return true; /* not due */
-    }
-    if (xllm_session__ops_should(pSession, &tStats) != XLLM_COMPACT_YES)
-    {
-        return true; /* due but vetoed by the strategy */
-    }
-    if (!xllm_session__auto_compact(pSession, pError))
-    {
-        return false;
-    }
-    if (pbCompact)
-    {
-        *pbCompact = true;
-    }
-    return true;
-}
-
-/* ------------------------------------------------------------------ */
-/* Overflow ladder (design §7)                                          */
-/* ------------------------------------------------------------------ */
-
-bool xllmSessionOverflowLadder(xllm_session *pSession, xllm_error *pError)
-{
-    xllm_session_stats tStats;
-    if (pError)
-    {
-        xllmErrorInit(pError);
-    }
-    if (pSession && pSession->bInHook) {
-        xllm_session__error(pError, XLLM_ERROR_HOOK, "compaction cannot re-enter a session hook");
-        return false;
-    }
-    if (!pSession || !xllmSessionGetStats(pSession, &tStats))
-    {
-        xllm_session__error(pError, XLLM_ERROR_INVALID_ARGUMENT, "session is required");
-        return false;
-    }
-    if ( pSession->uSummaryGeneration == UINT32_MAX ) {
-        xllm_session__error(pError, XLLM_ERROR_LIMIT, "summary generation is exhausted");
-        return false;
-    }
-    /* L1: full compaction via the current ops (correctness path, no veto). */
-    if (tStats.ePressure >= XLLM_SESSION_PRESSURE_COMPACT)
-    {
-        if (xllm_session__auto_compact(pSession, pError))
-        {
-            return true;
-        }
-        /* fall through to L2; a summary failure must not block truncation */
-        if (pError)
-        {
-            pError->eCode = XLLM_ERROR_NONE;
-            pError->sMessage[0] = '\0';
-        }
-    }
-    /* L2: structural tail truncation at pair-safe message boundaries down to
-     * keep-recent/2; the floor never crosses the compaction checkpoint. */
-    {
-        uint64_t uKeepHalf = pSession->tConfig.uKeepRecentTokens / 2u;
-        uint64_t uFloor = pSession->uCompactedThrough > pSession->uTailFloor
-                              ? pSession->uCompactedThrough
-                              : pSession->uTailFloor;
-        uint64_t uOldFloor = pSession->uTailFloor;
-        uint64_t uCut;
-        if (uKeepHalf == 0u)
-        {
-            uKeepHalf = 1u;
-        }
-        uCut = xllm_session__tail_cut(pSession, uKeepHalf, uFloor);
-        if (uCut == 0u || uCut <= pSession->uTailFloor ||
-            !xllm_session__plan_pair_safe(pSession, uCut))
-        {
-            xllm_session__error(pError, XLLM_ERROR_LIMIT,
-                                "overflow ladder exhausted; the tail cannot be reduced further");
-            return false;
-        }
-        if (!xllm_session__journal_append_truncate(pSession, uOldFloor, uCut))
-        {
-            xllm_session__storage_error_copy(pSession, pError, XLLM_ERROR_NETWORK,
-                                             "failed to journal the overflow truncation");
-            return false;
-        }
-        pSession->uTailFloor = uCut;
-        ++pSession->uSummaryGeneration;
-        pSession->bStatsDirty = true;
-        ++pSession->uRenderGeneration;
-        xllm_session__invalidate_fill(pSession);
-        xllm_session__event(pSession, XLLM_SESSION_EVENT_LADDER_TRUNCATE, uOldFloor, uCut,
-                            "overflow_l2");
-        return true;
+    xllm_session *session=plan ? plan->pSession : NULL;
+    if (session && session->pActiveCompaction==plan &&
+        session->uRenderGeneration==plan->uBaseGeneration) {
+        session->bDeferredCompaction=true;
+        session->uDeferredWindow=session->uRenderGeneration;
     }
 }

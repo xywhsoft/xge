@@ -9,10 +9,15 @@ static bool xllm_session__journal_prefix(xllm_session_buf *pRecord, const xllm_s
     }
     return xllm_session__buf_cstr(pRecord, "{\"format\":\"xllm-session-journal\",\"version\":") &&
            xllm_session__buf_u64(pRecord, XLLM_SESSION_PERSISTENCE_SCHEMA_VERSION) &&
+           xllm_session__buf_cstr(pRecord, ",\"branch_id\":") &&
+           xllm_session__json_string(pRecord, pSession->sBranchId) &&
            xllm_session__buf_cstr(pRecord, ",\"sequence\":") &&
            xllm_session__buf_u64(pRecord, pSession->uJournalSequence + 1u) &&
            xllm_session__buf_cstr(pRecord, ",\"type\":") &&
-           xllm_session__json_string(pRecord, sOperation);
+           xllm_session__json_string(pRecord, sOperation) &&
+           (pSession->uJournalSequence || !pSession->uProfileFingerprint ||
+            (xllm_session__buf_cstr(pRecord, ",\"initial_profile\":") &&
+             xllm_session__buf_u64(pRecord, pSession->uProfileFingerprint)));
 }
 
 static bool xllm_session__journal_rollback(const xllm_session *pSession, bool bExisted,
@@ -125,6 +130,7 @@ static bool xllm_session__journal_write(xllm_session *pSession, xllm_session_buf
         return false;
     }
     ++pSession->uJournalSequence;
+    pSession->uJournalBytes = iOriginalSize + pRecord->iLen;
     pSession->bStatsDirty = true;
     pSession->bHasLastPersistenceError = false;
     xllmErrorInit(&pSession->tLastPersistenceError);
@@ -148,48 +154,85 @@ bool xllm_session__journal_append_turn(xllm_session *pSession, uint64_t uTurn)
     return bOk;
 }
 
-bool xllm_session__journal_append_entry(xllm_session *pSession, const xllm_session_entry *pEntry)
+static bool xllm_session__write_usage(xllm_session_buf *record, const xllm_session *session,
+                                      const xllm_usage *usage, uint64_t through)
 {
-    xllm_session_buf tRecord = {0};
-    bool bOk;
-    if (!pSession || !pEntry || !pSession->sJournalPath)
-    {
-        return pSession != NULL && pEntry != NULL;
-    }
-    bOk = xllm_session__journal_prefix(&tRecord, pSession, "add_message") &&
-          xllm_session__buf_cstr(&tRecord, ",\"entry\":") &&
-          xllm_session__write_entry(&tRecord, pEntry) &&
-          xllm_session__journal_write(pSession, &tRecord);
-    xllm_session__buf_unit(&tRecord);
-    return bOk;
+    uint64_t fill = xllm_session__usage_fill(usage);
+    if (!fill) return true;
+    return xllm_session__buf_cstr(record, ",\"context_usage\":{\"fill_tokens\":") &&
+           xllm_session__buf_u64(record, fill) &&
+           xllm_session__buf_cstr(record, ",\"window_generation\":") &&
+           xllm_session__buf_u64(record, session->uRenderGeneration) &&
+           xllm_session__buf_cstr(record, ",\"through_sequence\":") &&
+           xllm_session__buf_u64(record, through) &&
+           (!xllm_session__usage_cached(usage) ||
+            (xllm_session__buf_cstr(record, ",\"cached_input_tokens\":") &&
+             xllm_session__buf_u64(record, usage->uCachedInputTokens))) &&
+           xllm_session__buf_cstr(record, ",\"profile_fingerprint\":") &&
+           xllm_session__buf_u64(record, session->uProfileFingerprint) &&
+           xllm_session__buf_char(record, '}');
 }
 
-bool xllm_session__journal_append_usage(xllm_session *pSession, uint64_t uFill, uint64_t uEstimate,
-                                        uint64_t uSequence, uint64_t uCached)
+bool xllm_session__journal_append_entry(xllm_session *session, const xllm_session_entry *entry,
+                                        const xllm_usage *usage)
 {
-    xllm_session_buf tRecord = {0};
-    bool bOk;
-    if (!pSession || !pSession->sJournalPath || pSession->bRestoring)
-        return pSession != NULL;
-    bOk = xllm_session__journal_prefix(&tRecord, pSession, "usage") &&
-          xllm_session__buf_cstr(&tRecord, ",\"context_usage\":{\"fill_tokens\":") &&
-          xllm_session__buf_u64(&tRecord, uFill) &&
-          xllm_session__buf_cstr(&tRecord, ",\"prefix_estimate\":") &&
-          xllm_session__buf_u64(&tRecord, uEstimate) &&
-          xllm_session__buf_cstr(&tRecord, ",\"through_sequence\":") &&
-          xllm_session__buf_u64(&tRecord, uSequence) &&
-          xllm_session__buf_cstr(&tRecord, ",\"cached_input_tokens\":") &&
-          xllm_session__buf_u64(&tRecord, uCached) &&
-          xllm_session__buf_cstr(&tRecord, ",\"profile_fingerprint\":") &&
-          xllm_session__buf_u64(&tRecord, pSession->uProfileFingerprint) &&
-          xllm_session__buf_char(&tRecord, '}') && xllm_session__journal_write(pSession, &tRecord);
-    xllm_session__buf_unit(&tRecord);
-    return bOk;
+    xllm_session_buf record = {0};
+    if (!session->sJournalPath || session->bRestoring) return true;
+    bool ok = xllm_session__journal_prefix(&record, session, "add_message") &&
+              xllm_session__buf_cstr(&record, ",\"entry\":") &&
+              xllm_session__write_entry(&record, entry) &&
+              xllm_session__write_usage(&record, session, usage, entry->uSequence) &&
+              xllm_session__journal_write(session, &record);
+    xllm_session__buf_unit(&record);
+    return ok;
+}
+
+bool xllm_session__journal_append_usage(xllm_session *session, const xllm_usage *usage)
+{
+    xllm_session_buf record = {0};
+    if (!session->sJournalPath || session->bRestoring) return true;
+    bool ok = xllm_session__journal_prefix(&record, session, "usage") &&
+              xllm_session__write_usage(&record, session, usage, xllmSessionLastSequence(session)) &&
+              xllm_session__journal_write(session, &record);
+    xllm_session__buf_unit(&record);
+    return ok;
+}
+
+bool xllm_session__journal_append_conditions(xllm_session *Session,
+                                              const xllm_request_conditions *Conditions)
+{
+    xllm_session_buf Record = {0};
+    bool Ok;
+    if (!Session->sJournalPath || Session->bRestoring) return true;
+    Ok = xllm_session__journal_prefix(&Record, Session, "conditions") &&
+         xllm_session__buf_cstr(&Record, ",\"request_conditions\":") &&
+         xllm_session__buf_u64(&Record, Conditions->uFingerprint) &&
+         xllm_session__buf_cstr(&Record, ",\"tool_tokens\":") &&
+         xllm_session__buf_u64(&Record, Conditions->uToolTokens) &&
+         xllm_session__buf_cstr(&Record, ",\"window_generation\":") &&
+         xllm_session__buf_u64(&Record, Session->uRenderGeneration + 1u) &&
+         xllm_session__journal_write(Session, &Record);
+    xllm_session__buf_unit(&Record);
+    return Ok;
+}
+
+bool xllm_session__journal_append_profile(xllm_session *session, uint64_t id)
+{
+    xllm_session_buf record = {0};
+    if (!session->sJournalPath || session->bRestoring) return true;
+    bool ok = xllm_session__journal_prefix(&record, session, "profile") &&
+              xllm_session__buf_cstr(&record, ",\"model_profile\":") &&
+              xllm_session__buf_u64(&record, id) &&
+              xllm_session__buf_cstr(&record, ",\"window_generation\":") &&
+              xllm_session__buf_u64(&record, session->uRenderGeneration + 1u) &&
+              xllm_session__journal_write(session, &record);
+    xllm_session__buf_unit(&record);
+    return ok;
 }
 
 bool xllm_session__journal_append_compaction(xllm_session *pSession, uint64_t uThroughSequence,
                                              uint32_t uGeneration, uint64_t uPromptTokens,
-                                             uint64_t uOutputTokens, const char *sSummary)
+                                             uint64_t uOutputTokens, const char *sSummary, const char *checkpoint)
 {
     xllm_session_buf tRecord = {0};
     bool bOk;
@@ -210,25 +253,8 @@ bool xllm_session__journal_append_compaction(xllm_session *pSession, uint64_t uT
           xllm_session__buf_u64(&tRecord, pSession->uCompactionCount + 1u) &&
           xllm_session__buf_cstr(&tRecord, ",\"summary\":") &&
           xllm_session__json_string(&tRecord, sSummary) &&
-          xllm_session__journal_write(pSession, &tRecord);
-    xllm_session__buf_unit(&tRecord);
-    return bOk;
-}
-
-bool xllm_session__journal_append_truncate(xllm_session *pSession, uint64_t uFrom, uint64_t uTo)
-{
-    xllm_session_buf tRecord = {0};
-    bool bOk;
-    if (!pSession || !pSession->sJournalPath)
-    {
-        return pSession != NULL;
-    }
-    bOk = xllm_session__journal_prefix(&tRecord, pSession, "truncate") &&
-          xllm_session__buf_cstr(&tRecord, ",\"from_sequence\":") &&
-          xllm_session__buf_u64(&tRecord, uFrom) &&
-          xllm_session__buf_cstr(&tRecord, ",\"to_sequence\":") &&
-          xllm_session__buf_u64(&tRecord, uTo) &&
-          xllm_session__buf_cstr(&tRecord, ",\"reason\":\"overflow_l2\"") &&
+          (!checkpoint || (xllm_session__buf_cstr(&tRecord,",\"summary_checkpoint\":") &&
+                           xllm_session__json_string(&tRecord,checkpoint))) &&
           xllm_session__journal_write(pSession, &tRecord);
     xllm_session__buf_unit(&tRecord);
     return bOk;
@@ -279,7 +305,7 @@ bool xllm_session__journal_append_rewrite(xllm_session *pSession, const char *sO
     return bOk;
 }
 
-static bool xllm_session__replay_message(xllm_session *pSession, xvalue *pRoot, uint64_t uVersion,
+static bool xllm_session__replay_message(xllm_session *pSession, xvalue *pRoot,
                                          const xllm_session_restore_options *pOptions,
                                          xllm_error *pError)
 {
@@ -297,15 +323,26 @@ static bool xllm_session__replay_message(xllm_session *pSession, xvalue *pRoot, 
     uSequence = xllm_session__json_u64(pEntry, "sequence", 0u);
     uFlags = (uint32_t)xllm_session__json_u64(pEntry, "flags", 0u);
     if (uTurn > pSession->uCurrentTurn || uSequence == 0u || uSequence != pSession->uNextSequence ||
-        !xllm_session__load_message(&tMessage, pEntry, uVersion, pOptions, pError))
+        !xllm_session__load_message(&tMessage, pEntry, pOptions, pError))
     {
         return false;
     }
-    if (!xllmSessionAddMessage(pSession, uTurn, &tMessage, uFlags))
+    uint64_t issued;
+    xllm_session_result_ref Ref;
+    if (!xllm_session__load_reference(pEntry, &Ref) ||
+        (tMessage.iToolCallCount &&
+         (!xllm_session__json_uint(pEntry, "issued_window", &issued) ||
+          issued != pSession->uRenderGeneration)) ||
+        !xllm_session__append_message(pSession, uTurn, &tMessage, uFlags, 0u, true, NULL,
+                                      (Ref.sSourceId[0] || Ref.iAssetCount || Ref.iDeliveryCount) ? &Ref : NULL))
     {
+        free((void *)Ref.pAssets);
+        free((void *)Ref.pDeliveries);
         xllmMessageUnit(&tMessage);
         return false;
     }
+    free((void *)Ref.pAssets);
+    free((void *)Ref.pDeliveries);
     xllmMessageUnit(&tMessage);
     return true;
 }
@@ -319,6 +356,8 @@ static bool xllm_session__replay_compaction(xllm_session *pSession, xvalue *pRoo
     uint64_t uOutput = 0u;
     xvalue *pUsage = xllm_session__json_get(pRoot, "usage");
     const char *sSummary = xllm_session__json_text(pRoot, "summary");
+    const char *checkpoint = xllm_session__json_text(pRoot,"summary_checkpoint");
+    if (xllm_session__json_get(pRoot,"summary_checkpoint") && !checkpoint) return false;
     char *sCopy;
     uint64_t uExpectedGeneration;
     if (pUsage)
@@ -327,16 +366,17 @@ static bool xllm_session__replay_compaction(xllm_session *pSession, xvalue *pRoo
         uOutput = xllm_session__json_u64(pUsage, "output_tokens", 0u);
     }
     /* Quality gate without estimation (design D4): structure and byte cap. */
-    if (pSession->uSummaryGeneration == UINT32_MAX || pSession->uCompactionCount == UINT64_MAX)
+    if (pSession->uRenderGeneration == UINT64_MAX || pSession->uSummaryGeneration == UINT32_MAX ||
+        pSession->uCompactionCount == UINT64_MAX)
     {
         return false;
     }
     uExpectedGeneration = (uint64_t)pSession->uSummaryGeneration + 1u;
     if (!sSummary || !sSummary[0] || uThrough <= pSession->uCompactedThrough ||
         uThrough >= pSession->uNextSequence || uCount != pSession->uCompactionCount + 1u ||
-        (uGeneration != 0u && uGeneration != uExpectedGeneration) ||
+        uGeneration != uExpectedGeneration ||
         !xllm_session__plan_pair_safe(pSession, uThrough) ||
-        !xllm_session__summary_text_ok(pSession, sSummary))
+        (!checkpoint && !xllm_session__summary_text_ok(pSession, sSummary)))
     {
         return false;
     }
@@ -345,32 +385,26 @@ static bool xllm_session__replay_compaction(xllm_session *pSession, xvalue *pRoo
     {
         return false;
     }
+    xllm_message bridge;
+    if (!xllm_session__freeze_summary(pSession, sSummary, uThrough, NULL, checkpoint, &bridge))
+    {
+        free(sCopy);
+        return false;
+    }
+    xllmMessageUnit(&pSession->tSummaryMessage);
+    pSession->tSummaryMessage = bridge;
     free(pSession->sSummary);
     pSession->sSummary = sCopy;
     pSession->uCompactedThrough = uThrough;
     pSession->bStatsDirty = true;
     ++pSession->uRenderGeneration;
+    pSession->bFillExactValid = false;
+    pSession->bCacheReadReported = false;
+    pSession->uCachedInputTokens = 0u;
     pSession->uCompactionCount = uCount;
     pSession->uSummaryGeneration = (uint32_t)uExpectedGeneration;
     pSession->uSummaryPromptAtBirth = uPrompt;
     pSession->uSummaryOutputAtBirth = uOutput;
-    pSession->uLastUserSequence = pSession->uNextSequence;
-    return true;
-}
-
-static bool xllm_session__replay_truncate(xllm_session *pSession, xvalue *pRoot)
-{
-    uint64_t uFrom = xllm_session__json_u64(pRoot, "from_sequence", 0u);
-    uint64_t uTo = xllm_session__json_u64(pRoot, "to_sequence", 0u);
-    if (pSession->uSummaryGeneration == UINT32_MAX || uFrom != pSession->uTailFloor || uTo <= uFrom || uTo >= pSession->uNextSequence ||
-        uTo <= pSession->uCompactedThrough)
-    {
-        return false;
-    }
-    pSession->uTailFloor = uTo;
-    pSession->bStatsDirty = true;
-    ++pSession->uRenderGeneration;
-    ++pSession->uSummaryGeneration;
     return true;
 }
 
@@ -378,7 +412,7 @@ static bool xllm_session__replay_rewrite(xllm_session *pSession, xvalue *pRoot, 
 {
     uint64_t uThrough = xllm_session__json_u64(pRoot, "through_sequence", UINT64_MAX);
     uint64_t uPreviousNext = xllm_session__json_u64(pRoot, "previous_next_sequence", 0u);
-    if (uPreviousNext != pSession->uNextSequence ||
+    if (pSession->uRenderGeneration == UINT64_MAX || uPreviousNext != pSession->uNextSequence ||
         (bClear ? uThrough != 0u : !xllm_session__rewrite_boundary_valid(pSession, uThrough)))
     {
         return false;
@@ -389,6 +423,23 @@ static bool xllm_session__replay_rewrite(xllm_session *pSession, xvalue *pRoot, 
 
 static bool xllm_session__journal_fields_valid(xvalue* pRoot, const char* sOperation)
 {
+    static const char *const header[] = {
+        "format","version","branch_id","sequence","type","initial_profile","checksum",NULL
+    };
+    static const struct { const char *operation; const char *fields[7]; } shapes[] = {
+        {"begin_turn", {"turn"}}, {"add_message", {"entry","context_usage"}},
+        {"compact", {"through_sequence","generation","usage","compaction_count","summary","summary_checkpoint"}},
+        {"ledger", {"kind","path","after_sequence"}},
+        {"conditions", {"request_conditions","tool_tokens","window_generation"}},
+        {"profile", {"model_profile","window_generation"}}, {"usage", {"context_usage"}},
+        {"rewind", {"through_sequence","previous_next_sequence"}},
+        {"clear", {"through_sequence","previous_next_sequence"}}
+    };
+    size_t shape = 0;
+    while (shape < sizeof(shapes)/sizeof(shapes[0]) && strcmp(shapes[shape].operation,sOperation))
+        ++shape;
+    if (shape == sizeof(shapes)/sizeof(shapes[0]) ||
+        !xllm_session__only_keys(pRoot, header, shapes[shape].fields)) return false;
     if ( strcmp(sOperation, "begin_turn") == 0 ) {
         return xllm_session__json_uint_valid(pRoot, "turn", UINT64_MAX, true) &&
             xllm_session__json_u64(pRoot, "turn", 0u) != 0u;
@@ -404,33 +455,37 @@ static bool xllm_session__journal_fields_valid(xvalue* pRoot, const char* sOpera
     if ( strcmp(sOperation, "compact") == 0 ) {
         xvalue* pUsage = xrtValueObjectGet(pRoot, xrtStrView("usage"));
         const char* sSummary = xllm_session__json_text(pRoot, "summary");
-        return xllm_session__json_uint_valid(pRoot, "through_sequence", UINT64_MAX - 1u, true) &&
+        static const char *const keys[] = {"prompt_tokens","output_tokens",NULL};
+        return (!pUsage || xllm_session__only_keys(pUsage, keys, NULL)) &&
+            xllm_session__json_uint_valid(pRoot, "through_sequence", UINT64_MAX - 1u, true) &&
             xllm_session__json_u64(pRoot, "through_sequence", 0u) != 0u &&
             xllm_session__json_uint_valid(pRoot, "compaction_count", UINT64_MAX, true) &&
             xllm_session__json_u64(pRoot, "compaction_count", 0u) != 0u &&
-            xllm_session__json_uint_valid(pRoot, "generation", UINT32_MAX, false) &&
+            xllm_session__json_uint_valid(pRoot, "generation", UINT32_MAX, true) &&
             (!xrtValueObjectGet(pRoot, xrtStrView("generation")) ||
                 xllm_session__json_u64(pRoot, "generation", 0u) != 0u) &&
             sSummary && sSummary[0] && (!pUsage ||
                 (xllm_session__json_uint_valid(pUsage, "prompt_tokens", UINT64_MAX, false) &&
                  xllm_session__json_uint_valid(pUsage, "output_tokens", UINT64_MAX, false)));
     }
-    if ( strcmp(sOperation, "truncate") == 0 ) {
-        return xllm_session__json_uint_valid(pRoot, "from_sequence", UINT64_MAX - 1u, true) &&
-            xllm_session__json_uint_valid(pRoot, "to_sequence", UINT64_MAX - 1u, true) &&
-            xllm_session__json_u64(pRoot, "to_sequence", 0u) >
-                xllm_session__json_u64(pRoot, "from_sequence", 0u);
-    }
     if ( strcmp(sOperation, "ledger") == 0 ) {
         const char* sKind = xllm_session__json_text(pRoot, "kind");
         const char* sPath = xllm_session__json_text(pRoot, "path");
-        return sKind && (strcmp(sKind, "read") == 0 || strcmp(sKind, "modified") == 0) && sPath && sPath[0];
+        return sKind && (strcmp(sKind, "read") == 0 || strcmp(sKind, "modified") == 0) &&
+               sPath && sPath[0] && xllm_session__json_uint_valid(pRoot, "after_sequence", UINT64_MAX - 1u, false);
     }
+    if (strcmp(sOperation, "conditions") == 0)
+        return xllm_session__json_uint_valid(pRoot, "request_conditions", UINT64_MAX, true) &&
+               xllm_session__json_uint_valid(pRoot, "tool_tokens", UINT64_MAX, true) &&
+               xllm_session__json_uint_valid(pRoot, "window_generation", UINT64_MAX, true);
+    if (strcmp(sOperation, "profile") == 0)
+        return xllm_session__json_uint_valid(pRoot, "model_profile", INT64_MAX, true) &&
+               xllm_session__json_uint_valid(pRoot, "window_generation", UINT64_MAX, true);
     return strcmp(sOperation, "usage") == 0 || strcmp(sOperation, "rewind") == 0 || strcmp(sOperation, "clear") == 0;
 }
 
 static bool xllm_session__replay_record(xllm_session *pSession, xvalue *pRoot,
-                                        const xllm_session_restore_options *pOptions,
+                                        uint64_t *pPrevious, const xllm_session_restore_options *pOptions,
                                         xllm_error *pError)
 {
     uint64_t uSequence = 0u;
@@ -442,16 +497,22 @@ static bool xllm_session__replay_record(xllm_session *pSession, xvalue *pRoot,
         goto invalid;
     sFormat = xllm_session__json_text(pRoot, "format");
     uVersion = xllm_session__json_u64(pRoot, "version", 0u);
-    sOperation = xllm_session__json_text(pRoot, uVersion >= 3u ? "type" : "operation");
-    uSequence = xllm_session__json_u64(pRoot, uVersion >= 3u ? "sequence" : "journal_sequence", 0u);
+    sOperation = xllm_session__json_text(pRoot, "type");
+    uSequence = xllm_session__json_u64(pRoot, "sequence", 0u);
     if (!sFormat || strcmp(sFormat, "xllm-session-journal") != 0 ||
-        (uVersion < 1u || uVersion > 4u) || !sOperation || uSequence == 0u)
+        uVersion != XLLM_SESSION_PERSISTENCE_SCHEMA_VERSION || !sOperation || uSequence == 0u)
     {
         goto invalid;
     }
-    if (!xllm_session__json_uint_valid(pRoot, "version", 4u, true) ||
-        !xllm_session__json_uint_valid(pRoot, uVersion >= 3u ? "sequence" : "journal_sequence", UINT64_MAX, true) ||
+    if (!xllm_session__json_uint_valid(pRoot, "version", XLLM_SESSION_PERSISTENCE_SCHEMA_VERSION, true) ||
+        !xllm_session__json_uint_valid(pRoot, "sequence", UINT64_MAX, true) ||
         !xllm_session__journal_fields_valid(pRoot, sOperation)) goto invalid;
+    if (!xllm_session__load_branch(pSession, pRoot, pSession->bAdoptJournalBranch)) goto invalid;
+    pSession->bAdoptJournalBranch = false;
+    /* A checkpoint may cover a sparse journal prefix. Its physical records
+     * still have a unique, strictly ascending sequence, even before the tail. */
+    if (uSequence <= *pPrevious) goto invalid;
+    *pPrevious = uSequence;
     if (uSequence <= pSession->uJournalSequence)
     {
         return true; /* covered by the snapshot: deduplicated */
@@ -460,14 +521,53 @@ static bool xllm_session__replay_record(xllm_session *pSession, xvalue *pRoot,
     {
         goto invalid;
     }
-    if (strcmp(sOperation, "begin_turn") == 0)
+    if (xrtValueObjectHas(pRoot, XRT_STR_LITERAL("initial_profile")))
+    {
+        uint64_t initial;
+        if (uSequence != 1 || !xllm_session__json_uint(pRoot, "initial_profile", &initial) ||
+            !initial || (pSession->uProfileFingerprint && pSession->uProfileFingerprint != initial))
+            goto invalid;
+        pSession->uProfileFingerprint = initial;
+    }
+    if (strcmp(sOperation, "conditions") == 0)
+    {
+        xllm_request_conditions Conditions;
+        if (!xllm_session__json_uint(pRoot, "request_conditions", &Conditions.uFingerprint) ||
+            !Conditions.uFingerprint ||
+            !xllm_session__json_uint(pRoot, "tool_tokens", &Conditions.uToolTokens) ||
+            (Conditions.uFingerprint == pSession->tConditions.uFingerprint &&
+             Conditions.uToolTokens == pSession->tConditions.uToolTokens) ||
+            pSession->uRenderGeneration == UINT64_MAX ||
+            xllm_session__json_u64(pRoot, "window_generation", 0) != pSession->uRenderGeneration + 1u)
+            goto invalid;
+        xllm_session__apply_conditions(pSession, &Conditions);
+        bOk = true;
+    }
+    else if (strcmp(sOperation, "profile") == 0)
+    {
+        uint64_t id = xllm_session__json_u64(pRoot, "model_profile", 0);
+        if (!id || id == pSession->uProfileFingerprint || pSession->uRenderGeneration == UINT64_MAX ||
+            xllm_session__json_u64(pRoot, "window_generation", 0) != pSession->uRenderGeneration + 1u)
+            goto invalid;
+        xllm_session__apply_profile_id(pSession, id);
+        bOk = true;
+    }
+    else if (strcmp(sOperation, "begin_turn") == 0)
     {
         uint64_t uTurn = xllm_session__json_u64(pRoot, "turn", 0u);
         bOk = pSession->uCurrentTurn != UINT64_MAX && uTurn == pSession->uCurrentTurn + 1u && xllmSessionBeginTurn(pSession) == uTurn;
     }
     else if (strcmp(sOperation, "add_message") == 0)
     {
-        bOk = xllm_session__replay_message(pSession, pRoot, uVersion, pOptions, pError);
+        bOk = xllm_session__replay_message(pSession, pRoot, pOptions, pError);
+        if (bOk && xrtValueObjectHas(pRoot, XRT_STR_LITERAL("context_usage")))
+        {
+            xvalue *usage = xllm_session__json_get(pRoot, "context_usage");
+            bOk = usage && pSession->iEntryCount &&
+                  pSession->pEntries[pSession->iEntryCount - 1].tMessage.eRole == XLLM_ROLE_ASSISTANT &&
+                  xllm_session__restore_usage(pSession, usage) &&
+                  pSession->uFillSequence == xllmSessionLastSequence(pSession);
+        }
     }
     else if (strcmp(sOperation, "compact") == 0)
     {
@@ -476,7 +576,8 @@ static bool xllm_session__replay_record(xllm_session *pSession, xvalue *pRoot,
     else if (strcmp(sOperation, "usage") == 0)
     {
         xvalue *pUsage = xllm_session__json_get(pRoot, "context_usage");
-        bOk = pUsage && xllm_session__restore_usage(pSession, pUsage);
+        bOk = pUsage && xllm_session__restore_usage(pSession, pUsage) &&
+              pSession->uFillSequence == xllmSessionLastSequence(pSession);
     }
     else if (strcmp(sOperation, "ledger") == 0)
     {
@@ -498,10 +599,6 @@ static bool xllm_session__replay_record(xllm_session *pSession, xvalue *pRoot,
                           &pSession->psModifiedFiles, &pSession->puModifiedFileSequences,
                           &pSession->iModifiedFileCount, &pSession->iModifiedFileCap, sPath,
                           uAfterSequence, NULL)));
-    }
-    else if (strcmp(sOperation, "truncate") == 0)
-    {
-        bOk = xllm_session__replay_truncate(pSession, pRoot);
     }
     else if (strcmp(sOperation, "rewind") == 0)
     {
@@ -582,6 +679,14 @@ static bool xllm_session__replay_journal(xllm_session *pSession, const char *sJo
             iComplete = i + 1u;
         }
     }
+    if (iLen && !iComplete)
+    {
+        /* Without a validated record the file may belong to another format.
+         * Never truncate an unidentified file to zero. */
+        xrtFree(pData);
+        xllm_session__error(pError, XLLM_ERROR_PARSE, "unidentified incomplete session journal");
+        return false;
+    }
     if (iComplete > 0u)
     {
         /* JSONL is the only replay path (xrt >= 2639487c): line framing,
@@ -602,6 +707,7 @@ static bool xllm_session__replay_journal(xllm_session *pSession, const char *sJo
             return false;
         }
         size_t iLineStart = 0u;
+        uint64_t previous = 0u;
         for (i = 0u; i < xrtValueCount(pRecords); ++i)
         {
             size_t iLineEnd = iLineStart;
@@ -618,10 +724,10 @@ static bool xllm_session__replay_journal(xllm_session *pSession, const char *sJo
                 --iLineLen;
             }
             uVersion = xllm_session__json_u64(pRecord, "version", 0u);
-            if ((uVersion >= 3u && !xllm_session__checksum_verify(pData + iLineStart, iLineLen)) ||
-                !xllm_session__replay_record(pSession, pRecord, NULL, pError))
+            if ((uVersion != XLLM_SESSION_PERSISTENCE_SCHEMA_VERSION || !xllm_session__checksum_verify(pData + iLineStart, iLineLen)) ||
+                !xllm_session__replay_record(pSession, pRecord, &previous, NULL, pError))
             {
-                if (uVersion >= 3u && !xllm_session__checksum_verify(pData + iLineStart, iLineLen))
+                if (uVersion != XLLM_SESSION_PERSISTENCE_SCHEMA_VERSION || !xllm_session__checksum_verify(pData + iLineStart, iLineLen))
                 {
                     xllm_session__error(pError, XLLM_ERROR_PARSE,
                                         "session journal checksum mismatch");
@@ -642,6 +748,7 @@ static bool xllm_session__replay_journal(xllm_session *pSession, const char *sJo
                                     "failed to discard an incomplete session journal tail");
         return false;
     }
+    pSession->uJournalBytes = iComplete;
     xrtFree(pData);
     return true;
 }
@@ -665,6 +772,8 @@ static bool xllm_session__set_journal_path(xllm_session *pSession, const char *s
     }
     free(pSession->sJournalPath);
     pSession->sJournalPath = sCopy;
+    free(pSession->sCheckpointPath);
+    pSession->sCheckpointPath = NULL;
     return true;
 }
 
@@ -782,11 +891,34 @@ void xllmSessionDisableJournal(xllm_session *pSession)
     pSession->bStatsDirty = true;
     free(pSession->sJournalPath);
     pSession->sJournalPath = NULL;
+    free(pSession->sCheckpointPath);
+    pSession->sCheckpointPath = NULL;
+    pSession->uJournalBytes = 0u;
 }
 
 const char *xllmSessionJournalPath(const xllm_session *pSession)
 {
     return pSession ? pSession->sJournalPath : NULL;
+}
+
+bool xllmSessionCanDeferCheckpoint(const xllm_session *pSession, const char *sSnapshotPath)
+{
+    bool bExists;
+    uint64_t iSize;
+    /* Stay below the rollover threshold and away from the replay limit. An
+     * uncertain write or a replaced/truncated journal still requires repair. */
+    return pSession && sSnapshotPath && pSession->sCheckpointPath &&
+        strcmp(pSession->sCheckpointPath, sSnapshotPath) == 0 &&
+        pSession->sJournalPath &&
+        pSession->tConfig.eJournalDurability == XLLM_SESSION_DURABILITY_FLUSH &&
+        pSession->eState != XLLM_SESSION_STATE_RECOVERY_REQUIRED &&
+        pSession->eState != XLLM_SESSION_STATE_CORRUPT &&
+        pSession->uJournalBytes && pSession->uJournalBytes < 1024u * 1024u &&
+        pSession->uJournalBytes <= pSession->tConfig.uJournalMaxBytes / 2u &&
+        xllm_session__storage_path_info(sSnapshotPath, &bExists, &iSize) &&
+        bExists && iSize &&
+        xllm_session__storage_path_info(pSession->sJournalPath, &bExists, &iSize) &&
+        bExists && iSize == pSession->uJournalBytes;
 }
 
 bool xllmSessionCheckpoint(xllm_session *pSession, const char *sSnapshotPath, xllm_error *pError)
@@ -822,6 +954,12 @@ bool xllmSessionCheckpoint(xllm_session *pSession, const char *sSnapshotPath, xl
             pError, XLLM_ERROR_STAGE_WRITE, "journal-delete", pSession->sJournalPath,
             "session checkpoint is durable but covered journal records could not be removed");
         return false;
+    }
+    pSession->uJournalBytes = 0u;
+    if (!pSession->sCheckpointPath || strcmp(pSession->sCheckpointPath, sSnapshotPath) != 0)
+    {
+        free(pSession->sCheckpointPath);
+        pSession->sCheckpointPath = xllm_session__strdup(sSnapshotPath);
     }
     xllm_session__event(pSession, XLLM_SESSION_EVENT_CHECKPOINT_SAVED, 0u, 0u, NULL);
     return true;
@@ -863,6 +1001,7 @@ xllm_session *xllmSessionRecover(const char *sSnapshotPath, const char *sJournal
         return NULL;
     }
     pSession->bRestoring = true;
+    pSession->bAdoptJournalBranch = !bSnapshotExists;
     if (!xllm_session__replay_journal(pSession, sJournalPath, pError) ||
         !xllm_session__set_journal_path(pSession, sJournalPath, pError))
     {
@@ -871,6 +1010,8 @@ xllm_session *xllmSessionRecover(const char *sSnapshotPath, const char *sJournal
         return NULL;
     }
     pSession->bRestoring = false;
+    if (bSnapshotExists)
+        pSession->sCheckpointPath = xllm_session__strdup(sSnapshotPath);
     /* Snapshot/journal usage anchors remain valid across process restarts. */
     xllm_session__event(pSession, XLLM_SESSION_EVENT_SESSION_RECOVERED, 0u, 0u, NULL);
     return pSession;
@@ -889,6 +1030,7 @@ static bool xllm_session__restore_journal(xllm_session *pSession, const char *pD
                                           xllm_error *pError)
 {
     size_t iOffset = 0u, iRecords = 0u;
+    uint64_t previous = 0u;
     if (iBytes > pSession->tConfig.uJournalMaxBytes)
     {
         xllm_session__error(pError, XLLM_ERROR_LIMIT,
@@ -944,14 +1086,19 @@ static bool xllm_session__restore_journal(xllm_session *pSession, const char *pD
         }
         pRecord = xrtValueArrayGet(pRecords, 0u);
         uVersion = xllm_session__json_u64(pRecord, "version", 0u);
+        if (uVersion != XLLM_SESSION_PERSISTENCE_SCHEMA_VERSION)
+        {
+            xrtValueRelease(pRecords);
+            xllm_session__error(pError, XLLM_ERROR_PARSE, "unsupported session journal version");
+            return false;
+        }
         bOk = xllm_session__restore_check(pOptions, pError) &&
               xllm_session__restore_strings(pRecord, pOptions, pError) &&
-              (uVersion < 3u ||
-               xllm_session__checksum_restore(pData + iOffset, iLineBytes, pOptions, pError));
+              xllm_session__checksum_restore(pData + iOffset, iLineBytes, pOptions, pError);
         if (bOk)
         {
             xrtClearError();
-            bOk = xllm_session__replay_record(pSession, pRecord, pOptions, pError);
+            bOk = xllm_session__replay_record(pSession, pRecord, &previous, pOptions, pError);
             if (!bOk && xrtGetError() && xrtErrorKind(xrtGetError()) == XERR_MEMORY)
                 xllm_session__error(pError, XLLM_ERROR_OUT_OF_MEMORY,
                                     "out of memory replaying session journal");
@@ -1008,12 +1155,12 @@ xllm_session *xllmSessionRestore(const void *pSnapshot, size_t iSnapshotBytes, c
         xllmSessionConfigInit(&tConfig);
         if (tOptions.pConfigIfNew)
             tConfig = *tOptions.pConfigIfNew;
-        tConfig.sSnapshotPath = NULL;
         pSession = xllmSessionCreate(&tConfig, pError);
     }
     if (!pSession)
         return NULL;
     pSession->bRestoring = true;
+    pSession->bAdoptJournalBranch = !iSnapshotBytes;
     if (!xllm_session__restore_journal(pSession, (const char *)pJournal, iJournalBytes, &tOptions,
                                        pError))
     {

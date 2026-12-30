@@ -390,6 +390,86 @@ bool xllm__part_is_thinking_signature(const xllm_part *pPart)
            strcmp(pPart->sNativeType, "thinking_signature") == 0;
 }
 
+bool xllm__view_is(xstrview tValue, const char *s)
+{
+    return tValue.Data && tValue.Size == strlen(s) && !memcmp(tValue.Data, s, tValue.Size);
+}
+
+/* A persisted conversation may be reopened with another model, provider or
+ * credential. Never forward state across those boundaries. */
+bool xllm__replay_scope(const xllm_client *pClient, const char *sModel, const char *identity, char sHex[65])
+{
+    static const char sDigits[] = "0123456789abcdef";
+    xsha256 tHash;
+    unsigned char aDigest[32];
+    size_t i;
+    if (!pClient || !pClient->sBaseUrl || !pClient->sApiKey || !sModel) return false;
+    xrtSha256Init(&tHash);
+    unsigned char Provider = (unsigned char)pClient->eProvider;
+    if (!xrtSha256Update(&tHash, &Provider, 1u) ||
+        !xrtSha256Update(&tHash, pClient->sBaseUrl, strlen(pClient->sBaseUrl) + 1u) ||
+        !xrtSha256Update(&tHash, sModel, strlen(sModel) + 1u) ||
+        (identity && identity[0]
+             ? (!memchr(identity, 0, 65u) || !xrtSha256Update(&tHash, "\0host\0", 6u) ||
+                !xrtSha256Update(&tHash, identity, strlen(identity)))
+             : !xrtSha256Update(&tHash, pClient->sApiKey, strlen(pClient->sApiKey))) ||
+        !xrtSha256Final(&tHash, aDigest)) return false;
+    for (i = 0; i < sizeof(aDigest); ++i) {
+        sHex[2*i] = sDigits[aDigest[i] >> 4];
+        sHex[2*i+1] = sDigits[aDigest[i] & 15];
+    }
+    sHex[64] = 0;
+    return true;
+}
+
+bool xllm__write_value(xllm_buf *pBuf, xvalue *pValue)
+{
+    size_t n = 0;
+    char *s = xrtJsonStringify(pValue, false, &n);
+    bool ok = s && xllm__buf_append(pBuf, s, n);
+    xrtFree(s);
+    return ok;
+}
+
+/* Only open SDK-generated envelopes for this dialect and this exact scope.
+ * The prefix and digest have a fixed ASCII encoding. Skip stale envelopes
+ * without even allocating a parse tree for their encrypted data. */
+bool xllm__replay_read(const xllm_message *pMessage, const char *sPrefix, const char *sScope,
+                       xvalue **ppReplay)
+{
+    const char *s = pMessage->sNative;
+    size_t n = strlen(sPrefix);
+    *ppReplay = NULL;
+    if (pMessage->eRole != XLLM_ROLE_ASSISTANT || !s || strncmp(s, sPrefix, n) ||
+        !sScope || !sScope[0] || strncmp(s + n, sScope, 64u) || s[n + 64u] != '"')
+        return true;
+    *ppReplay = xrtJsonParse(xrtStrView(s));
+    return *ppReplay != NULL;
+}
+
+bool xllmCheckpointValid(const char *checkpoint)
+{
+    const size_t prefix = sizeof(XLLM_CHECKPOINT_PREFIX)-1u;
+    if (!checkpoint || strncmp(checkpoint,XLLM_CHECKPOINT_PREFIX,prefix) ||
+        strspn(checkpoint+prefix,"0123456789abcdefABCDEF")!=64u ||
+        checkpoint[prefix+64u]!='"') return false;
+    xvalue *data=xrtJsonParse(xrtStrView(checkpoint));
+    if (!data) return false;
+    xstrview bytes=xllm__json_text(data,"encrypted_content");
+    bool valid=xrtValueCount(data)==2u && bytes.Size && !memchr(bytes.Data,0,bytes.Size);
+    xrtValueRelease(data);
+    return valid;
+}
+
+bool xllmMessageHasReplay(const xllm_message *pMessage)
+{
+    const char *s = pMessage ? pMessage->sNative : NULL;
+    return s && pMessage->eRole == XLLM_ROLE_ASSISTANT &&
+        (!strncmp(s, XLLM_RESPONSES_REPLAY_PREFIX, sizeof(XLLM_RESPONSES_REPLAY_PREFIX) - 1u) ||
+         !strncmp(s, XLLM_ANTHROPIC_REPLAY_PREFIX, sizeof(XLLM_ANTHROPIC_REPLAY_PREFIX) - 1u) ||
+         !strncmp(s, XLLM_COMPLETIONS_REPLAY_PREFIX, sizeof(XLLM_COMPLETIONS_REPLAY_PREFIX) - 1u));
+}
+
 bool xllmMessageFromResponse(const xllm_response *pResponse, xllm_message *pMessage)
 {
     size_t i;
@@ -400,13 +480,17 @@ bool xllmMessageFromResponse(const xllm_response *pResponse, xllm_message *pMess
         return false;
     }
     xllmMessageInit(pMessage, XLLM_ROLE_ASSISTANT);
+    if (pResponse->sResponsesReplay &&
+        !xllmMessageSetNative(pMessage, pResponse->sResponsesReplay))
+        goto fail;
     if (pResponse->sReasoningContent &&
         !xllmMessageSetReasoning(pMessage, pResponse->sReasoningContent))
         goto fail;
     for (i = 0u; i < pResponse->iBlockCount; ++i)
     {
         const xllm_block *pBlock = &pResponse->pBlocks[i];
-        if (pBlock->eKind == XLLM_BLOCK_REASONING && pBlock->sNative && pBlock->sNative[0])
+        if ((pBlock->eKind == XLLM_BLOCK_REASONING && pBlock->sNative && pBlock->sNative[0]) ||
+            pBlock->eKind == XLLM_BLOCK_REDACTED_THINKING)
             bSigned = true;
     }
     if (!bSigned)
@@ -427,8 +511,8 @@ bool xllmMessageFromResponse(const xllm_response *pResponse, xllm_message *pMess
             if (pBlock->eKind != XLLM_BLOCK_TEXT && pBlock->eKind != XLLM_BLOCK_REASONING)
                 continue;
             tPart.eKind = pBlock->eKind == XLLM_BLOCK_TEXT ? XLLM_PART_TEXT : XLLM_PART_REASONING;
-            if (!xllm__utf8_valid(pBlock->sText)) goto fail;
-            tPart.sText = pBlock->sText;
+            tPart.sText = pBlock->sText ? pBlock->sText : "";
+            if (!xllm__utf8_valid(tPart.sText)) goto fail;
             if (!xllmMessageAddPart(pMessage, &tPart))
                 goto fail;
             if (pBlock->eKind == XLLM_BLOCK_TEXT)
@@ -444,7 +528,7 @@ bool xllmMessageFromResponse(const xllm_response *pResponse, xllm_message *pMess
             }
         }
         /* Custom completed responses may only supply the joined text view. */
-        if (!bText && pResponse->sContent)
+        if (!bText && pResponse->sContent && pResponse->sContent[0])
         {
             xllm_part tPart = {0};
             tPart.eKind = XLLM_PART_TEXT;
@@ -849,9 +933,26 @@ uint64_t xllmEstimateTextTokens(const char *sText)
     return (uAscii + 3u) / 4u + uNonAscii;
 }
 
-uint64_t xllmEstimateMessageTokens(const xllm_message *pMessage)
+uint64_t xllmEstimateToolTokens(const xllm_request *Request)
 {
-    uint64_t uTokens = 12u;
+    uint64_t Total = 0u;
+    if (!Request || (Request->iToolCount && !Request->pTools))
+        return 0u;
+    for (size_t i = 0; i < Request->iToolCount; ++i)
+    {
+        const xllm_tool *Tool = &Request->pTools[i];
+        uint64_t Cost = 16u + xllmEstimateTextTokens(Tool->sName) +
+                        xllmEstimateTextTokens(Tool->sDescription) +
+                        xllmEstimateTextTokens(Tool->sParametersJson);
+        if (Cost > UINT64_MAX - Total)
+            return UINT64_MAX;
+        Total += Cost;
+    }
+    return Total;
+}
+
+static uint64_t xllm__message_token_cost(const xllm_message *pMessage, uint64_t uTokens)
+{
     size_t i;
     if (!pMessage)
     {
@@ -868,9 +969,9 @@ uint64_t xllmEstimateMessageTokens(const xllm_message *pMessage)
         else
             uTokens += xllmEstimateTextTokens(pPart->sText);
     }
-    /* Native replay is opaque; retain a bounded text estimate rather than
-     * silently treating a structured message as zero input. */
-    uTokens += xllmEstimateTextTokens(pMessage->sNative);
+    /* Opaque continuation bytes are not prose. */
+    if (!xllmMessageHasReplay(pMessage))
+        uTokens += xllmEstimateTextTokens(pMessage->sNative);
     for (i = 0u; i < pMessage->iToolCallCount; ++i)
     {
         const xllm_tool_call *pCall = &pMessage->pToolCalls[i];
@@ -878,6 +979,26 @@ uint64_t xllmEstimateMessageTokens(const xllm_message *pMessage)
                    xllmEstimateTextTokens(pCall->sArgumentsJson);
     }
     return uTokens;
+}
+
+uint64_t xllmEstimateMessageTokens(const xllm_message *pMessage)
+{
+    return xllm__message_token_cost(pMessage, 12u);
+}
+
+uint64_t xllmEstimateOutputTokens(const xllm_response *pResponse)
+{
+    xllm_message view = {0};
+    if (!pResponse) return 0u;
+    view.sContent = pResponse->sContent ? pResponse->sContent : pResponse->sRefusal;
+    view.pToolCalls = pResponse->pToolCalls;
+    view.iToolCallCount = pResponse->iToolCallCount;
+    if (!(pResponse->tUsage.uReported & XLLM_USAGE_REASONING))
+        view.sReasoningContent = pResponse->sReasoningContent;
+    uint64_t visible = xllm__message_token_cost(&view, 0u);
+    uint64_t reasoning = (pResponse->tUsage.uReported & XLLM_USAGE_REASONING)
+        ? pResponse->tUsage.uReasoningTokens : 0u;
+    return reasoning > UINT64_MAX - visible ? UINT64_MAX : visible + reasoning;
 }
 
 /* ------------------------------------------------------------------ */
@@ -898,6 +1019,8 @@ void xllmResponseDestroy(xllm_response *pResponse)
     xllm__free(pResponse->sRefusal);
     xllm__free(pResponse->sFinishReason);
     xllm__free(pResponse->sRequestId);
+    xllm__free(pResponse->sCheckpoint);
+    xllm__free(pResponse->sResponsesReplay);
     for (i = 0u; i < pResponse->iBlockCount; ++i)
     {
         xllm__free(pResponse->pBlocks[i].sText);
