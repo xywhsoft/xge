@@ -208,6 +208,18 @@ static void fractional_edges(xui_widget bar, int vertical)
         CHECK(xuiToolbarGetOverflowFirst(bar) == (length == 185 ? 5 : 4));
         CHECK(xuiToolbarGetItemAt(bar, vertical ? 1 : 166, vertical ? 166 : 1) == (length == 185 ? 4 : -1));
     }
+
+    /* Read geometry without rendering between changes, as accessibility clients do. */
+    xui_style_property_t size = {.iSize = sizeof(size),
+        .sName = vertical ? "toolbar.item.height" : "toolbar.item.width",
+        .tValue = {.iSize = sizeof(size.tValue), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 28}};
+    CHECK(xuiWidgetSetInlineStyle(bar, &size, 1) == XUI_OK);
+    CHECK(xuiWidgetGetAccessibleNodeCount(bar) == 7 && xuiToolbarGetOverflowCount(bar) == 0);
+    CHECK(xuiToolbarGetItemAt(bar, vertical ? 1 : 166, vertical ? 166 : 1) == 5);
+    CHECK(xuiToolbarSetItemEnabled(bar, 5, 0) == XUI_OK);
+    CHECK(xuiToolbarGetItemAt(bar, vertical ? 1 : 166, vertical ? 166 : 1) == -1);
+    CHECK(xuiWidgetSetInlineStyle(bar, NULL, 0) == XUI_OK);
+    CHECK(xuiWidgetGetAccessibleNodeCount(bar) == 8 && xuiToolbarGetOverflowFirst(bar) == 4);
 }
 static void geometry(int odd, int offset, int vertical)
 {

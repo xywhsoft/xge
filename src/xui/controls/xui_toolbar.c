@@ -19,6 +19,11 @@ typedef struct xui_toolbar_data_t {
 	char* arrOwnedTexts[XUI_TOOLBAR_ITEM_CAPACITY];
 	char* arrOwnedTooltips[XUI_TOOLBAR_ITEM_CAPACITY];
 	xui_toolbar_metrics_t tMetrics;
+	xui_toolbar_metrics_t tLayoutMetrics;
+	xui_rect_t tLayoutContent;
+	uint32_t iLayoutStyleVersion;
+	bool bMetricsValid;
+	bool bLayoutValid;
 	xui_toolbar_colors_t tColors;
 	xui_toolbar_select_proc onSelect;
 	void* pSelectUser;
@@ -155,11 +160,6 @@ static uint32_t __xuiToolbarColorAlpha(uint32_t iColor, uint32_t iAlpha)
 	if ( (iColor & 0xffu) == 0u ) return iColor;
 	if ( iAlpha > 255u ) iAlpha = 255u;
 	return (iColor & 0xffffff00u) | (iAlpha & 0xffu);
-}
-
-static float __xuiToolbarMax(float fA, float fB)
-{
-	return (fA > fB) ? fA : fB;
 }
 
 static int __xuiToolbarOrientationValid(int iOrientation)
@@ -424,33 +424,45 @@ static int __xuiToolbarStyleInt(xui_widget pWidget, const char* sName, int* pVal
 	return 0;
 }
 
-static void __xuiToolbarResolve(xui_widget pWidget, const xui_toolbar_data_t* pData, xui_toolbar_resolved_t* pOut)
+static const xui_toolbar_metrics_t* __xuiToolbarLayoutMetrics(xui_widget pWidget, xui_toolbar_data_t* pData)
 {
-	xui_toolbar_metrics_t tMetrics;
-	int iValue;
-
-	memset(pOut, 0, sizeof(*pOut));
-	tMetrics = pData->tMetrics;
-	tMetrics.iSize = sizeof(tMetrics);
-	pOut->tColors = pData->tColors;
-	pOut->tColors.iSize = sizeof(pOut->tColors);
-	pOut->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-
-	iValue = tMetrics.iOrientation;
-	if ( __xuiToolbarStyleInt(pWidget, "toolbar.orientation", &iValue) && __xuiToolbarOrientationValid(iValue) ) {
-		tMetrics.iOrientation = iValue;
+	if ( pData->bMetricsValid && pData->iLayoutStyleVersion == pWidget->iStyleVersion ) {
+		return &pData->tLayoutMetrics;
 	}
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.item.width", &tMetrics.fItemWidth);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.item.height", &tMetrics.fItemHeight);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.separator.size", &tMetrics.fSeparatorSize);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.group_gap", &tMetrics.fGroupGap);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.padding.x", &tMetrics.fPaddingX);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.padding.y", &tMetrics.fPaddingY);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.overflow.size", &tMetrics.fOverflowSize);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.border.width", &tMetrics.fBorderWidth);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.size", &tMetrics.fIconSize);
-	(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.gap", &tMetrics.fIconGap);
+	xui_toolbar_metrics_t tMetrics = pData->tMetrics;
+	if ( pWidget->iResolvedStyleCount ) {
+		int iValue = tMetrics.iOrientation;
+		if ( __xuiToolbarStyleInt(pWidget, "toolbar.orientation", &iValue) && __xuiToolbarOrientationValid(iValue) ) {
+			tMetrics.iOrientation = iValue;
+		}
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.item.width", &tMetrics.fItemWidth);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.item.height", &tMetrics.fItemHeight);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.separator.size", &tMetrics.fSeparatorSize);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.group_gap", &tMetrics.fGroupGap);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.padding.x", &tMetrics.fPaddingX);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.padding.y", &tMetrics.fPaddingY);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.overflow.size", &tMetrics.fOverflowSize);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.border.width", &tMetrics.fBorderWidth);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.size", &tMetrics.fIconSize);
+		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.gap", &tMetrics.fIconGap);
+	}
+	if ( tMetrics.fItemWidth < 1.0f ) tMetrics.fItemWidth = 1.0f;
+	if ( tMetrics.fItemHeight < 1.0f ) tMetrics.fItemHeight = 1.0f;
+	if ( tMetrics.fSeparatorSize < 1.0f ) tMetrics.fSeparatorSize = 1.0f;
+	if ( tMetrics.fOverflowSize < 1.0f ) tMetrics.fOverflowSize = 1.0f;
+	pData->tLayoutMetrics = __xuiToolbarMetricsValid(&tMetrics) ? tMetrics : pData->tMetrics;
+	pData->iLayoutStyleVersion = pWidget->iStyleVersion;
+	pData->bMetricsValid = true;
+	pData->bLayoutValid = false;
+	return &pData->tLayoutMetrics;
+}
 
+static void __xuiToolbarResolvePaint(xui_widget pWidget, const xui_toolbar_data_t* pData, xui_toolbar_resolved_t* pOut)
+{
+	pOut->tMetrics = pData->tLayoutMetrics;
+	pOut->tColors = pData->tColors;
+	pOut->pFont = xuiInternalStyleFont(pWidget,
+		pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(pWidget->pContext));
 	(void)xuiInternalStyleColor(pWidget, "toolbar.background.color", &pOut->tColors.iBackgroundColor);
 	(void)xuiInternalStyleColor(pWidget, "toolbar.border.color", &pOut->tColors.iBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "toolbar.item.color", &pOut->tColors.iItemColor);
@@ -469,26 +481,16 @@ static void __xuiToolbarResolve(xui_widget pWidget, const xui_toolbar_data_t* pD
 	(void)xuiInternalStyleColor(pWidget, "toolbar.text.active_color", &pOut->iActiveTextColor);
 	(void)xuiInternalStyleColor(pWidget, "toolbar.icon.active_color", &pOut->iActiveIconColor);
 	(void)xuiInternalStyleColor(pWidget, "toolbar.separator.highlight_color", &pOut->iSeparatorHighlightColor);
-
-	if ( tMetrics.fItemWidth < 1.0f ) tMetrics.fItemWidth = 1.0f;
-	if ( tMetrics.fItemHeight < 1.0f ) tMetrics.fItemHeight = 1.0f;
-	if ( tMetrics.fSeparatorSize < 1.0f ) tMetrics.fSeparatorSize = 1.0f;
-	if ( tMetrics.fOverflowSize < 1.0f ) tMetrics.fOverflowSize = 1.0f;
-	pOut->tMetrics = __xuiToolbarMetricsValid(&tMetrics) ? tMetrics : pData->tMetrics;
-	pOut->tMetrics.iSize = sizeof(pOut->tMetrics);
-	pOut->pFont = xuiInternalStyleFont(pWidget, pOut->pFont);
 }
 
-static float __xuiToolbarItemSize(const xui_toolbar_item_t* pItem, const xui_toolbar_resolved_t* pResolved)
+static float __xuiToolbarItemSize(const xui_toolbar_item_t* pItem, const xui_toolbar_metrics_t* pMetrics)
 {
-	if ( (pItem != NULL) && (pItem->iType == XUI_TOOLBAR_ITEM_SEPARATOR) ) {
-		return pResolved->tMetrics.fSeparatorSize;
-	}
-	return (pResolved->tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL) ?
-		pResolved->tMetrics.fItemHeight : pResolved->tMetrics.fItemWidth;
+	float fSize = pItem->iType == XUI_TOOLBAR_ITEM_SEPARATOR ? pMetrics->fSeparatorSize :
+		(pMetrics->iOrientation == XUI_ORIENTATION_VERTICAL ? pMetrics->fItemHeight : pMetrics->fItemWidth);
+	return fSize < 1.0f ? 1.0f : fSize;
 }
 
-static double __xuiToolbarItemsAxisSize(const xui_toolbar_data_t* pData, const xui_toolbar_resolved_t* pResolved)
+static double __xuiToolbarItemsAxisSize(const xui_toolbar_data_t* pData, const xui_toolbar_metrics_t* pMetrics)
 {
 	double fAxis;
 	int iPrevGroup;
@@ -500,9 +502,9 @@ static double __xuiToolbarItemsAxisSize(const xui_toolbar_data_t* pData, const x
 		if ( (i > 0) &&
 		     (pData->arrItems[i].iType != XUI_TOOLBAR_ITEM_SEPARATOR) &&
 		     (pData->arrItems[i].iGroup != iPrevGroup) ) {
-			fAxis += pResolved->tMetrics.fGroupGap;
+			fAxis += pMetrics->fGroupGap;
 		}
-		fAxis += (double)__xuiToolbarMax(__xuiToolbarItemSize(&pData->arrItems[i], pResolved), 1.0f);
+		fAxis += (double)__xuiToolbarItemSize(&pData->arrItems[i], pMetrics);
 		if ( pData->arrItems[i].iType != XUI_TOOLBAR_ITEM_SEPARATOR ) {
 			iPrevGroup = pData->arrItems[i].iGroup;
 		}
@@ -510,20 +512,20 @@ static double __xuiToolbarItemsAxisSize(const xui_toolbar_data_t* pData, const x
 	return fAxis;
 }
 
-static int __xuiToolbarMeasureItems(xui_widget pWidget, xui_toolbar_data_t* pData, const xui_toolbar_resolved_t* pResolved, xui_vec2_t* pSize)
+static int __xuiToolbarMeasureItems(xui_widget pWidget, xui_toolbar_data_t* pData, xui_vec2_t* pSize)
 {
 	double fAxis;
 	double fCross;
 	int bVertical;
 
-	(void)pWidget;
-	if ( (pData == NULL) || (pResolved == NULL) || (pSize == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !__xuiToolbarMetricsValid(&pResolved->tMetrics) ) return XUI_ERROR_INVALID_ARGUMENT;
-	bVertical = pResolved->tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL;
-	fAxis = __xuiToolbarItemsAxisSize(pData, pResolved) +
-		(double)(bVertical ? pResolved->tMetrics.fPaddingY : pResolved->tMetrics.fPaddingX) * 2.0;
-	fCross = (double)(bVertical ? pResolved->tMetrics.fPaddingX : pResolved->tMetrics.fPaddingY) * 2.0 +
-		(double)(bVertical ? pResolved->tMetrics.fItemWidth : pResolved->tMetrics.fItemHeight);
+	/* Load a lazy default before first paint, without retaining a font in the geometry cache. */
+	if ( pData->pFont == NULL ) (void)xuiGetDefaultFont(pWidget->pContext);
+	const xui_toolbar_metrics_t* pMetrics = __xuiToolbarLayoutMetrics(pWidget, pData);
+	bVertical = pMetrics->iOrientation == XUI_ORIENTATION_VERTICAL;
+	fAxis = __xuiToolbarItemsAxisSize(pData, pMetrics) +
+		(double)(bVertical ? pMetrics->fPaddingY : pMetrics->fPaddingX) * 2.0;
+	fCross = (double)(bVertical ? pMetrics->fPaddingX : pMetrics->fPaddingY) * 2.0 +
+		(double)(bVertical ? pMetrics->fItemWidth : pMetrics->fItemHeight);
 	if ( fAxis > (double)XUI_LAYOUT_UNBOUNDED || fCross > (double)XUI_LAYOUT_UNBOUNDED ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
@@ -565,7 +567,7 @@ static int __xuiToolbarPastEdge(double fEnd, double fLimit)
 		xuiInternalSnapPixel((float)fEnd) > xuiInternalSnapPixel((float)fLimit));
 }
 
-static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData, const xui_toolbar_resolved_t* pResolved)
+static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData)
 {
 	xui_rect_t arrRects[XUI_TOOLBAR_ITEM_CAPACITY];
 	xui_rect_t tContent;
@@ -593,11 +595,11 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	int iRet;
 	int i;
 
-	if ( (pWidget == NULL) || (pData == NULL) || (pResolved == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( !__xuiToolbarMetricsValid(&pResolved->tMetrics) ) return XUI_ERROR_INVALID_ARGUMENT;
+	const xui_toolbar_metrics_t* pMetrics = __xuiToolbarLayoutMetrics(pWidget, pData);
+	tContent = xuiWidgetGetContentRect(pWidget);
+	if ( pData->bLayoutValid && __xuiToolbarRectEqual(tContent, pData->tLayoutContent) ) return XUI_OK;
 	bFocused = xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget;
 	iOldKeyboardTarget = bFocused ? __xuiToolbarKeyboardTarget(pData) : -1;
-	tContent = xuiInternalSnapRect(xuiWidgetGetContentRect(pWidget));
 	if ( tContent.fX < -(int)XUI_LAYOUT_UNBOUNDED || tContent.fX > (int)XUI_LAYOUT_UNBOUNDED ||
 	     tContent.fY < -(int)XUI_LAYOUT_UNBOUNDED || tContent.fY > (int)XUI_LAYOUT_UNBOUNDED ||
 	     tContent.fW > (int)XUI_LAYOUT_UNBOUNDED || tContent.fH > (int)XUI_LAYOUT_UNBOUNDED ) {
@@ -607,12 +609,12 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	fContentBottom = (double)tContent.fY + (double)tContent.fH;
 	if ( fContentRight > (double)XUI_LAYOUT_UNBOUNDED ||
 	     fContentBottom > (double)XUI_LAYOUT_UNBOUNDED ) return XUI_ERROR_INVALID_ARGUMENT;
-	fInnerX = (double)tContent.fX + (double)pResolved->tMetrics.fPaddingX;
-	fInnerY = (double)tContent.fY + (double)pResolved->tMetrics.fPaddingY;
+	fInnerX = (double)tContent.fX + (double)pMetrics->fPaddingX;
+	fInnerY = (double)tContent.fY + (double)pMetrics->fPaddingY;
 	if ( fInnerX > fContentRight ) fInnerX = fContentRight;
 	if ( fInnerY > fContentBottom ) fInnerY = fContentBottom;
-	fInnerW = (double)tContent.fW - (double)pResolved->tMetrics.fPaddingX * 2.0;
-	fInnerH = (double)tContent.fH - (double)pResolved->tMetrics.fPaddingY * 2.0;
+	fInnerW = (double)tContent.fW - (double)pMetrics->fPaddingX * 2.0;
+	fInnerH = (double)tContent.fH - (double)pMetrics->fPaddingY * 2.0;
 	if ( fInnerW < 0.0 ) fInnerW = 0.0;
 	if ( fInnerH < 0.0 ) fInnerH = 0.0;
 	if ( fInnerX + fInnerW > fContentRight ) fInnerW = fContentRight - fInnerX;
@@ -621,14 +623,14 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	memset(&tOverflowRect, 0, sizeof(tOverflowRect));
 	iOverflowFirst = -1;
 	iOverflowCount = 0;
-	bVertical = (pResolved->tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL);
+	bVertical = (pMetrics->iOrientation == XUI_ORIENTATION_VERTICAL);
 	fCursor = bVertical ? fInnerY : fInnerX;
 	fAxisEnd = bVertical ? (fInnerY + fInnerH) : (fInnerX + fInnerW);
 	bNeedsOverflow = pData->bOverflowEnabled && pData->iItemCount > 0 &&
-		__xuiToolbarPastEdge(fCursor + __xuiToolbarItemsAxisSize(pData, pResolved), fAxisEnd);
+		__xuiToolbarPastEdge(fCursor + __xuiToolbarItemsAxisSize(pData, pMetrics), fAxisEnd);
 	fOverflowSize = 0.0;
 	if ( bNeedsOverflow ) {
-		fOverflowSize = pResolved->tMetrics.fOverflowSize;
+		fOverflowSize = pMetrics->fOverflowSize;
 		if ( fOverflowSize > fAxisEnd - fCursor ) fOverflowSize = fAxisEnd - fCursor;
 	}
 	fLimit = fAxisEnd - fOverflowSize;
@@ -637,10 +639,9 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 		if ( (i > 0) &&
 		     (pData->arrItems[i].iType != XUI_TOOLBAR_ITEM_SEPARATOR) &&
 		     (pData->arrItems[i].iGroup != iPrevGroup) ) {
-			fCursor += pResolved->tMetrics.fGroupGap;
+			fCursor += pMetrics->fGroupGap;
 		}
-		fSize = (double)__xuiToolbarItemSize(&pData->arrItems[i], pResolved);
-		if ( fSize < 1.0 ) fSize = 1.0;
+		fSize = (double)__xuiToolbarItemSize(&pData->arrItems[i], pMetrics);
 		if ( bNeedsOverflow && __xuiToolbarPastEdge(fCursor + fSize, fLimit) ) {
 			iOverflowFirst = i;
 			iOverflowCount = pData->iItemCount - i;
@@ -698,6 +699,8 @@ static int __xuiToolbarLayoutItems(xui_widget pWidget, xui_toolbar_data_t* pData
 	pData->tOverflowRect = tOverflowRect;
 	pData->iOverflowFirst = iOverflowFirst;
 	pData->iOverflowCount = iOverflowCount;
+	pData->tLayoutContent = tContent;
+	pData->bLayoutValid = true;
 	if ( bFocused ? iOldKeyboardTarget != __xuiToolbarKeyboardTarget(pData) : bSelectionChanged ) {
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 		if ( bFocused ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
@@ -942,9 +945,7 @@ static int __xuiToolbarCheckOverflowPopup(xui_widget pWidget, xui_toolbar_data_t
 	if ( __xuiToolbarOwnsOpenPopup(pWidget, pPopup) &&
 	     xuiPopupGetChangeCount(pPopup) == pData->iPopupChangeCount ) {
 		if ( iEnablementIndex < 0 ) {
-			xui_toolbar_resolved_t tResolved;
-			__xuiToolbarResolve(pWidget, pData, &tResolved);
-			int iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+			int iRet = __xuiToolbarLayoutItems(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			if ( __xuiToolbarOverflowVisible(pData) && pData->iPopupFirst == pData->iOverflowFirst &&
 			     pData->iPopupCount == pData->iOverflowCount &&
@@ -1247,7 +1248,6 @@ static int __xuiToolbarDrawItemContent(xui_widget pWidget, xui_draw_context pDra
 static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_toolbar_data_t* pData;
-	xui_toolbar_resolved_t tResolved;
 	xui_rect_t tRect;
 	xui_rect_t tDraw;
 	xui_rect_t tFocus;
@@ -1266,9 +1266,10 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	(void)pUser;
 	pData = __xuiToolbarGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiToolbarLayoutItems(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
+	xui_toolbar_resolved_t tResolved;
+	__xuiToolbarResolvePaint(pWidget, pData, &tResolved);
 	bWidgetEnabled = xuiWidgetGetEffectiveEnabled(pWidget);
 	iKeyboardTarget = bWidgetEnabled && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ?
 		__xuiToolbarKeyboardTarget(pData) : -1;
@@ -1281,7 +1282,7 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 		iRet = __xuiToolbarDrawRectStroke(pDraw, tRect, tResolved.tMetrics.fBorderWidth, tResolved.tColors.iBorderColor);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	bVertical = (tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL);
+	bVertical = (pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_VERTICAL);
 	float fItemRadius = xuiInternalStyleRadius(pWidget, "toolbar.item.radius", pData->fItemRadius);
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( (pData->arrItems[i].tRect.fW <= 0.0f) || (pData->arrItems[i].tRect.fH <= 0.0f) ) continue;
@@ -1377,15 +1378,13 @@ static int __xuiToolbarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 static int __xuiToolbarContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
 	xui_toolbar_data_t* pData;
-	xui_toolbar_resolved_t tResolved;
 	int iRet;
 
 	(void)pUser;
 	if ( (pWidget == NULL) || (pSize == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = __xuiToolbarGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiToolbarMeasureItems(pWidget, pData, &tResolved, pSize);
+	iRet = __xuiToolbarMeasureItems(pWidget, pData, pSize);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( (tConstraint.fX >= 0.0f) &&
 	     (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
@@ -1399,7 +1398,6 @@ static int __xuiToolbarContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint
 static int __xuiToolbarTooltipResolve(xui_context pContext, xui_widget pWidget, xui_tooltip_desc_t* pDesc, void* pUser)
 {
 	xui_toolbar_data_t* pData;
-	xui_toolbar_resolved_t tResolved;
 	xui_rect_t tWorld;
 	const char* sText;
 	int iIndex;
@@ -1408,8 +1406,7 @@ static int __xuiToolbarTooltipResolve(xui_context pContext, xui_widget pWidget, 
 	if ( (pContext == NULL) || (pWidget == NULL) || (pDesc == NULL) ) return 0;
 	pData = __xuiToolbarGetData(pWidget);
 	if ( pData == NULL || !__xuiToolbarCanInteract(pWidget) ) return 0;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return 0;
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return 0;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	iIndex = __xuiToolbarIndexAt(pData, pContext->fTooltipMouseX - tWorld.fX, pContext->fTooltipMouseY - tWorld.fY);
 	if ( iIndex < 0 ) return 0;
@@ -1437,7 +1434,6 @@ static int __xuiToolbarPointTarget(xui_toolbar_data_t* pData, const xui_event_t*
 static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_toolbar_data_t* pData;
-	xui_toolbar_resolved_t tResolved;
 	xui_context pContext;
 	xui_rect_t tWorld;
 	int iIndex = -1;
@@ -1518,8 +1514,7 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 	default:
 		return XUI_OK;
 	}
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiToolbarLayoutItems(pWidget, pData);
 	if ( iRet != XUI_OK ) {
 		if ( pEvent->iType == XUI_EVENT_POINTER_UP ) (void)__xuiToolbarCancelPress(pWidget, pData);
 		return iRet;
@@ -1533,8 +1528,7 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 		if ( xuiInternalContextDestroyPending(pContext) || __xuiToolbarGetData(pWidget) != pData ||
 		     !__xuiToolbarCanInteract(pWidget) ||
 		     (pEvent->iType == XUI_EVENT_KEY_DOWN && xuiGetFocusWidget(pContext) != pWidget) ) return XUI_OK;
-		__xuiToolbarResolve(pWidget, pData, &tResolved);
-		iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+		iRet = __xuiToolbarLayoutItems(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pEvent->iType == XUI_EVENT_BOUNDS_CHANGED ) return XUI_OK;
@@ -1569,8 +1563,7 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 			if ( iRet != XUI_OK ) return iRet;
 			if ( __xuiToolbarGetData(pWidget) != pData || !__xuiToolbarCanInteract(pWidget) ||
 			     pData->tPointerOwner.bActive ) return XUI_EVENT_DISPATCH_STOP;
-			__xuiToolbarResolve(pWidget, pData, &tResolved);
-			iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+			iRet = __xuiToolbarLayoutItems(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 			iTarget = __xuiToolbarPointTarget(pData, pEvent, xuiWidgetGetWorldRect(pWidget));
 			if ( iTarget < 0 ) return XUI_EVENT_DISPATCH_STOP;
@@ -1656,8 +1649,8 @@ static int __xuiToolbarEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 	}
 	case XUI_EVENT_KEY_DOWN:
 		iIndex = __xuiToolbarKeyboardTarget(pData);
-		if ( ((tResolved.tMetrics.iOrientation == XUI_ORIENTATION_HORIZONTAL) && (pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT)) ||
-		     ((tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL) && (pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_DOWN)) ) {
+		if ( ((pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_HORIZONTAL) && (pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_RIGHT)) ||
+		     ((pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_VERTICAL) && (pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_DOWN)) ) {
 			int iStep = (pEvent->iKey == XUI_KEY_RIGHT || pEvent->iKey == XUI_KEY_DOWN) ? 1 : -1;
 			int iFirst = __xuiToolbarFirstVisibleEnabled(pData);
 			int iLast = __xuiToolbarLastVisibleEnabled(pData);
@@ -1757,11 +1750,9 @@ static int __xuiToolbarInitEvents(xui_widget pWidget)
 static int __xuiToolbarAccessibleCount(xui_widget pWidget, void* pUser)
 {
 	xui_toolbar_data_t* pData = (xui_toolbar_data_t*)pUser;
-	xui_toolbar_resolved_t tResolved;
 
 	if ( pData == NULL ) return 0;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return 0;
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return 0;
 	return pData->iItemCount + 1 + (pData->iOverflowCount > 0 ? 1 : 0);
 }
 
@@ -1788,7 +1779,6 @@ static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
 	xui_toolbar_data_t* pData = (xui_toolbar_data_t*)pUser;
-	xui_toolbar_resolved_t tResolved;
 	xui_toolbar_item_t* pItem;
 	xui_rect_t tWorld;
 	xui_rect_t tItem;
@@ -1801,8 +1791,7 @@ static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 	int iRet;
 
 	if ( pData == NULL || pNode == NULL || iIndex < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiToolbarLayoutItems(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	bCanInteract = __xuiToolbarCanInteract(pWidget);
 	bFocusable = bCanInteract && xuiInternalInputFocusAllowed(xuiWidgetGetContext(pWidget), pWidget);
@@ -1821,7 +1810,7 @@ static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 		if ( !bCanInteract ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
 		if ( bFocusable ) pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSABLE;
 		if ( bFocused ) pNode->iState |= XUI_ACCESSIBLE_STATE_FOCUSED;
-		if ( tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ) {
+		if ( pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ) {
 			pNode->iState |= XUI_ACCESSIBLE_STATE_VERTICAL;
 			pNode->iRowCount = pData->iItemCount + (pData->iOverflowCount > 0 ? 1 : 0);
 			pNode->iColumnCount = 1;
@@ -1841,8 +1830,8 @@ static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 		pNode->sName = "More commands";
 		tItem = pData->tOverflowRect;
 		pNode->tBounds = (xui_rect_t){tWorld.fX + tItem.fX, tWorld.fY + tItem.fY, tItem.fW, tItem.fH};
-		pNode->iRow = tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? pData->iItemCount : 0;
-		pNode->iColumn = tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? 0 : pData->iItemCount;
+		pNode->iRow = pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? pData->iItemCount : 0;
+		pNode->iColumn = pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? 0 : pData->iItemCount;
 		pNode->iRowCount = 1;
 		pNode->iColumnCount = 1;
 		if ( !bCanInteract ) pNode->iState |= XUI_ACCESSIBLE_STATE_DISABLED;
@@ -1873,8 +1862,8 @@ static int __xuiToolbarAccessibleGet(xui_widget pWidget, int iIndex,
 	pNode->sDescription = pItem->sTooltip;
 	tItem = pItem->tRect;
 	pNode->tBounds = (xui_rect_t){tWorld.fX + tItem.fX, tWorld.fY + tItem.fY, tItem.fW, tItem.fH};
-	pNode->iRow = tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? iItem : 0;
-	pNode->iColumn = tResolved.tMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? 0 : iItem;
+	pNode->iRow = pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? iItem : 0;
+	pNode->iColumn = pData->tLayoutMetrics.iOrientation == XUI_ORIENTATION_VERTICAL ? 0 : iItem;
 	pNode->iRowCount = 1;
 	pNode->iColumnCount = 1;
 	if ( !__xuiToolbarItemVisible(pData, iItem) ) pNode->iState |= XUI_ACCESSIBLE_STATE_OFFSCREEN;
@@ -1898,7 +1887,6 @@ static int __xuiToolbarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 	int iAction, const void* pPayload, void* pUser)
 {
 	xui_toolbar_data_t* pData = (xui_toolbar_data_t*)pUser;
-	xui_toolbar_resolved_t tResolved;
 	uint64_t iFirstItemId;
 	int iIndex;
 	int iRet;
@@ -1912,8 +1900,7 @@ static int __xuiToolbarAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		return iAction == XUI_ACCESSIBLE_ACTION_FOCUS ?
 			xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget) : XUI_ERROR_UNSUPPORTED;
 	}
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiToolbarLayoutItems(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( iNodeId == XUI_TOOLBAR_ACCESSIBLE_OVERFLOW_ID ) {
 		if ( pData->iOverflowCount <= 0 ) return XUI_ERROR_NOT_FOUND;
@@ -2089,10 +2076,8 @@ static int __xuiToolbarPreparePaint(xui_widget pWidget)
 		bChanged |= xuiInternalSurfaceDependencySync(pData->arrItems[i].pIcon, pData->arrIconDependencies, i);
 	}
 	if ( pData->tPointerOwner.bActive ) {
-		xui_toolbar_resolved_t tResolved;
 		int iRet;
-		__xuiToolbarResolve(pWidget, pData, &tResolved);
-		iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+		iRet = __xuiToolbarLayoutItems(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		/* Release may dispatch drag-leave. Let cache preparation recheck lifetime and resolve anew. */
 		if ( __xuiToolbarPressInvalid(pData) ) return __xuiToolbarCancelPress(pWidget, pData);
@@ -2218,6 +2203,7 @@ static void __xuiToolbarApplyOverflow(xui_toolbar_data_t* pData, int bEnabled,
 {
 	pData->bOverflowEnabled = bEnabled;
 	pData->tMetrics.fOverflowSize = fButtonSize;
+	pData->bMetricsValid = false;
 	pData->onOverflow = onOverflow;
 	pData->pOverflowUser = pUser;
 	if ( !bEnabled ) {
@@ -2408,6 +2394,7 @@ XUI_API int xuiToolbarSetItems(xui_widget pWidget, const xui_toolbar_item_t* pIt
 	memcpy(pData->arrOwnedTexts, arrTexts, sizeof(arrTexts));
 	memcpy(pData->arrOwnedTooltips, arrTooltips, sizeof(arrTooltips));
 	pData->iItemCount = iCount;
+	pData->bLayoutValid = false;
 	pData->iHover = -1;
 	pData->iActive = -1;
 	pData->iKeyboardTarget = -1;
@@ -2528,23 +2515,19 @@ XUI_API int xuiToolbarGetItemDescriptor(xui_widget pWidget, int iIndex, xui_tool
 XUI_API xui_rect_t xuiToolbarGetItemRect(xui_widget pWidget, int iIndex)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	xui_toolbar_resolved_t tResolved;
 	xui_rect_t tEmpty;
 
 	memset(&tEmpty, 0, sizeof(tEmpty));
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) return tEmpty;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return tEmpty;
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return tEmpty;
 	return pData->arrItems[iIndex].tRect;
 }
 
 XUI_API int xuiToolbarGetItemAt(xui_widget pWidget, float fX, float fY)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	xui_toolbar_resolved_t tResolved;
 	if ( pData == NULL ) return -1;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return -1;
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return -1;
 	return __xuiToolbarIndexAt(pData, fX, fY);
 }
 
@@ -2590,6 +2573,7 @@ XUI_API int xuiToolbarSetItemGroup(xui_widget pWidget, int iIndex, int iGroup)
 	iOldGroup = pData->arrItems[iIndex].iGroup;
 	iOldChangeCount = pData->iChangeCount;
 	pData->arrItems[iIndex].iGroup = iGroup;
+	pData->bLayoutValid = false;
 	__xuiToolbarMarkChanged(pData);
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
@@ -2636,10 +2620,8 @@ XUI_API const char* xuiToolbarGetItemTooltip(xui_widget pWidget, int iIndex)
 XUI_API const char* xuiToolbarGetHoverTooltip(xui_widget pWidget)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	xui_toolbar_resolved_t tResolved;
 	if ( pData == NULL ) return "";
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return "";
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return "";
 	if ( !__xuiToolbarItemVisible(pData, pData->iHover) ) return "";
 	return xuiToolbarGetItemTooltip(pWidget, pData->iHover);
 }
@@ -2798,11 +2780,9 @@ XUI_API int xuiToolbarGetHoverIndex(xui_widget pWidget)
 XUI_API int xuiToolbarSetHoverIndex(xui_widget pWidget, int iIndex)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	xui_toolbar_resolved_t tResolved;
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	iRet = __xuiToolbarLayoutItems(pWidget, pData, &tResolved);
+	iRet = __xuiToolbarLayoutItems(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiToolbarItemAvailable(pData, iIndex) ) iIndex = -1;
 	return __xuiToolbarSetTargets(pWidget, pData, iIndex, iIndex);
@@ -2817,32 +2797,26 @@ XUI_API int xuiToolbarGetActiveIndex(xui_widget pWidget)
 XUI_API int xuiToolbarGetOverflowFirst(xui_widget pWidget)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	xui_toolbar_resolved_t tResolved;
 	if ( pData == NULL ) return -1;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return -1;
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return -1;
 	return pData->iOverflowFirst;
 }
 
 XUI_API int xuiToolbarGetOverflowCount(xui_widget pWidget)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	xui_toolbar_resolved_t tResolved;
 	if ( pData == NULL ) return 0;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return 0;
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return 0;
 	return pData->iOverflowCount;
 }
 
 XUI_API xui_rect_t xuiToolbarGetOverflowRect(xui_widget pWidget)
 {
 	xui_toolbar_data_t* pData = __xuiToolbarGetData(pWidget);
-	xui_toolbar_resolved_t tResolved;
 	xui_rect_t tEmpty;
 	memset(&tEmpty, 0, sizeof(tEmpty));
 	if ( pData == NULL ) return tEmpty;
-	__xuiToolbarResolve(pWidget, pData, &tResolved);
-	if ( __xuiToolbarLayoutItems(pWidget, pData, &tResolved) != XUI_OK ) return tEmpty;
+	if ( __xuiToolbarLayoutItems(pWidget, pData) != XUI_OK ) return tEmpty;
 	return pData->tOverflowRect;
 }
 
@@ -2890,6 +2864,7 @@ XUI_API int xuiToolbarSetMetrics(xui_widget pWidget, const xui_toolbar_metrics_t
 	tOld = pData->tMetrics;
 	iOldChangeCount = pData->iChangeCount;
 	pData->tMetrics = tNew;
+	pData->bMetricsValid = false;
 	__xuiToolbarMarkChanged(pData);
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
