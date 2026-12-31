@@ -1194,7 +1194,10 @@ int xuiInternalWidgetInvalidateDefaultFont(xui_context pContext);
 void xuiInternalContextBumpGeneration(xui_context pContext);
 void xuiInternalReportError(xui_context pContext, xui_widget pWidget, int iCode, int iStage,
 	int bRecoverable, const char* sOperation, const char* sMessage);
-void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, int bDestroy);
+typedef enum xui_deactivation_t {
+	XUI_WIDGET_INACTIVE, XUI_WIDGET_DETACHED, XUI_WIDGET_DESTROYING
+} xui_deactivation_t;
+void xuiInternalContextDeactivateWidget(xui_context pContext, xui_widget pWidget, xui_deactivation_t reason);
 #define XUI_INTERNAL_EVENT_KEY_REPEAT 0x01000000u
 #define XUI_INTERNAL_EVENT_FOCUS_POINTER 0x02000000u
 #define XUI_INTERNAL_EVENT_BLUR_DESTROY 0x04000000u
@@ -1216,6 +1219,7 @@ XUI_API int xuiInternalAccessibilityGetFocusedNode(xui_widget pWidget,
 	uint64_t* pNodeId);
 int xuiInternalAccessibilityEditNode(xui_widget pWidget, xui_accessible_node_t* pNode);
 int xuiInternalAccessibilityEditAction(xui_widget pWidget, int iAction, const void* pData);
+int xuiInternalWidgetFocusBranchEnabled(xui_widget widget, xui_widget* overlayOwner);
 xui_widget xuiInternalInputModalRoot(xui_context pContext);
 xui_widget xuiInternalInputFocusParent(xui_widget pWidget);
 int xuiInternalInputFocusContains(xui_widget pRoot, xui_widget pWidget);

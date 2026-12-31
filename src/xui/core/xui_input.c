@@ -841,21 +841,19 @@ xui_widget xuiInternalInputModalRoot(xui_context pContext)
 	return pModal;
 }
 
-static int __xuiInputFocusPathAllowed(xui_context pContext, xui_widget pWidget)
+static int __xuiInputFocusBranchAllowed(xui_context context, xui_widget widget)
 {
-	xui_widget pScan;
-	xui_widget pSlow = pWidget;
-	xui_widget pFast = pWidget;
-
-	if ( !xuiInternalContextIsValid(pContext) || pContext->bDestroyPending || pContext->bDestroying ||
-		!xuiInternalWidgetIsValid(pWidget) || pWidget->pContext != pContext ||
-		!xuiWidgetGetEffectiveFocusable(pWidget) ) return 0;
-	for ( pScan = pWidget; pScan != NULL; pScan = xuiInternalInputFocusParent(pScan) ) {
-		if ( !xuiWidgetGetEffectiveVisible(pScan) || !xuiWidgetGetEffectiveEnabled(pScan) ||
-			pScan->bInteractionCancelling ) return 0;
-		pSlow = xuiInternalInputFocusParent(pSlow);
-		pFast = xuiInternalInputFocusParent(xuiInternalInputFocusParent(pFast));
-		if ( pSlow != NULL && pSlow == pFast ) return 0;
+	xui_widget owner;
+	if ( !xuiInternalContextIsValid(context) || context->bDestroyPending || context->bDestroying ||
+	     !xuiInternalWidgetFocusBranchEnabled(widget, &owner) || widget->pContext != context ) return 0;
+	/* Only ownership edges can leave the physical path checked above. */
+	xui_widget fast = owner;
+	while ( owner ) {
+		if ( !xuiWidgetGetEffectiveVisible(owner) || !xuiWidgetGetEffectiveEnabled(owner) ||
+		     owner->bInteractionCancelling ) return 0;
+		owner = xuiInternalInputFocusParent(owner);
+		fast = xuiInternalInputFocusParent(xuiInternalInputFocusParent(fast));
+		if ( fast && fast == owner ) return 0;
 	}
 	return 1;
 }
@@ -864,7 +862,7 @@ int xuiInternalInputFocusAllowed(xui_context pContext, xui_widget pWidget)
 {
 	xui_widget pModal;
 
-	if ( !__xuiInputFocusPathAllowed(pContext, pWidget) ) return 0;
+	if ( !__xuiInputFocusBranchAllowed(pContext, pWidget) || !pWidget->bFocusable ) return 0;
 	pModal = xuiInternalInputModalRoot(pContext);
 	return pModal == NULL || xuiInternalInputFocusContains(pModal, pWidget);
 }
@@ -922,8 +920,12 @@ static xui_widget __xuiInputFocusNextInScope(xui_context pContext, int iForward)
 		int iRank;
 		int bAfter;
 
-		bDescend = pWidget->bVisible && pWidget->bEnabled;
-		if ( !bDescend || !(pWidget->bTabStop & XUI_INTERNAL_TAB_STOP_ACTIVE) || !__xuiInputFocusPathAllowed(pContext, pWidget) ||
+		/* No callbacks during traversal. Ordinary children inherit a checked path.
+		 * Recheck at the scope boundary and wherever the focus owner changes. */
+		bDescend = pWidget->bVisible && pWidget->bEnabled && !pWidget->bInteractionCancelling &&
+			!pWidget->bDestroyPending && ((pWidget != pScope && !pWidget->pOverlayOwner) ||
+			__xuiInputFocusBranchAllowed(pContext, pWidget));
+		if ( !bDescend || !pWidget->bFocusable || !(pWidget->bTabStop & XUI_INTERNAL_TAB_STOP_ACTIVE) ||
 			(pModal != NULL && !xuiInternalInputFocusContains(pModal, pWidget)) ) continue;
 		iRank = __xuiInputTabRank(pWidget);
 		if ( pWrap == NULL || __xuiInputPreferTabRank(iRank, __xuiInputTabRank(pWrap), bForward) ) {
@@ -940,8 +942,7 @@ static xui_widget __xuiInputFocusNextInScope(xui_context pContext, int iForward)
 		}
 	}
 	if ( pWrap != NULL ) return bCurrentFound && pNext != NULL ? pNext : pWrap;
-	if ( pModal != NULL && __xuiInputFocusPathAllowed(pContext, pScope) &&
-		xuiInternalInputFocusContains(pModal, pScope) ) return pScope;
+	if ( pModal && xuiInternalInputFocusAllowed(pContext, pScope) ) return pScope;
 	return NULL;
 }
 
@@ -1171,7 +1172,10 @@ int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget,
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pFocus = pContext->pFocusWidget;
-	if ( !__xuiInputSubtreeContains(pWidget, pFocus) ) return XUI_OK;
+	if ( !__xuiInputSubtreeContains(pWidget, pFocus) ) {
+		if ( !xuiInternalInputFocusContains(pWidget, pFocus) ) return XUI_OK;
+		bDestroy = 0; /* An owned overlay loses focus but is outside the destroyed subtree. */
+	}
 	iResult = XUI_OK;
 	pContext->pFocusWidget = NULL;
 	pContext->bImeCompositionActive = 0;
@@ -2068,14 +2072,15 @@ static int __xuiInputDispatchFocusKeyBubble(xui_context pContext, xui_widget pTa
 		xuiMenuIsOpen(pTarget);
 #endif
 	for ( pWidget = pTarget->pParent; pWidget != NULL; pWidget = pNext ) {
-		if ( xuiInternalContextDestroyPending(pContext) || pTarget != pContext->pFocusWidget ||
-			!xuiInternalInputFocusAllowed(pContext, pTarget) ) break;
-		if ( bMenuShortcut ) pNext = xuiInternalInputFocusParent(pWidget);
-		tEvent.iPhase = XUI_EVENT_PHASE_BUBBLE;
-		iRet = __xuiInputDispatchToWidget(pWidget, &tEvent);
-		if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
-		if ( (iRet != XUI_OK) || ((tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) != 0) ) {
-			return iRet;
+		if ( xuiInternalContextDestroyPending(pContext) || pTarget != pContext->pFocusWidget ) break;
+		pNext = bMenuShortcut ? xuiInternalInputFocusParent(pWidget) : NULL;
+		if ( pWidget->onEvent || pWidget->arrEventHandlers[XUI_EVENT_KEY_DOWN] ) {
+			/* A previous callback can change eligibility. Recheck before the next callback. */
+			if ( !xuiInternalInputFocusAllowed(pContext, pTarget) ) break;
+			tEvent.iPhase = XUI_EVENT_PHASE_BUBBLE;
+			iRet = __xuiInputDispatchToWidget(pWidget, &tEvent);
+			if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
+			if ( iRet != XUI_OK || (tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) ) return iRet;
 		}
 		if ( bMenuShortcut && (pWidget == pModal || pNext != xuiInternalInputFocusParent(pWidget)) ) break;
 		if ( !bMenuShortcut ) pNext = pWidget->pParent;

@@ -1561,7 +1561,7 @@ static void __xuiContextClearOverlayOwners(xui_widget pScan, xui_widget pRemoved
 	}
 }
 
-void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, int bDestroy)
+void xuiInternalContextDeactivateWidget(xui_context pContext, xui_widget pWidget, xui_deactivation_t reason)
 {
 	int iRet;
 	int i;
@@ -1574,7 +1574,7 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, in
 	}
 	if ( !pContext->bDestroying && xuiInternalWidgetIsValid(pWidget) ) {
 		pWidget->bInteractionCancelling = 1;
-		iRet = xuiInternalInputCancelSubtree(pContext, pWidget, bDestroy);
+		iRet = xuiInternalInputCancelSubtree(pContext, pWidget, reason == XUI_WIDGET_DESTROYING);
 		if ( iRet != XUI_OK && __xuiContextValid(pContext) ) {
 			xuiInternalReportError(pContext, pWidget, iRet, XUI_ERROR_STAGE_INPUT, 1,
 				"input.cancel_subtree", "A subtree interaction-cancel handler failed.");
@@ -1652,7 +1652,8 @@ void xuiInternalContextDetachWidget(xui_context pContext, xui_widget pWidget, in
     /* Detach the complete selected set before any owner Drop can reenter. */
     int hotkeyStatus=xuiInternalInputClearHotkeys(pContext,pWidget,true);
     if(hotkeyStatus!=XUI_OK)xuiInternalContextRecordOutcome(pContext,hotkeyStatus,xrtGetError());
-	__xuiContextClearOverlayOwners(pContext->pOverlayRoot, pWidget);
+	/* Disabling or hiding an owner must not turn its overlays into independent tab stops. */
+	if ( reason != XUI_WIDGET_INACTIVE ) __xuiContextClearOverlayOwners(pContext->pOverlayRoot, pWidget);
 	for ( i = pContext->iEventRead; i < pContext->iEventCount; i++ ) {
 		if ( __xuiContextWidgetContains(pWidget, pContext->pEvents[i].pTarget) ) {
 			pContext->pEvents[i].pTarget = NULL;

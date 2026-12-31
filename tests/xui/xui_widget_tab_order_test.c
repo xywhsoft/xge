@@ -99,6 +99,42 @@ static void check_focus_results(void)
 	xuiDestroy(context);
 }
 
+static void check_overlay_order(void)
+{
+	xui_context context = NULL;
+	CHECK(xuiCreate(&context) == XUI_OK);
+	if (!context) return;
+	xui_widget root = add_widget(context, NULL, -1, 0);
+	CHECK(root && xuiSetRootWidget(context, root) == XUI_OK);
+	xui_widget branch = add_widget(context, root, -1, 0);
+	xui_widget owner = add_widget(context, branch, -1, 0);
+	xui_widget overlay = add_widget(context, NULL, -1, 0);
+	CHECK(xuiOverlayAttach(context, owner, overlay, XUI_LAYER_FLOATING, 0) == XUI_OK);
+	xui_widget scope = xuiOverlayRoot(context);
+	CHECK(xuiWidgetSetFocusScope(scope, 1) == XUI_OK);
+	xui_widget a = add_widget(context, scope, 1, 1);
+	xui_widget b = add_widget(context, overlay, 2, 1);
+	xui_widget c = add_widget(context, scope, 3, 1);
+	CHECK(a && b && c && xuiSetFocusWidget(context, a) == XUI_OK);
+	key_tab(context, 1, b);
+	key_tab(context, 1, c);
+	CHECK(xuiWidgetSetEnabled(branch, 0) == XUI_OK);
+	CHECK(xuiOverlayGetOwner(overlay) == owner && xuiSetFocusWidget(context, b) == XUI_ERROR_INVALID_STATE);
+	key_tab(context, 0, a);
+	CHECK(xuiWidgetSetEnabled(branch, 1) == XUI_OK && xuiWidgetSetVisible(owner, 0) == XUI_OK);
+	key_tab(context, 1, c);
+	CHECK(xuiWidgetSetVisible(owner, 1) == XUI_OK);
+	key_tab(context, 0, b);
+	CHECK(xuiWidgetSetFocusScope(overlay, 1) == XUI_OK);
+	key_tab(context, 1, b);
+	CHECK(xuiWidgetSetVisible(branch, 0) == XUI_OK && !xuiGetFocusWidget(context));
+	CHECK(!(xuiWidgetGetInputState(b) & XUI_WIDGET_STATE_FOCUS) && xuiOverlayGetOwner(overlay) == owner);
+	CHECK(xuiWidgetSetVisible(branch, 1) == XUI_OK && xuiSetFocusWidget(context, b) == XUI_OK);
+	CHECK(xuiWidgetRemoveFromParent(branch) == XUI_OK && !xuiOverlayGetOwner(overlay) && !xuiGetFocusWidget(context));
+	xuiWidgetDestroy(branch);
+	xuiDestroy(context);
+}
+
 static void check_order(void)
 {
 	xui_context context = NULL;
@@ -224,6 +260,7 @@ int main(int argc, char** argv)
 {
 	check_order();
 	check_focus_results();
+	check_overlay_order();
 	if (argc == 2 && strcmp(argv[1], "--bench") == 0) {
 		double small = sample_cost(2048);
 		double large = sample_cost(8192);
