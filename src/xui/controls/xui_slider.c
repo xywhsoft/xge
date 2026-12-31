@@ -10,12 +10,6 @@
 #include <string.h>
 #include <stdio.h>
 
-typedef struct xui_slider_geometry_t {
-	xui_slider_common_rect_t tTrack;
-	xui_rect_t tFill;
-	xui_slider_common_rect_t tKnob;
-} xui_slider_geometry_t;
-
 typedef struct xui_slider_data_t {
 	xui_slider_change_proc onChange;
 	void* pChangeUser;
@@ -92,9 +86,11 @@ static float __xuiSliderValueWithDelta(const xui_slider_data_t* pData, double fD
 		pData->fMax, fDelta);
 }
 
+static int __xuiSliderInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser);
+
 static XUI_NOINLINE xui_slider_data_t* __xuiSliderGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "slider");
+	return xuiLeafNamedData(pWidget, __xuiSliderInit, "slider");
 }
 
 static void __xuiSliderIncrementCounter(int* pValue)
@@ -111,18 +107,9 @@ static inline xui_slider_metrics_t __xuiSliderMetrics(xui_widget pWidget, const 
 
 static int __xuiSliderCacheRender(xui_widget, xui_draw_context, uint32_t, void*);
 
-static void __xuiSliderComputeGeometry(xui_widget pWidget,
-	const xui_slider_data_t* pData, xui_slider_geometry_t* pGeometry)
+static inline xui_slider_layout_t __xuiSliderLayout(xui_widget w, const xui_slider_data_t* data, bool knobOnly)
 {
-	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
-	xui_slider_metrics_t sizes = __xuiSliderMetrics(pWidget, pData);
-	int iOrientation = pData->iOrientation;
-	xui_slider_common_rect_t tTrack = xuiSliderCommonTrackRect(tContent,
-		sizes.fTrackSize, sizes.fKnobSize, iOrientation);
-	pGeometry->tTrack = tTrack;
-	float fRate = __xuiSliderRateFromData(pData);
-	pGeometry->tFill = xuiSliderCommonFillRect(tTrack, iOrientation, 0, fRate);
-	pGeometry->tKnob = xuiSliderCommonKnobRect(tContent, tTrack, sizes.fKnobSize, iOrientation, fRate);
+	return xuiSliderCommonLayout(w, false, data->iOrientation, data->fTrackSize, data->fKnobSize, knobOnly);
 }
 
 static int __xuiSliderSetValueInternal(xui_widget pWidget, xui_slider_data_t* pData, float fValue, int bNotify)
@@ -156,20 +143,20 @@ static int __xuiSliderSetValueInternal(xui_widget pWidget, xui_slider_data_t* pD
 static int __xuiSliderGrabOffset(xui_widget pWidget,
 	const xui_slider_data_t* pData, const xui_event_t* pEvent, float* pOffset)
 {
-	xui_slider_geometry_t tGeometry;
+	xui_slider_layout_t layout = __xuiSliderLayout(pWidget, pData, true);
+	xui_slider_common_rect_t knob = xuiSliderCommonKnobRect(&layout, __xuiSliderRateFromData(pData));
 	xui_rect_t tWorld;
 	float fLocalX;
 	float fLocalY;
 
-	__xuiSliderComputeGeometry(pWidget, pData, &tGeometry);
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	fLocalX = (float)((double)pEvent->fX - tWorld.fX);
 	fLocalY = (float)((double)pEvent->fY - tWorld.fY);
 	*pOffset = 0.0f;
-	if ( !xuiSliderCommonRectContains(xuiSliderCommonOutputRect(tGeometry.tKnob), fLocalX, fLocalY) ) return 0;
+	if ( !xuiSliderCommonRectContains(xuiSliderCommonOutputRect(knob), fLocalX, fLocalY) ) return 0;
 	*pOffset = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ?
-		fLocalX - (tGeometry.tKnob.fX + tGeometry.tKnob.fW * 0.5f) :
-		fLocalY - (tGeometry.tKnob.fY + tGeometry.tKnob.fH * 0.5f);
+		fLocalX - (knob.fX + knob.fW * 0.5f) :
+		fLocalY - (knob.fY + knob.fH * 0.5f);
 	return 1;
 }
 
@@ -228,7 +215,7 @@ static int __xuiSliderEvent(xui_widget w, const xui_event_t* event, void* user)
 		if ( status != XUI_OK ) return status;
 		if ( hit ) return XUI_EVENT_DISPATCH_STOP;
 	}
-	float value = xuiSliderCommonDragValue(w, event, __xuiSliderMetrics(w, data),
+	float value = xuiSliderCommonDragValue(w, event, xuiSliderCommonStyledKnob(w, false, data->fKnobSize),
 		data->iOrientation, drag->offset, data->fValue, data->fMin, data->fMax);
 	/* Release before notifying. A callback can start a separate grab. */
 	bool up = event->iType == XUI_EVENT_POINTER_UP;
@@ -266,13 +253,6 @@ static int __xuiSliderDrawCircleStroke(xui_draw_context pDraw, xui_rect_t tRect,
 static int __xuiSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_slider_data_t* pData;
-	xui_slider_geometry_t tGeometry;
-	xui_rect_t tContent;
-	xui_rect_t tFocus;
-	xui_rect_t tTrack;
-	xui_rect_t tFill;
-	xui_rect_t tKnob;
-	float fTrackRadius;
 	int iRet;
 
 	(void)pUser;
@@ -280,13 +260,13 @@ static int __xuiSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiSliderComputeGeometry(pWidget, pData, &tGeometry);
-	tTrack = xuiSliderCommonOutputRect(tGeometry.tTrack);
-	tFill = tGeometry.tFill;
-	tKnob = xuiSliderCommonOutputRect(tGeometry.tKnob);
-	tContent = xuiWidgetGetContentRect(pWidget);
+	xui_slider_layout_t layout = __xuiSliderLayout(pWidget, pData, false);
+	xui_rect_t tTrack = xuiSliderCommonOutputRect(layout.track);
+	float rate = __xuiSliderRateFromData(pData);
+	xui_rect_t tFill = xuiSliderCommonFillRect(&layout, tTrack, 0, rate);
+	xui_rect_t tKnob = xuiSliderCommonOutputRect(xuiSliderCommonKnobRect(&layout, rate));
 	xui_slider_paint_t paint = xuiSliderCommonPaint(pWidget, false, &pData->tColors, iStateId);
-	fTrackRadius = xuiInternalStyleRadius(pWidget, "slider.track.radius", pData->fTrackRadius);
+	float fTrackRadius = xuiInternalStyleRadius(pWidget, "slider.track.radius", pData->fTrackRadius);
 	iRet = xuiInternalDrawBox(pDraw, tTrack, fTrackRadius, paint.iTrack, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalFillBoxPart(pDraw, tTrack, tFill, fTrackRadius, paint.iFill);
@@ -297,7 +277,7 @@ static int __xuiSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
-		tFocus = xuiInternalInsetRect(tContent, 1.0f);
+		xui_rect_t tFocus = xuiInternalInsetRect(layout.content, 1.0f);
 		iRet = xuiSliderCommonDrawRectStroke(pDraw, tFocus, 1.5f, paint.iFocus);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -675,18 +655,16 @@ XUI_API uint32_t xuiSliderGetKnobBorderColor(xui_widget pWidget)
 
 static xui_rect_t __xuiSliderGetComputedRect(xui_widget pWidget, int iWhich)
 {
-	xui_slider_data_t* pData;
-	xui_slider_geometry_t tGeometry;
-	xui_rect_t tZero;
-
-	memset(&tZero, 0, sizeof(tZero));
-	pData = __xuiSliderGetData(pWidget);
-	if ( pData == NULL ) return tZero;
-	__xuiSliderComputeGeometry(pWidget, pData, &tGeometry);
-	if ( iWhich == 1 ) return xuiSliderCommonOutputRect(tGeometry.tTrack);
-	if ( iWhich == 2 ) return tGeometry.tFill;
-	if ( iWhich == 3 ) return xuiSliderCommonOutputRect(tGeometry.tKnob);
-	return tZero;
+	xui_slider_data_t* data = __xuiSliderGetData(pWidget);
+	if ( !data ) return (xui_rect_t){0};
+	xui_slider_layout_t layout = __xuiSliderLayout(pWidget, data, iWhich >= 3);
+	if ( iWhich >= 3 ) {
+		float rate = __xuiSliderRateFromData(data);
+		return xuiSliderCommonOutputRect(xuiSliderCommonKnobRect(&layout, rate));
+	}
+	xui_rect_t track = xuiSliderCommonOutputRect(layout.track);
+	if ( iWhich == 1 ) return track;
+	return xuiSliderCommonFillRect(&layout, track, 0, __xuiSliderRateFromData(data));
 }
 
 XUI_API xui_rect_t xuiSliderGetTrackRect(xui_widget pWidget)

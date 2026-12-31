@@ -115,9 +115,11 @@ static float __xuiRangeSliderPageStep(const xui_range_slider_data_t* pData)
 		pData->fPageStep, 0.10) : 1.0f;
 }
 
+static int __xuiRangeSliderInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser);
+
 static XUI_NOINLINE xui_range_slider_data_t* __xuiRangeSliderGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "rangeslider");
+	return xuiLeafNamedData(pWidget, __xuiRangeSliderInit, "rangeslider");
 }
 
 static void __xuiRangeSliderIncrementCounter(int* pValue)
@@ -134,78 +136,32 @@ static inline xui_slider_metrics_t __xuiRangeSliderMetrics(xui_widget pWidget, c
 
 static int __xuiRangeSliderCacheRender(xui_widget, xui_draw_context, uint32_t, void*);
 
-typedef struct xui_range_slider_geometry_t {
-	xui_slider_common_rect_t tTrack;
-	xui_rect_t tFill;
-	xui_slider_common_rect_t tStartKnob;
-	xui_slider_common_rect_t tEndKnob;
-} xui_range_slider_geometry_t;
-
-static void __xuiRangeSliderComputeGeometry(xui_widget pWidget,
-	const xui_range_slider_data_t* pData,
-	xui_range_slider_geometry_t* pGeometry)
+static inline xui_slider_layout_t __xuiRangeSliderLayout(xui_widget w, const xui_range_slider_data_t* data, bool knobOnly)
 {
-	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
-	xui_slider_metrics_t sizes = __xuiRangeSliderMetrics(pWidget, pData);
-	int iOrientation = pData->iOrientation;
-	xui_slider_common_rect_t tTrack = xuiSliderCommonTrackRect(tContent,
-		sizes.fTrackSize, sizes.fKnobSize, iOrientation);
-	pGeometry->tTrack = tTrack;
-	float fStart = __xuiRangeSliderRateFromValue(pData, pData->fStart);
-	float fEnd = __xuiRangeSliderRateFromValue(pData, pData->fEnd);
-	pGeometry->tFill = xuiSliderCommonFillRect(tTrack, iOrientation, fStart, fEnd);
-	pGeometry->tStartKnob = xuiSliderCommonKnobRect(tContent, tTrack, sizes.fKnobSize, iOrientation, fStart);
-	pGeometry->tEndKnob = xuiSliderCommonKnobRect(tContent, tTrack, sizes.fKnobSize, iOrientation, fEnd);
+	return xuiSliderCommonLayout(w, true, data->iOrientation, data->fTrackSize, data->fKnobSize, knobOnly);
 }
 
-static int __xuiRangeSliderNearestThumb(
-	const xui_range_slider_data_t* pData,
-	const xui_range_slider_geometry_t* pGeometry, float fLocalX, float fLocalY)
+static int __xuiRangeSliderGrabInfo(xui_widget w, const xui_range_slider_data_t* data,
+	const xui_event_t* event, float* offset, int* hit)
 {
-	xui_slider_common_rect_t start = pGeometry->tStartKnob;
-	xui_slider_common_rect_t end = pGeometry->tEndKnob;
-	int bStartHit = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(start), fLocalX, fLocalY);
-	int bEndHit = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(end), fLocalX, fLocalY);
-	if ( bStartHit && bEndHit ) {
-		return pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START ?
-			XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END;
+	xui_slider_layout_t layout = __xuiRangeSliderLayout(w, data, true);
+	xui_slider_common_rect_t a = xuiSliderCommonKnobRect(&layout, __xuiRangeSliderRateFromValue(data, data->fStart));
+	xui_slider_common_rect_t b = xuiSliderCommonKnobRect(&layout, __xuiRangeSliderRateFromValue(data, data->fEnd));
+	xui_rect_t world = xuiWidgetGetWorldRect(w);
+	float x = (float)((double)event->fX - world.fX), y = (float)((double)event->fY - world.fY);
+	bool first = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(a), x, y);
+	bool last = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(b), x, y);
+	bool horizontal = data->iOrientation == XUI_ORIENTATION_HORIZONTAL;
+	bool end = last;
+	if ( first && last ) end = data->iActiveThumb != XUI_RANGE_SLIDER_THUMB_START;
+	else if ( !first && !last ) {
+		/* Split at the midpoint so a collapsed interval can expand on either side. */
+		end = horizontal ? x > (a.fX + b.fX + a.fW) * 0.5f : y < (a.fY + b.fY + a.fH) * 0.5f;
 	}
-	if ( bStartHit ) return XUI_RANGE_SLIDER_THUMB_START;
-	if ( bEndHit ) return XUI_RANGE_SLIDER_THUMB_END;
-	/* Off the knobs, split the track at their midpoint. This also lets a
-	 * collapsed interval expand on either side instead of always grabbing Start. */
-	int bEnd = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ?
-		fLocalX > (start.fX + end.fX + start.fW) * 0.5f :
-		fLocalY < (start.fY + end.fY + start.fH) * 0.5f;
-	return bEnd ? XUI_RANGE_SLIDER_THUMB_END : XUI_RANGE_SLIDER_THUMB_START;
-}
-
-static int __xuiRangeSliderGrabInfo(xui_widget pWidget,
-	const xui_range_slider_data_t* pData, const xui_event_t* pEvent,
-	float* pOffset, int* pKnobHit)
-{
-	xui_range_slider_geometry_t tGeometry;
-	xui_slider_common_rect_t tKnob;
-	xui_rect_t tWorld;
-	float fLocalX;
-	float fLocalY;
-	int iThumb;
-
-	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fLocalX = (float)((double)pEvent->fX - tWorld.fX);
-	fLocalY = (float)((double)pEvent->fY - tWorld.fY);
-	iThumb = __xuiRangeSliderNearestThumb(pData, &tGeometry, fLocalX, fLocalY);
-	tKnob = iThumb == XUI_RANGE_SLIDER_THUMB_START ?
-		tGeometry.tStartKnob : tGeometry.tEndKnob;
-	*pOffset = 0.0f;
-	*pKnobHit = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(tKnob), fLocalX, fLocalY);
-	if ( *pKnobHit ) {
-		*pOffset = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ?
-			fLocalX - (tKnob.fX + tKnob.fW * 0.5f) :
-			fLocalY - (tKnob.fY + tKnob.fH * 0.5f);
-	}
-	return iThumb;
+	xui_slider_common_rect_t knob = end ? b : a;
+	*hit = first || last;
+	*offset = !*hit ? 0 : horizontal ? x - (knob.fX + knob.fW * 0.5f) : y - (knob.fY + knob.fH * 0.5f);
+	return end ? XUI_RANGE_SLIDER_THUMB_END : XUI_RANGE_SLIDER_THUMB_START;
 }
 
 static int __xuiRangeSliderSetActiveThumb(xui_widget pWidget,
@@ -363,10 +319,6 @@ static int __xuiRangeSliderSetThumbValueInternal(xui_widget pWidget, xui_range_s
 
 static int __xuiRangeSliderWheel(xui_widget pWidget, xui_range_slider_data_t* pData, const xui_event_t* pEvent)
 {
-	xui_range_slider_geometry_t tGeometry;
-	xui_rect_t tWorld;
-	float fLocalX;
-	float fLocalY;
 	float fDelta;
 	int iThumb;
 	int iRet;
@@ -380,12 +332,9 @@ static int __xuiRangeSliderWheel(xui_widget pWidget, xui_range_slider_data_t* pD
 	}
 	iThumb = pData->iActiveThumb;
 	if ( iThumb == XUI_RANGE_SLIDER_THUMB_NONE ) {
-		__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
-		tWorld = xuiWidgetGetWorldRect(pWidget);
-		fLocalX = (float)((double)pEvent->fX - tWorld.fX);
-		fLocalY = (float)((double)pEvent->fY - tWorld.fY);
-		iThumb = __xuiRangeSliderNearestThumb(pData, &tGeometry,
-			fLocalX, fLocalY);
+		float offset;
+		int hit;
+		iThumb = __xuiRangeSliderGrabInfo(pWidget, pData, pEvent, &offset, &hit);
 	}
 	iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, iThumb);
 	if ( iRet != XUI_OK ) return iRet;
@@ -461,7 +410,7 @@ static int __xuiRangeSliderEvent(xui_widget w, const xui_event_t* event, void* u
 	}
 	int thumb = drag->thumb;
 	float current = thumb == XUI_RANGE_SLIDER_THUMB_START ? data->fStart : data->fEnd;
-	float value = xuiSliderCommonDragValue(w, event, __xuiRangeSliderMetrics(w, data),
+	float value = xuiSliderCommonDragValue(w, event, xuiSliderCommonStyledKnob(w, true, data->fKnobSize),
 		data->iOrientation, drag->offset, current, data->fMin, data->fMax);
 	/* Release before notifying. A callback can start a separate grab. */
 	bool up = event->iType == XUI_EVENT_POINTER_UP;
@@ -493,13 +442,6 @@ static int __xuiRangeSliderDrawKnob(xui_draw_context pDraw, xui_rect_t tRect, ui
 static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_range_slider_data_t* pData;
-	xui_range_slider_geometry_t tGeometry;
-	xui_rect_t tContent;
-	xui_rect_t tFocus;
-	xui_rect_t tTrack;
-	xui_rect_t tFill;
-	xui_rect_t tStartKnob;
-	xui_rect_t tEndKnob;
 	int iRet;
 
 	(void)pUser;
@@ -507,42 +449,40 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
-	tTrack = xuiSliderCommonOutputRect(tGeometry.tTrack);
-	tFill = tGeometry.tFill;
-	tStartKnob = xuiSliderCommonOutputRect(tGeometry.tStartKnob);
-	tEndKnob = xuiSliderCommonOutputRect(tGeometry.tEndKnob);
-	tContent = xuiWidgetGetContentRect(pWidget);
+	xui_slider_layout_t layout = __xuiRangeSliderLayout(pWidget, pData, false);
+	xui_rect_t tTrack = xuiSliderCommonOutputRect(layout.track);
+	float startRate = __xuiRangeSliderRateFromValue(pData, pData->fStart);
+	float endRate = __xuiRangeSliderRateFromValue(pData, pData->fEnd);
+	xui_rect_t tFill = xuiSliderCommonFillRect(&layout, tTrack, startRate, endRate);
+	xui_rect_t tStartKnob = xuiSliderCommonOutputRect(xuiSliderCommonKnobRect(&layout, startRate));
+	xui_rect_t tEndKnob = xuiSliderCommonOutputRect(xuiSliderCommonKnobRect(&layout, endRate));
 	xui_slider_paint_t paint = xuiSliderCommonPaint(pWidget, true, &pData->tColors, iStateId);
 	float fRadius = xuiInternalStyleRadius(pWidget, "rangeslider.track.radius", pData->fTrackRadius);
 	iRet = xuiInternalDrawBox(pDraw, tTrack, fRadius, paint.iTrack, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalFillBoxPart(pDraw, tTrack, tFill, fRadius, paint.iFill);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START ) {
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, paint.iKnob, paint.iBorder);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, paint.iKnob, paint.iBorder);
-	} else {
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, paint.iKnob, paint.iBorder);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, paint.iKnob, paint.iBorder);
-	}
+	bool start = pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START;
+	iRet = __xuiRangeSliderDrawKnob(pDraw, start ? tEndKnob : tStartKnob, paint.iKnob, paint.iBorder);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
-		/* Mark the outer edge so even coincident thumbs remain distinguishable. */
-		bool start = pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START;
-		xui_rect_t mark = xuiInternalInsetRect(start ? tStartKnob : tEndKnob, 2);
-		if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL && mark.fW > 2 ) {
-			if ( !start ) mark.fX += mark.fW - 2;
-			mark.fW = 2;
-		} else if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL && mark.fH > 2 ) {
-			if ( start ) mark.fY += mark.fH - 2;
-			mark.fH = 2;
+	iRet = __xuiRangeSliderDrawKnob(pDraw, start ? tStartKnob : tEndKnob, paint.iKnob, paint.iBorder);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) && !(iStateId & XUI_WIDGET_STATE_DISABLED) ) {
+		xui_rect_t knob = start ? tStartKnob : tEndKnob;
+		int side = knob.fW < knob.fH ? knob.fW : knob.fH;
+		/* Leave two distinct outer edges even on compact or clipped thumbs. */
+		xui_rect_t mark = xuiInternalInsetRect(knob, side >= 7 ? 2 : side >= 4 ? 1 : 0);
+		int width = side >= 7 ? 2 : 1;
+		if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL && mark.fW > width ) {
+			if ( !start ) mark.fX += mark.fW - width;
+			mark.fW = width;
+		} else if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL && mark.fH > width ) {
+			if ( start ) mark.fY += mark.fH - width;
+			mark.fH = width;
 		}
 		iRet = __xuiRangeSliderDrawRectFill(pDraw, mark, paint.iFocus);
 		if ( iRet != XUI_OK ) return iRet;
-		tFocus = xuiInternalInsetRect(tContent, 1.0f);
+		xui_rect_t tFocus = xuiInternalInsetRect(layout.content, 1.0f);
 		iRet = xuiSliderCommonDrawRectStroke(pDraw, tFocus, 1.5f, paint.iFocus);
 		if ( iRet != XUI_OK ) return iRet;
 	}
@@ -581,7 +521,6 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
 	xui_range_slider_data_t* pData = (xui_range_slider_data_t*)pUser;
-	xui_range_slider_geometry_t tGeometry;
 	xui_rect_t tWorld;
 	xui_rect_t tVisible;
 	xui_rect_t tKnob;
@@ -614,10 +553,9 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 		return XUI_OK;
 	}
 	iThumb = iIndex == 1 ? XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END;
-	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
-	tKnob = iThumb == XUI_RANGE_SLIDER_THUMB_START ?
-		xuiSliderCommonOutputRect(tGeometry.tStartKnob) :
-		xuiSliderCommonOutputRect(tGeometry.tEndKnob);
+	xui_slider_layout_t layout = __xuiRangeSliderLayout(pWidget, pData, true);
+	float value = iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fStart : pData->fEnd;
+	tKnob = xuiSliderCommonOutputRect(xuiSliderCommonKnobRect(&layout, __xuiRangeSliderRateFromValue(pData, value)));
 	sValue = iThumb == XUI_RANGE_SLIDER_THUMB_START ?
 		pData->sAccessibleStartValue : pData->sAccessibleEndValue;
 	(void)snprintf(sValue, 48u, "%.9g",
@@ -1117,19 +1055,17 @@ XUI_API uint32_t xuiRangeSliderGetKnobBorderColor(xui_widget pWidget)
 
 static xui_rect_t __xuiRangeSliderGetComputedRect(xui_widget pWidget, int iWhich)
 {
-	xui_range_slider_data_t* pData;
-	xui_range_slider_geometry_t tGeometry;
-	xui_rect_t tZero;
-
-	memset(&tZero, 0, sizeof(tZero));
-	pData = __xuiRangeSliderGetData(pWidget);
-	if ( pData == NULL ) return tZero;
-	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
-	if ( iWhich == 1 ) return xuiSliderCommonOutputRect(tGeometry.tTrack);
-	if ( iWhich == 2 ) return tGeometry.tFill;
-	if ( iWhich == 3 ) return xuiSliderCommonOutputRect(tGeometry.tStartKnob);
-	if ( iWhich == 4 ) return xuiSliderCommonOutputRect(tGeometry.tEndKnob);
-	return tZero;
+	xui_range_slider_data_t* data = __xuiRangeSliderGetData(pWidget);
+	if ( !data ) return (xui_rect_t){0};
+	xui_slider_layout_t layout = __xuiRangeSliderLayout(pWidget, data, iWhich >= 3);
+	if ( iWhich >= 3 ) {
+		float rate = __xuiRangeSliderRateFromValue(data, iWhich == 3 ? data->fStart : data->fEnd);
+		return xuiSliderCommonOutputRect(xuiSliderCommonKnobRect(&layout, rate));
+	}
+	xui_rect_t track = xuiSliderCommonOutputRect(layout.track);
+	if ( iWhich == 1 ) return track;
+	return xuiSliderCommonFillRect(&layout, track, __xuiRangeSliderRateFromValue(data, data->fStart),
+		__xuiRangeSliderRateFromValue(data, data->fEnd));
 }
 
 XUI_API xui_rect_t xuiRangeSliderGetTrackRect(xui_widget pWidget)

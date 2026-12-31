@@ -221,7 +221,7 @@ static int __xuiToggleInit(xui_widget pWidget, void* pTypeData, const void* pCre
 
 static XUI_NOINLINE xui_toggle_data_t* __xuiToggleGetData(xui_widget pWidget)
 {
-	return xuiInternalIndicatorData(pWidget, __xuiToggleInit, "toggle");
+	return xuiLeafNamedData(pWidget, __xuiToggleInit, "toggle");
 }
 
 static int __xuiToggleDataAlive(xui_widget pWidget, const xui_toggle_data_t* pData)

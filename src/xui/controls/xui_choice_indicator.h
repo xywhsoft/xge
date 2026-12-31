@@ -1,16 +1,8 @@
 #ifndef XUI_CHOICE_INDICATOR_H
 #define XUI_CHOICE_INDICATOR_H
 
-#include "xui_internal.h"
+#include "xui_leaf.h"
 #include "xui_text_internal.h"
-
-/* Built-in instances have a private initializer. Derived types still use the name chain. */
-static inline void* xuiInternalIndicatorData(xui_widget widget, xui_widget_type_init_proc init, const char* name)
-{
-	xui_widget_type type = xuiWidgetGetType(widget);
-	if ( !type || type->iMagic != XUI_WIDGET_TYPE_MAGIC || !__xuiContextValid(widget->pContext) ) return NULL;
-	return type->onInit == init ? widget->pTypeData : xuiInternalWidgetDataAs(widget, name);
-}
 
 /* Radio and CheckBox have the same label and square indicator bounds. */
 typedef struct xui_choice_geometry_t {

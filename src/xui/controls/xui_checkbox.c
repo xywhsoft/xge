@@ -118,7 +118,7 @@ static int __xuiCheckBoxInit(xui_widget pWidget, void* pTypeData, const void* pC
 
 static XUI_NOINLINE xui_checkbox_data_t* __xuiCheckBoxGetData(xui_widget pWidget)
 {
-	return xuiInternalIndicatorData(pWidget, __xuiCheckBoxInit, "checkbox");
+	return xuiLeafNamedData(pWidget, __xuiCheckBoxInit, "checkbox");
 }
 
 static int __xuiCheckBoxDataAlive(xui_widget pWidget, const xui_checkbox_data_t* pData)

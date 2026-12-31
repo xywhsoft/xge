@@ -111,11 +111,9 @@ static inline float xuiSliderCommonMax(float fA, float fB)
 
 static float xuiSliderCommonStyleSize(xui_widget w, const char* name, float current, float fallback)
 {
-	xui_style_property_t prop = {.iSize = sizeof(prop)};
-	if ( xuiWidgetGetResolvedStyleProperty(w, name, &prop) != XUI_OK ||
-	     prop.tValue.iType != XUI_STYLE_VALUE_FLOAT || !xuiSliderCommonMetricValid(prop.tValue.fFloat, 0) )
-		return current;
-	return prop.tValue.fFloat > 0 ? prop.tValue.fFloat : fallback;
+	float value;
+	if ( !xuiInternalStyleBoundedMetric(w, name, XUI_LAYOUT_UNBOUNDED, &value) ) return current;
+	return value > 0 ? value : fallback;
 }
 
 /* Geometry queries and dragging only depend on sizes, never on paint state. */
@@ -361,12 +359,33 @@ static inline float xuiSliderCommonKnobOrigin(xui_rect_t content, int orientatio
 		xuiSliderCommonClamp(pos, content.fY, content.fY + content.fH - size);
 }
 
-static inline xui_slider_common_rect_t xuiSliderCommonKnobRect(
-	xui_rect_t content, xui_slider_common_rect_t track, float knob, int orientation, float rate)
+typedef struct xui_slider_layout_t {
+	xui_rect_t content;
+	xui_slider_common_rect_t track;
+	float knob;
+	int orientation;
+} xui_slider_layout_t;
+
+/* Only the knob size affects travel. Hit tests and drag projection do not
+ * depend on the thickness of the painted rail. */
+static XUI_NOINLINE xui_slider_layout_t xuiSliderCommonLayout(xui_widget w, bool range, int orientation,
+	float track, float knob, bool knobOnly)
 {
-	if ( content.fW <= 0 || content.fH <= 0 ) return (xui_slider_common_rect_t){0};
-	float size = xuiSliderCommonEffectiveKnobSize(content, knob);
-	float pos = xuiSliderCommonKnobOrigin(content, orientation, size, xuiSliderCommonCenter(track, orientation, rate));
+	xui_rect_t content = xuiWidgetGetContentRect(w);
+	xui_slider_metrics_t size = knobOnly ?
+		(xui_slider_metrics_t){0, xuiSliderCommonStyledKnob(w, range, knob)} :
+		xuiSliderCommonMetrics(w, range, track, knob);
+	return (xui_slider_layout_t){content, xuiSliderCommonTrackRect(content,
+		size.fTrackSize, size.fKnobSize, orientation), xuiSliderCommonEffectiveKnobSize(content, size.fKnobSize), orientation};
+}
+
+static XUI_NOINLINE xui_slider_common_rect_t xuiSliderCommonKnobRect(const xui_slider_layout_t* layout, float rate)
+{
+	xui_rect_t content = layout->content;
+	float size = layout->knob;
+	if ( size <= 0 ) return (xui_slider_common_rect_t){0};
+	int orientation = layout->orientation;
+	float pos = xuiSliderCommonKnobOrigin(content, orientation, size, xuiSliderCommonCenter(layout->track, orientation, rate));
 	if ( orientation == XUI_ORIENTATION_HORIZONTAL )
 		return (xui_slider_common_rect_t){pos, content.fY + (content.fH - size) * 0.5f, size, size};
 	return (xui_slider_common_rect_t){content.fX + (content.fW - size) * 0.5f, pos, size, size};
@@ -525,7 +544,7 @@ static inline int xuiSliderCommonAfterChange(xui_widget w, xui_slider_drag_t* dr
 	return status == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : status;
 }
 
-static inline xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_t tRect)
+static XUI_NOINLINE xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_t tRect)
 {
 	return xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY,
 		tRect.fW, tRect.fH);
@@ -533,12 +552,12 @@ static inline xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_t tRec
 
 /* The fill ends at the snapped knob centers. Adding a separately rounded
  * interval to its start can lose a pixel right at a half-pixel boundary. */
-static inline xui_rect_t xuiSliderCommonFillRect(xui_slider_common_rect_t track,
-	int orientation, float start, float end)
+static XUI_NOINLINE xui_rect_t xuiSliderCommonFillRect(const xui_slider_layout_t* layout,
+	xui_rect_t fill, float start, float end)
 {
-	xui_rect_t fill = xuiSliderCommonOutputRect(track);
-	int a = xuiInternalSnapPixel(xuiSliderCommonCenter(track, orientation, start));
-	int b = xuiInternalSnapPixel(xuiSliderCommonCenter(track, orientation, end));
+	int orientation = layout->orientation;
+	int a = xuiInternalSnapPixel(xuiSliderCommonCenter(layout->track, orientation, start));
+	int b = xuiInternalSnapPixel(xuiSliderCommonCenter(layout->track, orientation, end));
 	if ( orientation == XUI_ORIENTATION_HORIZONTAL ) {
 		fill.fX = a;
 		fill.fW = b - a;
@@ -579,10 +598,10 @@ static inline int xuiSliderCommonInvalidateValue(xui_widget widget, xui_widget_c
 }
 
 static inline float xuiSliderCommonDragValue(xui_widget pWidget, const xui_event_t* pEvent,
-	xui_slider_metrics_t sizes, int iOrientation, float fOffset, float fCurrent, float fMin, float fMax)
+	float knob, int iOrientation, float fOffset, float fCurrent, float fMin, float fMax)
 {
 	xui_slider_common_rect_t tTrack = xuiSliderCommonTrackRect(xuiWidgetGetContentRect(pWidget),
-		sizes.fTrackSize, sizes.fKnobSize, iOrientation);
+		0, knob, iOrientation);
 	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
 	float fRate;
 	double fValue;

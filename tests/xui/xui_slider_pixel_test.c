@@ -409,7 +409,9 @@ static void check_range_focus(pixel_fixture_t* f, xui_widget slider, xui_widget 
 		PIXEL_CHECK(xuiWidgetSetRect(range, (xui_rect_t){300, 10, 80, 80}) == XUI_OK);
 		PIXEL_CHECK(xuiLayout(c) == XUI_OK);
 		PIXEL_CHECK(xuiInputPointerMove(c, vertical ? 340 : 500, 50, 0) == XUI_OK);
-		for (int reverse = 1; reverse >= 0; --reverse) {
+		for (int sample = 0; sample < 6; ++sample) {
+			int reverse = sample % 2;
+			PIXEL_CHECK(xuiRangeSliderSetMetrics(range, 4, (float[]){14, 4, 6}[sample/2]) == XUI_OK);
 			uint32_t mods = reverse ? XUI_MOD_SHIFT : 0;
 			int first = reverse ? XUI_RANGE_SLIDER_THUMB_END : XUI_RANGE_SLIDER_THUMB_START;
 			/* Seed the opposite end. Tab entry must work before queued focus delivery. */
@@ -431,8 +433,8 @@ static void check_range_focus(pixel_fixture_t* f, xui_widget slider, xui_widget 
 				xui_rect_t knob = xuiRangeSliderGetStartKnobRect(range);
 				PIXEL_CHECK(g_marker.fW && g_marker.fH && g_marker.fX >= knob.fX && g_marker.fY >= knob.fY &&
 					g_marker.fX + g_marker.fW <= knob.fX + knob.fW && g_marker.fY + g_marker.fH <= knob.fY + knob.fH);
-				PIXEL_CHECK(vertical ? (g_marker.fY > knob.fY + knob.fH / 2) == start :
-					(g_marker.fX < knob.fX + knob.fW / 2) == start);
+				PIXEL_CHECK(vertical ? (2 * g_marker.fY + g_marker.fH > 2 * knob.fY + knob.fH) == start :
+					(2 * g_marker.fX + g_marker.fW < 2 * knob.fX + knob.fW) == start);
 				PIXEL_CHECK(xuiInputKeyDown(c, XUI_KEY_TAB, mods) == XUI_OK);
 			}
 			PIXEL_CHECK(xuiInputKeyUp(c, XUI_KEY_TAB, mods) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);

@@ -142,7 +142,7 @@ static int __xuiRadioInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 
 static XUI_NOINLINE xui_radio_data_t* __xuiRadioGetData(xui_widget pWidget)
 {
-	return xuiInternalIndicatorData(pWidget, __xuiRadioInit, "radio");
+	return xuiLeafNamedData(pWidget, __xuiRadioInit, "radio");
 }
 
 static int __xuiRadioDataAlive(xui_widget pWidget, const xui_radio_data_t* pData)
