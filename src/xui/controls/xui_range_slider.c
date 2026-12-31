@@ -345,7 +345,7 @@ static int __xuiRangeSliderSetValuesInternal(xui_widget pWidget, xui_range_slide
 		return XUI_OK;
 	}
 	iRet = xuiSliderCommonInvalidateValue(pWidget, __xuiRangeSliderCacheRender,
-		__xuiRangeSliderMetrics(pWidget, pData), pData->iOrientation,
+		true, pData->fKnobSize, pData->iOrientation,
 		__xuiRangeSliderRateFromValue(pData, pData->fStart), __xuiRangeSliderRateFromValue(pData, fStart),
 		__xuiRangeSliderRateFromValue(pData, pData->fEnd), __xuiRangeSliderRateFromValue(pData, fEnd));
 	if ( iRet != XUI_OK ) return iRet;

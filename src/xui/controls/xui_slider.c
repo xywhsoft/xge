@@ -167,7 +167,7 @@ static int __xuiSliderSetValueInternal(xui_widget pWidget, xui_slider_data_t* pD
 		return XUI_OK;
 	}
 	iRet = xuiSliderCommonInvalidateValue(pWidget, __xuiSliderCacheRender,
-		__xuiSliderMetrics(pWidget, pData), pData->iOrientation, 0, 0,
+		false, pData->fKnobSize, pData->iOrientation, 0, 0,
 		__xuiSliderRateFromData(pData), xuiSliderCommonRate(pData->fMin, pData->fMax, fValue));
 	if ( iRet != XUI_OK ) return iRet;
 	pData->fValue = fValue;

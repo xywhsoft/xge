@@ -347,6 +347,18 @@ static void check_value_paint(pixel_fixture_t* f, xui_widget w, int range)
 	PIXEL_CHECK(xuiWidgetSetStateId(w, XUI_WIDGET_STATE_FOCUS) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
 	PIXEL_CHECK(xuiGetRenderStats(c, &stats) == XUI_OK && stats.iUpdatedCaches == 1);
 	PIXEL_CHECK(xuiSetAccessibilityEventCallback(c, NULL, NULL) == XUI_OK);
+	/* At 14.75 px the leading edge alone crosses pixel 50.5 before the
+	 * unstyled 15 px knob would. The next change stays in the same pixels. */
+	xui_style_property_t style = {.iSize=sizeof(style), .sName=range ? "rangeslider.knob.size" : "slider.knob.size",
+		.tValue={.iSize=sizeof(xui_style_value_t), .iType=XUI_STYLE_VALUE_FLOAT, .fFloat=14.75f}};
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, &style, 1) == XUI_OK);
+	set_unit_values(w, range, .2521f);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+	set_unit_values(w, range, .2523f);
+	PIXEL_CHECK((xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE) && xuiRenderPrepare(c) == XUI_OK);
+	set_unit_values(w, range, .2526f);
+	PIXEL_CHECK(!(xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE));
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, NULL, 0) == XUI_OK);
 	xui_widget_cache_render_proc render = NULL;
 	void* user = NULL;
 	PIXEL_CHECK(xuiWidgetGetCacheRenderCallback(w, &render, &user) == XUI_OK);
