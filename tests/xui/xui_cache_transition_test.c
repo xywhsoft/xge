@@ -195,6 +195,16 @@ static int content_box_cache_states(int branch_policy, int use_layout)
 			subject.calls[0] == initial0 + 1 && subject.calls[1] == initial1 + 1,
 			"replacing the layout without a padding change must not replay SELF paint");
 	}
+	/* A single-state refresh must not leave old pixels in the inactive slot. */
+	subject.colors[0] = XUI_COLOR_RGBA(0, 0, 255, 255);
+	XUI_TEST_CHECK(xuiWidgetInvalidate(leaf, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK && subject.calls[0] == initial0 + 1 &&
+		xuiWidgetSetStateId(leaf, 0) == XUI_OK && xuiRender(context, target, &damage, 1) == XUI_OK &&
+		subject.calls[0] == initial0 + 2 && __xuiPixelEquals(target->pPixels, 256, 19, 17, 0, 0, 255, 255),
+		"inactive state refreshes on demand after content invalidation");
+	XUI_TEST_CHECK(xuiWidgetSetStateId(leaf, 1) == XUI_OK && xuiRender(context, target, &damage, 1) == XUI_OK &&
+		subject.calls[1] == initial1 + 2 && unrelated.calls[0] == sibling_count,
+		"warm state switch must not replay automatic or sibling paint");
 	XUI_TEST_CHECK(xuiWidgetSetCacheRenderCallback(sibling, NULL, NULL) == XUI_OK &&
 		xuiWidgetUpdateBegin(sibling, 0, XUI_WIDGET_UPDATE_CLEAR, 0, &manual_draw) == XUI_OK,
 		"manual SELF cache begins after removing automatic paint");
@@ -471,13 +481,14 @@ static int cache_budget(void)
 		xuiWidgetSetSizeMode(card, XUI_SIZE_FIXED, XUI_SIZE_FIXED) == XUI_OK &&
 		xuiWidgetSetPreferredSize(card, (xui_vec2_t){16, 16}) == XUI_OK &&
 		xuiWidgetSetCachePolicy(card, &policy) == XUI_OK &&
-		xuiWidgetSetCacheStateCount(card, 3) == XUI_OK &&
+		xuiWidgetSetCacheStateCount(card, 2) == XUI_OK &&
 		xuiWidgetSetCacheRenderCallback(card, paint_budget_state, &probe) == XUI_OK &&
 		proxy.surfaceCreate(&proxy, &target, &desc) == XUI_OK, "budget subject");
 	XUI_TEST_CHECK(xuiWidgetSetStateId(card, 2) == XUI_OK &&
 		xuiRender(context, target, &damage, 1) == XUI_OK &&
+		xuiWidgetGetCacheStateCount(card) == 3 && xuiWidgetGetCacheStateId(card, 2) == 2 &&
 		xuiGetCacheStats(context, &stats) == XUI_OK && stats.iUsedBytes == root_bytes + 3u * state_bytes,
-		"unlimited policy warms all states");
+		"unlimited policy warms all states including an unregistered current ID");
 	xui_rect_t bounds = xuiWidgetGetWorldRect(card);
 	int x = (int)bounds.fX + 2;
 	int y = (int)bounds.fY + 2;
