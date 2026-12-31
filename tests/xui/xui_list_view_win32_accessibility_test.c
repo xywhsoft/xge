@@ -330,6 +330,19 @@ static DWORD WINAPI client_thread(void* user)
 		HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &offscreen));
 		HR(IUIAutomationElement_get_CurrentIsKeyboardFocusable(target, &focusable));
 		CHECK(offscreen && focusable);
+		/* A lookup below a flat row must not enumerate every other row. */
+		IUIAutomationTreeWalker* walker = NULL;
+		IUIAutomationElement* child = NULL;
+		HR(IUIAutomation_get_RawViewWalker(client, &walker));
+		int start = (int)SendMessageW(window, READ_STATE, TEXT_READS, 0);
+		HR(IUIAutomationTreeWalker_GetFirstChildElement(walker, target, &child));
+		CHECK(!child);
+		HR(IUIAutomationTreeWalker_GetLastChildElement(walker, target, &child));
+		CHECK(!child);
+		int leaf_reads = (int)SendMessageW(window, READ_STATE, TEXT_READS, 0) - start;
+		printf("%s row first/last child: virtual reads=%d\n", mode, leaf_reads);
+		CHECK(leaf_reads < 32);
+		IUIAutomationTreeWalker_Release(walker);
 		HR(select_target(target, &selected));
 		CHECK(selected);
 		HR(IUIAutomationElement_get_CurrentIsOffscreen(target, &offscreen));
@@ -401,6 +414,12 @@ int main(void)
 	RECT rect;
 	MSG message;
 	setvbuf(stdout, NULL, _IONBF, 0);
+	/* Desktop readers would otherwise contribute unrelated virtual text reads. */
+	HDESK original = GetThreadDesktop(GetCurrentThreadId());
+	wchar_t name[64];
+	swprintf(name, ARRAYSIZE(name), L"XUI-ListView-UIA-%lu", GetCurrentProcessId());
+	HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+	CHECK(desktop && SetThreadDesktop(desktop));
 	HR(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 	CHECK(RegisterClassW(&wc));
 	HWND window = CreateWindowW(wc.lpszClassName, L"ListView accessibility probe", WS_OVERLAPPEDWINDOW,
@@ -434,5 +453,7 @@ int main(void)
 	DestroyWindow(window);
 	UnregisterClassW(wc.lpszClassName, wc.hInstance);
 	CoUninitialize();
+	SetThreadDesktop(original);
+	CloseDesktop(desktop);
 	return (int)result;
 }

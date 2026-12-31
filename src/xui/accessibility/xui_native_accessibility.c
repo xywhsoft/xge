@@ -1123,6 +1123,13 @@ static bool indexed_related_provider(native_node* n, int count, enum xui_native_
 static HRESULT semantic_edge(native_node* parent, int forward, native_node** out)
 {
     int count = xuiWidgetGetAccessibleNodeCount(parent->widget);
+#if XUI_ENABLE_LIST_VIEW || XUI_ENABLE_INVENTORY_GRID
+    /* Built-in rows are leaves. Custom providers may expose nested children. */
+    int index;
+    if (count > 1 && parent->index_hint > 0 &&
+        collection_node_index(parent->widget, parent->id, &index) == XUI_OK && index > 0)
+        return S_OK;
+#endif
 #if XUI_ENABLE_DOCUMENT_VIEW
     HRESULT hr;
     if (indexed_related_provider(parent, count, forward ? XUI_NATIVE_DOC_FIRST_CHILD : XUI_NATIVE_DOC_LAST_CHILD,

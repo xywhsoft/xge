@@ -706,7 +706,7 @@ static void __xuiInventoryGridTestSlot(xui_inventory_slot_t* pSlot, int iSlotId,
 }
 
 static int __xuiInventoryAuditCreate(xui_context* context, xui_widget* grid, int count,
-	float width, float height, int columns, const xui_test_hooks_t* group)
+	float width, float height, int columns, xui_test_hooks group)
 {
 	xui_inventory_grid_desc_t desc = {.iSize = sizeof(desc), .iSlotCount = count};
 	xui_inventory_grid_layout_t layout;
