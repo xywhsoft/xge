@@ -38,6 +38,8 @@ static int measure(xui_widget w, xui_vec2_t limit, xui_vec2_t* out, void* user)
 	return xuiLeafMeasure(limit, out, 24, 24);
 }
 
+static int paint(xui_widget w, xui_draw_context draw, uint32_t state, void* user);
+
 /* Limit arc repaints even when another control drives the application at 120 Hz.
  * In dot mode schedule the next discrete step, retaining any fractional period. */
 static int update(xui_widget w, float delta, void* user)
@@ -49,9 +51,11 @@ static int update(xui_widget w, float delta, void* user)
 	double delay;
 	bool changed;
 	if (d->mode == XUI_LOADING_DOTS) {
-		d->phase = fmod(before + dt / d->period, 1.0);
-		changed = (int)(before * 8) != (int)(d->phase * 8);
-		delay = ((floor(d->phase * 8) + 1) / 8 - d->phase) * d->period;
+		double phase = before + dt / d->period;
+		d->phase = phase < 1.0 ? phase : fmod(phase, 1.0);
+		int step = (int)(d->phase * 8);
+		changed = (int)(before * 8) != step;
+		delay = ((step + 1) * 0.125 - d->phase) * d->period;
 	} else {
 		const double interval = 1.0 / 30;
 		d->elapsed += dt;
@@ -63,6 +67,9 @@ static int update(xui_widget w, float delta, void* user)
 		changed = before != d->phase;
 		delay = interval - d->elapsed;
 	}
+	/* A transparent animation leaves at most a static track. Keep time when
+	 * another widget drives updates, but do not wake an idle application. */
+	if (w->onCacheRender == paint && !(xuiLeafColor(w, "loading.fill.color", d->fill) & 255u)) return XUI_OK;
 	xuiInternalRequestFrame(w->pContext, (float)fmax(delay, 0.001));
 	return changed ? xuiLeafDirty(w) : XUI_OK;
 }
@@ -83,11 +90,16 @@ static int paint(xui_widget w, xui_draw_context draw, uint32_t state, void* user
 	float dot = fminf(d->width * 0.75f, size * 0.12f);
 	float radius = size * 0.5f - dot;
 	float x = rect.fX + rect.fW * 0.5f, y = rect.fY + rect.fH * 0.5f;
+	/* Rotate the brightness sequence, keeping the eight dot centres fixed. */
+	float diagonal = radius * 0.70710678f;
+	const float offsets[] = {0, diagonal, radius, diagonal, 0, -diagonal, -radius, -diagonal};
 	int first = (int)(d->phase * 8);
 	for (int i = 0; i < 8; ++i) {
-		float angle = (first - i) * (XUI_RING_TAU / 8);
-		uint32_t color = (fill & ~255u) | ((fill & 255u) * (8 - i) / 8);
-		int rc = xuiInternalDrawCircleFill(draw, x + radius * sinf(angle), y - radius * cosf(angle), dot, color);
+		int pos = (first + 8 - i) & 7;
+		uint32_t alpha = (fill & 255u) * (8 - i) / 8;
+		if (!alpha) break;
+		int rc = xuiInternalDrawCircleFill(draw, x + offsets[pos], y - offsets[(pos + 2) & 7],
+			dot, (fill & ~255u) | alpha);
 		if (rc != XUI_OK) return rc;
 	}
 	return XUI_OK;

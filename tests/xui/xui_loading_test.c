@@ -34,12 +34,30 @@ int main(void)
 	OK(xuiLoadingSetRunning(w, 1));
 	CHECK(!changed(0.01f));
 	CHECK(changed(0.125f));
+	CHECK(!changed(4.0f) && changed(4.125f));
 	memcpy(reference, pixels, sizeof(pixels));
 	OK(xuiWidgetSetVisible(root, 0));
 	draw(0.25f);
 	OK(xuiWidgetSetVisible(root, 1));
 	draw(0);
 	CHECK(!memcmp(reference, pixels, sizeof(pixels)));
+	/* A transparent fill has no animated pixels, even with a visible track. */
+	OK(xuiLoadingSetColors(w, XUI_COLOR_WHITE, XUI_COLOR_RGBA(80, 40, 10, 0)));
+	draw(0);
+	OK(xuiUpdate(ui, 0.125f));
+	CHECK(xuiLoadingGetRunning(w) && !(xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE));
+	OK(xuiLoadingSetColors(w, XUI_COLOR_WHITE, XUI_COLOR_WHITE));
+	CHECK(changed(0) && changed(0.125f));
+	OK(xuiLoadingSetMode(w, XUI_LOADING_ARC));
+	xui_style_property_t hidden = {.iSize = sizeof(hidden), .sName = "loading.fill.color",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_COLOR, .iColor = 0}};
+	OK(xuiWidgetSetInlineStyle(w, &hidden, 1));
+	draw(0);
+	OK(xuiUpdate(ui, 0.125f));
+	CHECK(!(xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE));
+	OK(xuiWidgetSetInlineStyle(w, NULL, 0));
+	OK(xuiLoadingSetColors(w, 0, XUI_COLOR_WHITE));
+	CHECK(changed(0) && changed(0.125f));
 	xui_accessible_node_t node = {.iSize = sizeof(node)};
 	OK(xuiWidgetGetAccessibleNode(w, 0, &node));
 	CHECK(node.iRole == XUI_ACCESSIBLE_ROLE_PROGRESS && !node.tRange.iSize);
