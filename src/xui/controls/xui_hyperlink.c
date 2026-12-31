@@ -705,41 +705,27 @@ static void __xuiHyperlinkDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	memset(pData, 0, sizeof(*pData));
 }
 
-static void __xuiHyperlinkRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiHyperlinkRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "text.color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "text.flags", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "text.wrap", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "text.underline", XUI_STYLE_VALUE_BOOL, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "text.line_gap", XUI_STYLE_VALUE_FLOAT, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "text.paragraph_gap", XUI_STYLE_VALUE_FLOAT, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.text.color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.text.hover_color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.text.active_color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.text.hover_underline", XUI_STYLE_VALUE_BOOL, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.text.active_underline", XUI_STYLE_VALUE_BOOL, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.focus.color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
-	__xuiHyperlinkRegisterStyleProperty(pContext, pType, "hyperlink.focus.width", XUI_STYLE_VALUE_FLOAT, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER, 0);
+	static const xui_control_style_t properties[] = {
+		{"text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.flags", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.wrap", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.underline", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.line_gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.paragraph_gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"hyperlink.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"hyperlink.text.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"hyperlink.text.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"hyperlink.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"hyperlink.text.hover_underline", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_PAINT, 0},
+		{"hyperlink.text.active_underline", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_PAINT, 0},
+		{"hyperlink.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"hyperlink.focus.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiHyperlinkAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

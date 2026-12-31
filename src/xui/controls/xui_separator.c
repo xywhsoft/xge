@@ -430,29 +430,16 @@ static void __xuiSeparatorDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static void __xuiSeparatorRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiSeparatorRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	__xuiSeparatorRegisterStyleProperty(pContext, pType, "separator.color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiSeparatorRegisterStyleProperty(pContext, pType, "separator.thickness", XUI_STYLE_VALUE_FLOAT, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiSeparatorRegisterStyleProperty(pContext, pType, "separator.orientation", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiSeparatorRegisterStyleProperty(pContext, pType, "separator.align", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiSeparatorRegisterStyleProperty(pContext, pType, "separator.line_style", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	static const xui_control_style_t properties[] = {
+		{"separator.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"separator.thickness", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"separator.orientation", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"separator.align", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"separator.line_style", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiSeparatorAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

@@ -1297,59 +1297,40 @@ static void __xuiButtonDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	memset(pData, 0, sizeof(*pData));
 }
 
-static void __xuiButtonRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiButtonRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "text.flags", XUI_STYLE_VALUE_INT, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.disabled_text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.icon_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.badge.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.badge.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.normal_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.checked_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.border_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.hover_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.hover_border_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.active_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.active_border_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.disabled_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.disabled_border_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.checked_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.checked_border_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.focus_border_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.icon_size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.icon_gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiButtonRegisterStyleProperty(pContext, pType, "button.icon_placement", XUI_STYLE_VALUE_INT, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"button.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.flags", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"button.disabled_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"button.icon_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"button.badge.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.badge.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.normal_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.checked_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.border_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.hover_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.hover_border_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.active_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.active_border_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.disabled_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.disabled_border_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.checked_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.checked_border_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.focus_border_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"button.icon_size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"button.icon_gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"button.icon_placement", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiButtonPreparePaint(xui_widget pWidget)

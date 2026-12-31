@@ -1707,51 +1707,32 @@ static void __xuiTagInputDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	memset(pData, 0, sizeof(*pData));
 }
 
-static void __xuiTagInputRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiTagInputRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "taginput.radius");
-	xuiInternalRegisterRadius(pContext, pType, "taginput.tag.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
 	pType->onPreparePaint = __xuiTagInputPreparePaint;
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.placeholder.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.background.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.background.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.background.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.border.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.border.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.tag.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.tag.hover_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.tag.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.tag.close_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.tag.close_hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "taginput.tag.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTagInputRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"taginput.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.tag.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"taginput.placeholder.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"taginput.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"taginput.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.background.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.background.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.background.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.border.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.border.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.tag.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.tag.hover_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.tag.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"taginput.tag.close_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.tag.close_hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"taginput.tag.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_tag_input_data_t* __xuiTagInputGetData(xui_widget pWidget)

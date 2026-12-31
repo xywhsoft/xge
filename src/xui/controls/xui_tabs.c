@@ -2383,23 +2383,6 @@ static void __xuiTabsSurfaceSlots(xui_widget widget,void* raw,xui_surface_slot_a
     *slots=(xui_surface_slot_array_t){data->arrPages,XUI_TABS_PAGE_CAPACITY,sizeof(data->arrPages[0]),offsets,1};
 }
 
-static void __xuiTabsRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static int __xuiTabsPreparePaint(xui_widget pWidget)
 {
 	xui_tabs_data_t* pData = __xuiTabsGetData(pWidget);
@@ -2427,32 +2410,30 @@ static int __xuiTabsPreparePaint(xui_widget pWidget)
 
 static void __xuiTabsRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "tabs.tab.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
 	pType->onPreparePaint = __xuiTabsPreparePaint;
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.tab.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.tab.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.tab.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.tab.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.tab.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.text.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.close.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.close.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.close.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.close.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.close.hover_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.close.active_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.client.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.tab.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTabsRegisterStyleProperty(pContext, pType, "tabs.tab.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"tabs.tab.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.tab.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.tab.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.tab.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.tab.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.tab.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.text.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.close.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.close.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.close.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.close.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.close.hover_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.close.active_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.client.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tabs.tab.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"tabs.tab.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiTabsGetType(xui_context pContext)

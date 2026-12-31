@@ -1504,51 +1504,34 @@ static XUI_NOINLINE xui_statusbar_data_t* __xuiStatusBarGetData(xui_widget pWidg
 	return xuiInternalWidgetDataAs(pWidget, "statusbar");
 }
 
-static void __xuiStatusBarRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iFlags = iFlags;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiStatusBarRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "statusbar.item.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.highlight.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.item.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.item.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.item.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.text.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.progress.track_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.progress.fill_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.padding.x", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.padding.y", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.item.padding.x", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.item.padding.y", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.progress.height", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiStatusBarRegisterStyleProperty(pContext, pType, "statusbar.top_border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"statusbar.item.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"statusbar.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.highlight.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.item.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.item.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.item.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.text.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.progress.track_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.progress.fill_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"statusbar.padding.x", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"statusbar.padding.y", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"statusbar.gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"statusbar.item.padding.x", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"statusbar.item.padding.y", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"statusbar.progress.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"statusbar.top_border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiStatusBarGetType(xui_context pContext)
@@ -1559,7 +1542,11 @@ XUI_API xui_widget_type xuiStatusBarGetType(xui_context pContext)
 
 	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
 	pType = xuiWidgetFindType(pContext, "statusbar");
-	if ( pType != NULL ) return pType;
+	if ( pType != NULL ) {
+		if ( !pType->bStylePropertiesReady && pType->onInit == __xuiStatusBarInit )
+			__xuiStatusBarRegisterStyleProperties(pContext, pType);
+		return pType;
+	}
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sName = "statusbar";

@@ -3810,64 +3810,47 @@ static int __xuiDatePickerInit(xui_widget pWidget, void* pTypeData, const void* 
 	return __xuiDatePickerSyncState(pWidget, pData);
 }
 
-static void __xuiDatePickerRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiDatePickerRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "datepicker.radius");
-	xuiInternalRegisterRadius(pContext, pType, "datepicker.popup.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.background.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.background.open_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.background.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.border.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.border.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.arrow.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.popup.panel_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.popup.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.popup.shadow_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.popup.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.popup.muted_text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.accent.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.field.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.field.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.day.selected_text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.day.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.separator.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.button.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.button.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.button.open_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.button.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.calendar.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.time.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.day.range_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.selection.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.field.error_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.option.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "datepicker.border.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiDatePickerRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"datepicker.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.popup.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.background.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.background.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.background.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.border.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.border.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.arrow.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.popup.panel_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.popup.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.popup.shadow_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.popup.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.popup.muted_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.accent.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.field.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.field.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.day.selected_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.day.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.separator.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.button.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.button.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.button.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.button.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.calendar.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.time.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.day.range_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.selection.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.field.error_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.option.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"datepicker.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_date_picker_data_t* __xuiDatePickerGetData(xui_widget pWidget)

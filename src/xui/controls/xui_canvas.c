@@ -939,29 +939,14 @@ static void __xuiCanvasLifetimeHooks(xui_widget_type type)
 	type->onDestroyPrepare=__xuiCanvasDestroyPrepare;
 }
 
-static void __xuiCanvasRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiCanvasRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiCanvasRegisterStyleProperty(pContext, pType, "canvas.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCanvasRegisterStyleProperty(pContext, pType, "canvas.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCanvasRegisterStyleProperty(pContext, pType, "canvas.pen.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"canvas.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"canvas.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"canvas.pen.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiCanvasGetType(xui_context pContext)

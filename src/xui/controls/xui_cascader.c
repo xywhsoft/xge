@@ -2581,58 +2581,41 @@ static void __xuiCascaderDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	}
 }
 
-static void __xuiCascaderRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiCascaderRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "cascader.radius");
-	xuiInternalRegisterRadius(pContext, pType, "cascader.popup.radius");
-	uint32_t paintDirty;
-	uint32_t layoutDirty;
-
-	paintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	layoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.text.color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.placeholder.color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.background.color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.background.hover_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.background.open_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.border.color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.border.hover_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.border.focus_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.arrow.color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.text.disabled_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.background.disabled_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.button.color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.button.hover_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.button.open_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.panel_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.border_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.shadow_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.text_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.muted_text_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.hover_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.active_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.selected_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.active_text_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.disabled_text_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.popup.separator_color", XUI_STYLE_VALUE_COLOR, paintDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "cascader.border.width", XUI_STYLE_VALUE_FLOAT, layoutDirty, 0);
-	__xuiCascaderRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, layoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"cascader.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.placeholder.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.background.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.background.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.border.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.border.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.arrow.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.background.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.button.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.button.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.button.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.panel_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.shadow_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.muted_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.active_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.disabled_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.popup.separator_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"cascader.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_cascader_data_t* __xuiCascaderGetData(xui_widget pWidget)
@@ -2696,7 +2679,11 @@ XUI_API xui_widget_type xuiCascaderGetType(xui_context pContext)
 
 	if ( !xuiInternalContextIsValid(pContext) ) return NULL;
 	pType = xuiWidgetFindType(pContext, "cascader");
-	if ( pType != NULL ) return pType;
+	if ( pType != NULL ) {
+		if ( !pType->bStylePropertiesReady && pType->onInit == __xuiCascaderInit )
+			__xuiCascaderRegisterStyleProperties(pContext, pType);
+		return pType;
+	}
 	memset(&tDesc, 0, sizeof(tDesc));
 	tDesc.iSize = sizeof(tDesc);
 	tDesc.sName = "cascader";

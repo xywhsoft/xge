@@ -4273,64 +4273,45 @@ static void __xuiTableViewDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	}
 }
 
-static void __xuiTableViewRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiTableViewRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.header.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.header.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.row.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.row.alt_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.row.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.row.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.row.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.grid.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.text.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.check.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.check.mark_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.checker.primary_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.checker.secondary_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.color.fallback_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.cell.invalid_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.cell.dirty_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.cell.editing_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.picker.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.picker.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.scrollbar.track_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.scrollbar.thumb_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.scrollbar.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.scrollbar.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.scrollbar.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.scrollbar.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.default.column_width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.default.row_height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.header.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "tableview.border.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTableViewRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"tableview.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.header.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.header.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.row.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.row.alt_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.row.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.row.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.row.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.grid.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.text.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.check.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.check.mark_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.checker.primary_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.checker.secondary_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.color.fallback_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.cell.invalid_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.cell.dirty_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.cell.editing_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.picker.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.picker.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.scrollbar.track_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.scrollbar.thumb_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.scrollbar.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.scrollbar.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.scrollbar.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.scrollbar.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"tableview.default.column_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"tableview.default.row_height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"tableview.header.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"tableview.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_table_view_data_t* __xuiTableViewGetData(xui_widget pWidget)
@@ -4352,6 +4333,8 @@ XUI_API xui_widget_type xuiTableViewGetType(xui_context pContext)
 	}
 	pType = xuiWidgetFindType(pContext, "tableview");
 	if ( pType != NULL ) {
+		if ( !pType->bStylePropertiesReady && pType->onInit == __xuiTableViewInit )
+			__xuiTableViewRegisterStyleProperties(pContext, pType);
 		return pType;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));

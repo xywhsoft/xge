@@ -601,45 +601,26 @@ static void __xuiPanelDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	}
 }
 
-static void __xuiPanelRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiPanelRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "panel.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
 	pType->onPreparePaint = __xuiPanelPreparePaint;
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiPanelRegisterStyleProperty(pContext, pType, "text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "text.flags", XUI_STYLE_VALUE_INT, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.header.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.client.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.header.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.header.gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.icon.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPanelRegisterStyleProperty(pContext, pType, "panel.client.clip", XUI_STYLE_VALUE_BOOL, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"panel.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.flags", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"panel.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"panel.header.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"panel.client.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"panel.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"panel.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"panel.header.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"panel.header.gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"panel.icon.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"panel.client.clip", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiPanelAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

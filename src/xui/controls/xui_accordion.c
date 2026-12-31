@@ -1707,23 +1707,6 @@ static void __xuiAccordionDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	}
 }
 
-static void __xuiAccordionRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static int __xuiAccordionPreparePaint(xui_widget pWidget)
 {
 	xui_accordion_data_t* pData = __xuiAccordionGetData(pWidget);
@@ -1740,27 +1723,25 @@ static int __xuiAccordionPreparePaint(xui_widget pWidget)
 
 static void __xuiAccordionRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "accordion.radius");
-	xuiInternalRegisterRadius(pContext, pType, "accordion.header.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
 	pType->onPreparePaint = __xuiAccordionPreparePaint;
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.header.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.header.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.header.expanded_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.content.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.indicator.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.text.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.header.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.spacing", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiAccordionRegisterStyleProperty(pContext, pType, "accordion.content.padding", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"accordion.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.header.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.header.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.header.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.header.expanded_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.content.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.indicator.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.text.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"accordion.header.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"accordion.spacing", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"accordion.content.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiAccordionGetType(xui_context pContext)

@@ -464,29 +464,16 @@ static void __xuiImageDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static void __xuiImageRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiImageRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	__xuiImageRegisterStyleProperty(pContext, pType, "image.color", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiImageRegisterStyleProperty(pContext, pType, "image.tint", XUI_STYLE_VALUE_COLOR, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiImageRegisterStyleProperty(pContext, pType, "image.mode", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiImageRegisterStyleProperty(pContext, pType, "image.align_x", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	__xuiImageRegisterStyleProperty(pContext, pType, "image.align_y", XUI_STYLE_VALUE_INT, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	static const xui_control_style_t properties[] = {
+		{"image.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"image.tint", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"image.mode", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"image.align_x", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"image.align_y", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiImageAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

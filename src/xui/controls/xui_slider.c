@@ -604,42 +604,23 @@ static void __xuiSliderDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	}
 }
 
-static void __xuiSliderRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiSliderRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.track.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.fill.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.fill.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.fill.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.knob.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.knob.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.knob.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.disabled.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.track.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.knob.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiSliderRegisterStyleProperty(pContext, pType, "slider.track.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"slider.track.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.fill.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.fill.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.fill.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.knob.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.knob.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.knob.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.disabled.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"slider.track.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"slider.knob.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"slider.track.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiSliderAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

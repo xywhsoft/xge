@@ -4215,6 +4215,27 @@ XUI_API int xuiStyleRegisterProperty(xui_context pContext, const xui_style_prope
 	return __xuiStyleCommitChange(pContext);
 }
 
+void xuiInternalRegisterControlStyles(xui_context context, xui_widget_type type,
+	const xui_control_style_t* properties, size_t count)
+{
+	if ( type->bStylePropertiesReady || xuiStyleBeginUpdate(context) != XUI_OK ) return;
+	xui_style_property_info_t info = {.iSize = sizeof(info), .pWidgetType = type};
+	int status = XUI_OK;
+	for ( size_t i = 0; i < count; ++i ) {
+		/* Keep explicit application definitions and shared properties registered
+		 * by another control, including their original owner and defaults. */
+		if ( xuiStyleFindProperty(context, properties[i].sName) ) continue;
+		info.sName = properties[i].sName;
+		info.iValueType = properties[i].iValueType;
+		info.iDirtyFlags = properties[i].iDirtyFlags;
+		info.iFlags = properties[i].iFlags;
+		status = xuiStyleRegisterProperty(context, &info, NULL);
+		if ( status != XUI_OK ) break;
+	}
+	/* A later getter resumes a partial registration by skipping successful entries. */
+	if ( xuiInternalStyleEndOutcome(context, status) == XUI_OK ) type->bStylePropertiesReady = true;
+}
+
 XUI_API uint32_t xuiStyleFindProperty(xui_context pContext, const char* sName)
 {
 	xui_style_property_entry_t* pEntry;

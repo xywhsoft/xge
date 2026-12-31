@@ -1036,43 +1036,26 @@ static void __xuiPageDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	}
 }
 
-static void __xuiPageRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiPageRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.hover.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.active.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.current.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.current_text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.disabled_text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.item.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.width.page", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.width.text", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.width.nav", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "page.width.ellipsis", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiPageRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"page.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.hover.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.active.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.current.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.current_text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.disabled_text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"page.item.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"page.width.page", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"page.width.text", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"page.width.nav", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"page.width.ellipsis", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiPageGetType(xui_context pContext)

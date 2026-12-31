@@ -7329,47 +7329,40 @@ static void __xuiTerminalDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	memset(pData, 0, sizeof(*pData));
 }
 
-static void __xuiTerminalRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiTerminalRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-	char sName[64];
-	int i;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.foreground.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.cursor.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.selection.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.selection.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.search.highlight_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.focus.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.link.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.cell.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.cell.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "terminal.padding", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	for ( i = 0; i < 16; i++ ) {
-		snprintf(sName, sizeof(sName), "terminal.palette.%d", i);
-		__xuiTerminalRegisterStyleProperty(pContext, pType, sName, XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	}
-	__xuiTerminalRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"terminal.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.foreground.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.cursor.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.selection.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.selection.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.search.highlight_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.focus.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.link.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.cell.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"terminal.cell.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"terminal.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"terminal.palette.0", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.1", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.2", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.3", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.4", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.5", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.6", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.7", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.8", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.9", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.10", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.11", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.12", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.13", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.14", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"terminal.palette.15", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 #include "xui_terminal_accessible.inc"

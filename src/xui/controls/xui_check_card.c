@@ -466,41 +466,27 @@ static void __xuiCheckCardDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	memset(pData, 0, sizeof(*pData));
 }
 
-static void __xuiCheckCardRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiCheckCardRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "checkcard.radius");
-	uint32_t iPaintDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.background.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.background.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.background.checked_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.border.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.border.checked_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.border.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.corner.color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.check.color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.border.checked_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.corner.size", XUI_STYLE_VALUE_FLOAT, iPaintDirty);
-	__xuiCheckCardRegisterStyleProperty(pContext, pType, "checkcard.focus.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty);
+	static const xui_control_style_t properties[] = {
+		{"checkcard.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.background.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.background.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.background.checked_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.border.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.border.checked_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.border.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.corner.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.check.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.border.checked_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.corner.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"checkcard.focus.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiCheckCardAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

@@ -1256,42 +1256,23 @@ static void __xuiVirtualJoystickDestroy(xui_widget pWidget, void* pTypeData, voi
 	}
 }
 
-static void __xuiVirtualJoystickRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiVirtualJoystickRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.radius", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.knob_size", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.deadzone", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.atlas.enabled", XUI_STYLE_VALUE_BOOL, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.base.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.base.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.knob.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.knob.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.knob.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.ripple.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiVirtualJoystickRegisterStyleProperty(pContext, pType, "virtual_joystick.disabled.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"virtual_joystick.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"virtual_joystick.knob_size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.deadzone", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.atlas.enabled", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.base.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.base.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.knob.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.knob.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.knob.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.ripple.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"virtual_joystick.disabled.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiVirtualJoystickPreparePaint(xui_widget pWidget)

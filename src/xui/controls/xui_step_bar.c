@@ -732,45 +732,26 @@ static void __xuiStepBarDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static void __xuiStepBarRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiStepBarRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.style", XUI_STYLE_VALUE_INT, iLayoutDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.done.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.active.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.pending.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.line.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.text.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.text.pending_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.arrow.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.check.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.bar_height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.dot_radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "stepbar.line_width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiStepBarRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"stepbar.style", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"stepbar.done.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.active.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.pending.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.line.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"stepbar.text.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"stepbar.text.pending_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"stepbar.arrow.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.check.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.bar_height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"stepbar.dot_radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"stepbar.line_width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiStepBarAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

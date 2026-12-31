@@ -1054,60 +1054,41 @@ static void __xuiToggleDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	memset(pData, 0, sizeof(*pData));
 }
 
-static void __xuiToggleRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiToggleRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.indicator.gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.inner_text.unchecked_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.inner_text.checked_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.inner_text.padding", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.inner_text.gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.accent.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.accent.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.accent.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "choice.focus.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.thumb.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.thumb.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.thumb.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.track.disabled_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.thumb.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "toggle.thumb.disabled_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "text.flags", XUI_STYLE_VALUE_INT, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToggleRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"toggle.track.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"choice.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"choice.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"choice.indicator.gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toggle.inner_text.unchecked_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.inner_text.checked_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.inner_text.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toggle.inner_text.gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"choice.accent.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"choice.accent.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"choice.accent.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"choice.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"choice.focus.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.track.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toggle.track.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toggle.thumb.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toggle.track.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.track.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.track.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.track.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.thumb.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.thumb.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.track.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.track.disabled_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.thumb.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toggle.thumb.disabled_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"text.flags", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiTogglePreparePaint(xui_widget pWidget)

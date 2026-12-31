@@ -2753,66 +2753,47 @@ static int __xuiColorPickerInit(xui_widget pWidget, void* pTypeData, const void*
 	return iRet;
 }
 
-static void __xuiColorPickerRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiColorPickerRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "colorpicker.radius");
-	xuiInternalRegisterRadius(pContext, pType, "colorpicker.popup.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.background.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.background.open_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.background.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.border.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.border.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.arrow.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.button.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.button.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.button.open_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.popup.panel_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.popup.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.popup.shadow_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.popup.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.popup.muted_text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.accent.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.field.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.field.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.separator.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.field.error_border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.selection.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.selection.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.track.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.knob.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.marker.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.marker.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.checker.light_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.checker.dark_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "colorpicker.border.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiColorPickerRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"colorpicker.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.popup.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.background.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.background.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.background.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.border.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.border.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.arrow.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.button.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.button.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.button.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.popup.panel_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.popup.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.popup.shadow_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.popup.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.popup.muted_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.accent.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.field.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.field.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.separator.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.field.error_border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.selection.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.selection.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.track.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.knob.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.marker.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.marker.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.checker.light_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.checker.dark_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"colorpicker.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_color_picker_data_t* __xuiColorPickerGetData(xui_widget pWidget)
@@ -3071,6 +3052,8 @@ XUI_API xui_widget_type xuiColorPickerGetType(xui_context pContext)
 	}
 	pType = xuiWidgetFindType(pContext, "colorpicker");
 	if ( pType != NULL ) {
+		if ( !pType->bStylePropertiesReady && pType->onInit == __xuiColorPickerInit )
+			__xuiColorPickerRegisterStyleProperties(pContext, pType);
 		return pType;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));

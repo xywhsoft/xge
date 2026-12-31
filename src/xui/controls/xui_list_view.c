@@ -1830,49 +1830,30 @@ static void __xuiListViewDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	}
 }
 
-static void __xuiListViewRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiListViewRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.row.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.row.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.row.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.text.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.scrollbar.track_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.scrollbar.thumb_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.scrollbar.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.scrollbar.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.scrollbar.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.scrollbar.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.item.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.padding", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "listview.border.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiListViewRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"listview.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.row.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.row.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.row.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.text.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.scrollbar.track_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.scrollbar.thumb_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.scrollbar.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.scrollbar.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.scrollbar.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.scrollbar.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"listview.item.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"listview.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"listview.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_list_view_data_t* __xuiListViewGetData(xui_widget pWidget)
@@ -1893,6 +1874,8 @@ XUI_API xui_widget_type xuiListViewGetType(xui_context pContext)
 	}
 	pType = xuiWidgetFindType(pContext, "listview");
 	if ( pType != NULL ) {
+		if ( !pType->bStylePropertiesReady && pType->onInit == __xuiListViewInit )
+			__xuiListViewRegisterStyleProperties(pContext, pType);
 		return pType;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));

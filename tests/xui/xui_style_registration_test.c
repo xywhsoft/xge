@@ -32,5 +32,25 @@ int main(void){int checks=0,failed=0;xui_context context=NULL;xui_widget root=NU
  for(int i=0;i<1024;++i){char key[64];snprintf(key,sizeof(key),"collision.%d",i);uint32_t expected=100000u+(uint32_t)i*256u;xui_style_property_info_t row={0};CHECK(xuiStyleFindProperty(context,key)==expected && xuiStyleGetPropertyInfo(context,expected,&row)==XUI_OK && row.tDefaultValue.iInt==i);}
  info=(xui_style_property_info_t){0};info.iSize=sizeof(info);info.sName="float.bits";info.iValueType=XUI_STYLE_VALUE_FLOAT;info.tDefaultValue.iSize=sizeof(info.tDefaultValue);info.tDefaultValue.iType=XUI_STYLE_VALUE_FLOAT;info.tDefaultValue.fFloat=NAN;CHECK(xuiStyleRegisterProperty(context,&info,&id)==XUI_OK);g=xuiStyleGetGeneration(context);CHECK(xuiStyleRegisterProperty(context,&info,NULL)==XUI_OK && xuiStyleGetGeneration(context)==g);
  info.tDefaultValue.fFloat=0.0f;CHECK(xuiStyleRegisterProperty(context,&info,NULL)==XUI_OK);g=xuiStyleGetGeneration(context);info.tDefaultValue.fFloat=-0.0f;CHECK(xuiStyleRegisterProperty(context,&info,NULL)==XUI_OK && xuiStyleGetGeneration(context)==g+1);CHECK(xuiStyleGetPropertyInfo(context,id,&info)==XUI_OK && signbit(info.tDefaultValue.fFloat));
+ /* One refresh per new control type. Keep a caller's earlier definition. */
+ xui_style_property_info_t sliderProperty = {
+     .iSize = sizeof(sliderProperty), .sName = "slider.knob.size", .iValueType = XUI_STYLE_VALUE_FLOAT,
+     .tDefaultValue = {.iSize = sizeof(sliderProperty.tDefaultValue), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 19}
+ };
+ CHECK(xuiStyleRegisterProperty(context, &sliderProperty, &id) == XUI_OK);
+ g = xuiStyleGetGeneration(context);
+ xui_widget_type slider = xuiSliderGetType(context);
+ CHECK(slider && xuiStyleGetGeneration(context) == g + 1);
+ CHECK(xuiSliderGetType(context) == slider && xuiStyleGetGeneration(context) == g + 1);
+ CHECK(xuiStyleFindProperty(context, sliderProperty.sName) == id);
+ CHECK(xuiStyleGetPropertyInfo(context, id, &info) == XUI_OK &&
+       !info.pWidgetType && info.tDefaultValue.fFloat == 19);
+ g = xuiStyleGetGeneration(context);
+ CHECK(xuiStyleBeginUpdate(context) == XUI_OK);
+ CHECK(xuiRangeSliderGetType(context) && xuiTerminalGetType(context));
+ uint32_t first = xuiStyleFindProperty(context, "terminal.palette.0");
+ CHECK(first && xuiStyleFindProperty(context, "terminal.palette.15") == first + 15);
+ CHECK(xuiStyleGetGeneration(context) == g);
+ CHECK(xuiStyleEndUpdate(context) == XUI_OK && xuiStyleGetGeneration(context) == g + 1);
  CHECK(xuiStyleEndUpdate(context)==XUI_ERROR_INVALID_ARGUMENT);
 cleanup:if(box)xuiMsgBoxDestroy(box);if(context)xuiDestroy(context);if(font)proxy.hooks.fontDestroy(&proxy.hooks,font);if(!failed)printf("style_registration passed: %d checks; stable cached getters, nested initialization, native MsgBox, borrowed strings, explicit updates/inheritance, 1024 colliding IDs and float bit identity\n",checks);return failed;}

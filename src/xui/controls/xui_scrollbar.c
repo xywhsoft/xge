@@ -1428,45 +1428,26 @@ static void __xuiScrollBarDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	}
 }
 
-static void __xuiScrollBarRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiScrollBarRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "scrollbar.track.radius");
-	xuiInternalRegisterRadius(pContext, pType, "scrollbar.thumb.radius");
-	xuiInternalRegisterRadius(pContext, pType, "scrollbar.button.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.track.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.thumb.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.thumb.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.thumb.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.disabled.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.button.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.arrow.style", XUI_STYLE_VALUE_INT, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.button.icon_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.thickness", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.min_thumb_size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiScrollBarRegisterStyleProperty(pContext, pType, "scrollbar.button_size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"scrollbar.track.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.thumb.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.button.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.track.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.thumb.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.thumb.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.thumb.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.disabled.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.button.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.arrow.style", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.button.icon_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"scrollbar.thickness", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"scrollbar.min_thumb_size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"scrollbar.button_size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiScrollBarAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

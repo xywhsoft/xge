@@ -2011,56 +2011,39 @@ static XUI_NOINLINE xui_toolbar_data_t* __xuiToolbarGetData(xui_widget pWidget)
 	return xuiInternalWidgetDataAs(pWidget, "toolbar");
 }
 
-static void __xuiToolbarRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iFlags = iFlags;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiToolbarRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "toolbar.item.radius");
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.item.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.item.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.item.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.item.checked_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.item.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.separator.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.icon.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.text.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.icon.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.separator.highlight_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.orientation", XUI_STYLE_VALUE_INT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.item.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.item.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.separator.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.group_gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.padding.x", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.padding.y", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.overflow.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.icon.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiToolbarRegisterStyleProperty(pContext, pType, "toolbar.icon.gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"toolbar.item.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+		{"toolbar.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.item.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.item.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.item.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.item.checked_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.item.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.separator.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.icon.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.text.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.icon.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.separator.highlight_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.orientation", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.item.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.item.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.separator.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.group_gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.padding.x", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.padding.y", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.overflow.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"toolbar.icon.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"toolbar.icon.gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiToolbarPreparePaint(xui_widget pWidget)

@@ -4073,21 +4073,6 @@ static void __xuiInventoryDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	}
 }
 
-static void __xuiInventoryRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static int __xuiInventoryPreparePaint(xui_widget pWidget)
 {
 	xui_inventory_grid_data_t* pData = __xuiInventoryGetData(pWidget);
@@ -4140,41 +4125,39 @@ static int __xuiInventoryPreparePaint(xui_widget pWidget)
 
 static void __xuiInventoryRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
 	pType->onPreparePaint = __xuiInventoryPreparePaint;
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.empty_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.locked_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.quality_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.tooltip.icon_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.text.muted_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.count.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.hotkey.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.cooldown.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.durability.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.drag.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.drop.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.slot.gap", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.padding", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.icon.padding", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.wheel.step", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.drag.threshold", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "inventory.columns", XUI_STYLE_VALUE_INT, iLayoutDirty, 0);
-	__xuiInventoryRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"inventory.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.empty_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.locked_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.quality_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.tooltip.icon_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.text.muted_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.count.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.hotkey.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.cooldown.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.durability.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.drag.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.drop.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.slot.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"inventory.slot.gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"inventory.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"inventory.icon.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.wheel.step", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.drag.threshold", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"inventory.columns", XUI_STYLE_VALUE_INT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiInventoryXsonSetText(xvalue* pTable, const char* sKey, const char* sValue)

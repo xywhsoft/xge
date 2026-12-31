@@ -1032,42 +1032,23 @@ static void __xuiRangeSliderDestroy(xui_widget pWidget, void* pTypeData, void* p
 	}
 }
 
-static void __xuiRangeSliderRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiRangeSliderRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.track.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.track.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.fill.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.fill.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.fill.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.knob.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.knob.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.knob.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.disabled.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.track.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiRangeSliderRegisterStyleProperty(pContext, pType, "rangeslider.knob.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"rangeslider.track.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.track.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.fill.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.fill.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.fill.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.knob.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.knob.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.knob.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.disabled.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"rangeslider.track.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"rangeslider.knob.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiRangeSliderGetType(xui_context pContext)

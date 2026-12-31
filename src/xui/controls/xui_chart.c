@@ -3489,39 +3489,22 @@ static void __xuiChartDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static void __xuiChartRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiChartRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.plot.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.grid.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.axis.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.tooltip.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.tooltip.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.legend.hidden_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.brush.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.brush.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiChartRegisterStyleProperty(pContext, pType, "chart.selection.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"chart.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.plot.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.grid.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.axis.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, XUI_STYLE_PROPERTY_INHERITED},
+		{"chart.tooltip.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.tooltip.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, XUI_STYLE_PROPERTY_INHERITED},
+		{"chart.legend.hidden_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.brush.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.brush.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+		{"chart.selection.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_DEFAULT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiChartGetType(xui_context pContext)

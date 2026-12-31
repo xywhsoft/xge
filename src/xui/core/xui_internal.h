@@ -1336,6 +1336,20 @@ int xuiInternalWidgetIsValid(xui_widget pWidget);
 #endif
 xui_widget_type xuiInternalWidgetMatchType(xui_widget pWidget, const char* sName);
 void* xuiInternalWidgetDataAs(xui_widget pWidget, const char* sName);
+/* Built-in control properties have no default value. Keep table order stable
+ * because the context assigns IDs in registration order. */
+typedef struct xui_control_style_t {
+	const char* sName;
+	int iValueType;
+	uint16_t iDirtyFlags;
+	uint16_t iFlags;
+} xui_control_style_t;
+
+#define XUI_STYLE_DIRTY_PAINT (XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER)
+#define XUI_STYLE_DIRTY_LAYOUT (XUI_WIDGET_DIRTY_LAYOUT | XUI_STYLE_DIRTY_PAINT)
+void xuiInternalRegisterControlStyles(xui_context context, xui_widget_type type,
+	const xui_control_style_t* properties, size_t count);
+
 int xuiInternalStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor);
 xui_font xuiInternalStyleFont(xui_widget pWidget, xui_font pBaseFont);
 int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int bParentLocal);

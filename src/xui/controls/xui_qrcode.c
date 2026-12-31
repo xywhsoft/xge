@@ -1143,31 +1143,15 @@ static void __xuiQrCodeDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static void __xuiQrCodeRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiQrCodeRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiQrCodeRegisterStyleProperty(pContext, pType, "qrcode.foreground_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiQrCodeRegisterStyleProperty(pContext, pType, "qrcode.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty);
-	__xuiQrCodeRegisterStyleProperty(pContext, pType, "qrcode.padding", XUI_STYLE_VALUE_FLOAT, iPaintDirty);
-	__xuiQrCodeRegisterStyleProperty(pContext, pType, "qrcode.icon_size", XUI_STYLE_VALUE_FLOAT, iPaintDirty);
+	static const xui_control_style_t properties[] = {
+		{"qrcode.foreground_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"qrcode.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"qrcode.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"qrcode.icon_size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiQrCodeAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)

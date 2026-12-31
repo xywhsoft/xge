@@ -1202,46 +1202,31 @@ static void __xuiCarouselDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	}
 }
 
-static void __xuiCarouselRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) return;
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiCarouselRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	xuiInternalRegisterRadius(pContext, pType, "carousel.radius");
-	uint32_t iPaintDirty;
-
 	pType->onPreparePaint = __xuiCarouselPreparePaint;
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.arrow.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.arrow.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.arrow.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.arrow.size", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.size", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.gap", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.bottom", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.auto.enabled", XUI_STYLE_VALUE_BOOL, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.auto.interval", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.indicator.visible", XUI_STYLE_VALUE_BOOL, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "carousel.arrow.hover_only", XUI_STYLE_VALUE_BOOL, iPaintDirty, 0);
-	__xuiCarouselRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"carousel.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.arrow.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.arrow.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.arrow.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.arrow.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.gap", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.bottom", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.auto.enabled", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.auto.interval", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.indicator.visible", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_PAINT, 0},
+		{"carousel.arrow.hover_only", XUI_STYLE_VALUE_BOOL, XUI_STYLE_DIRTY_PAINT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 XUI_API xui_widget_type xuiCarouselGetType(xui_context pContext)

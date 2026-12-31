@@ -2782,66 +2782,47 @@ static int __xuiTreeViewDestroyPrepare(xui_widget pWidget, void* raw, bool* comp
 	return *complete ? __xuiTreeViewDropValues(pWidget->pContext, &retired, XUI_OK) : XUI_STATUS_DEFERRED;
 }
 
-static void __xuiTreeViewRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiTreeViewRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.focus.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.row.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.row.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.row.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.icon.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.check.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.text.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.selected_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.disabled_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.selected_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.selected_active_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.active_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.expander.hover_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.check.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.check.mark_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.icon.folder_tab_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.icon.folder_body_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.icon.file_background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.icon.file_line_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.scrollbar.track_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.scrollbar.thumb_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.scrollbar.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.scrollbar.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.scrollbar.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.scrollbar.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.item.height", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.indent", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.padding", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "treeview.border.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiTreeViewRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"treeview.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.focus.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.row.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.row.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.row.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.icon.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.check.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.text.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.selected_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.disabled_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.selected_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.selected_active_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.active_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.expander.hover_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.check.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.check.mark_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.icon.folder_tab_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.icon.folder_body_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.icon.file_background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.icon.file_line_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.scrollbar.track_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.scrollbar.thumb_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.scrollbar.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.scrollbar.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.scrollbar.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.scrollbar.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"treeview.item.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"treeview.indent", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"treeview.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"treeview.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_tree_view_data_t* __xuiTreeViewGetData(xui_widget pWidget)
@@ -2862,6 +2843,8 @@ XUI_API xui_widget_type xuiTreeViewGetType(xui_context pContext)
 	}
 	pType = xuiWidgetFindType(pContext, "treeview");
 	if ( pType != NULL ) {
+		if ( !pType->bStylePropertiesReady && pType->onInit == __xuiTreeViewInit )
+			__xuiTreeViewRegisterStyleProperties(pContext, pType);
 		return pType;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));

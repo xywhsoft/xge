@@ -1592,23 +1592,6 @@ static void __xuiSplitLayoutDestroy(xui_widget pWidget, void* pTypeData, void* p
 	if ( pData != NULL ) __xuiSplitLayoutHideShadow(pWidget, pData);
 }
 
-static void __xuiSplitLayoutRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static int __xuiSplitLayoutPreparePaint(xui_widget pWidget)
 {
 	xui_split_layout_data_t* pData = __xuiSplitLayoutGetData(pWidget);
@@ -1633,19 +1616,17 @@ static int __xuiSplitLayoutPreparePaint(xui_widget pWidget)
 
 static void __xuiSplitLayoutRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
 	pType->onPreparePaint = __xuiSplitLayoutPreparePaint;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiSplitLayoutRegisterStyleProperty(pContext, pType, "splitlayout.divider.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSplitLayoutRegisterStyleProperty(pContext, pType, "splitlayout.divider.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSplitLayoutRegisterStyleProperty(pContext, pType, "splitlayout.divider.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSplitLayoutRegisterStyleProperty(pContext, pType, "splitlayout.shadow.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiSplitLayoutRegisterStyleProperty(pContext, pType, "splitlayout.divider.size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiSplitLayoutRegisterStyleProperty(pContext, pType, "splitlayout.divider.visual_size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiSplitLayoutRegisterStyleProperty(pContext, pType, "splitlayout.divider.hit_size", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
+	static const xui_control_style_t properties[] = {
+		{"splitlayout.divider.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"splitlayout.divider.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"splitlayout.divider.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"splitlayout.shadow.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"splitlayout.divider.size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"splitlayout.divider.visual_size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"splitlayout.divider.hit_size", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiSplitLayoutBeginLayoutUpdate(xui_widget pWidget,

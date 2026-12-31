@@ -1991,55 +1991,36 @@ static void __xuiComboBoxDestroy(xui_widget pWidget, void* pTypeData, void* pUse
 	}
 }
 
-static void __xuiComboBoxRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiComboBoxRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.background.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.background.open_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.background.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.border.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.border.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.arrow.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.button.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.button.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.button.open_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.panel_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.shadow_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.hover_text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.disabled_text_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.popup.separator_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "combobox.border.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiComboBoxRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"combobox.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.background.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.background.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.background.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.border.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.border.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.arrow.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.arrow.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.button.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.button.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.button.open_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.panel_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.shadow_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.hover_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.disabled_text_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.popup.separator_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"combobox.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static XUI_NOINLINE xui_combobox_data_t* __xuiComboBoxGetData(xui_widget pWidget)
@@ -2110,6 +2091,8 @@ XUI_API xui_widget_type xuiComboBoxGetType(xui_context pContext)
 	}
 	pType = xuiWidgetFindType(pContext, "combobox");
 	if ( pType != NULL ) {
+		if ( !pType->bStylePropertiesReady && pType->onInit == __xuiComboBoxInit )
+			__xuiComboBoxRegisterStyleProperties(pContext, pType);
 		return pType;
 	}
 	memset(&tDesc, 0, sizeof(tDesc));

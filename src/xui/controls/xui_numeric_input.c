@@ -1486,54 +1486,35 @@ static void __xuiNumericInputDestroy(xui_widget pWidget, void* pTypeData, void* 
 	memset(pData, 0, sizeof(*pData));
 }
 
-static void __xuiNumericInputRegisterStyleProperty(xui_context pContext, xui_widget_type pType, const char* sName, int iValueType, uint32_t iDirtyFlags, uint32_t iFlags)
-{
-	xui_style_property_info_t tInfo;
-
-	if ( xuiStyleFindProperty(pContext, sName) != 0 ) {
-		return;
-	}
-	memset(&tInfo, 0, sizeof(tInfo));
-	tInfo.iSize = sizeof(tInfo);
-	tInfo.sName = sName;
-	tInfo.iValueType = iValueType;
-	tInfo.iDirtyFlags = iDirtyFlags;
-	tInfo.iFlags = iFlags;
-	tInfo.pWidgetType = pType;
-	(void)xuiStyleRegisterProperty(pContext, &tInfo, NULL);
-}
-
 static void __xuiNumericInputRegisterStyleProperties(xui_context pContext, xui_widget_type pType)
 {
-	uint32_t iPaintDirty;
-	uint32_t iLayoutDirty;
-
-	iPaintDirty = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.radius", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.text.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.text.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.placeholder.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.selection.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.cursor.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, XUI_STYLE_PROPERTY_INHERITED);
-	iLayoutDirty = XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.background.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.background.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.background.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.border.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.border.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.border.focus_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.border.disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.error.background_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.error.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.spinner.color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.spinner.hover_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.spinner.active_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.spinner.border_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.spinner.icon_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.spinner.icon_disabled_color", XUI_STYLE_VALUE_COLOR, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.border.width", XUI_STYLE_VALUE_FLOAT, iPaintDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "numeric_input.spinner.width", XUI_STYLE_VALUE_FLOAT, iLayoutDirty, 0);
-	__xuiNumericInputRegisterStyleProperty(pContext, pType, "font.name", XUI_STYLE_VALUE_STRING, iLayoutDirty, XUI_STYLE_PROPERTY_INHERITED);
+	static const xui_control_style_t properties[] = {
+		{"numeric_input.radius", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.text.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"numeric_input.text.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"numeric_input.placeholder.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"numeric_input.selection.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"numeric_input.cursor.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, XUI_STYLE_PROPERTY_INHERITED},
+		{"numeric_input.background.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.background.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.background.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.border.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.border.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.border.focus_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.border.disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.error.background_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.error.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.spinner.color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.spinner.hover_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.spinner.active_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.spinner.border_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.spinner.icon_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.spinner.icon_disabled_color", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.border.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_PAINT, 0},
+		{"numeric_input.spinner.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
+		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
+	};
+	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
 }
 
 static int __xuiNumericInputAccessibleNode(xui_widget pWidget, xui_accessible_node_t* pNode)
