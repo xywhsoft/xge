@@ -230,9 +230,67 @@ cleanup:
 	return iFailed;
 }
 
+enum { KEEP_ROWS, REPLACE_ROWS, SELECT_OTHER, DESTROY_TREE };
+static int during_cancel, cancelled, notices;
+
+static void cancel_thumb(xui_widget bar, void* user)
+{
+	xui_widget tree = user;
+	xui_tree_view_node_t rows[20];
+	for (int i = 0; i < 20; ++i) rows[i] = treeNode(200 + i, -1, 0);
+	if (xuiReleasePointerCaptureEx(xuiWidgetGetContext(tree), 7, XUI_POINTER_TYPE_TOUCH, bar) != XUI_OK) return;
+	int result = XUI_OK;
+	if (during_cancel == REPLACE_ROWS) result = xuiTreeViewSetNodes(tree, rows, 20);
+	if (during_cancel == SELECT_OTHER) result = xuiTreeViewSetSelected(tree, 101);
+	if (during_cancel == DESTROY_TREE) result = xuiWidgetDestroyChecked(tree);
+	if (result == XUI_OK) ++cancelled;
+}
+
+static void selection(xui_widget tree, int id, void* user)
+{
+	++notices;
+}
+
+static int treeThumbReplacement(int operation)
+{
+	during_cancel = operation;
+	cancelled = notices = 0;
+	xui_context c = NULL;
+	xui_widget root, tree;
+	xui_tree_view_node_t rows[20];
+	int iFailed = 0;
+	CHECK(treeFixture(&c, &root, &tree), "thumb fixture");
+	for (int i = 0; i < 20; ++i) rows[i] = treeNode(100 + i, -1, 0);
+	xui_widget bar = xuiScrollFrameGetVScrollBarWidget(xuiTreeViewGetFrameWidget(tree));
+	CHECK(xuiTreeViewSetNodes(tree, rows, 20) == XUI_OK && xuiWidgetSetFocusable(bar, 0) == XUI_OK &&
+		xuiLayout(c) == XUI_OK && xuiSetFocusWidget(c, tree) == XUI_OK &&
+		xuiDispatchPendingEvents(c) == XUI_OK, "thumb focus");
+	xui_rect_t b = xuiWidgetGetWorldRect(bar), thumb = xuiScrollBarGetThumbRect(bar);
+	CHECK(xuiInputPointerDownEx(c, 7, XUI_POINTER_TYPE_TOUCH, b.fX + thumb.fX + thumb.fW / 2,
+		b.fY + thumb.fY + thumb.fH / 2, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(c) == XUI_OK && xuiGetPointerCaptureEx(c, 7, XUI_POINTER_TYPE_TOUCH) == bar,
+		"thumb capture");
+	CHECK(xuiWidgetSetCancelAction(bar, cancel_thumb, tree) == XUI_OK &&
+		xuiTreeViewSetSelect(tree, selection, NULL) == XUI_OK, "install observers");
+	if (operation == DESTROY_TREE) {
+		CHECK(xuiTreeViewSetSelected(tree, 119) == XUI_ERROR_INVALID_STATE && cancelled == 1 &&
+			xuiWidgetGetChildCount(root) == 0 && !notices, "programmatic reveal can retire the tree");
+	} else {
+		int expected = operation == KEEP_ROWS ? 119 : operation == SELECT_OTHER ? 101 : -1;
+		CHECK(xuiInputKeyDown(c, XUI_KEY_END, 0) == XUI_OK && cancelled == 1, "End cancels thumb drag");
+		CHECK(xuiTreeViewGetSelected(tree) == expected && notices == (operation == KEEP_ROWS) &&
+			xuiTreeViewGetFocusIndex(tree) == (expected < 0 ? -1 : expected - 100),
+			"End must respect a replacement or a nested selection and suppress stale callbacks");
+	}
+cleanup:
+	xuiDestroy(c);
+	return iFailed;
+}
+
 int main(void)
 {
 	int iFailed = treeLargeReveal();
+	for (int mode = KEEP_ROWS; mode <= DESTROY_TREE; ++mode) iFailed |= treeThumbReplacement(mode);
 	iFailed |= treeRejectOversizedReveal();
 	iFailed |= treeDragReplacement(TREE_DRAG_REVEAL);
 	iFailed |= treeDragReplacement(TREE_DRAG_COLLAPSE);

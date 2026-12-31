@@ -1182,9 +1182,9 @@ static int __xuiTreeViewEnsureVisibleIndex(xui_widget pWidget, xui_tree_view_dat
 }
 
 static int __xuiTreeViewSetSelectedVisibleEx(xui_widget pWidget, xui_tree_view_data_t* pData,
-	int iVisible, int bNotify, bool bMoveFocus)
+	int iVisible, int bNotify, bool bMoveFocus, int iStaleResult)
 {
-	int iNode;
+	int iNode = -1;
 	int iNodeId;
 	int iOld;
 	int iOldFocus;
@@ -1214,8 +1214,15 @@ static int __xuiTreeViewSetSelectedVisibleEx(xui_widget pWidget, xui_tree_view_d
 	iRet = __xuiTreeViewInvalidateRows(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	if ( bMoveFocus && iVisible >= 0 ) {
+		/* Revealing the row may cancel a thumb drag. Its callback owns any
+		 * replacement model or selection it publishes before returning. */
+		uint32_t epoch = pData->iAccessibleEpoch;
 		iRet = __xuiTreeViewEnsureVisibleIndex(pWidget, pData, iVisible);
 		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTreeViewWidgetAlive(pWidget, pData) || pData->iAccessibleEpoch != epoch ||
+		     pData->iSelectedId != iOld || pData->iFocusVisible != iOldFocus ||
+		     iVisible >= pData->iVisibleCount || pData->arrVisible[iVisible] != iNode ||
+		     !__xuiTreeViewNodeEnabledData(pData, iNode) ) return iStaleResult;
 	}
 	pData->iSelectedId = iNodeId;
 	pData->iFocusVisible = iFocus;
@@ -1234,7 +1241,7 @@ static int __xuiTreeViewSetSelectedVisibleEx(xui_widget pWidget, xui_tree_view_d
 static int __xuiTreeViewSetSelectedVisible(xui_widget pWidget, xui_tree_view_data_t* pData,
 	int iVisible, int bNotify)
 {
-	return __xuiTreeViewSetSelectedVisibleEx(pWidget, pData, iVisible, bNotify, true);
+	return __xuiTreeViewSetSelectedVisibleEx(pWidget, pData, iVisible, bNotify, true, XUI_OK);
 }
 
 static int __xuiTreeViewFindEnabledVisible(const xui_tree_view_data_t* pData, int iStart, int iStep)
@@ -1593,7 +1600,7 @@ static int __xuiTreeViewDoubleClick(xui_widget pWidget, xui_tree_view_data_t* pD
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	if ( iChange != pData->iChangeCount ) return XUI_EVENT_DISPATCH_STOP;
 	iOldSelected = pData->iSelectedId;
-	iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible, 0);
+	iRet = __xuiTreeViewSetSelectedVisibleEx(pWidget, pData, iVisible, 0, true, XUI_EVENT_DISPATCH_STOP);
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	if ( iOldSelected != iNodeId ) {
 		iChange = pData->iChangeCount;
@@ -1653,7 +1660,7 @@ static int __xuiTreeViewContextMenu(xui_widget pWidget, xui_tree_view_data_t* pD
 		iNode = __xuiTreeViewFindNodeData(pData, iNodeId);
 		iVisible = (iNode >= 0) ? pData->arrIndex[iNode].iVisible : -1;
 		if ( iVisible >= 0 && __xuiTreeViewNodeEnabledData(pData, iNode) ) {
-			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible, 1);
+			iRet = __xuiTreeViewSetSelectedVisibleEx(pWidget, pData, iVisible, 1, true, XUI_EVENT_DISPATCH_STOP);
 			if ( iRet != XUI_OK ) return iRet;
 			/* onSelect can move focus or otherwise make this tree non-interactive. */
 			if ( !__xuiTreeViewOwnsMenu(pWidget, pData, pContext) ) return XUI_EVENT_DISPATCH_STOP;
@@ -2557,8 +2564,8 @@ static int __xuiTreeViewAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 		return XUI_OK;
 	}
-	iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible,
-		iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION);
+	iRet = __xuiTreeViewSetSelectedVisibleEx(pWidget, pData, iVisible,
+		iAction == XUI_ACCESSIBLE_ACTION_SET_SELECTION, true, XUI_ERROR_INVALID_STATE);
 	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_ACTIVATE ) {
 		__xuiTreeViewNotifySelect(pWidget, pData, iNodeValue);
@@ -3554,7 +3561,11 @@ XUI_API int xuiTreeViewSetSelected(xui_widget pWidget, int iNodeId)
 	int iVisible;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iVisible = __xuiTreeViewVisibleIndexData(pData, iNodeId);
-	return __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible, 0);
+	xui_context context = pWidget->pContext;
+	xuiInternalOperationEnter(context);
+	int result = __xuiTreeViewSetSelectedVisible(pWidget, pData, iVisible, 0);
+	xuiInternalOperationLeave(context);
+	return result;
 }
 
 int xuiInternalTreeViewSetSelectedPreserveFocus(xui_widget pWidget, int iNodeId)
@@ -3562,7 +3573,7 @@ int xuiInternalTreeViewSetSelectedPreserveFocus(xui_widget pWidget, int iNodeId)
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	return __xuiTreeViewSetSelectedVisibleEx(pWidget, pData,
-		__xuiTreeViewVisibleIndexData(pData, iNodeId), 0, false);
+		__xuiTreeViewVisibleIndexData(pData, iNodeId), 0, false, XUI_OK);
 }
 
 XUI_API int xuiTreeViewGetSelected(xui_widget pWidget)
