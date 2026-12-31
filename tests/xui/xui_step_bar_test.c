@@ -324,7 +324,8 @@ static int __xuiStepBarTestDotConnectors(xui_context pContext, xui_widget pRoot)
 		float fRadius;
 		int iLinks;
 	} arrCases[] = {{48, 0, 100.0f, 0}, {0, 32, 100.0f, 0},
-		{48, 32, 100.0f, 0}, {80, 32, 1.0f, 8}};
+		{48, 32, 100.0f, 0}, {80, 32, 1.0f, 8}, {80, 32, 0.25f, 8},
+		{80, 3, 11.0f, 8}, {80, 4, 11.0f, 8}, {80, 5, 11.0f, 8}, {80, 7, 11.0f, 8}};
 	xui_step_bar_desc_t tDesc = {.iSize = sizeof(tDesc), .iStepCount = XUI_STEP_BAR_MAX_STEPS,
 		.iCurrent = 7, .iLineColor = XUI_TEST_STEP_LINK_COLOR,
 		.iBackgroundColor = XUI_COLOR_RGBA(225, 235, 245, 255)};
@@ -350,6 +351,15 @@ static int __xuiStepBarTestDotConnectors(xui_context pContext, xui_widget pRoot)
 			tContent = xuiWidgetGetContentRect(pBar);
 			XUI_TEST_CHECK(tContent.fX == 3 && tContent.fY == 5 && tContent.fW == iW && tContent.fH == iH,
 				"dot content is inset by padding and has the requested size");
+			if ( iW && iH ) {
+				for ( int j = 0; j < XUI_STEP_BAR_MAX_STEPS; ++j ) {
+					xui_rect_t dot = xuiStepBarGetIndicatorRect(pBar, j);
+					XUI_TEST_CHECK(dot.fW > 0 && dot.fW == dot.fH &&
+						dot.fX >= tContent.fX && dot.fX + dot.fW <= tContent.fX + iW &&
+						dot.fY >= tContent.fY && dot.fY + dot.fH <= tContent.fY + iH,
+						"thin padded content retains each dot inside the strip");
+				}
+			}
 			g_iStepLinkCalls = g_iStepLinksWithoutGap = 0;
 			XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK, "render constrained padded dots");
 			pCache = xuiWidgetGetCacheSurface(pBar, 0);
@@ -830,6 +840,13 @@ int main(void)
 			xuiStepBarGetStyle(pDot) == XUI_STEP_BAR_STYLE_ARROW &&
 			xuiWidgetMeasureContent(pDot, (xui_vec2_t){1000.0f, 1000.0f}, &tMeasured) == XUI_OK &&
 			tMeasured.fY == 72.0f, "inline dot style affects measure without replacing the API setting");
+		xui_style_property_t arrDot[] = {tStyle, {.iSize = sizeof(tStyle), .sName = "stepbar.dot_radius",
+			.tValue = {.iSize = sizeof(tStyle.tValue), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 3.5f}}};
+		XUI_TEST_CHECK(xuiStepBarSetSteps(pDot, NULL, 3) == XUI_OK &&
+			xuiWidgetSetRect(pDot, (xui_rect_t){20, 80, 460, 76}) == XUI_OK &&
+			xuiWidgetSetInlineStyle(pDot, arrDot, 2) == XUI_OK &&
+			xuiStepBarGetIndicatorRect(pDot, 1).fW == 7 &&
+			xuiWidgetSetInlineStyle(pDot, &tStyle, 1) == XUI_OK, "geometry honors inline radius before paint");
 		for ( i = 0; i < XUI_STEP_BAR_MAX_STEPS; i++ ) arrFull[i] = "Step";
 		XUI_TEST_CHECK(xuiWidgetSetRect(pDot, (xui_rect_t){20, 80, 460, 76}) == XUI_OK &&
 			xuiStepBarSetMetrics(pDot, 0.0f, 11.0f, 0.0f) == XUI_OK &&

@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_STEP_BAR
-#include "xui_internal.h"
+#include "xui_leaf.h"
 
 #include <limits.h>
 #include <math.h>
@@ -226,41 +226,37 @@ static XUI_NOINLINE xui_step_bar_data_t* __xuiStepBarGetData(xui_widget pWidget)
 	return xuiInternalWidgetDataAs(pWidget, "stepbar");
 }
 
-static int __xuiStepBarStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
+/* Geometry queries never need the title buffers, font or paint colors. */
+typedef struct xui_step_bar_metrics_t {
+	int iStyle, iStepCount;
+	float fBarHeight, fDotRadius;
+} xui_step_bar_metrics_t;
 
-	if ( (pWidget == NULL) || (sName == NULL) || (pValue == NULL) ) {
-		return 0;
-	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
+static float __xuiStepBarStyleFloat(xui_widget pWidget, const char* sName, float fDefault)
+{
+	xui_style_property_t t = {.iSize = sizeof(t)};
+	if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &t) == XUI_OK &&
+	     t.tValue.iType == XUI_STYLE_VALUE_FLOAT && __xuiStepBarNonNegativeFloatValid(t.tValue.fFloat) )
+		return t.tValue.fFloat;
+	return fDefault;
 }
 
-static int __xuiStepBarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
+static xui_step_bar_metrics_t __xuiStepBarMetrics(xui_widget pWidget, const xui_step_bar_data_t* pData)
 {
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pValue == NULL) ) {
-		return 0;
+	xui_step_bar_metrics_t t = {pData->iStyle, pData->iStepCount, pData->fBarHeight, pData->fDotRadius};
+	if ( pWidget->iResolvedStyleCount ) {
+		xui_style_property_t prop = {.iSize = sizeof(prop)};
+		if ( xuiWidgetGetResolvedStyleProperty(pWidget, "stepbar.style", &prop) == XUI_OK &&
+		     (prop.tValue.iType == XUI_STYLE_VALUE_INT || prop.tValue.iType == XUI_STYLE_VALUE_BOOL) &&
+		     __xuiStepBarStyleValid(prop.tValue.iInt) ) t.iStyle = prop.tValue.iInt;
+		if ( t.iStyle == XUI_STEP_BAR_STYLE_ARROW )
+			t.fBarHeight = __xuiStepBarStyleFloat(pWidget, "stepbar.bar_height", t.fBarHeight);
+		else
+			t.fDotRadius = __xuiStepBarStyleFloat(pWidget, "stepbar.dot_radius", t.fDotRadius);
 	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiStepBarNonNegativeFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
+	if ( t.fBarHeight <= 0 ) t.fBarHeight = XUI_STEP_BAR_ARROW_H;
+	if ( t.fDotRadius <= 0 ) t.fDotRadius = 11.0f;
+	return t;
 }
 
 static xui_font __xuiStepBarFont(xui_widget pWidget, const xui_step_bar_data_t* pData)
@@ -270,10 +266,11 @@ static xui_font __xuiStepBarFont(xui_widget pWidget, const xui_step_bar_data_t* 
 
 static void __xuiStepBarResolve(xui_widget pWidget, const xui_step_bar_data_t* pData, xui_step_bar_data_t* pResolved)
 {
-	int iStyle;
-
 	*pResolved = *pData;
-	pResolved->pFont = xuiInternalStyleFont(pWidget, __xuiStepBarFont(pWidget, pData));
+	pResolved->pFont = xuiLeafFont(pWidget, pData->pFont);
+	pResolved->iArrowTextColor = XUI_COLOR_WHITE;
+	pResolved->iActiveCheckColor = XUI_COLOR_WHITE;
+	if ( !pWidget->iResolvedStyleCount ) return;
 	(void)xuiInternalStyleColor(pWidget, "stepbar.done.color", &pResolved->iDoneColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.active.color", &pResolved->iActiveColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.pending.color", &pResolved->iPendingColor);
@@ -281,18 +278,10 @@ static void __xuiStepBarResolve(xui_widget pWidget, const xui_step_bar_data_t* p
 	(void)xuiInternalStyleColor(pWidget, "stepbar.text.color", &pResolved->iTextColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.text.active_color", &pResolved->iActiveTextColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.text.pending_color", &pResolved->iPendingTextColor);
-	pResolved->iArrowTextColor = XUI_COLOR_WHITE;
-	pResolved->iActiveCheckColor = XUI_COLOR_WHITE;
 	(void)xuiInternalStyleColor(pWidget, "stepbar.arrow.text_color", &pResolved->iArrowTextColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.check.active_color", &pResolved->iActiveCheckColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.background.color", &pResolved->iBackgroundColor);
-	(void)__xuiStepBarStyleFloat(pWidget, "stepbar.bar_height", &pResolved->fBarHeight);
-	(void)__xuiStepBarStyleFloat(pWidget, "stepbar.dot_radius", &pResolved->fDotRadius);
-	(void)__xuiStepBarStyleFloat(pWidget, "stepbar.line_width", &pResolved->fLineWidth);
-	iStyle = pResolved->iStyle;
-	if ( __xuiStepBarStyleInt(pWidget, "stepbar.style", &iStyle) && __xuiStepBarStyleValid(iStyle) ) {
-		pResolved->iStyle = iStyle;
-	}
+	pResolved->fLineWidth = __xuiStepBarStyleFloat(pWidget, "stepbar.line_width", pData->fLineWidth);
 }
 
 static uint32_t __xuiStepBarStatusColor(const xui_step_bar_data_t* pData, int iIndex)
@@ -338,23 +327,15 @@ static float __xuiStepBarMinFloat(float fA, float fB)
 	return (fA < fB) ? fA : fB;
 }
 
-static float __xuiStepBarDotRadius(const xui_step_bar_data_t* pResolved,
+static float __xuiStepBarDotRadius(const xui_step_bar_metrics_t* pResolved,
 	float fPrimaryExtent, float fCrossExtent)
 {
-	float fRadius;
-	float fCrossLimit;
-	float fPrimaryLimit;
-
-	if ( (pResolved == NULL) || (pResolved->iStepCount <= 0) ||
-	     (fPrimaryExtent <= 0.0f) || (fCrossExtent <= 0.0f) ) {
-		return 0.0f;
-	}
-	fRadius = (pResolved->fDotRadius > 0.0f) ? pResolved->fDotRadius : 11.0f;
-	fCrossLimit = (fCrossExtent >= 4.0f) ? (fCrossExtent - 4.0f) * 0.5f : fCrossExtent * 0.5f;
-	fPrimaryLimit = fPrimaryExtent / ((float)pResolved->iStepCount * 2.0f);
-	fRadius = __xuiStepBarMinFloat(fRadius, fCrossLimit);
-	fRadius = __xuiStepBarMinFloat(fRadius, fPrimaryLimit);
-	return (fRadius > 0.0f) ? fRadius : 0.0f;
+	/* Sacrifice the four-pixel inset before shrinking the dots below four pixels. */
+	float fCrossLimit = fCrossExtent >= 8 ? (fCrossExtent - 4) * 0.5f :
+		__xuiStepBarMinFloat(fCrossExtent * 0.5f, 2.0f);
+	float fPrimaryLimit = fPrimaryExtent / (2.0f * pResolved->iStepCount);
+	float fRadius = pResolved->fDotRadius < 0.5f ? 0.5f : pResolved->fDotRadius;
+	return __xuiStepBarMinFloat(fRadius, __xuiStepBarMinFloat(fCrossLimit, fPrimaryLimit));
 }
 
 static void __xuiStepBarDotSpan(int iExtent, int iCount, int iIndex, float fRadius,
@@ -378,7 +359,7 @@ static void __xuiStepBarDotSpan(int iExtent, int iCount, int iIndex, float fRadi
 	*pSize = ((fEnd < iExtent) ? (int)fEnd : iExtent) - *pStart;
 }
 
-static void __xuiStepBarGeometry(xui_rect_t tContent, const xui_step_bar_data_t* pResolved,
+static void __xuiStepBarGeometry(xui_rect_t tContent, const xui_step_bar_metrics_t* pResolved,
 	int iIndex, xui_rect_t* pStepRect, xui_rect_t* pIndicatorRect)
 {
 	xui_rect_t tStep;
@@ -402,8 +383,7 @@ static void __xuiStepBarGeometry(xui_rect_t tContent, const xui_step_bar_data_t*
 		int64_t iStart;
 		int64_t iEnd;
 		int iHeight;
-		float fHeight = (pResolved->fBarHeight > 0.0f) ?
-			pResolved->fBarHeight : XUI_STEP_BAR_ARROW_H;
+		float fHeight = pResolved->fBarHeight;
 
 		if ( fHeight > (float)tContent.fH ) fHeight = (float)tContent.fH;
 		iHeight = xuiInternalSnapSize(fHeight);
@@ -449,15 +429,13 @@ done:
 	if ( pIndicatorRect != NULL ) *pIndicatorRect = tIndicator;
 }
 
-static int __xuiStepBarDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiStepBarDrawText(xui_draw_context pDraw, xui_font pFont, const char* sText,
+	xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-	xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
-	const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
-
-	if ((pDraw == NULL) || (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') || (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || ((iColor & 0xffu) == 0u)) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawText(pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags);
+	if ( !pFont || !sText || !sText[0] || tRect.fW <= 0 || tRect.fH <= 0 ||
+	     !__xuiStepBarAlpha(iColor) ) return XUI_OK;
+	xui_text_item_t tText = xuiLeafText(pFont, sText);
+	return xuiInternalDrawText(pDraw, &tText, tRect, iColor, iFlags);
 }
 
 static int __xuiStepBarDrawLine(xui_draw_context pDraw,
@@ -501,7 +479,8 @@ static int __xuiStepBarDrawCheck(xui_draw_context pDraw, float fX, float fY, flo
 		fX + fRadius * 0.42f, fY - fRadius * 0.34f, 1.5f, iColor);
 }
 
-static int __xuiStepBarDrawArrow(xui_rect_t tContent, xui_draw_context pDraw, const xui_step_bar_data_t* pResolved)
+static int __xuiStepBarDrawArrow(xui_rect_t tContent, xui_draw_context pDraw,
+	const xui_step_bar_data_t* pResolved, const xui_step_bar_metrics_t* pMetrics)
 {
 	xui_rect_t tStep;
 	xui_rect_t tRect;
@@ -516,7 +495,7 @@ static int __xuiStepBarDrawArrow(xui_rect_t tContent, xui_draw_context pDraw, co
 	int iRet;
 
 	for ( i = 0; i < pResolved->iStepCount; i++ ) {
-		__xuiStepBarGeometry(tContent, pResolved, i, &tStep, NULL);
+		__xuiStepBarGeometry(tContent, pMetrics, i, &tStep, NULL);
 		fArrowW = (tStep.fW < 28.0f) ? tStep.fW * 0.35f : 16.0f;
 		iColor = __xuiStepBarStatusColor(pResolved, i);
 		if ( (__xuiStepBarAlpha(iColor) != 0) && (tStep.fW > 0.0f) && (tStep.fH > 0.0f) ) {
@@ -545,150 +524,78 @@ static int __xuiStepBarDrawArrow(xui_rect_t tContent, xui_draw_context pDraw, co
 		tRect = tStep;
 		tRect.fX += 8.0f;
 		tRect.fW -= 14.0f + ((i < pResolved->iStepCount - 1) ? fArrowW : 0.0f);
-		iRet = __xuiStepBarDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sLabel, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tRect, pResolved->iArrowTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		iRet = __xuiStepBarDrawText(pDraw, pResolved->pFont, sLabel, tRect, pResolved->iArrowTextColor,
+			XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
 }
 
-static int __xuiStepBarDrawHorizontalDot(xui_rect_t tContent, xui_draw_context pDraw, const xui_step_bar_data_t* pResolved)
+static int __xuiStepBarDrawDots(xui_rect_t tContent, xui_draw_context pDraw,
+	const xui_step_bar_data_t* pResolved, const xui_step_bar_metrics_t* pMetrics)
 {
-	xui_rect_t tStep;
-	xui_rect_t tIndicator;
-	xui_rect_t tPrevIndicator;
-	xui_rect_t tText;
-	char sIndex[16];
-	float fRadius;
-	float fLineY;
-	float fX;
-	uint32_t iTextColor;
-	uint32_t iCircleColor;
-	uint32_t iTextFlags;
-	int i;
+	xui_rect_t arrSteps[XUI_STEP_BAR_MAX_STEPS], arrDots[XUI_STEP_BAR_MAX_STEPS];
+	int bVertical = pMetrics->iStyle == XUI_STEP_BAR_STYLE_VERTICAL;
+	int iCount = pMetrics->iStepCount;
+	float fLineWidth = pResolved->fLineWidth > 0 ? pResolved->fLineWidth : 1.0f;
 	int iRet;
 
-	__xuiStepBarGeometry(tContent, pResolved, 0, NULL, &tPrevIndicator);
-	for ( i = 1; i < pResolved->iStepCount; i++ ) {
-		int iPrevRight = tPrevIndicator.fX + tPrevIndicator.fW;
-
-		__xuiStepBarGeometry(tContent, pResolved, i, NULL, &tIndicator);
-		if ( tIndicator.fX > iPrevRight ) {
-			iCircleColor = (i <= pResolved->iCurrent) ? pResolved->iDoneColor : pResolved->iLineColor;
-			iRet = __xuiStepBarDrawLine(pDraw, iPrevRight,
-				tPrevIndicator.fY + tPrevIndicator.fH * 0.5f,
-				tIndicator.fX, tIndicator.fY + tIndicator.fH * 0.5f,
-				(pResolved->fLineWidth > 0.0f) ? pResolved->fLineWidth : 1.0f,
-				iCircleColor);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		tPrevIndicator = tIndicator;
-	}
-	for ( i = 0; i < pResolved->iStepCount; i++ ) {
-		__xuiStepBarGeometry(tContent, pResolved, i, &tStep, &tIndicator);
-		fRadius = __xuiStepBarMinFloat(tIndicator.fW, tIndicator.fH) * 0.5f;
-		fX = tIndicator.fX + tIndicator.fW * 0.5f;
-		fLineY = tIndicator.fY + tIndicator.fH * 0.5f;
-		iCircleColor = __xuiStepBarStatusColor(pResolved, i);
-		if ( i < pResolved->iCurrent ) {
-			iRet = __xuiStepBarDrawCircleFill(pDraw, fX, fLineY, fRadius, pResolved->iBackgroundColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCircleStroke(pDraw, fX, fLineY, fRadius, 1.0f, pResolved->iDoneColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCheck(pDraw, fX, fLineY, fRadius, pResolved->iDoneColor);
-			if ( iRet != XUI_OK ) return iRet;
-		} else if ( i == pResolved->iCurrent ) {
-			iRet = __xuiStepBarDrawCircleFill(pDraw, fX, fLineY, fRadius, iCircleColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCheck(pDraw, fX, fLineY, fRadius, pResolved->iActiveCheckColor);
-			if ( iRet != XUI_OK ) return iRet;
+	/* Keep connectors behind the dots and use exactly the same bounds for both passes. */
+	for ( int i = 0; i < iCount; ++i ) {
+		__xuiStepBarGeometry(tContent, pMetrics, i, &arrSteps[i], &arrDots[i]);
+		if ( !i ) continue;
+		xui_rect_t a = arrDots[i - 1], b = arrDots[i];
+		uint32_t iColor = i <= pResolved->iCurrent ? pResolved->iDoneColor : pResolved->iLineColor;
+		if ( bVertical ) {
+			if ( b.fY <= a.fY + a.fH ) continue;
+			iRet = __xuiStepBarDrawLine(pDraw, a.fX + a.fW * 0.5f, a.fY + a.fH,
+				b.fX + b.fW * 0.5f, b.fY, fLineWidth, iColor);
 		} else {
-			iRet = __xuiStepBarDrawCircleFill(pDraw, fX, fLineY, fRadius, pResolved->iBackgroundColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCircleStroke(pDraw, fX, fLineY, fRadius, 1.0f, iCircleColor);
-			if ( iRet != XUI_OK ) return iRet;
-			snprintf(sIndex, sizeof(sIndex), "%d", i + 1);
-			iRet = __xuiStepBarDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sIndex, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tIndicator, pResolved->iPendingTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-			if ( iRet != XUI_OK ) return iRet;
+			if ( b.fX <= a.fX + a.fW ) continue;
+			iRet = __xuiStepBarDrawLine(pDraw, a.fX + a.fW, a.fY + a.fH * 0.5f,
+				b.fX, b.fY + b.fH * 0.5f, fLineWidth, iColor);
 		}
-		iTextColor = __xuiStepBarTextColor(pResolved, i);
-		tText = (xui_rect_t){tStep.fX, fLineY + fRadius + 2.0f, tStep.fW,
-			tContent.fY + tContent.fH - (fLineY + fRadius + 2.0f)};
-		iTextFlags = XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP;
-		if ( (pResolved->iStepCount > 1) && (i == 0) ) {
-			iTextFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP;
-		} else if ( (pResolved->iStepCount > 1) && (i == pResolved->iStepCount - 1) ) {
-			iTextFlags = XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP;
-		}
-		iRet = __xuiStepBarDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=__xuiStepBarTitle(pResolved, i), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, iTextFlags);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	return XUI_OK;
-}
-
-static int __xuiStepBarDrawVerticalDot(xui_rect_t tContent, xui_draw_context pDraw, const xui_step_bar_data_t* pResolved)
-{
-	xui_rect_t tStep;
-	xui_rect_t tIndicator;
-	xui_rect_t tPrevIndicator;
-	xui_rect_t tText;
-	char sIndex[16];
-	float fRadius;
-	float fLineX;
-	float fY;
-	float fTextHeight;
-	uint32_t iTextColor;
-	int i;
-	int iRet;
-
-	__xuiStepBarGeometry(tContent, pResolved, 0, NULL, &tPrevIndicator);
-	for ( i = 1; i < pResolved->iStepCount; i++ ) {
-		int iPrevBottom = tPrevIndicator.fY + tPrevIndicator.fH;
-
-		__xuiStepBarGeometry(tContent, pResolved, i, NULL, &tIndicator);
-		if ( tIndicator.fY > iPrevBottom ) {
-			iTextColor = (i <= pResolved->iCurrent) ? pResolved->iDoneColor : pResolved->iLineColor;
-			iRet = __xuiStepBarDrawLine(pDraw,
-				tPrevIndicator.fX + tPrevIndicator.fW * 0.5f, iPrevBottom,
-				tIndicator.fX + tIndicator.fW * 0.5f, tIndicator.fY,
-				(pResolved->fLineWidth > 0.0f) ? pResolved->fLineWidth : 1.0f,
-				iTextColor);
+	for ( int i = 0; i < iCount; ++i ) {
+		xui_rect_t tStep = arrSteps[i], tDot = arrDots[i], tText;
+		float fRadius = tDot.fW * 0.5f;
+		float fX = tDot.fX + fRadius, fY = tDot.fY + fRadius;
+		int bCurrent = i == pResolved->iCurrent;
+		uint32_t iFlags;
+		iRet = __xuiStepBarDrawCircleFill(pDraw, fX, fY, fRadius,
+			bCurrent ? pResolved->iActiveColor : pResolved->iBackgroundColor);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !bCurrent ) {
+			iRet = __xuiStepBarDrawCircleStroke(pDraw, fX, fY, fRadius, 1.0f,
+				__xuiStepBarStatusColor(pResolved, i));
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		tPrevIndicator = tIndicator;
-	}
-	for ( i = 0; i < pResolved->iStepCount; i++ ) {
-		__xuiStepBarGeometry(tContent, pResolved, i, &tStep, &tIndicator);
-		fRadius = __xuiStepBarMinFloat(tIndicator.fW, tIndicator.fH) * 0.5f;
-		fLineX = tIndicator.fX + tIndicator.fW * 0.5f;
-		fY = tIndicator.fY + tIndicator.fH * 0.5f;
-		if ( i < pResolved->iCurrent ) {
-			iRet = __xuiStepBarDrawCircleFill(pDraw, fLineX, fY, fRadius, pResolved->iBackgroundColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCircleStroke(pDraw, fLineX, fY, fRadius, 1.0f, pResolved->iDoneColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCheck(pDraw, fLineX, fY, fRadius, pResolved->iDoneColor);
-			if ( iRet != XUI_OK ) return iRet;
-		} else if ( i == pResolved->iCurrent ) {
-			iRet = __xuiStepBarDrawCircleFill(pDraw, fLineX, fY, fRadius, pResolved->iActiveColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCheck(pDraw, fLineX, fY, fRadius, pResolved->iActiveCheckColor);
-			if ( iRet != XUI_OK ) return iRet;
+		if ( i <= pResolved->iCurrent ) {
+			iRet = __xuiStepBarDrawCheck(pDraw, fX, fY, fRadius,
+				bCurrent ? pResolved->iActiveCheckColor : pResolved->iDoneColor);
 		} else {
-			iRet = __xuiStepBarDrawCircleFill(pDraw, fLineX, fY, fRadius, pResolved->iBackgroundColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiStepBarDrawCircleStroke(pDraw, fLineX, fY, fRadius, 1.0f, pResolved->iPendingColor);
-			if ( iRet != XUI_OK ) return iRet;
+			char sIndex[16];
 			snprintf(sIndex, sizeof(sIndex), "%d", i + 1);
-			iRet = __xuiStepBarDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sIndex, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tIndicator, pResolved->iPendingTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-			if ( iRet != XUI_OK ) return iRet;
+			iRet = __xuiStepBarDrawText(pDraw, pResolved->pFont, sIndex, tDot, pResolved->iPendingTextColor,
+				XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		}
-		iTextColor = __xuiStepBarTextColor(pResolved, i);
-		fTextHeight = __xuiStepBarMinFloat(tStep.fH, 30.0f);
-		tText = (xui_rect_t){fLineX + fRadius + 8.0f,
-			tStep.fY + (tStep.fH - fTextHeight) * 0.5f,
-			tContent.fW - (fLineX - tContent.fX) - fRadius - 10.0f,
-			fTextHeight};
-		iRet = __xuiStepBarDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=__xuiStepBarTitle(pResolved, i), .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tText, iTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( bVertical ) {
+			int iHeight = tStep.fH < 30 ? tStep.fH : 30;
+			tText = (xui_rect_t){tDot.fX + tDot.fW + 8, tStep.fY + (tStep.fH - iHeight) / 2,
+				tContent.fX + tContent.fW - tDot.fX - tDot.fW - 10, iHeight};
+			iFlags = XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
+		} else {
+			int iTop = tDot.fY + tDot.fH + 2;
+			tText = (xui_rect_t){tStep.fX, iTop, tStep.fW, tContent.fY + tContent.fH - iTop};
+			iFlags = XUI_TEXT_ALIGN_TOP | XUI_TEXT_CLIP;
+			if ( iCount > 1 && i == 0 ) iFlags |= XUI_TEXT_ALIGN_LEFT;
+			else if ( iCount > 1 && i == iCount - 1 ) iFlags |= XUI_TEXT_ALIGN_RIGHT;
+			else iFlags |= XUI_TEXT_ALIGN_CENTER;
+		}
+		iRet = __xuiStepBarDrawText(pDraw, pResolved->pFont, __xuiStepBarTitle(pResolved, i),
+			tText, __xuiStepBarTextColor(pResolved, i), iFlags);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -696,33 +603,14 @@ static int __xuiStepBarDrawVerticalDot(xui_rect_t tContent, xui_draw_context pDr
 
 static int __xuiStepBarContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
-	xui_step_bar_data_t* pData;
-	xui_step_bar_data_t tResolved;
-	float fW;
-	float fH;
-
-	pData = (xui_step_bar_data_t*)pUser;
-	if ( (pWidget == NULL) || (pSize == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiStepBarResolve(pWidget, pData, &tResolved);
-	if ( tResolved.iStyle == XUI_STEP_BAR_STYLE_VERTICAL ) {
-		fW = XUI_STEP_BAR_VERTICAL_W;
-		fH = (float)((tResolved.iStepCount > 0) ? tResolved.iStepCount : 3) * XUI_STEP_BAR_VERTICAL_ROW_H;
-	} else if ( tResolved.iStyle == XUI_STEP_BAR_STYLE_DOT ) {
-		fW = XUI_STEP_BAR_DEFAULT_W;
-		fH = XUI_STEP_BAR_DOT_H;
-	} else {
-		fW = XUI_STEP_BAR_DEFAULT_W;
-		fH = (tResolved.fBarHeight > 0.0f) ? tResolved.fBarHeight : XUI_STEP_BAR_ARROW_H;
-	}
-	if ( tConstraint.fX >= 0.0f && tConstraint.fX < XUI_LAYOUT_UNBOUNDED &&
-	     fW > tConstraint.fX ) fW = tConstraint.fX;
-	if ( tConstraint.fY >= 0.0f && tConstraint.fY < XUI_LAYOUT_UNBOUNDED &&
-	     fH > tConstraint.fY ) fH = tConstraint.fY;
-	pSize->fX = fW;
-	pSize->fY = fH;
-	return XUI_OK;
+	const xui_step_bar_data_t* pData = pUser;
+	if ( !pWidget || !pSize || !pData ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_step_bar_metrics_t t = __xuiStepBarMetrics(pWidget, pData);
+	if ( t.iStyle == XUI_STEP_BAR_STYLE_VERTICAL )
+		return xuiLeafMeasure(tConstraint, pSize, XUI_STEP_BAR_VERTICAL_W,
+			(t.iStepCount ? t.iStepCount : 3) * XUI_STEP_BAR_VERTICAL_ROW_H);
+	return xuiLeafMeasure(tConstraint, pSize, XUI_STEP_BAR_DEFAULT_W,
+		t.iStyle == XUI_STEP_BAR_STYLE_DOT ? XUI_STEP_BAR_DOT_H : t.fBarHeight);
 }
 
 static int __xuiStepBarCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -747,13 +635,10 @@ static int __xuiStepBarCacheRender(xui_widget pWidget, xui_draw_context pDraw, u
 	if ( tResolved.iStepCount <= 0 ) {
 		return XUI_OK;
 	}
-	if ( tResolved.iStyle == XUI_STEP_BAR_STYLE_VERTICAL ) {
-		return __xuiStepBarDrawVerticalDot(tContent, pDraw, &tResolved);
-	}
-	if ( tResolved.iStyle == XUI_STEP_BAR_STYLE_DOT ) {
-		return __xuiStepBarDrawHorizontalDot(tContent, pDraw, &tResolved);
-	}
-	return __xuiStepBarDrawArrow(tContent, pDraw, &tResolved);
+	xui_step_bar_metrics_t tMetrics = __xuiStepBarMetrics(pWidget, &tResolved);
+	if ( tMetrics.iStyle == XUI_STEP_BAR_STYLE_ARROW )
+		return __xuiStepBarDrawArrow(tContent, pDraw, &tResolved, &tMetrics);
+	return __xuiStepBarDrawDots(tContent, pDraw, &tResolved, &tMetrics);
 }
 
 static void __xuiStepBarDefaults(xui_step_bar_data_t* pData)
@@ -1114,21 +999,11 @@ XUI_API int xuiStepBarGetStyle(xui_widget pWidget)
 XUI_API int xuiStepBarSetFont(xui_widget pWidget, xui_font pFont)
 {
 	xui_step_bar_data_t* pData;
-	int iRet;
 
 	pData = __xuiStepBarGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->pFont == pFont ) return XUI_OK;
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-	iRet = xuiWidgetInvalidate(pWidget,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	return xuiInternalFontSlotEnd(&fontUpdate,true,XUI_OK);
+	return xuiLeafSetFont(pWidget, &pData->pFont, pFont);
 }
 
 XUI_API xui_font xuiStepBarGetFont(xui_widget pWidget)
@@ -1262,12 +1137,11 @@ XUI_API int xuiStepBarGetMetrics(xui_widget pWidget, float* pBarHeight, float* p
 static xui_rect_t __xuiStepBarGetComputedRect(xui_widget pWidget, int iIndex, int bIndicator)
 {
 	xui_step_bar_data_t* pData;
-	xui_step_bar_data_t tResolved;
 	xui_rect_t tRect;
 
 	pData = __xuiStepBarGetData(pWidget);
 	if ( pData == NULL || iIndex < 0 || iIndex >= pData->iStepCount ) return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	__xuiStepBarResolve(pWidget, pData, &tResolved);
+	xui_step_bar_metrics_t tResolved = __xuiStepBarMetrics(pWidget, pData);
 	__xuiStepBarGeometry(xuiWidgetGetContentRect(pWidget), &tResolved, iIndex,
 		bIndicator ? NULL : &tRect, bIndicator ? &tRect : NULL);
 	return xuiInternalSnapRect(tRect);
