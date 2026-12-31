@@ -248,12 +248,7 @@ static void __xuiPageResolve(xui_widget pWidget, const xui_page_data_t* pData, x
 
 static uint32_t __xuiPageBaseState(xui_widget pWidget, const xui_page_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
+	uint32_t iState = xuiWidgetGetInputState(pWidget);
 	if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0 ) {
 		return XUI_WIDGET_STATE_DISABLED;
 	}

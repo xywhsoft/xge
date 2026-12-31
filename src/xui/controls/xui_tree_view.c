@@ -1154,12 +1154,7 @@ static int __xuiTreeViewAddNodeData(xui_widget pWidget, xui_tree_view_data_t* pD
 
 static uint32_t __xuiTreeViewState(xui_widget pWidget)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
+	uint32_t iState = xuiWidgetGetInputState(pWidget);
 	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 		iState |= XUI_WIDGET_STATE_FOCUS;
 	}

@@ -6815,9 +6815,6 @@ XUI_API uint32_t xuiTextEditGetState(xui_widget pWidget)
 	uint32_t iState;
 	if ( pData == NULL ) return 0u;
 	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
 	if ( pData->bReadonly ) {
 		iState |= XUI_TEXT_EDIT_STATE_READONLY;
 	}

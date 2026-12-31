@@ -619,12 +619,7 @@ static int __xuiListViewInvalidateHoverRows(xui_widget pWidget, xui_list_view_da
 
 static uint32_t __xuiListViewState(xui_widget pWidget)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
+	uint32_t iState = xuiWidgetGetInputState(pWidget);
 	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ) {
 		iState |= XUI_WIDGET_STATE_FOCUS;
 	}

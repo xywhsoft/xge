@@ -5041,9 +5041,6 @@ XUI_API uint32_t xuiInputGetState(xui_widget pWidget)
 	uint32_t iState;
 	if ( pData == NULL ) return 0u;
 	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
 	if ( pData->bError ) {
 		iState |= XUI_INPUT_STATE_ERROR;
 	}

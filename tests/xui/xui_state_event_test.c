@@ -327,8 +327,32 @@ static int test_operation_coalescing(void)
 	return 1;
 }
 
+static int test_inherited_control_state(void)
+{
+	xui_context c = NULL;
+	xui_widget parent = NULL, w = NULL;
+	TEST_CHECK(xuiCreate(&c) == XUI_OK && xuiWidgetCreate(c, &parent) == XUI_OK &&
+		xuiSetRootWidget(c, parent) == XUI_OK, "control state setup");
+#define CHECK_INHERITED(Type) do { \
+	TEST_CHECK(xui##Type##Create(c, &w, NULL) == XUI_OK && xuiWidgetAddChild(parent, w) == XUI_OK, #Type " attach"); \
+	TEST_CHECK(xuiWidgetSetEnabled(parent, 0) == XUI_OK && xuiWidgetGetEnabled(w) && \
+		(xui##Type##GetState(w) & XUI_WIDGET_STATE_DISABLED), #Type " inherited disabled"); \
+	TEST_CHECK(xuiWidgetSetEnabled(parent, 1) == XUI_OK && \
+		!(xui##Type##GetState(w) & XUI_WIDGET_STATE_DISABLED), #Type " restored"); \
+	xuiWidgetDestroy(w); \
+} while (0)
+	CHECK_INHERITED(Panel); CHECK_INHERITED(ScrollBar); CHECK_INHERITED(Page);
+	CHECK_INHERITED(Input); CHECK_INHERITED(TextEdit); CHECK_INHERITED(NumericInput);
+	CHECK_INHERITED(ComboBox); CHECK_INHERITED(Cascader); CHECK_INHERITED(DatePicker);
+	CHECK_INHERITED(ColorPicker); CHECK_INHERITED(IconPicker);
+#undef CHECK_INHERITED
+	xuiDestroy(c);
+	return 1;
+}
+
 int main(void)
 {
+	if ( !test_inherited_control_state() ) return 1;
 	if ( !test_direct_and_ancestor_changes() || !test_interaction_cancellation() ||
 	     !test_operation_coalescing() ) return 1;
 	printf("xui_state_event_test passed\n");

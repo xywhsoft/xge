@@ -742,12 +742,9 @@ static int __xuiIconPickerUpdateRects(xui_widget pWidget, xui_icon_picker_data_t
 
 static uint32_t __xuiIconPickerState(xui_widget pWidget, xui_icon_picker_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) iState |= XUI_WIDGET_STATE_DISABLED;
-	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget ||
-	     xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pData->pViewport ) {
+	uint32_t iState = xuiWidgetGetInputState(pWidget);
+	xui_widget focus = xuiGetFocusWidget(xuiWidgetGetContext(pWidget));
+	if ( focus == pWidget || focus == pData->pViewport ) {
 		iState |= XUI_WIDGET_STATE_FOCUS;
 	}
 	if ( pData->pPopup != NULL && xuiPopupIsOpen(pData->pPopup) ) {

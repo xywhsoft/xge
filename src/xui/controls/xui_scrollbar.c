@@ -285,16 +285,9 @@ static void __xuiScrollBarResolve(xui_widget pWidget, const xui_scrollbar_data_t
 
 static uint32_t __xuiScrollBarBaseState(xui_widget pWidget)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
-	if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0 ) {
-		iState = XUI_WIDGET_STATE_DISABLED;
-	}
-	return iState & (XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_DISABLED);
+	uint32_t iState = xuiWidgetGetInputState(pWidget);
+	if ( iState & XUI_WIDGET_STATE_DISABLED ) return XUI_WIDGET_STATE_DISABLED;
+	return iState & (XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_FOCUS);
 }
 
 static uint32_t __xuiScrollBarStateId(xui_widget pWidget, const xui_scrollbar_data_t* pData)

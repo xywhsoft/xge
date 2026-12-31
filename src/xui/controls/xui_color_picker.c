@@ -951,13 +951,8 @@ static uint32_t __xuiColorPickerState(xui_widget pWidget, xui_color_picker_data_
 	xui_widget pFocus;
 	uint32_t iState;
 
-	if ( pWidget == NULL ) {
-		return 0u;
-	}
+	if ( !xuiInternalWidgetIsValid(pWidget) ) return pWidget ? XUI_WIDGET_STATE_DISABLED : 0u;
 	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
 	if ( (pData != NULL) && (pData->pPopup != NULL) && xuiPopupIsOpen(pData->pPopup) ) {
 		iState |= XUI_COLOR_PICKER_STATE_OPEN;
 	}

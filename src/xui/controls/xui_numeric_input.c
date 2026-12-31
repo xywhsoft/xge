@@ -1192,9 +1192,6 @@ static uint32_t __xuiNumericInputState(xui_widget pWidget, xui_numeric_input_dat
 	if ( pData != NULL && pData->bPointerInside ) {
 		iState |= XUI_WIDGET_STATE_HOVER;
 	}
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
 	if ( (pData != NULL) && pData->bError ) {
 		iState |= XUI_NUMERIC_INPUT_STATE_ERROR;
 	}

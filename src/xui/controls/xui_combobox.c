@@ -660,13 +660,8 @@ static uint32_t __xuiComboBoxState(xui_widget pWidget, xui_combobox_data_t* pDat
 	xui_widget pPopup;
 	uint32_t iState;
 
-	if ( pWidget == NULL ) {
-		return 0u;
-	}
+	if ( !xuiInternalWidgetIsValid(pWidget) ) return pWidget ? XUI_WIDGET_STATE_DISABLED : 0u;
 	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iState |= XUI_WIDGET_STATE_DISABLED;
-	}
 	if ( (pData != NULL) && (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
 		iState |= XUI_COMBOBOX_STATE_OPEN;
 	}

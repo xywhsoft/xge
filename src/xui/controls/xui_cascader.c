@@ -980,9 +980,8 @@ static uint32_t __xuiCascaderState(xui_widget pWidget, xui_cascader_data_t* pDat
 	xui_widget pFocus;
 	uint32_t iState;
 
-	if ( pWidget == NULL ) return 0u;
+	if ( !xuiInternalWidgetIsValid(pWidget) ) return pWidget ? XUI_WIDGET_STATE_DISABLED : 0u;
 	iState = xuiWidgetGetInputState(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) iState |= XUI_WIDGET_STATE_DISABLED;
 	if ( (pData != NULL) && (pData->pPopup != NULL) && xuiPopupIsOpen(pData->pPopup) ) iState |= XUI_CASCADER_STATE_OPEN;
 	if ( pData != NULL ) {
 		pContext = xuiWidgetGetContext(pWidget);
