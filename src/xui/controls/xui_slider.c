@@ -912,26 +912,6 @@ static int __xuiSliderInitCacheStates(xui_widget pWidget)
 	return XUI_OK;
 }
 
-static int __xuiSliderInitEvents(xui_widget pWidget)
-{
-	int iRet;
-
-	iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_ENTER, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_UP, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CLICK, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_WHEEL, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_FOCUS, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_DOWN, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_ENABLED_CHANGED, __xuiSliderEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_VISIBLE_CHANGED, __xuiSliderEvent, NULL);
-	return iRet;
-}
-
 static int __xuiSliderInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)
 {
 	xui_slider_data_t* pData;
@@ -983,7 +963,7 @@ static int __xuiSliderInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiSliderInitCacheStates(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiSliderInitEvents(pWidget);
+	iRet = xuiInternalWidgetInitPressEvents(pWidget, __xuiSliderEvent, XUI_EVENT_POINTER_WHEEL);
 	if ( iRet != XUI_OK ) return iRet;
 	return __xuiSliderSyncState(pWidget, pData);
 }

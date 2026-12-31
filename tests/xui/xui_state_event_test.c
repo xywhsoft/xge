@@ -106,6 +106,26 @@ static int test_direct_and_ancestor_changes(void)
 	TEST_CHECK(xuiSetRootWidget(pContext, pRoot) == XUI_OK, "root attach failed");
 	TEST_CHECK(xuiWidgetAddChild(pRoot, pParent) == XUI_OK, "parent attach failed");
 	TEST_CHECK(xuiWidgetAddChild(pParent, pTarget) == XUI_OK, "target attach failed");
+	/* Each pair shares one category bit, including non-adjacent drag slots. */
+	static const struct { int first, last; uint64_t mask; } pairs[] = {
+		{XUI_EVENT_FOCUS, XUI_EVENT_BLUR, XUI_EVENT_MASK_FOCUS},
+		{XUI_EVENT_DRAG_BEGIN, XUI_EVENT_DROP, XUI_EVENT_MASK_DRAG},
+		{XUI_EVENT_VISIBLE_CHANGED, XUI_EVENT_ENABLED_CHANGED, XUI_EVENT_MASK_STATE}
+	};
+	for ( size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i ) {
+		uint64_t mask = pairs[i].mask;
+		TEST_CHECK(xuiWidgetSetEventHandler(pTarget, pairs[i].first, state_event_handler, &tState) == XUI_OK &&
+			xuiWidgetSetEventHandler(pTarget, pairs[i].last, state_event_handler, &tState) == XUI_OK,
+			"register shared handlers");
+		TEST_CHECK(xuiWidgetSetEventHandler(pTarget, pairs[i].first, NULL, NULL) == XUI_OK &&
+			(xuiWidgetGetEventMask(pTarget) & xuiWidgetGetSubtreeEventMask(pRoot) & mask),
+			"removing one handler lost its peer");
+		TEST_CHECK(xuiWidgetSetEventHandlerOwned(pTarget, pairs[i].first, NULL, NULL, NULL) == XUI_OK &&
+			(xuiWidgetGetSubtreeEventMask(pRoot) & mask), "clearing an empty owned slot lost its peer");
+		TEST_CHECK(xuiWidgetSetEventHandlerOwned(pTarget, pairs[i].last, NULL, NULL, NULL) == XUI_OK &&
+			!((xuiWidgetGetEventMask(pTarget) | xuiWidgetGetSubtreeEventMask(pRoot)) & mask),
+			"last handler removal left a stale mask");
+	}
 	TEST_CHECK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 200, 100}) == XUI_OK,
 		"root rect failed");
 	TEST_CHECK(xuiWidgetSetRect(pParent, (xui_rect_t){10, 4, 100, 80}) == XUI_OK,

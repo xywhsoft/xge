@@ -467,47 +467,37 @@ int xuiInternalWidgetIsValid(xui_widget pWidget)
 	return __xuiWidgetValid(pWidget);
 }
 
-static uint64_t __xuiWidgetEventTypeMask(int iType)
-{
-	switch ( iType ) {
-	case XUI_EVENT_POINTER_ENTER: return XUI_EVENT_MASK_POINTER_ENTER;
-	case XUI_EVENT_POINTER_LEAVE: return XUI_EVENT_MASK_POINTER_LEAVE;
-	case XUI_EVENT_POINTER_MOVE: return XUI_EVENT_MASK_POINTER_MOVE;
-	case XUI_EVENT_POINTER_DOWN: return XUI_EVENT_MASK_POINTER_DOWN;
-	case XUI_EVENT_POINTER_UP: return XUI_EVENT_MASK_POINTER_UP;
-	case XUI_EVENT_POINTER_CLICK: return XUI_EVENT_MASK_POINTER_CLICK;
-	case XUI_EVENT_POINTER_WHEEL: return XUI_EVENT_MASK_POINTER_WHEEL;
-	case XUI_EVENT_POINTER_DOUBLE_CLICK: return XUI_EVENT_MASK_DOUBLE_CLICK;
-	case XUI_EVENT_CONTEXT_MENU: return XUI_EVENT_MASK_CONTEXT_MENU;
-	case XUI_EVENT_KEY_DOWN: return XUI_EVENT_MASK_KEY_DOWN;
-	case XUI_EVENT_KEY_UP: return XUI_EVENT_MASK_KEY_UP;
-	case XUI_EVENT_TEXT: return XUI_EVENT_MASK_TEXT;
-	case XUI_EVENT_HOTKEY: return XUI_EVENT_MASK_HOTKEY;
-	case XUI_EVENT_COMMAND: return XUI_EVENT_MASK_COMMAND;
-	case XUI_EVENT_FOCUS:
-	case XUI_EVENT_BLUR:
-		return XUI_EVENT_MASK_FOCUS;
-	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		return XUI_EVENT_MASK_CAPTURE;
-	case XUI_EVENT_DRAG_BEGIN:
-	case XUI_EVENT_DRAG_MOVE:
-	case XUI_EVENT_DRAG_END:
-	case XUI_EVENT_DRAG_CANCEL:
-	case XUI_EVENT_DRAG_ENTER:
-	case XUI_EVENT_DRAG_OVER:
-	case XUI_EVENT_DRAG_LEAVE:
-	case XUI_EVENT_DROP:
-		return XUI_EVENT_MASK_DRAG;
-	case XUI_EVENT_IME_COMPOSITION:
-		return XUI_EVENT_MASK_IME;
-	case XUI_EVENT_BOUNDS_CHANGED:
-	case XUI_EVENT_VISIBLE_CHANGED:
-	case XUI_EVENT_ENABLED_CHANGED:
-		return XUI_EVENT_MASK_STATE;
-	default:
-		return 0ull;
-	}
-}
+static const uint64_t g_xuiEventMaskByType[XUI_WIDGET_EVENT_SLOT_COUNT] = {
+	[XUI_EVENT_POINTER_ENTER] = XUI_EVENT_MASK_POINTER_ENTER,
+	[XUI_EVENT_POINTER_LEAVE] = XUI_EVENT_MASK_POINTER_LEAVE,
+	[XUI_EVENT_POINTER_MOVE] = XUI_EVENT_MASK_POINTER_MOVE,
+	[XUI_EVENT_POINTER_DOWN] = XUI_EVENT_MASK_POINTER_DOWN,
+	[XUI_EVENT_POINTER_UP] = XUI_EVENT_MASK_POINTER_UP,
+	[XUI_EVENT_POINTER_CLICK] = XUI_EVENT_MASK_POINTER_CLICK,
+	[XUI_EVENT_POINTER_WHEEL] = XUI_EVENT_MASK_POINTER_WHEEL,
+	[XUI_EVENT_POINTER_DOUBLE_CLICK] = XUI_EVENT_MASK_DOUBLE_CLICK,
+	[XUI_EVENT_CONTEXT_MENU] = XUI_EVENT_MASK_CONTEXT_MENU,
+	[XUI_EVENT_KEY_DOWN] = XUI_EVENT_MASK_KEY_DOWN,
+	[XUI_EVENT_KEY_UP] = XUI_EVENT_MASK_KEY_UP,
+	[XUI_EVENT_TEXT] = XUI_EVENT_MASK_TEXT,
+	[XUI_EVENT_HOTKEY] = XUI_EVENT_MASK_HOTKEY,
+	[XUI_EVENT_COMMAND] = XUI_EVENT_MASK_COMMAND,
+	[XUI_EVENT_FOCUS] = XUI_EVENT_MASK_FOCUS,
+	[XUI_EVENT_BLUR] = XUI_EVENT_MASK_FOCUS,
+	[XUI_EVENT_POINTER_CAPTURE_LOST] = XUI_EVENT_MASK_CAPTURE,
+	[XUI_EVENT_DRAG_BEGIN] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_DRAG_MOVE] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_DRAG_END] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_DRAG_CANCEL] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_DRAG_ENTER] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_DRAG_OVER] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_DRAG_LEAVE] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_DROP] = XUI_EVENT_MASK_DRAG,
+	[XUI_EVENT_IME_COMPOSITION] = XUI_EVENT_MASK_IME,
+	[XUI_EVENT_BOUNDS_CHANGED] = XUI_EVENT_MASK_STATE,
+	[XUI_EVENT_VISIBLE_CHANGED] = XUI_EVENT_MASK_STATE,
+	[XUI_EVENT_ENABLED_CHANGED] = XUI_EVENT_MASK_STATE,
+};
 
 static uint64_t __xuiWidgetOwnEventMask(xui_widget pWidget)
 {
@@ -6889,7 +6879,60 @@ XUI_API int xuiWidgetSetEventCallback(xui_widget pWidget, xui_widget_event_proc 
 	return XUI_OK;
 }
 
-	/* One sparse allocation per widget that actually registers an owned event.
+static void __xuiWidgetStoreHandler(xui_widget pWidget, int iType, xui_widget_event_proc onEvent, void* pUser)
+{
+	uint64_t iMask = g_xuiEventMaskByType[iType];
+	int bWasSet = pWidget->arrEventHandlers[iType] != NULL;
+	pWidget->arrEventHandlers[iType] = onEvent;
+	pWidget->arrEventUsers[iType] = pUser;
+	if ( !iMask || bWasSet == (onEvent != NULL) ) return;
+	if ( onEvent != NULL ) {
+		pWidget->iEventHandlerMask |= iMask;
+		if ( !(pWidget->iSubtreeEventMask & iMask) ) __xuiWidgetPropagateEventBitsToRoot(pWidget, iMask);
+	} else {
+		/* A category stays active until its last handler is removed. */
+		const xui_widget_event_proc* slots = pWidget->arrEventHandlers;
+		if ( iMask == XUI_EVENT_MASK_FOCUS && (slots[XUI_EVENT_FOCUS] || slots[XUI_EVENT_BLUR]) ) return;
+		if ( iMask == XUI_EVENT_MASK_STATE && (slots[XUI_EVENT_BOUNDS_CHANGED] ||
+		     slots[XUI_EVENT_VISIBLE_CHANGED] || slots[XUI_EVENT_ENABLED_CHANGED]) ) return;
+		if ( iMask == XUI_EVENT_MASK_DRAG && (slots[XUI_EVENT_DRAG_BEGIN] || slots[XUI_EVENT_DRAG_MOVE] ||
+		     slots[XUI_EVENT_DRAG_END] || slots[XUI_EVENT_DRAG_CANCEL] || slots[XUI_EVENT_DRAG_ENTER] ||
+		     slots[XUI_EVENT_DRAG_OVER] || slots[XUI_EVENT_DRAG_LEAVE] || slots[XUI_EVENT_DROP]) ) return;
+		pWidget->iEventHandlerMask &= ~iMask;
+		if ( !(pWidget->iEventInterestMask & iMask) ) __xuiWidgetUpdateEventMasksToRoot(pWidget);
+	}
+}
+
+/* Built-in press controls share these slots. Publish their combined interest
+ * once, keeping the public per-slot replacement path for owned callbacks. */
+int xuiInternalWidgetInitPressEvents(xui_widget pWidget, xui_widget_event_proc onEvent, int iExtra)
+{
+	const uint8_t arrTypes[] = {
+		XUI_EVENT_POINTER_ENTER, XUI_EVENT_POINTER_LEAVE, XUI_EVENT_POINTER_MOVE,
+		XUI_EVENT_POINTER_DOWN, XUI_EVENT_POINTER_UP, XUI_EVENT_POINTER_CLICK,
+		XUI_EVENT_POINTER_CAPTURE_LOST, XUI_EVENT_FOCUS, XUI_EVENT_BLUR,
+		XUI_EVENT_ENABLED_CHANGED, XUI_EVENT_VISIBLE_CHANGED, XUI_EVENT_KEY_DOWN, (uint8_t)iExtra
+	};
+	if ( !__xuiWidgetValid(pWidget) || !onEvent || (unsigned)iExtra >= XUI_WIDGET_EVENT_SLOT_COUNT )
+		return XUI_ERROR_INVALID_ARGUMENT;
+	uint64_t iOldOwnMask = __xuiWidgetOwnEventMask(pWidget);
+	int bOwned = pWidget->pEventOwners != NULL;
+	for ( size_t i = 0; i < sizeof(arrTypes) && arrTypes[i] != XUI_EVENT_NONE; ++i ) {
+		int iType = arrTypes[i];
+		if ( bOwned ) {
+			int iRet = xuiWidgetSetEventHandler(pWidget, iType, onEvent, NULL);
+			if ( iRet != XUI_OK ) return iRet;
+		} else {
+			pWidget->arrEventHandlers[iType] = onEvent;
+			pWidget->arrEventUsers[iType] = NULL;
+			pWidget->iEventHandlerMask |= g_xuiEventMaskByType[iType];
+		}
+	}
+	if ( !bOwned ) __xuiWidgetApplyOwnEventMaskChange(pWidget, iOldOwnMask);
+	return XUI_OK;
+}
+
+/* One sparse allocation per widget that actually registers an owned event.
  * Ordinary borrowed C registration keeps its existing two-store fast path. */
 static int __xuiWidgetSetOwnedEvent(xui_widget pWidget, int iEventType,
 	xui_widget_event_proc onEvent, void* pUser, const xui_callback_owner_t* pOwner)
@@ -6948,15 +6991,7 @@ static int __xuiWidgetSetOwnedEvent(xui_widget pWidget, int iEventType,
 		 pWidget->pEventOwners->pHandlers == NULL ? NULL : &pWidget->pEventOwners->pHandlers[iEventType]);
 	if ( pSlot != NULL ) { tOld = *pSlot; *pSlot = pOwner == NULL ? (xui_callback_owner_t){0} : *pOwner; }
 	if ( iEventType == -1 ) { pWidget->onEvent = onEvent; pWidget->pEventUser = pUser; }
-	else {
-		uint64_t iOldOwnMask = __xuiWidgetOwnEventMask(pWidget);
-		pWidget->arrEventHandlers[iEventType] = onEvent;
-		pWidget->arrEventUsers[iEventType] = pUser;
-		uint64_t iMask = __xuiWidgetEventTypeMask(iEventType);
-		if ( onEvent != NULL ) pWidget->iEventHandlerMask |= iMask;
-		else pWidget->iEventHandlerMask &= ~iMask;
-		__xuiWidgetApplyOwnEventMaskChange(pWidget, iOldOwnMask);
-	}
+	else __xuiWidgetStoreHandler(pWidget, iEventType, onEvent, pUser);
 	if ( !xrtOwnershipScopeEnd(&tMutation) ) abort();
     (void)xuiInternalCallbackOwnerDrop(pContext, &tOld);
     return xuiCallScopeEnd(&tScope);
@@ -7303,27 +7338,10 @@ XUI_API int xuiQueryCursor(xui_context pContext, int iX, int iY)
 
 XUI_API int xuiWidgetSetEventHandler(xui_widget pWidget, int iEventType, xui_widget_event_proc onEvent, void* pUser)
 {
-	uint64_t iMask;
-	uint64_t iOldOwnMask;
-
-	if ( !__xuiWidgetValid(pWidget) ||
-	     (iEventType < 0) ||
-	     (iEventType >= XUI_WIDGET_EVENT_SLOT_COUNT) ) {
+	if ( !__xuiWidgetValid(pWidget) || (unsigned)iEventType >= XUI_WIDGET_EVENT_SLOT_COUNT )
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
 	if ( pWidget->pEventOwners != NULL ) return xuiWidgetSetEventHandlerOwned(pWidget, iEventType, onEvent, pUser, NULL);
-	iOldOwnMask = __xuiWidgetOwnEventMask(pWidget);
-	pWidget->arrEventHandlers[iEventType] = onEvent;
-	pWidget->arrEventUsers[iEventType] = pUser;
-	iMask = __xuiWidgetEventTypeMask(iEventType);
-	if ( iMask != 0ull ) {
-		if ( onEvent != NULL ) {
-			pWidget->iEventHandlerMask |= iMask;
-		} else {
-			pWidget->iEventHandlerMask &= ~iMask;
-		}
-		__xuiWidgetApplyOwnEventMaskChange(pWidget, iOldOwnMask);
-	}
+	__xuiWidgetStoreHandler(pWidget, iEventType, onEvent, pUser);
 	return XUI_OK;
 }
 
