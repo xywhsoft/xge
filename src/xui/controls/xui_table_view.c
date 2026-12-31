@@ -3042,6 +3042,11 @@ static int __xuiTableViewKeyDown(xui_widget pWidget, xui_table_view_data_t* pDat
 		int iRet = __xuiTableViewResolveMergeSelection(pWidget, pData, false);
 		if ( iRet != XUI_OK ) return iRet;
 	}
+	if ( pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE ) {
+		if ( pData->iSelectedRow < 0 ) return XUI_OK;
+		if ( !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ) __xuiTableViewNotifySelect(pWidget, pData);
+		return XUI_EVENT_DISPATCH_STOP;
+	}
 	iCurrentRow = (pData->iSelectedRow >= 0) ? pData->iSelectedRow : pData->iFocusRow;
 	iCurrentColumn = (pData->iSelectedColumn >= 0) ? pData->iSelectedColumn : pData->iFocusColumn;
 	if ( iCurrentColumn < 0 ) {
@@ -3064,10 +3069,6 @@ static int __xuiTableViewKeyDown(xui_widget pWidget, xui_table_view_data_t* pDat
 		case XUI_KEY_END:
 			iTarget = __xuiTableViewFindEnabledRow(pWidget, pData, pData->iRowCount - 1, -1);
 			return __xuiTableViewMoveKeyboardRow(pWidget, pData, iTarget);
-		case XUI_KEY_ENTER:
-		case XUI_KEY_SPACE:
-			if ( pData->iSelectedRow >= 0 ) { __xuiTableViewNotifySelect(pWidget, pData); return XUI_EVENT_DISPATCH_STOP; }
-			break;
 		default:
 			break;
 		}
@@ -3091,10 +3092,6 @@ static int __xuiTableViewKeyDown(xui_widget pWidget, xui_table_view_data_t* pDat
 	case XUI_KEY_END:
 		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 ) return __xuiTableViewMoveKeyboardCell(pWidget, pData, pData->iRowCount - 1, __xuiTableViewLastVisibleColumn(pData), -1, -1, false);
 		return __xuiTableViewMoveKeyboardCell(pWidget, pData, (iCurrentRow >= 0) ? iCurrentRow : 0, __xuiTableViewLastVisibleColumn(pData), 0, -1, false);
-	case XUI_KEY_ENTER:
-	case XUI_KEY_SPACE:
-		if ( pData->iSelectedRow >= 0 ) { __xuiTableViewNotifySelect(pWidget, pData); return XUI_EVENT_DISPATCH_STOP; }
-		break;
 	default:
 		break;
 	}

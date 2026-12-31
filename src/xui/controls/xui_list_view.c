@@ -1087,7 +1087,6 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE) || !xuiWidgetGetEffectiveEnabled(pWidget) ) {
 		return XUI_OK;
 	}
-	iCurrent = __xuiListViewKeyboardIndex(pData);
 	switch ( pEvent->iKey ) {
 	case 'A':
 	case 'a':
@@ -1099,6 +1098,7 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 		break;
 	case XUI_KEY_UP:
 	case XUI_KEY_DOWN: {
+		iCurrent = __xuiListViewKeyboardIndex(pData);
 		int iStep = pEvent->iKey == XUI_KEY_UP ? -1 : 1;
 		iTarget = (iCurrent >= 0) ? __xuiListViewFindEnabled(pData, iCurrent + iStep, iStep) : __xuiListViewFindEnabled(pData, 0, 1);
 		if ( iTarget >= 0 ) {
@@ -1120,54 +1120,39 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 	case XUI_KEY_END: {
 		if ( pEvent->iKey == XUI_KEY_END ) {
 			iTarget = __xuiListViewFindEnabled(pData, pData->iItemCount - 1, -1);
-		} else if ( pEvent->iKey == XUI_KEY_HOME || iCurrent < 0 ) {
+		} else if ( pEvent->iKey == XUI_KEY_HOME || (iCurrent = __xuiListViewKeyboardIndex(pData)) < 0 ) {
 			iTarget = __xuiListViewFindEnabled(pData, 0, 1);
 		} else {
-			/* The first pixel past the viewport counts complete, snapped rows. */
 			int step = pEvent->iKey == XUI_KEY_PAGE_UP ? -1 : 1;
-			int height = xuiListViewGetViewportRect(pWidget).fH;
-			int rows = xuiFixedRowIndex(pData->iItemCount, pData->metrics.height, 0, height);
-			if ( rows < 0 ) rows = pData->iItemCount;
-			if ( rows < 1 ) rows = 1;
-			iTarget = __xuiListViewFindNearestEnabled(pData, iCurrent + step * rows, step);
+			int index = xuiFixedRowPage(pData->iItemCount, pData->metrics.height,
+				xuiListViewGetViewportRect(pWidget).fH, iCurrent, step);
+			iTarget = __xuiListViewFindNearestEnabled(pData, index, step);
 		}
 		if ( iTarget < 0 ) break;
 		iRet = __xuiListViewMoveKeyboard(pWidget, pData, iTarget, pEvent->iModifiers);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	case XUI_KEY_ENTER:
+	case XUI_KEY_SPACE: {
 		iTarget = __xuiListViewItemEnabledData(pData, pData->iFocus) ? pData->iFocus : pData->iSelected;
-		if ( __xuiListViewItemEnabledData(pData, iTarget) ) {
+		if ( !__xuiListViewItemEnabledData(pData, iTarget) ) break;
+		if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
+		if ( pEvent->iKey == XUI_KEY_ENTER ) {
 			if ( pData->onActivate != NULL ) {
 				__xuiListViewNotifyActivate(pWidget, pData, iTarget, XUI_POINTER_BUTTON_LEFT);
 				return XUI_EVENT_DISPATCH_STOP;
 			}
 			iRet = __xuiListViewSetSelectedInternal(pWidget, pData, iTarget, 1, 1, XUI_OK);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
-	case XUI_KEY_SPACE:
-		iTarget = __xuiListViewItemEnabledData(pData, pData->iFocus) ?
-			pData->iFocus : pData->iSelected;
+		} else {
+			bool toggle = (pEvent->iModifiers & XUI_MOD_CTRL) && pData->iSelectionMode != XUI_SELECTION_SINGLE;
 #if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
-		if (pData->bCheckList && __xuiListViewItemEnabledData(pData, iTarget)) {
-			if (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) return XUI_EVENT_DISPATCH_STOP;
-			iRet = __xuiListViewSelectIndex(pWidget, pData, iTarget, XUI_MOD_CTRL, 1);
-			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
+			toggle |= pData->bCheckList != 0;
 #endif
-		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 &&
-		     pData->iSelectionMode != XUI_SELECTION_SINGLE &&
-		     __xuiListViewItemEnabledData(pData, iTarget) ) {
-			iRet = __xuiListViewSelectIndex(pWidget, pData, iTarget, XUI_MOD_CTRL, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		if ( __xuiListViewItemEnabledData(pData, iTarget) ) {
 			iRet = __xuiListViewSelectIndex(pWidget, pData, iTarget,
-				pEvent->iModifiers & XUI_MOD_SHIFT, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+				toggle ? XUI_MOD_CTRL : pEvent->iModifiers & XUI_MOD_SHIFT, 1);
 		}
-		break;
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	}
 	default:
 		break;
 	}

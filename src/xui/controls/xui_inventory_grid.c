@@ -3019,6 +3019,7 @@ static int __xuiInventoryKeyDown(xui_widget pWidget, xui_inventory_grid_data_t* 
 	case XUI_KEY_SPACE:
 		if ( (pData->iCurrent >= 0) && (pData->iCurrent < pData->iSlotCount) &&
 		     __xuiInventorySlotEnabled(&pData->arrSlots[pData->iCurrent]) ) {
+			if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
 			if ( pEvent->iKey == XUI_KEY_SPACE &&
 			     (pEvent->iModifiers & XUI_MOD_CTRL) != 0u &&
 			     pData->tLayout.iSelectionMode == XUI_INVENTORY_SELECTION_MULTI ) {

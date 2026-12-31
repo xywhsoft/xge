@@ -34,6 +34,16 @@ static inline int xuiFixedRowIndex(int iCount, float fHeight, double fOffset, do
 	return i < iCount ? i : -1;
 }
 
+/* Page by full rows after snapping. Clamp before adding a large virtual index. */
+static inline int xuiFixedRowPage(int count, float height, int viewport, int current, int step)
+{
+	int rows = xuiFixedRowIndex(count, height, 0, viewport);
+	if ( rows < 0 ) rows = count;
+	if ( rows < 1 ) rows = 1;
+	if ( step < 0 ) return current < rows ? 0 : current - rows;
+	return rows >= count - current ? count - 1 : current + rows;
+}
+
 static inline int xuiFixedRowHit(xui_widget pFrame, int iCount, float fHeight, float fY)
 {
 	float fOffset = 0;

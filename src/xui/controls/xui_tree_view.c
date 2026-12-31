@@ -1682,23 +1682,12 @@ static int __xuiTreeViewContextMenu(xui_widget pWidget, xui_tree_view_data_t* pD
 	return XUI_OK;
 }
 
-static int __xuiTreeViewVisibleRows(xui_widget pWidget, xui_tree_view_data_t* pData)
-{
-	xui_rect_t tViewport;
-	int iRows;
-
-	tViewport = xuiTreeViewGetViewportRect(pWidget);
-	iRows = (pData->fItemHeight > 0.0f) ? (int)(tViewport.fH / pData->fItemHeight) : 1;
-	return (iRows > 0) ? iRows : 1;
-}
-
 static int __xuiTreeViewKeyDown(xui_widget pWidget, xui_tree_view_data_t* pData, const xui_event_t* pEvent)
 {
 	int iCurrent;
 	int iTarget;
 	int iNode;
 	int iParent;
-	int iRows;
 	int iRet;
 
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE) || !xuiWidgetGetEffectiveEnabled(pWidget) || (pData->iVisibleCount <= 0) ) {
@@ -1711,49 +1700,27 @@ static int __xuiTreeViewKeyDown(xui_widget pWidget, xui_tree_view_data_t* pData,
 	}
 	switch ( pEvent->iKey ) {
 	case XUI_KEY_UP:
-		iTarget = (iCurrent >= 0) ? __xuiTreeViewFindEnabledVisible(pData, iCurrent - 1, -1) : __xuiTreeViewFindEnabledVisible(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iTarget, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
 	case XUI_KEY_DOWN:
-		iTarget = (iCurrent >= 0) ? __xuiTreeViewFindEnabledVisible(pData, iCurrent + 1, 1) : __xuiTreeViewFindEnabledVisible(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iTarget, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
 	case XUI_KEY_PAGE_UP:
-		iRows = __xuiTreeViewVisibleRows(pWidget, pData);
-		iTarget = (iCurrent >= 0) ? __xuiTreeViewFindNearestEnabledVisible(pData, iCurrent - iRows, -1) : __xuiTreeViewFindEnabledVisible(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iTarget, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
 	case XUI_KEY_PAGE_DOWN:
-		iRows = __xuiTreeViewVisibleRows(pWidget, pData);
-		iTarget = (iCurrent >= 0) ? __xuiTreeViewFindNearestEnabledVisible(pData, iCurrent + iRows, 1) : __xuiTreeViewFindEnabledVisible(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iTarget, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
 	case XUI_KEY_HOME:
-		iTarget = __xuiTreeViewFindEnabledVisible(pData, 0, 1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iTarget, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	case XUI_KEY_END: {
+		int step = pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_PAGE_UP ? -1 : 1;
+		if ( pEvent->iKey == XUI_KEY_END )
+			iTarget = __xuiTreeViewFindEnabledVisible(pData, pData->iVisibleCount - 1, -1);
+		else if ( pEvent->iKey == XUI_KEY_HOME || iCurrent < 0 )
+			iTarget = __xuiTreeViewFindEnabledVisible(pData, 0, 1);
+		else if ( pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_DOWN )
+			iTarget = __xuiTreeViewFindEnabledVisible(pData, iCurrent + step, step);
+		else {
+			int index = xuiFixedRowPage(pData->iVisibleCount, pData->fItemHeight,
+				xuiTreeViewGetViewportRect(pWidget).fH, iCurrent, step);
+			iTarget = __xuiTreeViewFindNearestEnabledVisible(pData, index, step);
 		}
-		break;
-	case XUI_KEY_END:
-		iTarget = __xuiTreeViewFindEnabledVisible(pData, pData->iVisibleCount - 1, -1);
-		if ( iTarget >= 0 ) {
-			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iTarget, 1);
-			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		break;
+		if ( iTarget < 0 ) break;
+		iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iTarget, 1);
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+	}
 	case XUI_KEY_RIGHT:
 		if ( iCurrent >= 0 ) {
 			iNode = pData->arrVisible[iCurrent];
@@ -1790,29 +1757,19 @@ static int __xuiTreeViewKeyDown(xui_widget pWidget, xui_tree_view_data_t* pData,
 		}
 		break;
 	case XUI_KEY_SPACE:
-		if ( iCurrent >= 0 ) {
-			iNode = pData->arrVisible[iCurrent];
-			if ( pData->arrNodes[iNode].bCheckReserved ) {
-				iRet = xuiTreeViewSetNodeChecked(pWidget,
-					pData->arrNodes[iNode].iId,
-					!pData->arrNodes[iNode].bChecked);
-				return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-			}
-		}
-		/* A non-checkable row keeps the existing activation behavior. */
-		/* fall through */
 	case XUI_KEY_ENTER:
-		if ( iCurrent >= 0 ) {
-			iNode = pData->arrVisible[iCurrent];
-			if ( pData->iSelectedId != pData->arrNodes[iNode].iId ) {
-				iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iCurrent, 1);
-				if ( iRet != XUI_OK ) return iRet;
-			} else {
-				__xuiTreeViewNotifySelect(pWidget, pData, pData->iSelectedId);
-			}
+		if ( iCurrent < 0 ) break;
+		if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
+		iNode = pData->arrVisible[iCurrent];
+		if ( pEvent->iKey == XUI_KEY_SPACE && pData->arrNodes[iNode].bCheckReserved )
+			iRet = xuiTreeViewSetNodeChecked(pWidget, pData->arrNodes[iNode].iId, !pData->arrNodes[iNode].bChecked);
+		else if ( pData->iSelectedId != pData->arrNodes[iNode].iId )
+			iRet = __xuiTreeViewSetSelectedVisible(pWidget, pData, iCurrent, 1);
+		else {
+			__xuiTreeViewNotifySelect(pWidget, pData, pData->iSelectedId);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		break;
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	default:
 		break;
 	}
