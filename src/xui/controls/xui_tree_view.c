@@ -827,34 +827,15 @@ static int __xuiTreeViewUpdateContentSize(xui_widget pWidget, xui_tree_view_data
 
 static int __xuiTreeViewInvalidateRows(xui_widget pWidget, xui_tree_view_data_t* pData)
 {
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->pViewport != NULL ) {
-		iRet = xuiWidgetInvalidate(pData->pViewport,
-			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( !pWidget || !pData ) return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiCollectionInvalidate(pWidget, pData->pViewport, 0);
 }
 
 static int __xuiTreeViewInvalidateLayoutRows(xui_widget pWidget,
 	xui_tree_view_data_t* pData)
 {
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->pViewport != NULL ) {
-		iRet = xuiWidgetInvalidate(pData->pViewport,
-			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return xuiWidgetInvalidate(pWidget,
-		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( !pWidget || !pData ) return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiCollectionInvalidate(pWidget, pData->pViewport, XUI_WIDGET_DIRTY_LAYOUT);
 }
 
 static int __xuiTreeViewInvalidateHoverRows(xui_widget pWidget, xui_tree_view_data_t* pData, int iOldHover, int iNewHover)
@@ -1340,41 +1321,10 @@ static xui_rect_t __xuiTreeViewFrameRect(xui_widget pWidget, const xui_tree_view
 	return xuiInternalSnapRect(tRect);
 }
 
-static xui_rect_t __xuiTreeViewViewportRectLocal(xui_widget pWidget, const xui_tree_view_data_t* pData)
-{
-	xui_rect_t tFrame;
-	xui_rect_t tViewport;
-
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pFrame == NULL) ) {
-		return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	}
-	(void)pWidget;
-	tFrame = xuiWidgetGetRect(pData->pFrame);
-	tViewport = xuiScrollFrameGetViewportRect(pData->pFrame);
-	tViewport.fX += tFrame.fX;
-	tViewport.fY += tFrame.fY;
-	return tViewport;
-}
-
-static int __xuiTreeViewPointInRect(xui_rect_t tRect, float fX, float fY)
-{
-	return (fX >= tRect.fX) && (fY >= tRect.fY) &&
-	       (fX < (tRect.fX + tRect.fW)) && (fY < (tRect.fY + tRect.fH));
-}
-
 static int __xuiTreeViewHitWorld(xui_widget pWidget, xui_tree_view_data_t* pData, float fX, float fY)
 {
-	xui_rect_t tViewportWorld;
-
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pViewport == NULL) || (pData->fItemHeight <= 0.0f) ) {
-		return -1;
-	}
-	tViewportWorld = xuiWidgetGetWorldRect(pData->pViewport);
-	/* Captured pointer events bypass the normal ancestor clip hit test. */
-	if ( !__xuiTreeViewPointInRect(xuiInternalWidgetVisibleWorldRect(pData->pViewport, tViewportWorld), fX, fY) ) {
-		return -1;
-	}
-	return xuiFixedRowHit(pData->pFrame, pData->iVisibleCount, pData->fItemHeight, fY - tViewportWorld.fY);
+	if ( !pWidget || !pData ) return -1;
+	return xuiFixedRowHitWorld(pData->pFrame, pData->pViewport, pData->iVisibleCount, pData->fItemHeight, fX, fY);
 }
 
 static int __xuiTreeViewSetHover(xui_widget pWidget, xui_tree_view_data_t* pData, int iHover)
@@ -1443,7 +1393,7 @@ static int __xuiTreeViewHitExpander(xui_widget pWidget, xui_tree_view_data_t* pD
 	tExpander.fW += 4.0f;
 	tExpander.fY = tRow.fY;
 	tExpander.fH = tRow.fH;
-	return __xuiTreeViewPointInRect(tExpander, fX, fY);
+	return xuiCollectionContains(tExpander, fX, fY);
 }
 
 static int __xuiTreeViewHitCheck(xui_widget pWidget, xui_tree_view_data_t* pData, int iVisible, float fX, float fY)
@@ -1469,7 +1419,7 @@ static int __xuiTreeViewHitCheck(xui_widget pWidget, xui_tree_view_data_t* pData
 	tCheck.fW += 8.0f;
 	tCheck.fY = tRow.fY;
 	tCheck.fH = tRow.fH;
-	return __xuiTreeViewPointInRect(tCheck, fX, fY);
+	return xuiCollectionContains(tCheck, fX, fY);
 }
 
 static int __xuiTreeViewHitPart(xui_widget pWidget, xui_tree_view_data_t* pData,
@@ -1534,7 +1484,8 @@ static int __xuiTreeViewPointerMove(xui_widget pWidget, xui_tree_view_data_t* pD
 	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) {
 		return XUI_OK;
 	}
-	iHover = __xuiTreeViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY);
+	iHover = xuiWidgetGetEffectiveEnabled(pWidget) ?
+		__xuiTreeViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1;
 	return __xuiTreeViewSetHover(pWidget, pData, iHover);
 }
 
@@ -1901,6 +1852,9 @@ static int __xuiTreeViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	switch ( pEvent->iType ) {
+	case XUI_EVENT_POINTER_WHEEL:
+		if ( pEvent->iPointerType != XUI_POINTER_TYPE_MOUSE ) return XUI_OK;
+		/* fall through */
 	case XUI_EVENT_POINTER_MOVE:
 		return __xuiTreeViewPointerMove(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_LEAVE:
@@ -1920,11 +1874,6 @@ static int __xuiTreeViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		return __xuiTreeViewContextMenu(pWidget, pData, pEvent);
 	case XUI_EVENT_KEY_DOWN:
 		return __xuiTreeViewKeyDown(pWidget, pData, pEvent);
-	case XUI_EVENT_POINTER_WHEEL:
-		if ( pEvent->iPhase != XUI_EVENT_PHASE_CAPTURE ) {
-			return __xuiTreeViewSetHover(pWidget, pData, -1);
-		}
-		return XUI_OK;
 	case XUI_EVENT_FOCUS:
 	case XUI_EVENT_BLUR:
 	case XUI_EVENT_ENABLED_CHANGED:
@@ -1954,20 +1903,15 @@ static int __xuiTreeViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 
 static void __xuiTreeViewFrameChanged(xui_widget pFrame, float fOffsetX, float fOffsetY, void* pUser)
 {
-	xui_widget pWidget;
-	xui_tree_view_data_t* pData;
-
-	(void)pFrame;
 	(void)fOffsetX;
 	(void)fOffsetY;
-	pWidget = (xui_widget)pUser;
-	pData = __xuiTreeViewGetData(pWidget);
-	if ( pData == NULL ) {
-		return;
-	}
-	pData->iHoverVisible = -1;
+	xui_widget pWidget = (xui_widget)pUser;
+	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
+	if ( !pData ) return;
+	const xui_event_t* pWheel = xuiCollectionWheel(pFrame);
+	pData->iHoverVisible = pWheel ? __xuiTreeViewHitWorld(pWidget, pData, pWheel->fX, pWheel->fY) : -1;
 	pData->iChangeCount++;
-	(void)__xuiTreeViewInvalidateRows(pWidget, pData);
+	(void)xuiWidgetInvalidate(pData->pViewport, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
 static int __xuiTreeViewContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
@@ -2038,22 +1982,6 @@ static int __xuiTreeViewLayoutComplete(xui_widget pWidget, xui_rect_t tContentRe
 	return iRet;
 }
 
-static int __xuiTreeViewDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( __xuiTreeViewAlpha(iColor) == 0 ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
-}
-
-static int __xuiTreeViewDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || (__xuiTreeViewAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
-}
-
 static int __xuiTreeViewPreparePaint(xui_widget pWidget)
 {
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
@@ -2071,35 +1999,14 @@ static int __xuiTreeViewPreparePaint(xui_widget pWidget)
 
 static int __xuiTreeViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_tree_view_data_t* pData;
-	xui_tree_view_data_t tResolved;
-	xui_rect_t tRect;
-	int bFocused;
-	int iRet;
-
 	(void)iStateId;
 	(void)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiTreeViewGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
+	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
+	if ( !pData || !pDraw ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_tree_view_data_t tResolved;
 	__xuiTreeViewResolveFrame(pWidget, pData, &tResolved);
-	tRect = xuiWidgetGetRect(pWidget);
-	tRect.fX = 0.0f;
-	tRect.fY = 0.0f;
-	tRect = xuiInternalSnapRect(tRect);
-	iRet = __xuiTreeViewDrawRectFill(pDraw, tRect, tResolved.iBackgroundColor);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTreeViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iBorderColor);
-	if ( iRet != XUI_OK ) return iRet;
-	bFocused = ((xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) && xuiWidgetGetEnabled(pWidget)) ? 1 : 0;
-	if ( bFocused ) {
-		iRet = __xuiTreeViewDrawRectStroke(pDraw, tRect, tResolved.fBorderWidth, tResolved.iFocusColor);
-	}
-	return iRet;
+	return xuiFixedRowDrawFrame(pWidget, pDraw, tResolved.fBorderWidth,
+		tResolved.iBackgroundColor, tResolved.iBorderColor, tResolved.iFocusColor);
 }
 
 static uint32_t __xuiTreeViewExpanderHotspotColor(const xui_tree_view_data_t* pResolved, int iState, int bActiveExpander)
@@ -2141,9 +2048,9 @@ static int __xuiTreeViewDrawCheck(xui_draw_context pDraw, xui_rect_t tRect, int 
 
 	iBorder = bDisabled ? iDisabledColor : iColor;
 	iFill = bChecked ? iColor : pResolved->iCheckBackgroundColor;
-	iRet = __xuiTreeViewDrawRectFill(pDraw, tRect, iFill);
+	iRet = xuiCollectionFill(pDraw, tRect, iFill);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTreeViewDrawRectStroke(pDraw, tRect, 1.0f, iBorder);
+	iRet = xuiCollectionStroke(pDraw, tRect, 1.0f, iBorder);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( bChecked ) {
 		iRet = xuiInternalDrawLine(pDraw, tRect.fX + 3.0f, tRect.fY + 6.0f, tRect.fX + 5.2f, tRect.fY + 8.2f, 1.7f, pResolved->iCheckMarkColor);
@@ -2165,16 +2072,16 @@ static int __xuiTreeViewDrawIcon(xui_draw_context pDraw, xui_rect_t tRect, int b
 	if ( bFolder ) {
 		tTab = xuiInternalSnapRect((xui_rect_t){tRect.fX + 1.0f, tRect.fY + 3.0f, tRect.fW * 0.42f, 3.0f});
 		tBody = xuiInternalSnapRect((xui_rect_t){tRect.fX + 1.0f, tRect.fY + 5.0f, tRect.fW - 2.0f, tRect.fH - 6.0f});
-		iRet = __xuiTreeViewDrawRectFill(pDraw, tTab, pResolved->iFolderTabColor);
+		iRet = xuiCollectionFill(pDraw, tTab, pResolved->iFolderTabColor);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiTreeViewDrawRectFill(pDraw, tBody, pResolved->iFolderBodyColor);
+		iRet = xuiCollectionFill(pDraw, tBody, pResolved->iFolderBodyColor);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiTreeViewDrawRectStroke(pDraw, tBody, 1.0f, iColor);
+		return xuiCollectionStroke(pDraw, tBody, 1.0f, iColor);
 	}
 	tBody = xuiInternalSnapRect((xui_rect_t){tRect.fX + 3.0f, tRect.fY + 2.0f, tRect.fW - 6.0f, tRect.fH - 4.0f});
-	iRet = __xuiTreeViewDrawRectFill(pDraw, tBody, pResolved->iFileBackgroundColor);
+	iRet = xuiCollectionFill(pDraw, tBody, pResolved->iFileBackgroundColor);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTreeViewDrawRectStroke(pDraw, tBody, 1.0f, iColor);
+	iRet = xuiCollectionStroke(pDraw, tBody, 1.0f, iColor);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalDrawLine(pDraw, tBody.fX + 3.0f, tBody.fY + 5.0f, tBody.fX + tBody.fW - 3.0f, tBody.fY + 5.0f, 1.0f, pResolved->iFileLineColor);
 	return iRet;
@@ -2272,11 +2179,11 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		}
 		if ( (iState & XUI_TREE_ITEM_SELECTED) != 0 ) {
 			tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiTreeViewMaxFloat(1.0f, tRow.fW - 6.0f), __xuiTreeViewMaxFloat(1.0f, tRow.fH - 4.0f)});
-			iRet = __xuiTreeViewDrawRectFill(pDraw, tFill, tResolved.iSelectedColor);
+			iRet = xuiCollectionFill(pDraw, tFill, tResolved.iSelectedColor);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( (iState & XUI_TREE_ITEM_HOVER) != 0 ) {
 			tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiTreeViewMaxFloat(1.0f, tRow.fW - 6.0f), __xuiTreeViewMaxFloat(1.0f, tRow.fH - 4.0f)});
-			iRet = __xuiTreeViewDrawRectFill(pDraw, tFill, tResolved.iHoverColor);
+			iRet = xuiCollectionFill(pDraw, tFill, tResolved.iHoverColor);
 			if ( iRet != XUI_OK ) return iRet;
 		} else if ( __xuiTreeViewAlpha(tResolved.iRowColor) != 0 ) {
 			iRet = xuiInternalDrawRectFill(pDraw, tRow, tResolved.iRowColor);
@@ -2286,7 +2193,7 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		if ( pNode->bHasChildren ) {
 			bActiveExpander = (pData->iActiveVisible == i) && (pData->iActivePart == XUI_TREE_VIEW_ACTIVE_EXPANDER);
 			tFill = xuiInternalSnapRect((xui_rect_t){tExpander.fX - 1.0f, tExpander.fY - 1.0f, tExpander.fW + 2.0f, tExpander.fH + 2.0f});
-			iRet = __xuiTreeViewDrawRectFill(pDraw, tFill, __xuiTreeViewExpanderHotspotColor(&tResolved, iState, bActiveExpander));
+			iRet = xuiCollectionFill(pDraw, tFill, __xuiTreeViewExpanderHotspotColor(&tResolved, iState, bActiveExpander));
 			if ( iRet != XUI_OK ) return iRet;
 			iExpanderColor = __xuiTreeViewExpanderGlyphColor(&tResolved, iState);
 			iRet = xuiInternalDrawDisclosureChevron(pDraw, tExpander, pNode->bExpanded, iExpanderColor);
@@ -2339,7 +2246,7 @@ static int __xuiTreeViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		     (xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) &&
 		     ((iState & XUI_TREE_ITEM_DISABLED) == 0) ) {
 			tFill = xuiInternalSnapRect((xui_rect_t){tRow.fX + 3.0f, tRow.fY + 2.0f, __xuiTreeViewMaxFloat(1.0f, tRow.fW - 6.0f), __xuiTreeViewMaxFloat(1.0f, tRow.fH - 4.0f)});
-			iRet = __xuiTreeViewDrawRectStroke(pDraw, tFill, 1.0f, tResolved.iFocusColor);
+			iRet = xuiCollectionStroke(pDraw, tFill, 1.0f, tResolved.iFocusColor);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -2747,31 +2654,6 @@ int xuiInternalTreeViewModifyAccessibleSelection(xui_widget pWidget, uint64_t iN
 }
 #endif
 
-static int __xuiTreeViewInitViewport(xui_widget pWidget, xui_tree_view_data_t* pData)
-{
-	xui_cache_policy_t tPolicy;
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pViewport == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	memset(&tPolicy, 0, sizeof(tPolicy));
-	tPolicy.iSize = sizeof(tPolicy);
-	tPolicy.iPolicy = XUI_CACHE_POLICY_SELF;
-	tPolicy.iFlags = XUI_CACHE_CLEAR_ON_UPDATE;
-	tPolicy.iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
-	iRet = xuiWidgetSetLayoutType(pData->pViewport, XUI_LAYOUT_MANUAL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFlowMode(pData->pViewport, XUI_FLOW_ABSOLUTE);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pData->pViewport, 0);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetTabStop(pData->pViewport, 0);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(pData->pViewport, &tPolicy);
-	if ( iRet == XUI_OK ) {
-		iRet = xuiWidgetSetCacheRenderCallback(pData->pViewport,
-			__xuiTreeViewViewportRender, pWidget);
-	}
-	return iRet;
-}
-
 static int __xuiTreeViewCreateFrame(xui_widget pWidget, xui_tree_view_data_t* pData, const xui_tree_view_desc_t* pDesc)
 {
 	xui_scroll_frame_desc_t tFrameDesc;
@@ -2794,38 +2676,15 @@ static int __xuiTreeViewCreateFrame(xui_widget pWidget, xui_tree_view_data_t* pD
 	tFrameDesc.iActiveColor = pData->iScrollbarActiveColor;
 	tFrameDesc.iFocusColor = pData->iScrollbarFocusColor;
 	tFrameDesc.iDisabledColor = pData->iScrollbarDisabledColor;
-	iRet = xuiInternalScrollFrameCreatePart(pWidget,&pData->pFrame,&tFrameDesc);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalWidgetInsertPart(pWidget,pWidget,pData->pFrame,NULL);
-	if ( iRet != XUI_OK ) {
-		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pFrame);
-		pData->pFrame = NULL;
-		return iRet;
-	}
-	iRet = xuiWidgetSetFlowMode(pData->pFrame, XUI_FLOW_BLOCK);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetSizeMode(pData->pFrame, XUI_SIZE_FILL, XUI_SIZE_FILL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetAlign(pData->pFrame, XUI_ALIGN_STRETCH, XUI_ALIGN_STRETCH);
-	if ( iRet != XUI_OK ) {
-		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pFrame);
-		pData->pFrame = NULL;
-		return iRet;
-	}
-	pData->pViewport = xuiScrollFrameGetViewportWidget(pData->pFrame);
-	if ( pData->pViewport == NULL ) {
-		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pFrame);
-		pData->pFrame = NULL;
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	iRet = xuiScrollFrameSetChange(pData->pFrame, __xuiTreeViewFrameChanged, pWidget);
-	if ( iRet == XUI_OK ) iRet = __xuiTreeViewInitViewport(pWidget, pData);
+	iRet = xuiCollectionCreateFrame(pWidget, &pData->pFrame, &pData->pViewport, &tFrameDesc,
+		__xuiTreeViewFrameChanged, __xuiTreeViewViewportRender);
 	if ( iRet == XUI_OK ) iRet = __xuiTreeViewApplyFrameStyle(pWidget, pData);
-	if ( iRet != XUI_OK ) {
+	if ( iRet != XUI_OK && pData->pFrame ) {
 		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pFrame);
 		pData->pFrame = NULL;
 		pData->pViewport = NULL;
-		return iRet;
 	}
-	return XUI_OK;
+	return iRet;
 }
 
 static int __xuiTreeViewInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)
@@ -4254,7 +4113,7 @@ XUI_API int xuiTreeViewGetScrollSnapshot(xui_widget pWidget, xui_scroll_model_t*
 XUI_API xui_rect_t xuiTreeViewGetViewportRect(xui_widget pWidget)
 {
 	xui_tree_view_data_t* pData = __xuiTreeViewGetData(pWidget);
-	return __xuiTreeViewViewportRectLocal(pWidget, pData);
+	return xuiFixedRowViewport(pData ? pData->pFrame : NULL);
 }
 
 XUI_API xui_rect_t xuiTreeViewGetItemRect(xui_widget pWidget, int iVisible)
@@ -4267,7 +4126,7 @@ XUI_API xui_rect_t xuiTreeViewGetItemRect(xui_widget pWidget, int iVisible)
 	if ( (pData == NULL) || (iVisible < 0) || (iVisible >= pData->iVisibleCount) ) {
 		return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
 	}
-	tViewport = __xuiTreeViewViewportRectLocal(pWidget, pData);
+	tViewport = xuiFixedRowViewport(pData ? pData->pFrame : NULL);
 	fOffsetY = 0.0f;
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
 	return xuiFixedRowRect(tViewport.fX, tViewport.fY, tViewport.fW,
@@ -4281,8 +4140,8 @@ XUI_API int xuiTreeViewGetItemAt(xui_widget pWidget, float fX, float fY)
 
 	pData = __xuiTreeViewGetData(pWidget);
 	if ( (pData == NULL) || (pData->fItemHeight <= 0.0f) ) return -1;
-	tViewport = __xuiTreeViewViewportRectLocal(pWidget, pData);
-	if ( !__xuiTreeViewPointInRect(tViewport, fX, fY) ) return -1;
+	tViewport = xuiFixedRowViewport(pData ? pData->pFrame : NULL);
+	if ( !xuiCollectionContains(tViewport, fX, fY) ) return -1;
 	return xuiFixedRowHit(pData->pFrame, pData->iVisibleCount, pData->fItemHeight, fY - tViewport.fY);
 }
 

@@ -1,7 +1,7 @@
 #ifndef XUI_FIXED_ROWS_H
 #define XUI_FIXED_ROWS_H
 
-#include "xui_internal.h"
+#include "xui_collection_view.h"
 
 /* Round the same boundary for both neighbours. Subtract scroll in double
  * before snapping so large virtual indices keep their low pixels. */
@@ -40,6 +40,35 @@ static inline int xuiFixedRowHit(xui_widget pFrame, int iCount, float fHeight, f
 	if ( !pFrame || fY < 0 ) return -1;
 	(void)xuiScrollFrameGetOffset(pFrame, NULL, &fOffset);
 	return xuiFixedRowIndex(iCount, fHeight, fOffset, fY);
+}
+
+static inline int xuiFixedRowDrawFrame(xui_widget pWidget, xui_draw_context pDraw, float fBorder,
+	uint32_t iBackground, uint32_t iBorder, uint32_t iFocus)
+{
+	xui_rect_t tRect = xuiWidgetGetRect(pWidget);
+	tRect.fX = tRect.fY = 0;
+	tRect = xuiInternalSnapRect(tRect);
+	int iRet = xuiCollectionFill(pDraw, tRect, iBackground);
+	if ( iRet == XUI_OK ) iRet = xuiCollectionStroke(pDraw, tRect, fBorder, iBorder);
+	if ( iRet == XUI_OK && xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget &&
+	     xuiWidgetGetEffectiveEnabled(pWidget) )
+		iRet = xuiCollectionStroke(pDraw, tRect, fBorder, iFocus);
+	return iRet;
+}
+
+static inline xui_rect_t xuiFixedRowViewport(xui_widget pFrame)
+{
+	return pFrame ? xuiCollectionViewport(pFrame, xuiScrollFrameGetViewportRect(pFrame)) : (xui_rect_t){0};
+}
+
+static inline int xuiFixedRowHitWorld(xui_widget pFrame, xui_widget pViewport, int iCount,
+	float fHeight, float fX, float fY)
+{
+	if ( !pViewport || fHeight <= 0 ) return -1;
+	xui_rect_t tView = xuiWidgetGetWorldRect(pViewport);
+	/* Captured input can bypass the ancestor clip hit test. */
+	if ( !xuiCollectionContains(xuiInternalWidgetVisibleWorldRect(pViewport, tView), fX, fY) ) return -1;
+	return xuiFixedRowHit(pFrame, iCount, fHeight, fY - tView.fY);
 }
 
 static inline int xuiFixedRowInvalidatePair(xui_widget pViewport, xui_widget pFrame,
