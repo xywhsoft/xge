@@ -5,6 +5,7 @@
 #include "xui_widget_callback_snapshot_internal.h"
 #include "xui_code_document_internal.h"
 #include "xui_code_editing_internal.h"
+#include "xui_edit_internal.h"
 #include "xui_accessibility_text_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_code_diagnostics_internal.h"
@@ -315,6 +316,7 @@ typedef struct xui_code_edit_data_t {
 	int bMarginSelecting;
 	int iMarginSelectAnchorStart;
 	int iMarginSelectAnchorEnd;
+	float fMarginPointerY;
 	float fScrollX;
 	float fScrollY;
 	xui_vec2_t tPendingScroll;
@@ -5720,6 +5722,12 @@ static int __xuiCodeEditTextRowAtY(float fY, float fViewportY, float fScrollY,
 	return iRow;
 }
 
+static float __xuiCodeEditClampHit(float position, float start, float size)
+{
+	if ( position < start ) return start;
+	return position >= start + size ? nextafterf(start + size, start) : position;
+}
+
 static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pData,
 	float fX, float fY, int bClamp, int* pOffset, unsigned* pAffinity, int* pVisualRow)
 {
@@ -5763,10 +5771,8 @@ static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pD
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	if ( bClamp ) {
-		if ( fX < fViewportX ) fX = fViewportX;
-		if ( fY < fViewportY ) fY = fViewportY;
-		if ( fX >= fViewportX + fViewportW ) fX = fViewportX + fViewportW - 0.001f;
-		if ( fY >= fViewportY + fViewportH ) fY = fViewportY + fViewportH - 0.001f;
+		fX = __xuiCodeEditClampHit(fX, fViewportX, fViewportW);
+		fY = __xuiCodeEditClampHit(fY, fViewportY, fViewportH);
 	} else if ( !__xuiCodeEditContainsPoint(tViewport, fX, fY) ) {
 		return XUI_ERROR_UNSUPPORTED;
 	}
@@ -6726,40 +6732,21 @@ static void __xuiCodeEditQueuePointerHover(xui_code_edit_data_t* pData, const xu
 	pData->iPointerHoverState = XUI_CODE_EDIT_HOVER_PENDING;
 }
 
-static int __xuiCodeEditAutoScrollPointer(xui_widget pWidget, xui_code_edit_data_t* pData, const xui_event_t* pEvent)
+static int __xuiCodeEditAutoScrollPointer(xui_widget pWidget, xui_code_edit_data_t* pData,
+	const xui_event_t* pEvent, bool margin)
 {
-	xui_rect_t tViewport;
-	float fViewportX;
-	float fViewportY;
-	float fViewportRight;
-	float fViewportBottom;
-	float fMarginWidth;
-	float fDeltaX;
-	float fDeltaY;
-
-	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	(void)__xuiCodeEditUpdateScrollModel(pWidget, pData);
-	tViewport = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect);
-	fMarginWidth = 0.0f;
-	(void)xuiCodeMarginModelGetTotalWidth(pData->pMargins, &fMarginWidth);
-	fViewportX = tViewport.fX + fMarginWidth;
-	fViewportY = tViewport.fY;
-	fViewportRight = tViewport.fX + tViewport.fW;
-	fViewportBottom = tViewport.fY + tViewport.fH;
-	fDeltaX = 0.0f;
-	fDeltaY = 0.0f;
-	if ( pEvent->fX < fViewportX ) {
-		fDeltaX = pEvent->fX - fViewportX;
-	} else if ( pEvent->fX > fViewportRight ) {
-		fDeltaX = pEvent->fX - fViewportRight;
+	int status = __xuiCodeEditUpdateScrollModel(pWidget, pData);
+	if ( status != XUI_OK ) return status;
+	const xui_rect_t view = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect);
+	float dx = 0.0f;
+	if ( !margin ) {
+		float width = 0.0f;
+		(void)xuiCodeMarginModelGetTotalWidth(pData->pMargins, &width);
+		dx = xuiInternalEditDragDelta(pEvent->fX, view.fX + width, view.fX + view.fW);
 	}
-	if ( pEvent->fY < fViewportY ) {
-		fDeltaY = pEvent->fY - fViewportY;
-	} else if ( pEvent->fY > fViewportBottom ) {
-		fDeltaY = pEvent->fY - fViewportBottom;
-	}
-	if ( fDeltaX == 0.0f && fDeltaY == 0.0f ) return XUI_OK;
-	return xuiCodeEditSetScroll(pWidget, pData->fScrollX + fDeltaX, pData->fScrollY + fDeltaY);
+	const float dy = xuiInternalEditDragDelta(pEvent->fY, view.fY, view.fY + view.fH);
+	if ( dx == 0.0f && dy == 0.0f ) return XUI_OK;
+	return xuiCodeEditSetScroll(pWidget, pData->fScrollX + dx, pData->fScrollY + dy);
 }
 
 static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* pData, const xui_event_t* pEvent, int bExtend)
@@ -6776,7 +6763,7 @@ static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* 
 			if ( iRet != XUI_OK ) return iRet;
 			pData->iDragAnchor = tSelection.iAnchorOffset;
 		}
-		iRet = __xuiCodeEditAutoScrollPointer(pWidget, pData, pEvent);
+		iRet = __xuiCodeEditAutoScrollPointer(pWidget, pData, pEvent, false);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = __xuiCodeEditHitOffsetEx(pWidget, pData, pEvent->fX, pEvent->fY,
@@ -6875,70 +6862,37 @@ static int __xuiCodeEditLineSelectionBounds(xui_code_edit_data_t* pData,
 	return XUI_OK;
 }
 
-static int __xuiCodeEditLineAtPointerY(xui_widget pWidget,
-	xui_code_edit_data_t* pData, float fY, int* pLine)
+static int __xuiCodeEditApplyMarginSelection(xui_code_edit_data_t* data, int start, int end)
 {
-	float fViewportY;
-	float fLineHeight;
-	int iRow;
-	int iLineCount;
-
-	if ( pWidget == NULL || pData == NULL || pLine == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	(void)__xuiCodeEditUpdateScrollModel(pWidget, pData);
-	fViewportY = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect).fY;
-	fLineHeight = __xuiCodeEditLineHeight(pWidget, pData);
-	if ( fLineHeight <= 0.0f ) return XUI_ERROR_INVALID_STATE;
-	iRow = __xuiCodeEditTextRowAtY(fY, fViewportY, pData->fScrollY, fLineHeight,
-		__xuiCodeEditVisibleLineCount(pData) - 1);
-	*pLine = __xuiCodeEditVisibleRowToLine(pData, iRow);
-	iLineCount = xuiCodeDocumentGetLineCount(pData->pDocument);
-	if ( iLineCount <= 0 ) return XUI_ERROR_INVALID_STATE;
-	if ( *pLine < 0 ) *pLine = 0;
-	if ( *pLine >= iLineCount ) *pLine = iLineCount - 1;
-	return XUI_OK;
+	const bool reverse = start < data->iMarginSelectAnchorStart;
+	const int anchor = reverse ? data->iMarginSelectAnchorEnd : data->iMarginSelectAnchorStart;
+	const int caret = reverse ? start : end;
+	xui_code_selection_t old;
+	if ( xuiCodeSelectionGetCount(data->pSelection) == 1 &&
+	     xuiCodeSelectionGetState(data->pSelection, &old) == XUI_OK &&
+	     old.iAnchorOffset == anchor && old.iCaretOffset == caret && old.iPreferredColumn == -1 &&
+	     old.iFlags == (reverse ? XUI_CODE_SELECTION_REVERSED : 0) ) return XUI_OK;
+	/* The selection model invalidates its owning editor. */
+	return xuiCodeSelectionSetRange(data->pSelection, data->pDocument, anchor, caret);
 }
 
-static int __xuiCodeEditAutoScrollMarginPointer(xui_widget pWidget,
-	xui_code_edit_data_t* pData, const xui_event_t* pEvent)
+static int __xuiCodeEditExtendMarginSelection(xui_widget widget, xui_code_edit_data_t* data,
+	const xui_event_t* event)
 {
-	xui_rect_t tViewport;
-	float fTop;
-	float fBottom;
-	float fDeltaY;
-
-	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	(void)__xuiCodeEditUpdateScrollModel(pWidget, pData);
-	tViewport = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect);
-	fTop = tViewport.fY;
-	fBottom = fTop + tViewport.fH;
-	fDeltaY = 0.0f;
-	if ( pEvent->fY < fTop ) fDeltaY = pEvent->fY - fTop;
-	else if ( pEvent->fY > fBottom ) fDeltaY = pEvent->fY - fBottom;
-	if ( fDeltaY == 0.0f ) return XUI_OK;
-	return xuiCodeEditSetScroll(pWidget, pData->fScrollX, pData->fScrollY + fDeltaY);
-}
-
-static int __xuiCodeEditApplyMarginSelection(xui_widget pWidget,
-	xui_code_edit_data_t* pData, int iStart, int iEnd, int bBegin)
-{
-	int iRet;
-
-	if ( pWidget == NULL || pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( bBegin ) {
-		pData->iMarginSelectAnchorStart = iStart;
-		pData->iMarginSelectAnchorEnd = iEnd;
-	}
-	if ( iStart < pData->iMarginSelectAnchorStart ) {
-		iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument,
-			pData->iMarginSelectAnchorEnd, iStart);
-	} else {
-		iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument,
-			pData->iMarginSelectAnchorStart, iEnd);
-	}
-	if ( iRet == XUI_OK ) {
-		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
-	return iRet;
+	int status = __xuiCodeEditAutoScrollPointer(widget, data, event, true);
+	if ( status != XUI_OK ) return status;
+	const xui_rect_t view = __xuiCodeEditToWorldRect(widget, data->tScrollViewportRect);
+	const float height = __xuiCodeEditLineHeight(widget, data);
+	if ( view.fH <= 0 || !(height > 0.0f) ) return XUI_OK;
+	/* Scrolling already consumed the overrun. Hit only the visible part of the document. */
+	const float y = __xuiCodeEditClampHit(event->fY, view.fY, view.fH);
+	const int row = __xuiCodeEditTextRowAtY(y, view.fY, data->fScrollY, height,
+		__xuiCodeEditVisibleLineCount(data) - 1);
+	int start, end;
+	status = __xuiCodeEditLineSelectionBounds(data, __xuiCodeEditVisibleRowToLine(data, row), &start, &end);
+	if ( status != XUI_OK ) return status;
+	data->fMarginPointerY = event->fY;
+	return __xuiCodeEditApplyMarginSelection(data, start, end);
 }
 
 static int __xuiCodeEditDispatchMarginEvent(xui_widget pWidget, xui_code_edit_data_t* pData,
@@ -7018,7 +6972,6 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	int iCommand;
 	int bHandled;
 	int bMarginEvent;
-	int iLine;
 	int iStart;
 	int iEnd;
 	int iRet;
@@ -7116,7 +7069,10 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 					&pData->tPointerOwner);
 				if ( iRet != XUI_OK ) return iRet;
 				pData->bMarginSelecting = 1;
-				iRet = __xuiCodeEditApplyMarginSelection(pWidget, pData, iStart, iEnd, 1);
+				pData->fMarginPointerY = pEvent->fY;
+				pData->iMarginSelectAnchorStart = iStart;
+				pData->iMarginSelectAnchorEnd = iEnd;
+				iRet = __xuiCodeEditApplyMarginSelection(pData, iStart, iEnd);
 				if ( iRet != XUI_OK ) {
 					(void)__xuiCodeEditCancelPointer(pWidget, pData);
 					return iRet;
@@ -7151,12 +7107,8 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 				(int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 		if ( pData->bMarginSelecting ) {
-			(void)__xuiCodeEditAutoScrollMarginPointer(pWidget, pData, pEvent);
-			if ( __xuiCodeEditLineAtPointerY(pWidget, pData, pEvent->fY, &iLine) == XUI_OK &&
-			     __xuiCodeEditLineSelectionBounds(pData, iLine, &iStart, &iEnd) == XUI_OK ) {
-				(void)__xuiCodeEditApplyMarginSelection(pWidget, pData, iStart, iEnd, 0);
-			}
-			return XUI_EVENT_DISPATCH_STOP;
+			iRet = __xuiCodeEditExtendMarginSelection(pWidget, pData, pEvent);
+			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 		iRet = __xuiCodeEditUpdateDiagnosticHover(pContext, pWidget, pData, pEvent);
 		if ( iRet != XUI_OK ) return iRet;
@@ -7179,11 +7131,12 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		if ( pData->bMarginSelecting ) {
+			const bool extend = pEvent->fY != pData->fMarginPointerY;
 			pData->bMarginSelecting = 0;
-			iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent,
-				&pData->tPointerOwner);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
+			iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent, &pData->tPointerOwner);
+			if ( iRet == XUI_OK && extend && __xuiCodeEditAlive(pContext, pWidget, pData) )
+				iRet = __xuiCodeEditExtendMarginSelection(pWidget, pData, pEvent);
+			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 		iRet = __xuiCodeEditDispatchMarginEvent(pWidget, pData, pEvent, &bMarginEvent, NULL);
 		if ( iRet != XUI_OK ) return iRet;

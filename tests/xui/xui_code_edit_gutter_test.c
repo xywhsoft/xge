@@ -71,6 +71,68 @@ static void check_empty(xui_context context, xui_widget editor, int x, int y)
 	EXPECT(margin_downs == 0 && margin_ups == 0);
 }
 
+static int changes, anchor, caret;
+
+static int track_selection(xui_widget widget, const xui_edit_event_t* event, void* user)
+{
+	if (event->iType == XUI_EDIT_EVENT_SELECTION_CHANGED) {
+		++changes;
+		anchor = event->iSelectionStart;
+		caret = event->iSelectionEnd;
+	}
+	return XUI_OK;
+}
+
+static void check_drag(xui_context context, xui_widget editor, int code)
+{
+	char rows[65];
+	for (int i = 0; i < 64; ++i) rows[i] = i % 2 ? '\n' : 'a';
+	rows[64] = 0;
+	phase = code ? "CodeEdit drag" : "TextEdit drag";
+	REQUIRE(OK(xuiEditSetText(editor, rows)) && OK(xuiEditSetSelection(editor, 0, 0)));
+	xui_rect_t box = {31, 27, 210, 140};
+	REQUIRE(OK(xuiWidgetSetRect(editor, box)) && OK(xuiWidgetSetPadding(editor, (xui_thickness_t){9, 7, 9, 7})));
+	REQUIRE(OK(xuiLayout(context)) && OK(xuiUpdate(context, 0)));
+	xui_rect_t first = {0};
+	if (code) REQUIRE(OK(xuiCodeEditGetOffsetRect(editor, 0, &first)));
+	else first = xuiTextEditGetCursorRect(editor);
+	const int row = first.fH + (code ? 0 : 4), inset = code ? 4 : 0;
+	box.fH = 14 + 4 * row;
+	REQUIRE(row > 4 && OK(xuiWidgetSetRect(editor, box)) && OK(xuiLayout(context)));
+	int (*scroll)(xui_widget, float, float) = code ? xuiCodeEditSetScroll : xuiTextEditSetScroll;
+	int (*read_scroll)(xui_widget, float*, float*) = code ? xuiCodeEditGetScroll : xuiTextEditGetScroll;
+	REQUIRE(OK(scroll(editor, 0, inset + 8 * row)) && OK(xuiEditSetEvent(editor, track_selection, NULL)));
+	const int top = box.fY + 7, y = top + row + row / 2;
+	const int x = code ? gutter_x(editor, XUI_CODE_MARGIN_LINE_NUMBER) : box.fX + 14;
+	changes = 0;
+	REQUIRE(down(context, x, y) == editor && OK(xuiUpdate(context, 0)));
+	EXPECT(changes == 1 && anchor == 18 && caret == 20);
+	xuiWidgetClearDirty(editor, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	REQUIRE(OK(xuiInputPointerMoveEx(context, pointer_id, XUI_POINTER_TYPE_TOUCH, x + 1, y + 1, XUI_POINTER_BUTTON_LEFT)));
+	REQUIRE(OK(xuiDispatchPendingEvents(context)));
+	EXPECT(!(xuiWidgetGetDirtyFlags(editor) & XUI_WIDGET_DIRTY_CACHE));
+	REQUIRE(OK(xuiUpdate(context, 0)));
+	EXPECT(changes == 1);
+
+	/* One scroll, then hit the last visible row. A horizontal release cannot scroll twice. */
+	const int below = top + 6 * row;
+	REQUIRE(OK(xuiInputPointerMoveEx(context, pointer_id, XUI_POINTER_TYPE_TOUCH, x, below, XUI_POINTER_BUTTON_LEFT)));
+	REQUIRE(OK(xuiDispatchPendingEvents(context)) && OK(xuiUpdate(context, 0)));
+	float sx, sy;
+	REQUIRE(OK(read_scroll(editor, &sx, &sy)));
+	EXPECT(sy == inset + 10 * row && changes == 2 && anchor == 18 && caret == 28);
+	up(context, x + 1, below);
+	REQUIRE(OK(xuiUpdate(context, 0)) && OK(read_scroll(editor, &sx, &sy)));
+	EXPECT(sy == inset + 10 * row && changes == 2 && caret == 28);
+
+	/* Release can supply the first new Y. The top row must be included in reverse order. */
+	REQUIRE(down(context, x, y) == editor && OK(xuiUpdate(context, 0)));
+	up(context, x, top - 2 * row);
+	REQUIRE(OK(xuiUpdate(context, 0)) && OK(read_scroll(editor, &sx, &sy)));
+	EXPECT(sy == inset + 8 * row && changes == 4 && anchor == 24 && caret == 16);
+	REQUIRE(OK(xuiEditSetEvent(editor, NULL, NULL)));
+}
+
 int main(void)
 {
 	static const char text[] = "alpha beta gamma delta epsilon zeta eta theta iota\nsecond\n";
@@ -145,8 +207,22 @@ int main(void)
 	up(context, fold_x, header.fY + header.fH / 2);
 	REQUIRE(OK(xuiCodeFoldStateGetRange(folds, 0, &fold)) && !(fold.iFlags & XUI_CODE_FOLD_COLLAPSED));
 
+	REQUIRE(OK(xuiCodeFoldStateSetRanges(folds, NULL, 0)));
+	for (int i = 0; i < 3; ++i) {
+		REQUIRE(OK(xuiInputDpi(context, 1.0f + 0.5f * i)) && OK(xuiCodeEditSetWordWrap(editor, i != 0)));
+		check_drag(context, editor, 1);
+	}
+	REQUIRE(OK(xuiWidgetSetVisible(editor, 0)));
+	xui_text_edit_desc_t plain = {.iSize = sizeof(plain), .pFont = font, .bWordWrap = 1};
+	REQUIRE(OK(xuiTextEditCreate(context, &editor, &plain)) && OK(xuiWidgetAddChild(root, editor)));
+	REQUIRE(OK(xuiTextEditSetLineNumbers(editor, 1, 32)));
+	for (int i = 0; i < 3; ++i) {
+		REQUIRE(OK(xuiInputDpi(context, 1.0f + 0.5f * i)) && OK(xuiTextEditSetWordWrap(editor, i != 0)));
+		check_drag(context, editor, 0);
+	}
+
 	xuiDestroy(context);
 	proxy.hooks.fontDestroy(&proxy.hooks, font);
-	printf("CodeEdit gutter: %d checks, %d failures; real rows, drag and fold controls passed\n", checks, failures);
+	printf("CodeEdit and TextEdit gutter: %d checks, %d failures\n", checks, failures);
 	return failures ? 2 : 0;
 }
