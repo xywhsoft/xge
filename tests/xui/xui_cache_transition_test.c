@@ -545,6 +545,16 @@ static int cache_budget(void)
 		xuiRender(context, target, &damage, 1) == XUI_OK &&
 		xuiGetCacheStats(context, &stats) == XUI_OK && stats.iUsedBytes == root_bytes + 3u * state_bytes,
 		"clearing the limit restores all retained states");
+	/* An extra manually painted state must not dirty itself or other warmed slots. */
+	paint_count = probe.calls[0] + probe.calls[1] + probe.calls[2];
+	XUI_TEST_CHECK(xuiWidgetUpdateBegin(card, UINT32_MAX, XUI_WIDGET_UPDATE_CLEAR, white, &draw) == XUI_OK &&
+		xuiWidgetUpdateEnd(card, UINT32_MAX, draw) == XUI_OK, "append a manual state");
+	draw = NULL;
+	XUI_TEST_CHECK(xuiWidgetSetStateId(card, UINT32_MAX) == XUI_OK &&
+		xuiRender(context, target, &damage, 1) == XUI_OK && xuiWidgetGetCacheStateCount(card) == 4 &&
+		xuiWidgetGetCacheStateId(card, 3) == UINT32_MAX &&
+		__xuiPixelEquals(target->pPixels, 256, x, y, 255, 255, 255, 255) &&
+		paint_count == probe.calls[0] + probe.calls[1] + probe.calls[2], "manual state survives first display");
 	policy.iTileWidth = 48;
 	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(card, &policy) == XUI_OK &&
 		xuiWidgetGetCachePolicy(card).iTileWidth == 48 && xuiWidgetGetCachePolicy(card).iTileHeight == 40,

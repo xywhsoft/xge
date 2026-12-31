@@ -2023,14 +2023,20 @@ static int __xuiWidgetEndActiveUpdate(xui_widget widget)
     return consumed ? status:(status<0 ? status:XUI_STATUS_DEFERRED);
 }
 
-/* The caller has already checked that this state is absent. */
 static int __xuiWidgetAppendCacheSlot(xui_widget widget, uint32_t state)
 {
+	/* Both callers have already checked for this ID. Keep warmed slots intact. */
 	int index = widget->iCacheCount;
-	if ( index == INT_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
-	int result = xuiWidgetSetCacheStateCount(widget, index + 1);
-	if ( result != XUI_OK ) return result;
-	return xuiWidgetSetCacheStateId(widget, index, state);
+	if ( widget->bCacheMutationActive || widget->pContext->bCloseRequested ) return XUI_ERROR_BUSY;
+	if ( widget->pActiveUpdateDraw ) return XUI_ERROR_ALREADY_INITIALIZED;
+	if ( index == INT_MAX || (size_t)index >= SIZE_MAX / sizeof(*widget->pCacheSlots) )
+		return XUI_ERROR_LIMIT_EXCEEDED;
+	xui_widget_cache_slot_t* slots = xrtRealloc(widget->pCacheSlots, (size_t)(index + 1) * sizeof(*slots));
+	if ( !slots ) return XUI_ERROR_OUT_OF_MEMORY;
+	slots[index] = (xui_widget_cache_slot_t){.iStateId = state, .iFlags = XUI_WIDGET_DIRTY_CACHE};
+	widget->pCacheSlots = slots;
+	widget->iCacheCount = index + 1;
+	return XUI_OK;
 }
 
 enum {
