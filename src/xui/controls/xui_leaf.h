@@ -81,13 +81,7 @@ static inline int xuiLeafSetFont(xui_widget widget, xui_font* slot, xui_font fon
 
 static inline xui_font xuiLeafFont(xui_widget widget, xui_font font)
 {
-	xui_style_property_t prop = {.iSize = sizeof(prop)};
-	if (widget->iResolvedStyleCount &&
-		xuiWidgetGetResolvedStyleProperty(widget, "font.name", &prop) == XUI_OK &&
-		prop.tValue.iType == XUI_STYLE_VALUE_STRING && prop.tValue.sText) {
-		xui_font styled = xuiFindFont(widget->pContext, prop.tValue.sText);
-		if (styled) return styled;
-	}
+	if (widget->iResolvedStyleCount) font = xuiInternalStyleFont(widget, font);
 	return font ? font : xuiGetDefaultFont(widget->pContext);
 }
 
@@ -99,9 +93,7 @@ static inline xui_text_item_t xuiLeafText(xui_font font, const char* text)
 
 static inline uint32_t xuiLeafColor(xui_widget widget, const char* name, uint32_t fallback)
 {
-	xui_style_property_t prop = {.iSize = sizeof(prop)};
-	if (widget->iResolvedStyleCount && xuiWidgetGetResolvedStyleProperty(widget, name, &prop) == XUI_OK &&
-		prop.tValue.iType == XUI_STYLE_VALUE_COLOR) return prop.tValue.iColor;
+	if (widget->iResolvedStyleCount) (void)xuiInternalStyleColor(widget, name, &fallback);
 	return fallback;
 }
 

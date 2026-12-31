@@ -209,7 +209,13 @@ static int __xuiProgressTestClippedDefaultFont(void)
 	XUI_TEST_CHECK(xuiTestCreate(&tState.hooks, NULL, &pContext) == XUI_OK &&
 		xuiInputViewport(pContext, 100, 20) == XUI_OK &&
 		xuiWidgetCreate(pContext, &pRoot) == XUI_OK && xuiSetRootWidget(pContext, pRoot) == XUI_OK &&
-		xuiProgressCreate(pContext, &pProgress, &tDesc) == XUI_OK &&
+		xuiProgressCreate(pContext, &pProgress, NULL) == XUI_OK &&
+		xuiWidgetSetRect(pProgress, (xui_rect_t){0, 0, 100, 20}) == XUI_OK &&
+		xuiWidgetAddChild(pRoot, pProgress) == XUI_OK && xuiUpdate(pContext, 0) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && tState.iSystemFontLoadCount == 0,
+		"a progress bar without text must not load a system font");
+	xuiWidgetDestroy(pProgress);
+	XUI_TEST_CHECK(xuiProgressCreate(pContext, &pProgress, &tDesc) == XUI_OK &&
 		xuiWidgetSetRect(pProgress, (xui_rect_t){0, 0, 100, 20}) == XUI_OK &&
 		xuiWidgetAddChild(pRoot, pProgress) == XUI_OK && xuiProgressSetTextColor(pProgress, 0) == XUI_OK,
 		"clipped default font setup");
@@ -307,7 +313,27 @@ static int __xuiProgressTestStablePixels(xui_test_recorder_t* pProxyState,
 		xuiRenderPrepare(pContext) == XUI_OK && xuiProgressGetFillRect(pProgress).fW == 27 &&
 		xuiTestSurfaceGetLastSrc(pCache).fW > tOldSrc.fW,
 		"revealed texels can change even when the destination stays put");
-	XUI_TEST_CHECK(xuiProgressClearFillPatch(pProgress) == XUI_OK &&
+	XUI_TEST_CHECK(xuiProgressSetFillPatchMode(pProgress, XUI_PROGRESS_FILL_STRETCH) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "stretch setup");
+	iDraws = xuiTestSurfaceGetDrawCount(pCache);
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 270.5f) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetDrawCount(pCache) == iDraws, "no resampling for a stationary stretched texture");
+	xui_style_property_t tReveal = __xuiProgressStyleProp("progress.fill_patch_mode",
+		__xuiProgressStyleInt(XUI_PROGRESS_FILL_REVEAL));
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pProgress, &tReveal, 1) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "style overrides stretch mode");
+	tOldSrc = xuiTestSurfaceGetLastSrc(pCache);
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 271) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetLastSrc(pCache).fW > tOldSrc.fW, "style-driven reveal resamples the texture");
+	XUI_TEST_CHECK(xuiProgressSetIndeterminate(pProgress, 1) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "marquee setup");
+	iDraws = xuiTestSurfaceGetDrawCount(pCache);
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 10) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetDrawCount(pCache) == iDraws && xuiProgressGetValue(pProgress) == 10,
+		"stationary marquee ignores numeric changes");
+	XUI_TEST_CHECK(xuiProgressSetIndeterminate(pProgress, 0) == XUI_OK &&
+		xuiProgressSetValue(pProgress, 270) == XUI_OK &&
+		xuiProgressClearFillPatch(pProgress) == XUI_OK &&
 		xuiWidgetSetCacheRenderCallback(pProgress, __xuiProgressCustomCache,
 			&iCustomDraws) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
 		iCustomDraws > 0, "custom progress cache setup");
@@ -659,6 +685,21 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "top-to-bottom");
 	tRect = xuiProgressGetFillRect(pProgress);
 	XUI_TEST_CHECK(__xuiProgressRectEq(tRect, 0.0f, 0.0f, 20.0f, 40.0f), "top-to-bottom fill rect");
+	/* At a half-pixel edge, reversing direction must mirror the same span. */
+	{
+		static const xui_rect_t expected[] = {
+			{0, 0, 51, 21}, {50, 0, 51, 21}, {0, 10, 101, 11}, {0, 0, 101, 11}
+		};
+		XUI_TEST_CHECK(xuiWidgetSetRect(pProgress, (xui_rect_t){10, 20, 101, 21}) == XUI_OK &&
+			xuiProgressSetValue(pProgress, 50) == XUI_OK, "odd track setup");
+		for ( int i = XUI_PROGRESS_LEFT_TO_RIGHT; i <= XUI_PROGRESS_TOP_TO_BOTTOM; ++i ) {
+			xui_rect_t e = expected[i];
+			XUI_TEST_CHECK(xuiProgressSetFillDirection(pProgress, i) == XUI_OK &&
+				__xuiProgressRectEq(xuiProgressGetFillRect(pProgress), e.fX, e.fY, e.fW, e.fH),
+				"odd track fill must mirror exactly");
+		}
+		XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 40) == XUI_OK, "restore progress value");
+	}
 	tSavedLayout = xuiWidgetGetLayout(pProgress);
 	tLayout = tSavedLayout;
 	tLayout.tPadding = (xui_thickness_t){60.0f, 20.0f, 60.0f, 20.0f};
