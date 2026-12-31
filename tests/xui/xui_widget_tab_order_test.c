@@ -68,6 +68,37 @@ static void check_warm_allocation(xui_context context, xui_widget first, xui_wid
 	xuiClearEvents(context);
 }
 
+static int redirect_focus(xui_widget widget, const xui_event_t* event, void* user)
+{
+	CHECK(xuiSetFocusWidget(xuiWidgetGetContext(widget), user) == XUI_OK);
+	return event->iType == XUI_EVENT_TEXT ? XUI_OK : XUI_EVENT_DISPATCH_STOP;
+}
+
+static void check_focus_results(void)
+{
+	xui_context context = NULL;
+	uint32_t flags = 0;
+	CHECK(xuiCreate(&context) == XUI_OK);
+	if (!context) return;
+	xui_widget root = add_widget(context, NULL, -1, 0);
+	CHECK(root && xuiSetRootWidget(context, root) == XUI_OK);
+	xui_widget a = add_widget(context, root, 1, 1), b = add_widget(context, root, 2, 1);
+	CHECK(a && b && xuiSetFocusWidget(context, a) == XUI_OK);
+	CHECK(xuiWidgetSetEventHandler(a, XUI_EVENT_KEY_UP, redirect_focus, b) == XUI_OK);
+	CHECK(xuiWidgetSetEventHandler(b, XUI_EVENT_TEXT, redirect_focus, a) == XUI_OK);
+	CHECK(xuiHotKeyRegister(context, a, 'K', XUI_MOD_CTRL, redirect_focus, b) == XUI_OK);
+	CHECK(xuiInputKeyUpEx(context, 'A', 0, &flags) == XUI_OK && xuiGetFocusWidget(context) == b &&
+		flags == (XUI_INPUT_RESULT_FOCUS_CHANGED | XUI_INPUT_RESULT_CONSUMED));
+	CHECK(xuiInputTextEx(context, 'x', &flags) == XUI_OK && xuiGetFocusWidget(context) == a &&
+		flags == XUI_INPUT_RESULT_FOCUS_CHANGED);
+	CHECK(xuiInputKeyDownEx(context, 'K', XUI_MOD_CTRL, &flags) == XUI_OK && xuiGetFocusWidget(context) == b &&
+		flags == (XUI_INPUT_RESULT_FOCUS_CHANGED | XUI_INPUT_RESULT_CONSUMED | XUI_INPUT_RESULT_HOTKEY));
+	CHECK(xuiInputKeyDownEx(context, 'K', XUI_MOD_CTRL, &flags) == XUI_OK &&
+		flags == (XUI_INPUT_RESULT_CONSUMED | XUI_INPUT_RESULT_HOTKEY));
+	CHECK(xuiInputTextEx(context, 0x110000u, &flags) == XUI_ERROR_INVALID_ARGUMENT && !flags);
+	xuiDestroy(context);
+}
+
 static void check_order(void)
 {
 	xui_context context = NULL;
@@ -192,6 +223,7 @@ cleanup:
 int main(int argc, char** argv)
 {
 	check_order();
+	check_focus_results();
 	if (argc == 2 && strcmp(argv[1], "--bench") == 0) {
 		double small = sample_cost(2048);
 		double large = sample_cost(8192);

@@ -2142,7 +2142,6 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 {
 	xui_event_t tEvent;
 	int iFlags;
-	xui_widget pOldFocus;
 	xui_widget pKeyTarget;
 	xui_widget pModal;
 	int iRet;
@@ -2201,18 +2200,9 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 	}
 	if ( xuiInternalContextDestroyPending(pContext) || xuiInternalInputModalRoot(pContext) != pModal ) return XUI_OK;
 	if ( (iKey == XUI_KEY_TAB) && ((iModifiers & XUI_MOD_CTRL) == 0u) ) {
-		pOldFocus = pContext->pFocusWidget;
-		iRet = xuiFocusNext(pContext, ((iModifiers & XUI_MOD_SHIFT) == 0));
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-		if ( pResult != NULL ) {
-			*pResult |= XUI_INPUT_RESULT_CONSUMED;
-			if ( pOldFocus != pContext->pFocusWidget ) {
-				*pResult |= XUI_INPUT_RESULT_FOCUS_CHANGED;
-			}
-		}
-		return XUI_OK;
+		iRet = xuiFocusNext(pContext, (iModifiers & XUI_MOD_SHIFT) == 0);
+		if ( iRet == XUI_OK && pResult ) *pResult |= XUI_INPUT_RESULT_CONSUMED;
+		return iRet;
 	} else if ( iKey == XUI_KEY_ENTER ) {
 		iRet=__xuiInputInvokeAction(pContext->pFocusWidget,1);
 		if(iRet<0)return iRet;
@@ -2254,9 +2244,12 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 int xuiInternalInputNativeKeyDown(xui_context pContext, int iKey, uint32_t iModifiers,
 	int bRepeat, uint32_t* pResult)
 {
-	int iRet;
+	xui_widget before = pResult ? xuiGetFocusWidget(pContext) : NULL;
 	xuiInternalOperationEnter(pContext);
-	iRet = __xuiInputKeyDownExOperation(pContext, iKey, iModifiers, bRepeat, pResult);
+	int iRet = __xuiInputKeyDownExOperation(pContext, iKey, iModifiers, bRepeat, pResult);
+	/* Handlers and hotkeys may move focus even when they consume the key. */
+	if ( iRet == XUI_OK && pResult && before != pContext->pFocusWidget )
+		*pResult |= XUI_INPUT_RESULT_FOCUS_CHANGED;
 	xuiInternalOperationLeave(pContext);
 	return iRet;
 }
@@ -2271,39 +2264,33 @@ XUI_API int xuiInputKeyDown(xui_context pContext, int iKey, uint32_t iModifiers)
 	return xuiInputKeyDownEx(pContext, iKey, iModifiers, NULL);
 }
 
-static int __xuiInputKeyUpExOperation(xui_context pContext, int iKey, uint32_t iModifiers, uint32_t* pResult)
+static int __xuiInputDispatchKeyUpOrText(xui_context context, int type, int key,
+	uint32_t modifiers, uint32_t codepoint, uint32_t* result)
 {
-	xui_event_t tEvent;
-	int iFlags;
-	int iRet;
+	if ( result ) *result = 0;
+	if ( !xuiInternalContextIsValid(context) || key < 0 ||
+	     (type == XUI_EVENT_TEXT && !__xuiInputCodepointValid(codepoint)) ) return XUI_ERROR_INVALID_ARGUMENT;
 
-	if ( pResult != NULL ) {
-		*pResult = 0u;
+	xuiInternalOperationEnter(context);
+	if ( type == XUI_EVENT_KEY_UP ) context->iInputModifiers = __xuiInputNormalizeModifiers(modifiers);
+	else xuiInternalCaretBlinkReset(context);
+	xui_event_t event;
+	int flags = 0;
+	__xuiInputInitEvent(&event, type, context->pFocusWidget, NULL, context);
+	event.iKey = key;
+	event.iCodepoint = codepoint;
+	int status = __xuiInputDispatchEventWithFlags(context, &event, &flags);
+	if ( status == XUI_OK && result ) {
+		if ( flags & XUI_EVENT_DISPATCH_STOP ) *result |= XUI_INPUT_RESULT_CONSUMED;
+		if ( event.pTarget != context->pFocusWidget ) *result |= XUI_INPUT_RESULT_FOCUS_CHANGED;
 	}
-	if ( !xuiInternalContextIsValid(pContext) || (iKey < 0) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	iModifiers = __xuiInputNormalizeModifiers(iModifiers);
-	pContext->iInputModifiers = iModifiers;
-	__xuiInputInitEvent(&tEvent, XUI_EVENT_KEY_UP, pContext->pFocusWidget, NULL, pContext);
-	tEvent.iKey = iKey;
-	tEvent.iModifiers = iModifiers;
-	iFlags = 0;
-	iRet = __xuiInputDispatchEventWithFlags(pContext, &tEvent, &iFlags);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( (iFlags & XUI_EVENT_DISPATCH_STOP) != 0 && pResult != NULL ) {
-		*pResult |= XUI_INPUT_RESULT_CONSUMED;
-	}
-	return XUI_OK;
+	xuiInternalOperationLeave(context);
+	return status;
 }
 
 XUI_API int xuiInputKeyUpEx(xui_context pContext, int iKey, uint32_t iModifiers, uint32_t* pResult)
 {
-	int iRet;
-	xuiInternalOperationEnter(pContext);
-	iRet = __xuiInputKeyUpExOperation(pContext, iKey, iModifiers, pResult);
-	xuiInternalOperationLeave(pContext);
-	return iRet;
+	return __xuiInputDispatchKeyUpOrText(pContext, XUI_EVENT_KEY_UP, iKey, iModifiers, 0, pResult);
 }
 
 XUI_API int xuiInputKeyUp(xui_context pContext, int iKey, uint32_t iModifiers)
@@ -2311,37 +2298,9 @@ XUI_API int xuiInputKeyUp(xui_context pContext, int iKey, uint32_t iModifiers)
 	return xuiInputKeyUpEx(pContext, iKey, iModifiers, NULL);
 }
 
-static int __xuiInputTextExOperation(xui_context pContext, uint32_t iCodepoint, uint32_t* pResult)
-{
-	xui_event_t tEvent;
-	int iFlags;
-	int iRet;
-
-	if ( pResult != NULL ) {
-		*pResult = 0u;
-	}
-	if ( !xuiInternalContextIsValid(pContext) || !__xuiInputCodepointValid(iCodepoint) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	xuiInternalCaretBlinkReset(pContext);
-	__xuiInputInitEvent(&tEvent, XUI_EVENT_TEXT, pContext->pFocusWidget, NULL, pContext);
-	tEvent.iCodepoint = iCodepoint;
-	iFlags = 0;
-	iRet = __xuiInputDispatchEventWithFlags(pContext, &tEvent, &iFlags);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( (iFlags & XUI_EVENT_DISPATCH_STOP) != 0 && pResult != NULL ) {
-		*pResult |= XUI_INPUT_RESULT_CONSUMED;
-	}
-	return XUI_OK;
-}
-
 XUI_API int xuiInputTextEx(xui_context pContext, uint32_t iCodepoint, uint32_t* pResult)
 {
-	int iRet;
-	xuiInternalOperationEnter(pContext);
-	iRet = __xuiInputTextExOperation(pContext, iCodepoint, pResult);
-	xuiInternalOperationLeave(pContext);
-	return iRet;
+	return __xuiInputDispatchKeyUpOrText(pContext, XUI_EVENT_TEXT, 0, 0, iCodepoint, pResult);
 }
 
 XUI_API int xuiInputText(xui_context pContext, uint32_t iCodepoint)

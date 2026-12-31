@@ -79,7 +79,13 @@ static int watch_option(fixture_t* p, int i)
 
 static int key(fixture_t* p, int iKey, int bDown)
 {
-	int iRet = bDown ? xuiInputKeyDown(p->pContext, iKey, 0) : xuiInputKeyUp(p->pContext, iKey, 0);
+	const char* sCase = "radio key result";
+	xui_widget before = xuiGetFocusWidget(p->pContext);
+	uint32_t result = 0;
+	int iRet = bDown ? xuiInputKeyDownEx(p->pContext, iKey, 0, &result) :
+		xuiInputKeyUpEx(p->pContext, iKey, 0, &result);
+	CHECK(((result & XUI_INPUT_RESULT_FOCUS_CHANGED) != 0) ==
+		(before != xuiGetFocusWidget(p->pContext)), "report focus moves including arrow navigation");
 	return iRet == XUI_OK ? xuiDispatchPendingEvents(p->pContext) : iRet;
 }
 
