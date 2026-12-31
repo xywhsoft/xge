@@ -249,6 +249,7 @@ static void resetWheelValue(xui_widget widget, float value, void* user)
 	++*calls;
 	if (value == 95) xuiScrollBarSetValue(widget, 100);
 	else if (value == 5) xuiSliderSetValue(widget, 0);
+	else if (value == 7) xuiNumericInputSetValue(widget, 0);
 	else *calls = -1;
 }
 
@@ -262,27 +263,30 @@ static void resetWheelRange(xui_widget widget, float start, float end, void* use
 
 static int checkWheelControls(xui_context context, xui_widget frame)
 {
-	xui_widget child[3];
-	int calls[3] = {0}, iFailed = 0;
+	xui_widget child[4];
+	int calls[4] = {0}, iFailed = 0;
+	xui_numeric_input_desc_t numeric = {.iSize=sizeof(numeric), .fMax=100, .fStep=7};
 	xui_slider_desc_t slider = {.iSize=sizeof(slider), .fMax=100, .fStep=5};
 	xui_range_slider_desc_t range = {.iSize=sizeof(range), .fMax=100, .fStep=5,
 		.fStart=25, .fEnd=75, .fMaxInterval=50};
 	xui_scrollbar_desc_t bar = {.iSize=sizeof(bar), .fMax=100, .fValue=100, .fSmallStep=5};
 	XUI_TEST_CHECK(xuiSliderCreate(context, &child[0], &slider) == XUI_OK &&
 		xuiRangeSliderCreate(context, &child[1], &range) == XUI_OK &&
-		xuiScrollBarCreate(context, &child[2], &bar) == XUI_OK, "nested wheel controls");
-	for (int i = 0; i < 3; ++i) {
+		xuiScrollBarCreate(context, &child[2], &bar) == XUI_OK &&
+		xuiNumericInputCreate(context, &child[3], &numeric) == XUI_OK, "nested wheel controls");
+	for (int i = 0; i < 4; ++i) {
 		XUI_TEST_CHECK(xuiWidgetAddChild(xuiScrollFrameGetViewportWidget(frame), child[i]) == XUI_OK &&
 			xuiWidgetSetRect(child[i], (xui_rect_t){4, 4 + 26*i, 96, 22}) == XUI_OK, "wheel child");
 	}
 	XUI_TEST_CHECK(xuiLayout(context) == XUI_OK &&
 		xuiSliderSetChange(child[0], resetWheelValue, &calls[0]) == XUI_OK &&
 		xuiRangeSliderSetChange(child[1], resetWheelRange, &calls[1]) == XUI_OK &&
-		xuiScrollBarSetChange(child[2], resetWheelValue, &calls[2]) == XUI_OK, "wheel callbacks");
+		xuiScrollBarSetChange(child[2], resetWheelValue, &calls[2]) == XUI_OK &&
+		xuiNumericInputSetChange(child[3], resetWheelValue, &calls[3]) == XUI_OK, "wheel callbacks");
 
 	/* An interval limit blocks a thumb just like a numeric endpoint. A callback
 	 * that restores the previous value must not send the same notch to the parent. */
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < 4; ++i) {
 		for (int consumed = 0; consumed <= 1; ++consumed) {
 			float offset;
 			XUI_TEST_CHECK(xuiScrollFrameSetOffset(frame, 0, 20) == XUI_OK, "reset scroll");

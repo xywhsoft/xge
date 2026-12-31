@@ -135,6 +135,7 @@ typedef struct xui_numeric_input_format_probe_t {
 	size_t iRefs;
 	int iCalls;
 	int iCallRefs;
+	float fLast;
 	int iReentry;
 } xui_numeric_input_format_probe_t;
 
@@ -169,6 +170,7 @@ static xstrview __xuiNumericInputOwnedFormat(float fValue, void* pUser)
 	xui_numeric_input_format_probe_t* pProbe = pUser;
 	pProbe->iCalls++;
 	pProbe->iCallRefs = pProbe->iRefs;
+	pProbe->fLast = fValue;
 	pProbe->iReentry = xuiNumericInputSetValue(pProbe->pWidget, fValue);
 	if ( pProbe->iBytes == 0 ) return (xstrview){0};
 	char* sOutput = xrtMalloc(pProbe->iBytes);
@@ -229,6 +231,10 @@ static bool __xuiNumericInputCheckOwnedFormatter(xui_context pContext, const xui
 	iRet = xuiNumericInputSetValue(pWidget, fBefore + 2);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && xuiNumericInputGetValue(pWidget) == fBefore &&
 		strcmp(xuiNumericInputGetText(pWidget), "7.00") == 0, "embedded NUL rolls back a value change");
+	XUI_TEST_CHECK(xuiNumericInputSetText(pWidget, "4") == XUI_OK &&
+		xuiNumericInputStep(pWidget, 1) == XUI_ERROR_INVALID_ARGUMENT && tProbe.fLast == 5 &&
+		xuiNumericInputGetValue(pWidget) == fBefore && strcmp(xuiNumericInputGetText(pWidget), "4") == 0,
+		"rejected step preserves the committed number and pending draft");
 	tProbe.iBytes = 0;
 	iRet = xuiNumericInputSetValue(pWidget, fBefore);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiNumericInputGetText(pWidget)[0] == 0, "empty text remains meaningful");
@@ -398,6 +404,21 @@ static int __xuiNumericInputCheckStepPrecision(xui_context pContext, xui_widget 
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiNumericInputGetValue(pWidget) == 2.125f &&
 		tChange.iCount == 7 && iFormats == 2 && xuiNumericInputGetChangeCount(pWidget) == iChanges,
 		"steps clamped to the current value do not reformat or notify");
+
+	/* The draft is a starting point, not an independently committed value. */
+	XUI_TEST_CHECK(xuiNumericInputSetStep(pWidget, 0.125f) == XUI_OK &&
+		xuiNumericInputSetText(pWidget, "1.75") == XUI_OK &&
+		__xuiNumericInputDispatchKey(pContext, XUI_KEY_UP, 0) == XUI_OK &&
+		tChange.iCount == 8 && tChange.fValue == 1.875f && iFormats == 3 &&
+		xuiNumericInputGetChangeCount(pWidget) == iChanges + 1, "key step publishes only the final value");
+	XUI_TEST_CHECK(xuiNumericInputSetText(pWidget, "99") == XUI_OK &&
+		xuiNumericInputStep(pWidget, 1) == XUI_OK && tChange.iCount == 9 && tChange.fValue == 2.125f &&
+		iFormats == 4 && xuiNumericInputGetChangeCount(pWidget) == iChanges + 2,
+		"draft reaching the limit still notifies once");
+	XUI_TEST_CHECK(xuiNumericInputSetText(pWidget, "2") == XUI_OK &&
+		xuiNumericInputStep(pWidget, 1) == XUI_OK && tChange.iCount == 9 && iFormats == 5 &&
+		strcmp(xuiNumericInputGetText(pWidget), "units") == 0 &&
+		xuiNumericInputGetChangeCount(pWidget) == iChanges + 2, "net zero step restores display silently");
 
 cleanup:
 	if ( pWidget != NULL ) xuiWidgetDestroy(pWidget);

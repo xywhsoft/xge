@@ -141,18 +141,6 @@ static float __xuiNumericInputMaxFloat(float fA, float fB)
 	return (fA > fB) ? fA : fB;
 }
 
-static float __xuiNumericInputAbsFloat(float fValue)
-{
-	return (fValue < 0.0f) ? -fValue : fValue;
-}
-
-static float __xuiNumericInputClampFloat(float fValue, float fMin, float fMax)
-{
-	if ( fValue < fMin ) return fMin;
-	if ( fValue > fMax ) return fMax;
-	return fValue;
-}
-
 static double __xuiNumericInputEffectiveMin(const xui_numeric_input_data_t* pData)
 {
 	return (pData != NULL && pData->bInteger) ? ceil(pData->fMin) : ((pData != NULL) ? pData->fMin : 0.0);
@@ -163,9 +151,14 @@ static double __xuiNumericInputEffectiveMax(const xui_numeric_input_data_t* pDat
 	return (pData != NULL && pData->bInteger) ? floor(pData->fMax) : ((pData != NULL) ? pData->fMax : 0.0);
 }
 
-static float __xuiNumericInputRoundFloat(float fValue)
+/* Integer drafts and spinner steps remain exact beyond binary32's 24-bit precision. */
+static double __xuiNumericInputNormalizeValue(const xui_numeric_input_data_t* pData, double fValue)
 {
-	return roundf(fValue);
+	if ( pData->bInteger ) fValue = round(fValue);
+	else if ( fabs(fValue) <= FLT_MAX ) fValue = (float)fValue;
+	double fMin = __xuiNumericInputEffectiveMin(pData);
+	double fMax = __xuiNumericInputEffectiveMax(pData);
+	return fValue < fMin ? fMin : fValue > fMax ? fMax : fValue;
 }
 
 static int __xuiNumericInputAlpha(uint32_t iColor)
@@ -504,7 +497,7 @@ static int __xuiNumericInputSetErrorInternal(xui_widget pWidget, xui_numeric_inp
 	return XUI_OK;
 }
 
-static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_input_data_t* pData, double fValue, int bNotify)
+static int __xuiNumericInputWriteValue(xui_widget pWidget, xui_numeric_input_data_t* pData, double fValue, int bNotify)
 {
 	int bChanged;
 	xui_numeric_input_change_proc onChange;
@@ -517,9 +510,6 @@ static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_inp
 	}
 	if ( pData->bFormatting ) return XUI_ERROR_BUSY;
 	pContext = xuiWidgetGetContext(pWidget);
-	/* Integer drafts and spinner steps must remain exact beyond binary32's 24-bit precision. */
-	fValue = pData->bInteger ? round(fValue) : (float)fValue;
-	fValue = fmin(fmax(fValue, __xuiNumericInputEffectiveMin(pData)), __xuiNumericInputEffectiveMax(pData));
 	bChanged = (pData->fValue != fValue);
 	iRevision = pData->iWriteRevision;
 	/* Keep the previous number observable until both the formatter and editor
@@ -549,6 +539,11 @@ static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_inp
 	onChange = pData->onChange;
 	if ( bChanged && bNotify && onChange != NULL ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_numeric_input_change_proc, pData->pChangeUser, pWidget, fValue);
 	return XUI_OK;
+}
+
+static int __xuiNumericInputSetValueInternal(xui_widget pWidget, xui_numeric_input_data_t* pData, double fValue, int bNotify)
+{
+	return __xuiNumericInputWriteValue(pWidget, pData, __xuiNumericInputNormalizeValue(pData, fValue), bNotify);
 }
 
 static int __xuiNumericInputDecimalSyntax(const char* sText)
@@ -607,28 +602,6 @@ static int __xuiNumericInputParseText(const char* sText, double* pValue)
 	}
 	*pValue = fValue;
 	return 1;
-}
-
-static int __xuiNumericInputCommitInternal(xui_widget pWidget, xui_numeric_input_data_t* pData, int bNotify)
-{
-	const char* sText;
-	double fValue;
-
-	if ( (pWidget == NULL) || (pData == NULL) || (pData->pInput == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->bFormatting ) return XUI_ERROR_BUSY;
-	sText = xuiInputGetText(pData->pInput);
-	/* The edit count catches retyping; the text also catches silent writes to the child. */
-	if ( pData->bHasDisplayText &&
-	     pData->iDisplayChangeCount == xuiInputGetChangeCount(pData->pInput) &&
-	     strcmp(sText, pData->sDisplayText) == 0 ) {
-		return __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
-	}
-	if ( !__xuiNumericInputParseText(sText, &fValue) ) {
-		return __xuiNumericInputSetErrorInternal(pWidget, pData, 1);
-	}
-	return __xuiNumericInputSetValueInternal(pWidget, pData, fValue, bNotify);
 }
 
 static int __xuiNumericInputCanUserChange(xui_widget pWidget, const xui_numeric_input_data_t* pData)
@@ -718,34 +691,29 @@ static int __xuiNumericInputButtonEnabledData(const xui_numeric_input_data_t* pD
 	return 0;
 }
 
-static int __xuiNumericInputStepInternal(xui_widget pWidget, xui_numeric_input_data_t* pData, int iDirection, int bNotify)
+/* A step commits the draft and the delta together. Never publish or format
+ * an intermediate value that a failed final write would leave behind. */
+static int __xuiNumericInputCommitInternal(xui_widget pWidget, xui_numeric_input_data_t* pData, int iDirection)
 {
-	xui_context pContext;
-	double fNext;
-	double fMin;
-	double fMax;
-	int iRet;
+	if ( pData->pInput == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->bFormatting ) return XUI_ERROR_BUSY;
+	if ( iDirection && !__xuiNumericInputCanUserChange(pWidget, pData) ) return XUI_OK;
 
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	/* The edit count catches retyping, the text catches silent writes to the child. */
+	const char* sText = xuiInputGetText(pData->pInput);
+	bool bClean = pData->bHasDisplayText && pData->iDisplayChangeCount == xuiInputGetChangeCount(pData->pInput) &&
+		strcmp(sText, pData->sDisplayText) == 0;
+	double fValue = pData->fValue;
+	if ( !bClean ) {
+		if ( !__xuiNumericInputParseText(sText, &fValue) ) return __xuiNumericInputSetErrorInternal(pWidget, pData, 1);
+		fValue = __xuiNumericInputNormalizeValue(pData, fValue);
 	}
-	if ( !__xuiNumericInputCanUserChange(pWidget, pData) || (iDirection == 0) ) {
-		return XUI_OK;
+	if ( iDirection ) {
+		fValue += iDirection > 0 ? pData->fStep : -pData->fStep;
+		fValue = __xuiNumericInputNormalizeValue(pData, fValue);
 	}
-	pContext = xuiWidgetGetContext(pWidget);
-	iRet = __xuiNumericInputCommitInternal(pWidget, pData, 0);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-	if ( pData->bError ) {
-		return XUI_OK;
-	}
-	fMin = __xuiNumericInputEffectiveMin(pData);
-	fMax = __xuiNumericInputEffectiveMax(pData);
-	fNext = (double)pData->fValue + ((iDirection > 0) ? (double)pData->fStep : -(double)pData->fStep);
-	if ( fNext < (double)fMin ) fNext = (double)fMin;
-	if ( fNext > (double)fMax ) fNext = (double)fMax;
-	if ( (pData->bInteger ? fNext : (float)fNext) == pData->fValue ) return XUI_OK;
-	return __xuiNumericInputSetValueInternal(pWidget, pData, fNext, bNotify);
+	if ( bClean && fValue == pData->fValue ) return __xuiNumericInputSetErrorInternal(pWidget, pData, 0);
+	return __xuiNumericInputWriteValue(pWidget, pData, fValue, 1);
 }
 
 static int __xuiNumericInputCancelPointer(xui_widget pWidget,
@@ -889,7 +857,7 @@ static int __xuiNumericInputPointerUp(xui_widget pWidget, xui_numeric_input_data
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( bClick && iActive == iButton && __xuiNumericInputButtonEnabledData(pData, iActive) ) {
-		iRet = __xuiNumericInputStepInternal(pWidget, pData, (iActive == XUI_NUMERIC_INPUT_BUTTON_UP) ? 1 : -1, 1);
+		iRet = __xuiNumericInputCommitInternal(pWidget, pData, (iActive == XUI_NUMERIC_INPUT_BUTTON_UP) ? 1 : -1);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
 	}
@@ -926,7 +894,7 @@ static int __xuiNumericInputUpdate(xui_widget pWidget, float fDelta, void* pUser
 		--iBudget;
 		pData->fRepeatElapsed -= fDelay;
 		pData->bRepeatRunning = pData->bRepeatFired = 1;
-		int iRet = __xuiNumericInputStepInternal(pWidget, pData, iButton == XUI_NUMERIC_INPUT_BUTTON_UP ? 1 : -1, 1);
+		int iRet = __xuiNumericInputCommitInternal(pWidget, pData, iButton == XUI_NUMERIC_INPUT_BUTTON_UP ? 1 : -1);
 		if ( iRet != XUI_OK || !__xuiNumericInputAlive(pContext, pWidget, pData) ) return iRet;
 	}
 	return XUI_OK;
@@ -934,18 +902,16 @@ static int __xuiNumericInputUpdate(xui_widget pWidget, float fDelta, void* pUser
 
 static int __xuiNumericInputWheel(xui_widget pWidget, xui_numeric_input_data_t* pData, const xui_event_t* pEvent)
 {
-	float fDelta;
-	int iRet;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
+	float fDelta = fabsf(pEvent->fWheelY) >= fabsf(pEvent->fWheelX) ? pEvent->fWheelY : pEvent->fWheelX;
+	if ( !isfinite(fDelta) || fDelta == 0.0f ) return XUI_OK;
 
-	if ( !__xuiNumericInputCanUserChange(pWidget, pData) || (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE) ) {
-		return XUI_OK;
-	}
-	fDelta = (__xuiNumericInputAbsFloat(pEvent->fWheelY) >= __xuiNumericInputAbsFloat(pEvent->fWheelX)) ? pEvent->fWheelY : pEvent->fWheelX;
-	if ( !isfinite(fDelta) || fDelta == 0.0f ) {
-		return XUI_OK;
-	}
-	iRet = __xuiNumericInputStepInternal(pWidget, pData, (fDelta > 0.0f) ? 1 : -1, 1);
+	/* A callback can restore the old value. Only chain an unhandled wheel. */
+	xui_context pContext = pWidget->pContext;
+	uint64_t iRevision = pData->iWriteRevision;
+	int iRet = __xuiNumericInputCommitInternal(pWidget, pData, fDelta > 0.0f ? 1 : -1);
 	if ( iRet != XUI_OK ) return iRet;
+	if ( __xuiNumericInputAlive(pContext, pWidget, pData) && pData->iWriteRevision == iRevision ) return XUI_OK;
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
@@ -967,7 +933,7 @@ static int __xuiNumericInputPrepareEdit(xui_widget pWidget, xui_widget pSource,
 	if ( pData->bFormatting ) return XUI_ERROR_BUSY;
 	pContext = xuiWidgetGetContext(pWidget);
 	if ( iType == XUI_EDIT_EVENT_COMMIT ) {
-		return __xuiNumericInputCommitInternal(pWidget, pData, 1);
+		return __xuiNumericInputCommitInternal(pWidget, pData, 0);
 	}
 	if ( iType != XUI_EDIT_EVENT_CANCEL ) return XUI_OK;
 	iRet = __xuiNumericInputCancelPointer(pWidget, pData, 1);
@@ -1003,15 +969,10 @@ static int __xuiNumericInputKeyDown(xui_widget pWidget, xui_numeric_input_data_t
 	}
 	switch ( pEvent->iKey ) {
 	case XUI_KEY_UP:
-		iRet = __xuiNumericInputStepInternal(pWidget, pData, 1, 1);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_DOWN:
-		iRet = __xuiNumericInputStepInternal(pWidget, pData, -1, 1);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_ENTER:
-		iRet = __xuiNumericInputCommitInternal(pWidget, pData, 1);
+		iRet = __xuiNumericInputCommitInternal(pWidget, pData,
+			pEvent->iKey == XUI_KEY_UP ? 1 : pEvent->iKey == XUI_KEY_DOWN ? -1 : 0);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_KEY_ESCAPE:
@@ -1411,14 +1372,10 @@ static int __xuiNumericInputInit(xui_widget pWidget, void* pTypeData, const void
 	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
 	pData->fMin = fMin;
 	pData->fMax = fMax;
-	pData->fValue = __xuiNumericInputClampFloat(fValue, fMin, fMax);
 	pData->fStep = (pDesc != NULL && pDesc->fStep > 0.0f) ? pDesc->fStep : 1.0f;
 	pData->iPrecision = (pDesc != NULL && pDesc->iPrecision > 0) ? __xuiNumericInputPrecision(pDesc->iPrecision) : 3;
 	pData->bInteger = (pDesc != NULL && pDesc->bInteger != 0) ? 1 : 0;
-	if ( pData->bInteger ) {
-		pData->fValue = __xuiNumericInputClampFloat(__xuiNumericInputRoundFloat(pData->fValue),
-			ceilf(pData->fMin), floorf(pData->fMax));
-	}
+	pData->fValue = __xuiNumericInputNormalizeValue(pData, fValue);
 	pData->bReadonly = (pDesc != NULL && pDesc->bReadonly != 0) ? 1 : 0;
 	pData->bSpinnerVisible = (pDesc == NULL || pDesc->bSpinnerVisible >= 0) ? 1 : 0;
 	pData->fSpinnerWidth = (pDesc != NULL && pDesc->fSpinnerWidth > 0.0f) ? pDesc->fSpinnerWidth : 22.0f;
@@ -1536,8 +1493,8 @@ static int __xuiNumericInputAccessibleAction(xui_widget pWidget, int iAction, co
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_INCREMENT || iAction == XUI_ACCESSIBLE_ACTION_DECREMENT ) {
 		if ( !__xuiNumericInputCanUserChange(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
-		return __xuiNumericInputStepInternal(pWidget, pData,
-			iAction == XUI_ACCESSIBLE_ACTION_INCREMENT ? 1 : -1, 1);
+		return __xuiNumericInputCommitInternal(pWidget, pData,
+			iAction == XUI_ACCESSIBLE_ACTION_INCREMENT ? 1 : -1);
 	}
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) {
 		if ( !__xuiNumericInputCanUserChange(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
@@ -2197,7 +2154,7 @@ XUI_API int xuiNumericInputCommit(xui_widget pWidget)
 	xui_call_scope_t tScope = {0};
 	int iResult = xuiCallScopeBegin(pWidget->pContext, &tScope);
 	if ( iResult != XUI_OK ) return iResult;
-	iResult = __xuiNumericInputCommitInternal(pWidget, pData, 1);
+	iResult = __xuiNumericInputCommitInternal(pWidget, pData, 0);
 	return xuiInternalCallScopeEndRestored(&tScope, iResult, xrtTakeError());
 }
 
@@ -2209,7 +2166,7 @@ XUI_API int xuiNumericInputStep(xui_widget pWidget, int iDirection)
 	xui_call_scope_t tScope = {0};
 	int iResult = xuiCallScopeBegin(pWidget->pContext, &tScope);
 	if ( iResult != XUI_OK ) return iResult;
-	iResult = __xuiNumericInputStepInternal(pWidget, pData, iDirection, 1);
+	if ( iDirection ) iResult = __xuiNumericInputCommitInternal(pWidget, pData, iDirection);
 	return xuiInternalCallScopeEndRestored(&tScope, iResult, xrtTakeError());
 }
 
