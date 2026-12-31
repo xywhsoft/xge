@@ -711,7 +711,6 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	(void)pUser;
 	pData = __xuiPageGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	xuiLeafDirtyOtherStates(pWidget, iStateId);
 	__xuiPageResolve(pWidget, pData, &tResolved);
 	__xuiPageRefreshItems(pWidget, pData);
 	if ( pData->iItemCount <= 0 ) return XUI_OK;

@@ -724,6 +724,7 @@ XUI_API xui_widget_type xuiRangeSliderGetType(xui_context pContext)
 	if ( iRet != XUI_OK ) {
 		return NULL;
 	}
+	pType->bCachedInputStates = true;
 	pType->onTabEntry = __xuiRangeSliderTabEntry;
 	__xuiRangeSliderRegisterStyleProperties(pContext, pType);
 	return pType;

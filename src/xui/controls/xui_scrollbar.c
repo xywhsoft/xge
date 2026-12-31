@@ -1331,6 +1331,7 @@ XUI_API xui_widget_type xuiScrollBarGetType(xui_context pContext)
 	if ( iRet != XUI_OK ) {
 		return NULL;
 	}
+	pType->bCachedInputStates = true;
 	__xuiScrollBarRegisterStyleProperties(pContext, pType);
 	pType->pAccessibleAdapter = &g_xuiScrollBarAccessible;
 	return pType;

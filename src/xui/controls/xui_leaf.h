@@ -55,17 +55,6 @@ static inline int xuiLeafDirty(xui_widget widget)
 	return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-/* A lazy paint consumes the widget-wide cache flag. A previously drawn
- * state can become current again with only a render request. */
-static inline void xuiLeafDirtyOtherStates(xui_widget widget, uint32_t state)
-{
-	if ( widget->tCachePolicy.iFlags & XUI_CACHE_UPDATE_ALL_STATES ) return;
-	for ( int i = 0; i < widget->iCacheCount; ++i ) {
-		if ( widget->pCacheSlots[i].iStateId != state )
-			widget->pCacheSlots[i].iFlags |= XUI_WIDGET_DIRTY_CACHE;
-	}
-}
-
 static inline bool xuiLeafHasAncestorPainter(xui_widget pWidget)
 {
 	/* A subtree-cache painter can also use this control's raw value or range. */

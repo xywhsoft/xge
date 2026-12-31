@@ -184,7 +184,6 @@ static inline xui_slider_paint_t xuiSliderCommonPaint(xui_widget w, bool range,
 	const xui_slider_colors_t* colors, uint32_t state)
 {
 	xui_slider_paint_t paint = {0};
-	xuiLeafDirtyOtherStates(w, state);
 	paint.iBorder = xuiLeafColor(w, range ? "rangeslider.knob.border_color" : "slider.knob.border_color",
 		colors->iKnobBorderColor);
 	if ( state & XUI_WIDGET_STATE_DISABLED ) {

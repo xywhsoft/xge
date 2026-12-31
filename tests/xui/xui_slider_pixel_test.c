@@ -381,6 +381,22 @@ static void check_value_paint(pixel_fixture_t* f, xui_widget w, int range)
 	PIXEL_CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiUpdate(c, 0) == XUI_OK);
 }
 
+static void check_hover_cache(xui_context context, xui_widget widget)
+{
+	xui_rect_t rect = xuiWidgetGetWorldRect(widget);
+	xui_render_stats_t stats = {.iSize = sizeof(stats)};
+	for (int i = 0; i < 10; ++i) {
+		/* One explicit paint change must refresh each state once, including the inactive one. */
+		if (i == 6) PIXEL_CHECK(xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) == XUI_OK);
+		int inside = i % 2;
+		PIXEL_CHECK(xuiInputPointerMove(context, inside ? rect.fX + 10 : 2, rect.fY + 10, 0) == XUI_OK);
+		PIXEL_CHECK(xuiDispatchPendingEvents(context) == XUI_OK && xuiRenderPrepare(context) == XUI_OK);
+		PIXEL_CHECK(!!(xuiWidgetGetStateId(widget) & XUI_WIDGET_STATE_HOVER) == inside);
+		PIXEL_CHECK(xuiGetRenderStats(context, &stats) == XUI_OK);
+		if (i >= 2) PIXEL_CHECK(stats.iUpdatedCaches == (i == 6 || i == 7 ? 1 : 0));
+	}
+}
+
 static void check_slider_focus(xui_context c, xui_widget slider)
 {
 	PIXEL_CHECK(xuiSliderSetColors(slider, TRACK_COLOR, XUI_COLOR_WHITE, XUI_COLOR_WHITE,
@@ -470,6 +486,13 @@ int main(void)
 	PIXEL_CHECK(xuiRangeSliderGetFillRect(range).fX == 12 && xuiRangeSliderGetFillRect(range).fW == 1);
 	check_value_paint(&f, slider, 0);
 	check_value_paint(&f, range, 1);
+	check_hover_cache(f.context, slider);
+	check_hover_cache(f.context, range);
+	xui_widget bar;
+	PIXEL_CHECK(xuiScrollBarCreate(f.context, &bar, NULL) == XUI_OK && xuiWidgetAddChild(f.root, bar) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(bar, (xui_rect_t){10, 60, 20, 125}) == XUI_OK && xuiLayout(f.context) == XUI_OK);
+	check_hover_cache(f.context, bar);
+	xuiWidgetDestroy(bar);
 	check_slider_focus(f.context, slider);
 	check_range_focus(&f, slider, range);
 	PIXEL_CHECK(xuiSliderSetColors(slider, TRACK_COLOR, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE) == XUI_OK);
