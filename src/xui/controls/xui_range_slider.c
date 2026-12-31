@@ -257,7 +257,8 @@ static void __xuiRangeSliderPublishValues(xui_widget pWidget, xui_range_slider_d
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 }
 
-static int __xuiRangeSliderSetValuesInternal(xui_widget pWidget, xui_range_slider_data_t* pData, float fStart, float fEnd, int bNotify)
+static int __xuiRangeSliderSetValuesInternal(xui_widget pWidget, xui_range_slider_data_t* pData,
+	float fStart, float fEnd, int bNotify, bool* changed)
 {
 	xui_range_slider_change_proc onChange;
 	void* pChangeUser;
@@ -275,6 +276,7 @@ static int __xuiRangeSliderSetValuesInternal(xui_widget pWidget, xui_range_slide
 		__xuiRangeSliderRateFromValue(pData, pData->fStart), __xuiRangeSliderRateFromValue(pData, fStart),
 		__xuiRangeSliderRateFromValue(pData, pData->fEnd), __xuiRangeSliderRateFromValue(pData, fEnd));
 	if ( iRet != XUI_OK ) return iRet;
+	if ( changed ) *changed = true;
 	__xuiRangeSliderPublishValues(pWidget, pData, fStart, fEnd);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
 	onChange = pData->onChange;
@@ -304,7 +306,8 @@ static void __xuiRangeSliderThumbBounds(const xui_range_slider_data_t* pData,
 	}
 }
 
-static int __xuiRangeSliderSetThumbValueInternal(xui_widget pWidget, xui_range_slider_data_t* pData, int iThumb, float fValue, int bNotify)
+static int __xuiRangeSliderSetThumbValueInternal(xui_widget pWidget, xui_range_slider_data_t* pData,
+	int iThumb, float fValue, bool* changed)
 {
 	double fLower, fUpper;
 	if ( !pWidget || !pData || !isfinite(fValue) ||
@@ -314,70 +317,26 @@ static int __xuiRangeSliderSetThumbValueInternal(xui_widget pWidget, xui_range_s
 	fValue = xuiSliderCommonClamp(fValue, (float)fLower, (float)fUpper);
 	return __xuiRangeSliderSetValuesInternal(pWidget, pData,
 		iThumb == XUI_RANGE_SLIDER_THUMB_START ? fValue : pData->fStart,
-		iThumb == XUI_RANGE_SLIDER_THUMB_END ? fValue : pData->fEnd, bNotify);
+		iThumb == XUI_RANGE_SLIDER_THUMB_END ? fValue : pData->fEnd, 1, changed);
 }
 
-static int __xuiRangeSliderWheel(xui_widget pWidget, xui_range_slider_data_t* pData, const xui_event_t* pEvent)
+static int __xuiRangeSliderAdjust(xui_widget w, xui_range_slider_data_t* data, const xui_event_t* event)
 {
-	float fDelta;
-	int iThumb;
-	int iRet;
-
-	if ( !xuiSliderCommonCanInteract(pWidget) ) {
+	if ( !xuiSliderCommonCanInteract(w) ) return XUI_OK;
+	const int thumb = data->iActiveThumb;
+	if ( event->iType == XUI_EVENT_KEY_DOWN && event->iKey == XUI_KEY_TAB ) {
+		if ( event->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT) ) return XUI_OK;
+		int next = event->iModifiers & XUI_MOD_SHIFT ? XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END;
+		if ( next == thumb ) return XUI_OK;
+		int status = __xuiRangeSliderSetActiveThumb(w, data, next);
+		return status == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : status;
+	}
+	float value = thumb == XUI_RANGE_SLIDER_THUMB_START ? data->fStart : data->fEnd;
+	if ( !xuiSliderCommonInputValue(event, data->fMin, data->fMax, data->fStep, data->fPageStep, &value) )
 		return XUI_OK;
-	}
-	fDelta = (xuiSliderCommonAbs(pEvent->fWheelY) >= xuiSliderCommonAbs(pEvent->fWheelX)) ? pEvent->fWheelY : pEvent->fWheelX;
-	if ( !isfinite(fDelta) || fDelta == 0.0f ) {
-		return XUI_OK;
-	}
-	iThumb = pData->iActiveThumb;
-	if ( iThumb == XUI_RANGE_SLIDER_THUMB_NONE ) {
-		float offset;
-		int hit;
-		iThumb = __xuiRangeSliderGrabInfo(pWidget, pData, pEvent, &offset, &hit);
-	}
-	iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, iThumb);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiRangeSliderSetThumbValueInternal(pWidget, pData, iThumb,
-		xuiSliderCommonStepValue(
-			iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fStart : pData->fEnd,
-			pData->fMin, pData->fMax,
-			(double)fDelta * (double)__xuiRangeSliderSmallStep(pData)), 1);
-	if ( iRet != XUI_OK ) return iRet;
-	return XUI_EVENT_DISPATCH_STOP;
-}
-
-static int __xuiRangeSliderKeyDown(xui_widget pWidget, xui_range_slider_data_t* pData, const xui_event_t* pEvent)
-{
-	int iThumb;
-	int iRet;
-	float fValue;
-
-	if ( !xuiSliderCommonCanInteract(pWidget) ) {
-		return XUI_OK;
-	}
-	iThumb = (pData->iActiveThumb != XUI_RANGE_SLIDER_THUMB_NONE) ? pData->iActiveThumb : XUI_RANGE_SLIDER_THUMB_END;
-	fValue = (iThumb == XUI_RANGE_SLIDER_THUMB_START) ? pData->fStart : pData->fEnd;
-	switch ( pEvent->iKey ) {
-	case XUI_KEY_TAB:
-		if ( (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT)) != 0u ) return XUI_OK;
-		if ( (pEvent->iModifiers & XUI_MOD_SHIFT) != 0u ) {
-			if ( pData->iActiveThumb != XUI_RANGE_SLIDER_THUMB_END ) return XUI_OK;
-			iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, XUI_RANGE_SLIDER_THUMB_START);
-		} else {
-			if ( pData->iActiveThumb != XUI_RANGE_SLIDER_THUMB_START ) return XUI_OK;
-			iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, XUI_RANGE_SLIDER_THUMB_END);
-		}
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	default:
-		if ( !xuiSliderCommonKeyValue(pEvent->iKey, pData->fMin, pData->fMax,
-		     pData->fStep, pData->fPageStep, &fValue) ) return XUI_OK;
-	}
-	iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, iThumb);
-	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiRangeSliderSetThumbValueInternal(pWidget, pData, iThumb, fValue, 1);
-	if ( iRet != XUI_OK ) return iRet;
+	bool changed = false;
+	int status = __xuiRangeSliderSetThumbValueInternal(w, data, thumb, value, &changed);
+	if ( status != XUI_OK || (!changed && event->iType == XUI_EVENT_POINTER_WHEEL) ) return status;
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
@@ -387,9 +346,9 @@ static int __xuiRangeSliderEvent(xui_widget w, const xui_event_t* event, void* u
 	xui_range_slider_data_t* data = __xuiRangeSliderGetData(w);
 	if ( !data || !event ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( event->pTarget != w ) return XUI_OK;
-	if ( event->iType == XUI_EVENT_POINTER_WHEEL ) return __xuiRangeSliderWheel(w, data, event);
-	if ( event->iType == XUI_EVENT_KEY_DOWN && event->iKey != XUI_KEY_ESCAPE )
-		return __xuiRangeSliderKeyDown(w, data, event);
+	if ( event->iType == XUI_EVENT_POINTER_WHEEL ||
+	     (event->iType == XUI_EVENT_KEY_DOWN && event->iKey != XUI_KEY_ESCAPE) )
+		return __xuiRangeSliderAdjust(w, data, event);
 
 	xui_slider_drag_t* drag = &data->tDrag;
 	bool project;
@@ -415,7 +374,7 @@ static int __xuiRangeSliderEvent(xui_widget w, const xui_event_t* event, void* u
 	/* Release before notifying. A callback can start a separate grab. */
 	bool up = event->iType == XUI_EVENT_POINTER_UP;
 	if ( up && (status = xuiSliderCommonCancel(w, drag)) != XUI_OK ) return status;
-	status = __xuiRangeSliderSetThumbValueInternal(w, data, thumb, value, 1);
+	status = __xuiRangeSliderSetThumbValueInternal(w, data, thumb, value, NULL);
 	if ( up ) return status == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : status;
 	return xuiSliderCommonAfterChange(w, drag, status);
 }
@@ -638,7 +597,7 @@ static int __xuiRangeSliderAccessibleAction(xui_widget pWidget, uint64_t iNodeId
 	}
 	iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, iThumb);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiRangeSliderSetThumbValueInternal(pWidget, pData, iThumb, (float)fValue, 1);
+	return __xuiRangeSliderSetThumbValueInternal(pWidget, pData, iThumb, (float)fValue, NULL);
 }
 
 static int __xuiRangeSliderInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)
@@ -851,7 +810,7 @@ XUI_API int xuiRangeSliderSetValues(xui_widget pWidget, float fStart, float fEnd
 {
 	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
 	if ( pData == NULL || !isfinite(fStart) || !isfinite(fEnd) ) return XUI_ERROR_INVALID_ARGUMENT;
-	return __xuiRangeSliderSetValuesInternal(pWidget, pData, fStart, fEnd, 0);
+	return __xuiRangeSliderSetValuesInternal(pWidget, pData, fStart, fEnd, 0, NULL);
 }
 
 XUI_API int xuiRangeSliderGetValues(xui_widget pWidget, float* pStart, float* pEnd)

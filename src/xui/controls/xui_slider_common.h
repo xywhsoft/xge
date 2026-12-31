@@ -94,11 +94,6 @@ static inline float xuiSliderCommonClamp(float fValue, float fMin, float fMax)
 	return fValue;
 }
 
-static inline float xuiSliderCommonAbs(float fValue)
-{
-	return (fValue < 0.0f) ? -fValue : fValue;
-}
-
 static inline float xuiSliderCommonMin(float fA, float fB)
 {
 	return (fA < fB) ? fA : fB;
@@ -298,9 +293,18 @@ static XUI_NOINLINE float xuiSliderCommonStepValue(float fValue, float fMin,
 	return fValue;
 }
 
-/* Range sliders clamp the result again to the active thumb's interval. */
-static inline bool xuiSliderCommonKeyValue(int key, float min, float max, float step, float page, float* value)
+/* A wheel notch can chain to a scrolling ancestor. Directional keys belong
+ * to the focused slider even at its limit. */
+static inline bool xuiSliderCommonInputValue(const xui_event_t* event, float min, float max,
+	float step, float page, float* value)
 {
+	if ( event->iType == XUI_EVENT_POINTER_WHEEL ) {
+		float delta = fabsf(event->fWheelY) >= fabsf(event->fWheelX) ? event->fWheelY : event->fWheelX;
+		if ( !isfinite(delta) || delta == 0.0f ) return false;
+		*value = xuiSliderCommonStepValue(*value, min, max, (double)delta * xuiSliderCommonStep(min, max, step, 0.01));
+		return true;
+	}
+	int key = event->iKey;
 	switch ( key ) {
 	case XUI_KEY_HOME: *value = min; return true;
 	case XUI_KEY_END: *value = max; return true;

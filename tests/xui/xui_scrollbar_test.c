@@ -764,6 +764,14 @@ int main(void)
 		xuiScrollBarSetSteps(pBar, 0.25f, 1) == XUI_OK &&
 		xuiWidgetPerformAccessibleAction(pBar, 1, XUI_ACCESSIBLE_ACTION_DECREMENT, NULL) == XUI_OK &&
 		xuiScrollBarGetValue(pBar) == -16777218.0f, "small decrement reaches the next representable value");
+	/* Auto steps must not round to zero or jump to the far end of a tiny range. */
+	const float tiny = nextafterf(0.0f, 1.0f);
+	for (int i = 0; i < 2; ++i) {
+		XUI_TEST_CHECK(xuiScrollBarSetRange(pBar, 0, 4*tiny, i ? tiny : 0) == XUI_OK &&
+			xuiScrollBarSetSteps(pBar, 0, 0) == XUI_OK && xuiScrollBarSetValue(pBar, 0) == XUI_OK &&
+			xuiWidgetPerformAccessibleAction(pBar, 1, XUI_ACCESSIBLE_ACTION_INCREMENT, NULL) == XUI_OK &&
+			xuiScrollBarGetValue(pBar) == tiny, "default step advances one representable value");
+	}
 	iRet = xuiScrollBarSetRange(pBar, FLT_MAX, FLT_MAX, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "normalize maximum equal range");
 	iRet = xuiScrollBarGetRange(pBar, &fMin, &fMax, &fPage);

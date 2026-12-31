@@ -156,33 +156,16 @@ static double __xuiScrollBarRange(const xui_scrollbar_data_t* pData)
 	return (pData->fMax > pData->fMin) ? ((double)pData->fMax - (double)pData->fMin) : 0.0;
 }
 
-static float __xuiScrollBarSmallStep(const xui_scrollbar_data_t* pData)
+static float __xuiScrollBarSmallStep(const xui_scrollbar_data_t* data)
 {
-	double fRange;
-	double fStep;
-
-	if ( pData == NULL ) {
-		return 1.0f;
-	}
-	if ( pData->fSmallStep > 0.0f ) {
-		return pData->fSmallStep;
-	}
-	fRange = __xuiScrollBarRange(pData);
-	if ( pData->fPage > 0.0f ) {
-		fStep = pData->fPage * 0.10f;
-	} else if ( fRange > 0.0f ) {
-		fStep = fRange * 0.05f;
-	} else {
-		fStep = 1.0f;
-	}
-	if ( (fRange >= 1.0f) && (fStep < 1.0f) ) {
-		fStep = 1.0f;
-	}
-	if ( (fRange > 0.0f) && (fStep > fRange) ) {
-		fStep = fRange;
-	}
-	if ( fStep > (double)FLT_MAX ) fStep = (double)FLT_MAX;
-	return (fStep > 0.0) ? (float)fStep : 1.0f;
+	if ( !data ) return 1.0f;
+	if ( data->fSmallStep > 0.0f ) return data->fSmallStep;
+	const double range = __xuiScrollBarRange(data);
+	double step = data->fPage > 0 ? data->fPage * 0.10f : range > 0 ? range * 0.05f : 1.0;
+	if ( range >= 1.0 && step < 1.0 ) step = 1.0;
+	if ( range > 0 && step > range ) step = range;
+	/* The page fraction or the final float cast can underflow on tiny ranges. */
+	return (float)step > 0.0f ? (float)step : nextafterf(0.0f, 1.0f);
 }
 
 static float __xuiScrollBarLargeStep(const xui_scrollbar_data_t* pData)
@@ -819,77 +802,48 @@ static int __xuiScrollBarPointerUp(xui_widget pWidget, xui_scrollbar_data_t* pDa
 	return bWasActive ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 }
 
-static int __xuiScrollBarWheel(xui_widget pWidget, xui_scrollbar_data_t* pData, const xui_event_t* pEvent)
+static int __xuiScrollBarAdjust(xui_widget w, xui_scrollbar_data_t* data, const xui_event_t* event)
 {
-	float fDelta;
-	float fOldValue;
-	float fStep;
-	int iRet;
-
-	if ( !xuiSliderCommonCanInteract(pWidget) ) {
-		return XUI_OK;
+	if ( !xuiSliderCommonCanInteract(w) || data->fMin == data->fMax ) return XUI_OK;
+	int status;
+	if ( event->iType == XUI_EVENT_POINTER_WHEEL ) {
+		float delta = data->iOrientation == XUI_ORIENTATION_HORIZONTAL && event->fWheelX != 0.0f ?
+			event->fWheelX : event->fWheelY;
+		if ( !isfinite(delta) || delta == 0.0f ) return XUI_OK;
+		float value = xuiSliderCommonStepValue(data->fValue, data->fMin, data->fMax,
+			-(double)delta * __xuiScrollBarSmallStep(data));
+		/* A callback may restore the old value or destroy the bar. */
+		if ( value == data->fValue ) return XUI_OK;
+		status = __xuiScrollBarSetValueInternal(w, data, value, XUI_SCROLLBAR_SET_ADJUST);
+	} else {
+		switch ( event->iKey ) {
+		case XUI_KEY_ESCAPE:
+			if ( !data->tOwner.bActive ) return XUI_OK;
+			__xuiScrollBarCancelDrag(w, data);
+			return XUI_EVENT_DISPATCH_STOP;
+		case XUI_KEY_HOME:
+		case XUI_KEY_END:
+			status = __xuiScrollBarSetValueInternal(w, data,
+				event->iKey == XUI_KEY_HOME ? data->fMin : data->fMax, XUI_SCROLLBAR_SET_ADJUST);
+			break;
+		case XUI_KEY_PAGE_UP:
+		case XUI_KEY_PAGE_DOWN:
+		case XUI_KEY_UP:
+		case XUI_KEY_LEFT:
+		case XUI_KEY_DOWN:
+		case XUI_KEY_RIGHT: {
+			int key = event->iKey;
+			float step = key == XUI_KEY_PAGE_UP || key == XUI_KEY_PAGE_DOWN ?
+				__xuiScrollBarLargeStep(data) : __xuiScrollBarSmallStep(data);
+			if ( key == XUI_KEY_PAGE_UP || key == XUI_KEY_UP || key == XUI_KEY_LEFT ) step = -step;
+			status = __xuiScrollBarStepValue(w, data, step, XUI_SCROLLBAR_SET_ADJUST);
+			break;
+		}
+		default:
+			return XUI_OK;
+		}
 	}
-	fDelta = pEvent->fWheelY;
-	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL && pEvent->fWheelX != 0.0f )
-		fDelta = pEvent->fWheelX;
-	if ( !isfinite(fDelta) || fDelta == 0.0f ) {
-		return XUI_OK;
-	}
-	fStep = __xuiScrollBarSmallStep(pData);
-	fOldValue = pData->fValue;
-	iRet = __xuiScrollBarStepValue(pWidget, pData,
-		-(double)fDelta * (double)fStep, XUI_SCROLLBAR_SET_ADJUST);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-	return (pData->fValue != fOldValue) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
-}
-
-static int __xuiScrollBarKeyDown(xui_widget pWidget, xui_scrollbar_data_t* pData, const xui_event_t* pEvent)
-{
-	float fStep;
-	int iRet;
-
-	if ( !xuiSliderCommonCanInteract(pWidget) ) {
-		return XUI_OK;
-	}
-	if ( pData->fMin == pData->fMax ) return XUI_OK;
-	switch ( pEvent->iKey ) {
-	case XUI_KEY_ESCAPE:
-		if ( !pData->tOwner.bActive ) return XUI_OK;
-		__xuiScrollBarCancelDrag(pWidget, pData);
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_HOME:
-		iRet = __xuiScrollBarSetValueInternal(pWidget, pData, pData->fMin, XUI_SCROLLBAR_SET_ADJUST);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_END:
-		iRet = __xuiScrollBarSetValueInternal(pWidget, pData, pData->fMax, XUI_SCROLLBAR_SET_ADJUST);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_PAGE_UP:
-		iRet = __xuiScrollBarStepValue(pWidget, pData, -__xuiScrollBarLargeStep(pData), XUI_SCROLLBAR_SET_ADJUST);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_PAGE_DOWN:
-		iRet = __xuiScrollBarStepValue(pWidget, pData, __xuiScrollBarLargeStep(pData), XUI_SCROLLBAR_SET_ADJUST);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_UP:
-	case XUI_KEY_LEFT:
-		fStep = -__xuiScrollBarSmallStep(pData);
-		iRet = __xuiScrollBarStepValue(pWidget, pData, fStep, XUI_SCROLLBAR_SET_ADJUST);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_DOWN:
-	case XUI_KEY_RIGHT:
-		fStep = __xuiScrollBarSmallStep(pData);
-		iRet = __xuiScrollBarStepValue(pWidget, pData, fStep, XUI_SCROLLBAR_SET_ADJUST);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	default:
-		break;
-	}
-	return XUI_OK;
+	return status == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : status;
 }
 
 static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -927,8 +881,9 @@ static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		}
 		break;
 	case XUI_EVENT_POINTER_WHEEL:
+	case XUI_EVENT_KEY_DOWN:
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		return __xuiScrollBarWheel(pWidget, pData, pEvent);
+		return __xuiScrollBarAdjust(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		/* A queued loss can arrive after another press has already captured this pointer. */
 		if ( xuiInternalPointerOwnerMatches(&pData->tOwner, pEvent) &&
@@ -943,9 +898,6 @@ static int __xuiScrollBarEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		if ( pEvent->pTarget == pWidget && pData->iPressFocusGeneration != pWidget->pContext->iFocusGeneration )
 			__xuiScrollBarCancelDrag(pWidget, pData);
 		return __xuiScrollBarSyncState(pWidget, pData);
-	case XUI_EVENT_KEY_DOWN:
-		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		return __xuiScrollBarKeyDown(pWidget, pData, pEvent);
 	case XUI_EVENT_BOUNDS_CHANGED:
 		if ( pEvent->pTarget == pWidget && pData->bDraggingThumb && __xuiScrollBarDragTrackChanged(pWidget, pData) )
 			__xuiScrollBarCancelDrag(pWidget, pData);

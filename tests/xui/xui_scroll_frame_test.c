@@ -243,6 +243,62 @@ static int __xuiScrollFrameDispatchWheel(xui_context pContext, float fX, float f
 	return xuiDispatchPendingEvents(pContext);
 }
 
+static void resetWheelValue(xui_widget widget, float value, void* user)
+{
+	int* calls = user;
+	++*calls;
+	if (value == 95) xuiScrollBarSetValue(widget, 100);
+	else if (value == 5) xuiSliderSetValue(widget, 0);
+	else *calls = -1;
+}
+
+static void resetWheelRange(xui_widget widget, float start, float end, void* user)
+{
+	int* calls = user;
+	++*calls;
+	if (start == 30 && end == 75) xuiRangeSliderSetValues(widget, 25, 75);
+	else *calls = -1;
+}
+
+static int checkWheelControls(xui_context context, xui_widget frame)
+{
+	xui_widget child[3];
+	int calls[3] = {0}, iFailed = 0;
+	xui_slider_desc_t slider = {.iSize=sizeof(slider), .fMax=100, .fStep=5};
+	xui_range_slider_desc_t range = {.iSize=sizeof(range), .fMax=100, .fStep=5,
+		.fStart=25, .fEnd=75, .fMaxInterval=50};
+	xui_scrollbar_desc_t bar = {.iSize=sizeof(bar), .fMax=100, .fValue=100, .fSmallStep=5};
+	XUI_TEST_CHECK(xuiSliderCreate(context, &child[0], &slider) == XUI_OK &&
+		xuiRangeSliderCreate(context, &child[1], &range) == XUI_OK &&
+		xuiScrollBarCreate(context, &child[2], &bar) == XUI_OK, "nested wheel controls");
+	for (int i = 0; i < 3; ++i) {
+		XUI_TEST_CHECK(xuiWidgetAddChild(xuiScrollFrameGetViewportWidget(frame), child[i]) == XUI_OK &&
+			xuiWidgetSetRect(child[i], (xui_rect_t){4, 4 + 26*i, 96, 22}) == XUI_OK, "wheel child");
+	}
+	XUI_TEST_CHECK(xuiLayout(context) == XUI_OK &&
+		xuiSliderSetChange(child[0], resetWheelValue, &calls[0]) == XUI_OK &&
+		xuiRangeSliderSetChange(child[1], resetWheelRange, &calls[1]) == XUI_OK &&
+		xuiScrollBarSetChange(child[2], resetWheelValue, &calls[2]) == XUI_OK, "wheel callbacks");
+
+	/* An interval limit blocks a thumb just like a numeric endpoint. A callback
+	 * that restores the previous value must not send the same notch to the parent. */
+	for (int i = 0; i < 3; ++i) {
+		for (int consumed = 0; consumed <= 1; ++consumed) {
+			float offset;
+			XUI_TEST_CHECK(xuiScrollFrameSetOffset(frame, 0, 20) == XUI_OK, "reset scroll");
+			xui_rect_t r = xuiWidgetGetWorldRect(child[i]);
+			XUI_TEST_CHECK(__xuiScrollFrameDispatchWheel(context, r.fX+10, r.fY+10, consumed ? 1 : -1) == XUI_OK &&
+				xuiScrollFrameGetOffset(frame, NULL, &offset) == XUI_OK, "dispatch child wheel");
+			if (offset != (consumed ? 20 : 40) || calls[i] != consumed) {
+				printf("wheel control=%d consumed=%d parent=%g calls=%d\n", i, consumed, offset, calls[i]);
+				iFailed = 1;
+			}
+		}
+	}
+cleanup:
+	return iFailed;
+}
+
 static int __xuiScrollFrameDispatchDrag(xui_context pContext, float fStartX, float fStartY, float fEndX, float fEndY)
 {
 	int iRet;
@@ -808,6 +864,8 @@ int main(void)
 		printf("wheel callback reset: parent unexpectedly moved to %g\n", fBeforeY);
 		iAuditFailures++;
 	}
+	xuiWidgetDestroy(pInner);
+	iAuditFailures += checkWheelControls(pContext, pOuter);
 	xuiWidgetDestroy(pOuter);
 	pOuter = NULL;
 	pInner = NULL;

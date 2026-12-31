@@ -160,49 +160,22 @@ static int __xuiSliderGrabOffset(xui_widget pWidget,
 	return 1;
 }
 
-static int __xuiSliderWheel(xui_widget pWidget, xui_slider_data_t* pData, const xui_event_t* pEvent)
-{
-	float fDelta;
-	int iRet;
-
-	if ( !xuiSliderCommonCanInteract(pWidget) ) {
-		return XUI_OK;
-	}
-	fDelta = (xuiSliderCommonAbs(pEvent->fWheelY) >= xuiSliderCommonAbs(pEvent->fWheelX)) ? pEvent->fWheelY : pEvent->fWheelX;
-	if ( !isfinite(fDelta) || fDelta == 0.0f ) {
-		return XUI_OK;
-	}
-	iRet = __xuiSliderSetValueInternal(pWidget, pData,
-		__xuiSliderValueWithDelta(pData,
-			(double)fDelta * (double)__xuiSliderSmallStep(pData)), 1);
-	if ( iRet != XUI_OK ) return iRet;
-	return XUI_EVENT_DISPATCH_STOP;
-}
-
-static int __xuiSliderKeyDown(xui_widget pWidget, xui_slider_data_t* pData, const xui_event_t* pEvent)
-{
-	float fValue = pData->fValue;
-	int iRet;
-
-	if ( !xuiSliderCommonCanInteract(pWidget) ) {
-		return XUI_OK;
-	}
-	if ( !xuiSliderCommonKeyValue(pEvent->iKey, pData->fMin, pData->fMax,
-	     pData->fStep, pData->fPageStep, &fValue) ) return XUI_OK;
-	iRet = __xuiSliderSetValueInternal(pWidget, pData, fValue, 1);
-	if ( iRet != XUI_OK ) return iRet;
-	return XUI_EVENT_DISPATCH_STOP;
-}
-
 static int __xuiSliderEvent(xui_widget w, const xui_event_t* event, void* user)
 {
 	(void)user;
 	xui_slider_data_t* data = __xuiSliderGetData(w);
 	if ( !data || !event ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( event->pTarget != w ) return XUI_OK;
-	if ( event->iType == XUI_EVENT_POINTER_WHEEL ) return __xuiSliderWheel(w, data, event);
-	if ( event->iType == XUI_EVENT_KEY_DOWN && event->iKey != XUI_KEY_ESCAPE )
-		return __xuiSliderKeyDown(w, data, event);
+	if ( event->iType == XUI_EVENT_POINTER_WHEEL ||
+	     (event->iType == XUI_EVENT_KEY_DOWN && event->iKey != XUI_KEY_ESCAPE) ) {
+		float value = data->fValue;
+		if ( !xuiSliderCommonCanInteract(w) ||
+		     !xuiSliderCommonInputValue(event, data->fMin, data->fMax, data->fStep, data->fPageStep, &value) )
+			return XUI_OK;
+		if ( value == data->fValue && event->iType == XUI_EVENT_POINTER_WHEEL ) return XUI_OK;
+		int result = __xuiSliderSetValueInternal(w, data, value, 1);
+		return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
+	}
 
 	xui_slider_drag_t* drag = &data->tDrag;
 	bool project;
