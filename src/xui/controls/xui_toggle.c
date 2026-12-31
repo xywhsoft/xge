@@ -2,7 +2,7 @@
 #if XUI_ENABLE_TOGGLE
 #include "xui_internal.h"
 #include "xui_box.h"
-#include "xui_pointer_press_internal.h"
+#include "xui_choice_press.h"
 #include "xui_text_internal.h"
 
 #include <limits.h>
@@ -78,9 +78,7 @@ typedef struct xui_toggle_data_t {
 	float fInnerTextPadding;
 	float fInnerTextGap;
 	int bChecked;
-	/* Idle (0), armed (1), or canceled until Space is released (-1). */
-	int iSpacePress;
-	xui_pointer_press_t tPointerPress;
+	xui_choice_press_t tPress;
 	int iChangeCount;
 	int bUseBuiltinAtlas;
 	xui_surface pUncheckedSurface;
@@ -347,7 +345,7 @@ static uint32_t __xuiToggleComputeState(xui_widget pWidget, xui_toggle_data_t* p
 	if ( (pData != NULL) && pData->bChecked ) {
 		iState |= XUI_TOGGLE_STATE_CHECKED;
 	}
-	if ( (pData != NULL) && (pData->iSpacePress > 0 || pData->tPointerPress.tOwner.bActive) ) {
+	if ( (pData != NULL) && xuiInternalChoicePressed(&pData->tPress) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -355,16 +353,7 @@ static uint32_t __xuiToggleComputeState(xui_widget pWidget, xui_toggle_data_t* p
 
 static uint32_t __xuiToggleStateId(uint32_t iState)
 {
-	if ( ((iState & XUI_WIDGET_STATE_DISABLED) != 0) && ((iState & XUI_TOGGLE_STATE_CHECKED) != 0) ) return XUI_WIDGET_STATE_DISABLED | XUI_TOGGLE_STATE_CHECKED;
-	if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0 ) return XUI_WIDGET_STATE_DISABLED;
-	if ( ((iState & XUI_TOGGLE_STATE_CHECKED) != 0) && ((iState & XUI_WIDGET_STATE_ACTIVE) != 0) ) return XUI_TOGGLE_STATE_CHECKED | XUI_WIDGET_STATE_ACTIVE;
-	if ( ((iState & XUI_TOGGLE_STATE_CHECKED) != 0) && ((iState & XUI_WIDGET_STATE_HOVER) != 0) ) return XUI_TOGGLE_STATE_CHECKED | XUI_WIDGET_STATE_HOVER;
-	if ( ((iState & XUI_TOGGLE_STATE_CHECKED) != 0) && ((iState & XUI_WIDGET_STATE_FOCUS) != 0) ) return XUI_TOGGLE_STATE_CHECKED | XUI_WIDGET_STATE_FOCUS;
-	if ( (iState & XUI_WIDGET_STATE_ACTIVE) != 0 ) return XUI_WIDGET_STATE_ACTIVE;
-	if ( (iState & XUI_WIDGET_STATE_HOVER) != 0 ) return XUI_WIDGET_STATE_HOVER;
-	if ( (iState & XUI_WIDGET_STATE_FOCUS) != 0 ) return XUI_WIDGET_STATE_FOCUS;
-	if ( (iState & XUI_TOGGLE_STATE_CHECKED) != 0 ) return XUI_TOGGLE_STATE_CHECKED;
-	return 0;
+	return xuiInternalChoiceStateId(iState, XUI_TOGGLE_STATE_CHECKED, false);
 }
 
 static int __xuiToggleSyncState(xui_widget pWidget, xui_toggle_data_t* pData)
@@ -891,111 +880,27 @@ static void __xuiToggleDefaultAction(xui_widget pWidget, void* pUser)
 
 static int __xuiToggleEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
-	xui_toggle_data_t* pData;
-	xui_context pContext;
-	int bLeftButton;
-	int iRet;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pEvent == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
+	if ( !pData || !pEvent ) return XUI_ERROR_INVALID_ARGUMENT;
+
+	bool bSync, bActivate;
+	int iResult = xuiInternalChoicePressEvent(pWidget, pEvent, &pData->tPress,
+		XUI_CHOICE_TOGGLE, &bSync, &bActivate);
+	if ( bSync ) {
+		if ( pEvent->iType == XUI_EVENT_POINTER_UP && !__xuiToggleDataAlive(pWidget, pData) ) return iResult;
+		int iRet = __xuiToggleSyncState(pWidget, pData);
+		if ( iRet != XUI_OK ) {
+			if ( pEvent->iType == XUI_EVENT_POINTER_DOWN )
+				(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget, &pData->tPress.tPointer);
+			return iRet;
+		}
 	}
-	pData = __xuiToggleGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->iSpacePress = 0;
-		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
+	if ( bActivate ) {
+		int iRet = __xuiToggleSetCheckedInternal(pWidget, pData, !pData->bChecked, 1);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiToggleSyncState(pWidget, pData);
 	}
-	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
-	switch ( pEvent->iType ) {
-	case XUI_EVENT_POINTER_ENTER:
-	case XUI_EVENT_POINTER_LEAVE:
-	case XUI_EVENT_POINTER_MOVE:
-	case XUI_EVENT_FOCUS:
-		return __xuiToggleSyncState(pWidget, pData);
-	case XUI_EVENT_BLUR:
-	case XUI_EVENT_ENABLED_CHANGED:
-	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->iSpacePress = 0;
-		return __xuiToggleSyncState(pWidget, pData);
-	case XUI_EVENT_POINTER_DOWN:
-		if ( (pEvent->pTarget == pWidget) && bLeftButton ) {
-			if ( pData->tPointerPress.tOwner.bActive ) {
-				return xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ?
-					XUI_EVENT_DISPATCH_STOP : XUI_OK;
-			}
-			iRet = xuiInternalPointerPressBegin(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet == XUI_OK ) iRet = __xuiToggleSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) {
-				(void)xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
-				return iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_UP:
-		if ( (pEvent->pTarget == pWidget) && bLeftButton &&
-		     xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ) {
-			iRet = xuiInternalPointerPressEnd(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet == XUI_OK && __xuiToggleDataAlive(pWidget, pData) ) {
-				iRet = __xuiToggleSyncState(pWidget, pData);
-			}
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( !xuiInternalPointerPressCaptureLost(&pData->tPointerPress, pEvent) ) return XUI_OK;
-		return __xuiToggleSyncState(pWidget, pData);
-	case XUI_EVENT_POINTER_CLICK:
-		if ( (pEvent->pTarget == pWidget) && bLeftButton ) {
-			if ( !xuiInternalPointerPressAcceptClick(&pData->tPointerPress, pEvent) ) {
-				return XUI_EVENT_DISPATCH_STOP;
-			}
-			iRet = __xuiToggleSetCheckedInternal(pWidget, pData, !pData->bChecked, 1);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_KEY_DOWN:
-		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			if ( pData->iSpacePress != 0 || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
-				return XUI_EVENT_DISPATCH_STOP;
-			pData->iSpacePress = 1;
-			iRet = __xuiToggleSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
-		     pData->iSpacePress > 0 ) {
-			pData->iSpacePress = -1;
-			return __xuiToggleSyncState(pWidget, pData);
-		}
-		break;
-	case XUI_EVENT_KEY_UP:
-		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			int bActivate = (pData->iSpacePress > 0);
-			pData->iSpacePress = 0;
-			if ( bActivate ) {
-				iRet = __xuiToggleSyncState(pWidget, pData);
-				if ( iRet == XUI_OK ) iRet = __xuiToggleSetCheckedInternal(pWidget, pData, !pData->bChecked, 1);
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	default:
-		break;
-	}
-	return XUI_OK;
+	return iResult;
 }
 
 static void __xuiToggleDefaultLayout(xui_layout_t* pLayout)
@@ -1149,7 +1054,7 @@ static void __xuiToggleDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	pData = (xui_toggle_data_t*)pTypeData;
 	if ( pData == NULL ) return;
 	(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget,
-		&pData->tPointerPress);
+		&pData->tPress.tPointer);
 	if ( pData->sText != NULL ) {
 		xrtFree(pData->sText);
 	}

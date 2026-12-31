@@ -1,9 +1,8 @@
 #include "xui_config.h"
 #if XUI_ENABLE_RADIO
 #include "xui_internal.h"
-#include "xui_choice_internal.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_pointer_press_internal.h"
+#include "xui_choice_press.h"
 #include "xui_text_internal.h"
 
 #include <limits.h>
@@ -58,9 +57,7 @@ typedef struct xui_radio_data_t {
 	float fFocusWidth;
 	float fDotScale;
 	int bChecked;
-	/* Idle (0), armed (1), or canceled until Space is released (-1). */
-	int iSpacePress;
-	xui_pointer_press_t tPointerPress;
+	xui_choice_press_t tPress;
 	int iChangeCount;
 	int bUseBuiltinAtlas;
 	xui_surface pUncheckedSurface;
@@ -290,7 +287,7 @@ static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pDa
 	if ( (pData != NULL) && pData->bChecked ) {
 		iState |= XUI_RADIO_STATE_CHECKED;
 	}
-	if ( (pData != NULL) && (pData->iSpacePress > 0 || pData->tPointerPress.tOwner.bActive) ) {
+	if ( (pData != NULL) && xuiInternalChoicePressed(&pData->tPress) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -298,16 +295,7 @@ static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pDa
 
 static uint32_t __xuiRadioStateId(uint32_t iState)
 {
-	if ( ((iState & XUI_WIDGET_STATE_DISABLED) != 0) && ((iState & XUI_RADIO_STATE_CHECKED) != 0) ) return XUI_WIDGET_STATE_DISABLED | XUI_RADIO_STATE_CHECKED;
-	if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0 ) return XUI_WIDGET_STATE_DISABLED;
-	if ( ((iState & XUI_RADIO_STATE_CHECKED) != 0) && ((iState & XUI_WIDGET_STATE_ACTIVE) != 0) ) return XUI_RADIO_STATE_CHECKED | XUI_WIDGET_STATE_ACTIVE;
-	if ( ((iState & XUI_RADIO_STATE_CHECKED) != 0) && ((iState & XUI_WIDGET_STATE_HOVER) != 0) ) return XUI_RADIO_STATE_CHECKED | XUI_WIDGET_STATE_HOVER;
-	if ( ((iState & XUI_RADIO_STATE_CHECKED) != 0) && ((iState & XUI_WIDGET_STATE_FOCUS) != 0) ) return XUI_RADIO_STATE_CHECKED | XUI_WIDGET_STATE_FOCUS;
-	if ( (iState & XUI_WIDGET_STATE_ACTIVE) != 0 ) return XUI_WIDGET_STATE_ACTIVE;
-	if ( (iState & XUI_WIDGET_STATE_HOVER) != 0 ) return XUI_WIDGET_STATE_HOVER;
-	if ( (iState & XUI_WIDGET_STATE_FOCUS) != 0 ) return XUI_WIDGET_STATE_FOCUS;
-	if ( (iState & XUI_RADIO_STATE_CHECKED) != 0 ) return XUI_RADIO_STATE_CHECKED;
-	return 0;
+	return xuiInternalChoiceStateId(iState, XUI_RADIO_STATE_CHECKED, false);
 }
 
 static int __xuiRadioSyncState(xui_widget pWidget, xui_radio_data_t* pData)
@@ -715,144 +703,33 @@ static void __xuiRadioDefaultAction(xui_widget pWidget, void* pUser)
 
 static int __xuiRadioEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
-	xui_radio_data_t* pData;
-	xui_context pContext;
-	int bLeftButton;
-	int iRet;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pEvent == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiRadioGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->iSpacePress = 0;
-		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
-		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiRadioSyncState(pWidget, pData);
-#if XUI_ENABLE_RADIO_GROUP
-		if ( iRet == XUI_OK && (pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
-		     pEvent->iType == XUI_EVENT_VISIBLE_CHANGED) ) {
-			xui_widget pGroup = __xuiRadioFindGroup(pWidget);
-			if ( pGroup != NULL ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
-		}
-#endif
-		return iRet;
-	}
-	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
-	switch ( pEvent->iType ) {
-	case XUI_EVENT_POINTER_ENTER:
-	case XUI_EVENT_POINTER_LEAVE:
-	case XUI_EVENT_POINTER_MOVE:
-	case XUI_EVENT_FOCUS:
-		return __xuiRadioSyncState(pWidget, pData);
-	case XUI_EVENT_BLUR:
-		pData->iSpacePress = 0;
-		return __xuiRadioSyncState(pWidget, pData);
-	case XUI_EVENT_ENABLED_CHANGED:
-	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->iSpacePress = 0;
-		iRet = __xuiRadioSyncState(pWidget, pData);
-#if XUI_ENABLE_RADIO_GROUP
-		if ( iRet == XUI_OK ) {
-			xui_widget pGroup = __xuiRadioFindGroup(pWidget);
-			if ( pGroup != NULL ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
-		}
-#endif
-		return iRet;
-	case XUI_EVENT_POINTER_DOWN:
-		if ( (pEvent->pTarget == pWidget) && bLeftButton ) {
-			if ( pData->tPointerPress.tOwner.bActive ) {
-				return xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ?
-					XUI_EVENT_DISPATCH_STOP : XUI_OK;
-			}
-			iRet = xuiInternalPointerPressBegin(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet == XUI_OK ) iRet = __xuiRadioSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) {
-				(void)xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
-				return iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_UP:
-		if ( (pEvent->pTarget == pWidget) && bLeftButton &&
-		     xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ) {
-			iRet = xuiInternalPointerPressEnd(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet == XUI_OK && __xuiRadioDataAlive(pWidget, pData) ) {
-				iRet = __xuiRadioSyncState(pWidget, pData);
-			}
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( !xuiInternalPointerPressCaptureLost(&pData->tPointerPress, pEvent) ) return XUI_OK;
-		return __xuiRadioSyncState(pWidget, pData);
-	case XUI_EVENT_POINTER_CLICK:
-		if ( (pEvent->pTarget == pWidget) && bLeftButton ) {
-			if ( !xuiInternalPointerPressAcceptClick(&pData->tPointerPress, pEvent) ) {
-				return XUI_EVENT_DISPATCH_STOP;
-			}
-			iRet = __xuiRadioSetCheckedInternal(pWidget, pData, 1, 1, 0);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_KEY_DOWN:
-		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			if ( pData->iSpacePress != 0 || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
-				return XUI_EVENT_DISPATCH_STOP;
-			pData->iSpacePress = 1;
-			iRet = __xuiRadioSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_ESCAPE &&
-		     pData->iSpacePress > 0 ) {
-			/* Disarm Space without consuming the focus scope's Cancel key. */
-			pData->iSpacePress = -1;
-			return __xuiRadioSyncState(pWidget, pData);
-		}
-#if XUI_ENABLE_RADIO_GROUP
-		if ( (pEvent->pTarget == pWidget) && ((pEvent->iKey == XUI_KEY_LEFT) || (pEvent->iKey == XUI_KEY_UP)) ) {
-			iRet = xuiInternalRadioGroupMoveSelection(pWidget, -1);
-			if ( iRet == XUI_ERROR_UNSUPPORTED ) return XUI_OK;
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( (pEvent->pTarget == pWidget) && ((pEvent->iKey == XUI_KEY_RIGHT) || (pEvent->iKey == XUI_KEY_DOWN)) ) {
-			iRet = xuiInternalRadioGroupMoveSelection(pWidget, 1);
-			if ( iRet == XUI_ERROR_UNSUPPORTED ) return XUI_OK;
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
+	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
+	if ( !pData || !pEvent ) return XUI_ERROR_INVALID_ARGUMENT;
 
-#endif
-		break;
-	case XUI_EVENT_KEY_UP:
-		if ( (pEvent->pTarget == pWidget) && pEvent->iKey == XUI_KEY_SPACE ) {
-			int bActivate = (pData->iSpacePress > 0);
-			pData->iSpacePress = 0;
-			if ( bActivate ) {
-				iRet = __xuiRadioSyncState(pWidget, pData);
-				if ( iRet == XUI_OK ) iRet = __xuiRadioSetCheckedInternal(pWidget, pData, 1, 1, 0);
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
+	bool bSync, bActivate;
+	int iResult = xuiInternalChoicePressEvent(pWidget, pEvent, &pData->tPress,
+		XUI_CHOICE_RADIO, &bSync, &bActivate);
+	if ( bSync ) {
+		if ( pEvent->iType == XUI_EVENT_POINTER_UP && !__xuiRadioDataAlive(pWidget, pData) ) return iResult;
+		int iRet = __xuiRadioSyncState(pWidget, pData);
+		if ( iRet != XUI_OK ) {
+			if ( pEvent->iType == XUI_EVENT_POINTER_DOWN )
+				(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget, &pData->tPress.tPointer);
+			return iRet;
 		}
-		break;
-	default:
-		break;
+#if XUI_ENABLE_RADIO_GROUP
+		if ( pEvent->iType == XUI_EVENT_ENABLED_CHANGED || pEvent->iType == XUI_EVENT_VISIBLE_CHANGED ) {
+			xui_widget pGroup = __xuiRadioFindGroup(pWidget);
+			if ( pGroup ) return xuiInternalRadioGroupSyncTabStops(pGroup);
+		}
+#endif
 	}
-	return XUI_OK;
+	if ( bActivate ) {
+		int iRet = __xuiRadioSetCheckedInternal(pWidget, pData, 1, 1, 0);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	return iResult;
 }
 
 static void __xuiRadioDefaultLayout(xui_layout_t* pLayout)
@@ -992,7 +869,7 @@ static void __xuiRadioDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
 	pData = (xui_radio_data_t*)pTypeData;
 	if ( pData == NULL ) return;
 	(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget,
-		&pData->tPointerPress);
+		&pData->tPress.tPointer);
 	if ( pData->sText != NULL ) {
 		xrtFree(pData->sText);
 	}

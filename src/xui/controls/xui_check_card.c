@@ -2,9 +2,8 @@
 #if XUI_ENABLE_CHECK_CARD
 #include "xui_internal.h"
 #include "xui_box.h"
-#include "xui_choice_internal.h"
 #include "xui_native_accessibility_internal.h"
-#include "xui_pointer_press_internal.h"
+#include "xui_choice_press.h"
 
 #include <math.h>
 #include <string.h>
@@ -13,9 +12,7 @@ typedef struct xui_check_card_data_t {
 	xui_check_card_change_proc onChange;
 	void* pChangeUser;
 	int bChecked;
-	/* Positive while armed, negative after Escape until that key is released. */
-	int iActivationKey;
-	xui_pointer_press_t tPointerPress;
+	xui_choice_press_t tPress;
 	int iChangeCount;
 	float fBorderWidth;
 	float fCheckedBorderWidth;
@@ -139,7 +136,7 @@ static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_c
 
 	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
 	if ( (pData != NULL) && pData->bChecked ) iState |= XUI_CHECKCARD_STATE_CHECKED;
-	if ( pData != NULL && (pData->iActivationKey > 0 || pData->tPointerPress.tOwner.bActive) ) {
+	if ( pData != NULL && xuiInternalChoicePressed(&pData->tPress) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -147,12 +144,7 @@ static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_c
 
 static uint32_t __xuiCheckCardStateId(uint32_t iState)
 {
-	uint32_t iStateId = iState & XUI_CHECKCARD_STATE_CHECKED;
-	if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0 ) return iStateId | XUI_WIDGET_STATE_DISABLED;
-	/* Focus is independent of the hover/press fill. */
-	iStateId |= iState & XUI_WIDGET_STATE_FOCUS;
-	if ( (iState & XUI_WIDGET_STATE_ACTIVE) != 0 ) return iStateId | XUI_WIDGET_STATE_ACTIVE;
-	return iStateId | (iState & XUI_WIDGET_STATE_HOVER);
+	return xuiInternalChoiceStateId(iState, XUI_CHECKCARD_STATE_CHECKED, true);
 }
 
 static int __xuiCheckCardSyncState(xui_widget pWidget, xui_check_card_data_t* pData)
@@ -214,19 +206,6 @@ static int __xuiCheckCardActivate(xui_widget pWidget, xui_check_card_data_t* pDa
 	return __xuiCheckCardSetCheckedInternal(pWidget, pData, !pData->bChecked, 1);
 }
 
-static int __xuiCheckCardAcceptPointerTarget(xui_widget pWidget,
-	const xui_event_t* pEvent)
-{
-	xui_widget pScan;
-
-	if ( pEvent->pTarget == pWidget ) return 1;
-	if ( pEvent->iPhase != XUI_EVENT_PHASE_BUBBLE ) return 0;
-	for ( pScan = pEvent->pTarget; pScan != NULL; pScan = xuiWidgetGetParent(pScan) ) {
-		if ( pScan == pWidget ) return 1;
-	}
-	return 0;
-}
-
 static void __xuiCheckCardDefaultAction(xui_widget pWidget, void* pUser)
 {
 	xui_check_card_data_t* pData;
@@ -238,146 +217,33 @@ static void __xuiCheckCardDefaultAction(xui_widget pWidget, void* pUser)
 
 static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
-	xui_check_card_data_t* pData;
-	xui_context pContext;
-	int iRet;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	pData = __xuiCheckCardGetData(pWidget);
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->iActivationKey = 0;
-		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
+	xui_check_card_data_t* pData = __xuiCheckCardGetData(pWidget);
+	if ( !pData || !pEvent ) return XUI_ERROR_INVALID_ARGUMENT;
+
+	bool bSync, bActivate;
+	int iResult = xuiInternalChoicePressEvent(pWidget, pEvent, &pData->tPress,
+		XUI_CHOICE_CARD, &bSync, &bActivate);
+	if ( bSync ) {
+		if ( pEvent->iType == XUI_EVENT_POINTER_UP && !__xuiCheckCardDataAlive(pWidget, pData) ) return iResult;
+		int iRet = __xuiCheckCardSyncState(pWidget, pData);
+		if ( iRet != XUI_OK ) {
+			if ( pEvent->iType == XUI_EVENT_POINTER_DOWN )
+				(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget, &pData->tPress.tPointer);
+			return iRet;
+		}
+#if XUI_ENABLE_RADIO_GROUP
+		if ( pEvent->iType == XUI_EVENT_ENABLED_CHANGED || pEvent->iType == XUI_EVENT_VISIBLE_CHANGED ) {
+			xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
+			if ( pGroup ) return xuiInternalRadioGroupSyncTabStops(pGroup);
+		}
+#endif
+	}
+	if ( bActivate ) {
+		int iRet = __xuiCheckCardActivate(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiCheckCardSyncState(pWidget, pData);
-#if XUI_ENABLE_RADIO_GROUP
-		if ( iRet == XUI_OK && (pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
-		     pEvent->iType == XUI_EVENT_VISIBLE_CHANGED) ) {
-			xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
-			if ( pGroup != NULL ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
-		}
-#endif
-		return iRet;
 	}
-	switch ( pEvent->iType ) {
-	case XUI_EVENT_POINTER_ENTER:
-	case XUI_EVENT_POINTER_LEAVE:
-	case XUI_EVENT_POINTER_MOVE:
-	case XUI_EVENT_FOCUS:
-		return __xuiCheckCardSyncState(pWidget, pData);
-	case XUI_EVENT_BLUR:
-		pData->iActivationKey = 0;
-		return __xuiCheckCardSyncState(pWidget, pData);
-	case XUI_EVENT_ENABLED_CHANGED:
-	case XUI_EVENT_VISIBLE_CHANGED:
-		pData->iActivationKey = 0;
-		iRet = __xuiCheckCardSyncState(pWidget, pData);
-#if XUI_ENABLE_RADIO_GROUP
-		if ( iRet == XUI_OK ) {
-			xui_widget pGroup = __xuiCheckCardResolveRadioGroup(pWidget);
-			if ( pGroup != NULL ) iRet = xuiInternalRadioGroupSyncTabStops(pGroup);
-		}
-#endif
-		return iRet;
-	case XUI_EVENT_POINTER_DOWN:
-		if ( __xuiCheckCardAcceptPointerTarget(pWidget, pEvent) &&
-		     (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) ) {
-			if ( pData->tPointerPress.tOwner.bActive ) {
-				return xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ?
-					XUI_EVENT_DISPATCH_STOP : XUI_OK;
-			}
-			iRet = xuiInternalPointerPressBegin(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet == XUI_OK ) iRet = __xuiCheckCardSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) {
-				(void)xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
-				return iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_UP:
-		if ( __xuiCheckCardAcceptPointerTarget(pWidget, pEvent) &&
-		     (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) &&
-		     xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ) {
-			iRet = xuiInternalPointerPressEnd(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet == XUI_OK && __xuiCheckCardDataAlive(pWidget, pData) ) {
-				iRet = __xuiCheckCardSyncState(pWidget, pData);
-			}
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_CLICK:
-		if ( __xuiCheckCardAcceptPointerTarget(pWidget, pEvent) &&
-		     (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) ) {
-			if ( !xuiInternalPointerPressAcceptClick(&pData->tPointerPress, pEvent) ) {
-				return XUI_EVENT_DISPATCH_STOP;
-			}
-			iRet = __xuiCheckCardActivate(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( !xuiInternalPointerPressCaptureLost(&pData->tPointerPress, pEvent) ) return XUI_OK;
-		return __xuiCheckCardSyncState(pWidget, pData);
-	case XUI_EVENT_KEY_DOWN:
-		if ( (pEvent->pTarget == pWidget) &&
-		     ((pEvent->iKey == XUI_KEY_SPACE) || (pEvent->iKey == XUI_KEY_ENTER)) ) {
-			if ( pData->iActivationKey != 0 || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
-				return XUI_EVENT_DISPATCH_STOP;
-			pData->iActivationKey = pEvent->iKey;
-			iRet = __xuiCheckCardSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_ESCAPE &&
-		     pData->iActivationKey > 0 ) {
-			/* Disarm the control without consuming the focus scope's Cancel key. */
-			pData->iActivationKey = -pData->iActivationKey;
-			return __xuiCheckCardSyncState(pWidget, pData);
-		}
-#if XUI_ENABLE_RADIO_GROUP
-		if ( (pEvent->pTarget == pWidget) &&
-		     ((pEvent->iKey == XUI_KEY_LEFT) || (pEvent->iKey == XUI_KEY_UP)) ) {
-			iRet = xuiInternalRadioGroupMoveSelection(pWidget, -1);
-			if ( iRet == XUI_ERROR_UNSUPPORTED ) return XUI_OK;
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( (pEvent->pTarget == pWidget) &&
-		     ((pEvent->iKey == XUI_KEY_RIGHT) || (pEvent->iKey == XUI_KEY_DOWN)) ) {
-			iRet = xuiInternalRadioGroupMoveSelection(pWidget, 1);
-			if ( iRet == XUI_ERROR_UNSUPPORTED ) return XUI_OK;
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-#endif
-		break;
-	case XUI_EVENT_KEY_UP:
-		if ( pEvent->pTarget == pWidget && pData->iActivationKey < 0 &&
-		     pEvent->iKey == -pData->iActivationKey ) {
-			pData->iActivationKey = 0;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( (pEvent->pTarget == pWidget) &&
-		     pData->iActivationKey != 0 && pEvent->iKey == pData->iActivationKey ) {
-			pData->iActivationKey = 0;
-			iRet = __xuiCheckCardSyncState(pWidget, pData);
-			if ( iRet == XUI_OK ) iRet = __xuiCheckCardActivate(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	default:
-		break;
-	}
-	return XUI_OK;
+	return iResult;
 }
 
 static int __xuiCheckCardDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
@@ -609,7 +475,7 @@ static void __xuiCheckCardDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 	pData = (xui_check_card_data_t*)pTypeData;
 	if ( pData == NULL ) return;
 	(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget,
-		&pData->tPointerPress);
+		&pData->tPress.tPointer);
 	memset(pData, 0, sizeof(*pData));
 }
 
