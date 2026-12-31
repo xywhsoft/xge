@@ -2,6 +2,7 @@
 #define XUI_SLIDER_COMMON_H
 
 #include "xui_leaf.h"
+#include "xui_pointer_press_internal.h"
 #include <float.h>
 #include <math.h>
 
@@ -396,6 +397,132 @@ static inline int xuiSliderCommonPointerInside(xui_widget pWidget, const xui_eve
 	fLocalX = (float)((double)pEvent->fX - tWorld.fX);
 	fLocalY = (float)((double)pEvent->fY - tWorld.fY);
 	return xuiSliderCommonRectContains(tContent, fLocalX, fLocalY);
+}
+
+typedef struct xui_slider_drag_t {
+	xui_pointer_owner_t owner;
+	float offset;
+	int point;
+	uint32_t focusGeneration;
+	uint8_t thumb; /* Range selection can move to the other thumb during the grab. */
+} xui_slider_drag_t;
+
+static inline bool xuiSliderCommonCanInteract(xui_widget widget)
+{
+	for ( xui_widget w = widget; w; w = w->pParent )
+		if ( !w->bVisible || !w->bEnabled ) return false;
+	return true;
+}
+
+static inline bool xuiSliderCommonAlive(xui_widget w)
+{
+	return xuiInternalWidgetIsValid(w) && !xuiInternalContextDestroyPending(w->pContext);
+}
+
+static int xuiSliderCommonCancel(xui_widget w, xui_slider_drag_t* drag)
+{
+	int result = xuiSliderCommonSyncState(w, false);
+	int release = xuiInternalPointerOwnerCancel(w->pContext, w, &drag->owner);
+	return result == XUI_OK ? release : result;
+}
+
+static inline int xuiSliderCommonAxis(const xui_event_t* event, int orientation)
+{
+	return orientation == XUI_ORIENTATION_HORIZONTAL ? event->fX : event->fY;
+}
+
+/* Focus was resolved when input was queued. Taking it again at dispatch would
+ * let a second touch blur the first slider and cancel its independent grab. */
+static int xuiSliderCommonGrab(xui_widget w, const xui_event_t* event, xui_slider_drag_t* drag,
+	int orientation, int thumb, float offset)
+{
+	int status = xuiInternalPointerOwnerBegin(w->pContext, w, event, &drag->owner);
+	if ( status != XUI_OK ) return status;
+	if ( !xuiSliderCommonAlive(w) ) return XUI_EVENT_DISPATCH_STOP;
+	drag->point = xuiSliderCommonAxis(event, orientation);
+	drag->focusGeneration = w->pContext->iFocusGeneration;
+	drag->thumb = (uint8_t)thumb;
+	drag->offset = offset;
+	if ( !xuiSliderCommonCanInteract(w) ) {
+		xuiSliderCommonCancel(w, drag);
+		return XUI_EVENT_DISPATCH_STOP;
+	}
+	status = xuiSliderCommonSyncState(w, true);
+	if ( status != XUI_OK ) xuiSliderCommonCancel(w, drag);
+	return status;
+}
+
+/* Leave projection and the typed change callback to the individual control.
+ * Never infer a new value from the rounded knob on cross-axis movement. */
+static inline int xuiSliderCommonRoute(xui_widget w, const xui_event_t* event,
+	xui_slider_drag_t* drag, int orientation, bool* project)
+{
+	xui_context context = w->pContext;
+	xui_pointer_owner_t* owner = &drag->owner;
+	bool active = owner->bActive != 0;
+	*project = false;
+	switch ( event->iType ) {
+	case XUI_EVENT_POINTER_DOWN:
+		if ( event->iButton != XUI_POINTER_BUTTON_LEFT || !xuiSliderCommonCanInteract(w) ||
+		     !xuiSliderCommonPointerInside(w, event) ) return XUI_OK;
+		if ( active ) return xuiInternalPointerOwnerMatches(owner, event) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+		*project = true;
+		return XUI_OK;
+	case XUI_EVENT_POINTER_MOVE:
+	case XUI_EVENT_POINTER_UP: {
+		bool up = event->iType == XUI_EVENT_POINTER_UP;
+		if ( up && event->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
+		if ( !active ) return up ? XUI_OK : xuiSliderCommonSyncState(w, false);
+		if ( !xuiInternalPointerOwnerMatches(owner, event) ) return XUI_OK;
+		int point = xuiSliderCommonAxis(event, orientation);
+		if ( xuiGetPointerCaptureEx(context, owner->iPointerId, owner->iPointerType) == w &&
+		     !xuiInternalPointerMissedMouseRelease(event) && xuiSliderCommonCanInteract(w) ) {
+			if ( drag->point != point ) {
+				drag->point = point;
+				*project = true;
+				return XUI_OK;
+			}
+			if ( !up ) return XUI_EVENT_DISPATCH_STOP;
+		}
+		break;
+	}
+	case XUI_EVENT_POINTER_CAPTURE_LOST:
+		if ( !xuiInternalPointerOwnerMatches(owner, event) ||
+		     xuiGetPointerCaptureEx(context, owner->iPointerId, owner->iPointerType) == w ) return XUI_OK;
+		return xuiSliderCommonCancel(w, drag);
+	case XUI_EVENT_BLUR:
+		/* A previously queued blur can arrive after a new press. A real
+		 * focus round trip must still cancel the grab it interrupted. */
+		if ( active && (context->pFocusWidget != w || drag->focusGeneration != context->iFocusGeneration) )
+			return xuiSliderCommonCancel(w, drag);
+		/* fall through */
+	case XUI_EVENT_FOCUS:
+	case XUI_EVENT_POINTER_ENTER:
+	case XUI_EVENT_POINTER_LEAVE:
+		return xuiSliderCommonSyncState(w, active);
+	case XUI_EVENT_POINTER_CLICK:
+		return event->iButton == XUI_POINTER_BUTTON_LEFT ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+	case XUI_EVENT_KEY_DOWN:
+		if ( event->iKey != XUI_KEY_ESCAPE || !active ) return XUI_OK;
+		break;
+	case XUI_EVENT_ENABLED_CHANGED:
+	case XUI_EVENT_VISIBLE_CHANGED: {
+		int status = active && !xuiSliderCommonCanInteract(w) ?
+			xuiSliderCommonCancel(w, drag) : xuiSliderCommonSyncState(w, active);
+		return status == XUI_OK ? xuiWidgetInvalidate(w, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER) : status;
+	}
+	default:
+		return XUI_OK;
+	}
+	int result = xuiSliderCommonCancel(w, drag);
+	return result == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : result;
+}
+
+static inline int xuiSliderCommonAfterChange(xui_widget w, xui_slider_drag_t* drag, int status)
+{
+	if ( xuiSliderCommonAlive(w) && drag->owner.bActive && (status != XUI_OK || !xuiSliderCommonCanInteract(w)) )
+		xuiSliderCommonCancel(w, drag);
+	return status == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : status;
 }
 
 static inline xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_t tRect)

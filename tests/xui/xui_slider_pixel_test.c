@@ -257,9 +257,18 @@ static void check_stale_capture_loss(pixel_fixture_t* f, xui_widget widget, int 
 	PIXEL_CHECK(xuiGetPointerCapture(f->context) == widget);
 	/* Cancel queues capture loss; the new down dispatches before the old loss. */
 	PIXEL_CHECK(xuiInputKeyDown(f->context, XUI_KEY_ESCAPE, 0) == XUI_OK);
+	/* The queued blur also belongs to the previous grab. */
+	PIXEL_CHECK(xuiSetFocusWidget(f->context, NULL) == XUI_OK);
+	PIXEL_CHECK(xuiSetFocusWidget(f->context, widget) == XUI_OK);
 	PIXEL_CHECK(xuiDispatchEvent(f->context, &down) == XUI_OK);
 	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
 	PIXEL_CHECK(xuiWidgetGetStateId(widget) == XUI_WIDGET_STATE_ACTIVE);
+	PIXEL_CHECK(xuiGetPointerCapture(f->context) == widget);
+	/* A later round trip interrupts this grab even if focus is already back. */
+	PIXEL_CHECK(xuiSetFocusWidget(f->context, NULL) == XUI_OK);
+	PIXEL_CHECK(xuiSetFocusWidget(f->context, widget) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
+	PIXEL_CHECK(xuiGetPointerCapture(f->context) == NULL);
 	left_up(f->context, down.fX, down.fY);
 	PIXEL_CHECK(xuiGetPointerCapture(f->context) == NULL);
 	PIXEL_CHECK(xuiReleasePointerCapture(f->context, widget) == XUI_OK);
