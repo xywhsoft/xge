@@ -3232,25 +3232,23 @@ static void __xuiWidgetTypeDestroyChain(xui_widget pWidget,xui_widget_type pType
 static int __xuiWidgetTypeInitChain(xui_widget pWidget, xui_widget_type pType, const void* pCreateData,
     xui_widget_type_init_proc onLeafInit)
 {
-	int iRet;
+	if ( !__xuiWidgetTypeValid(pType) ) return XUI_OK;
+	int result = __xuiWidgetTypeInitChain(pWidget, pType->pParent, pCreateData, NULL);
+	if ( result != XUI_OK ) return result;
 
-	if ( !__xuiWidgetTypeValid(pType) ) {
-		return XUI_OK;
+	xui_widget_type_init_proc init = onLeafInit ? onLeafInit : pType->onInit;
+	if ( init ) {
+		result = init(pWidget, pWidget->pTypeData, pCreateData, pType->pUser);
+		if ( result != XUI_OK ) return result;
 	}
-	iRet = __xuiWidgetTypeInitChain(pWidget, pType->pParent, pCreateData, NULL);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	xui_widget_type_init_proc init=onLeafInit ? onLeafInit:pType->onInit;
-	if ( init != NULL ) {
-		iRet = init(pWidget, pWidget->pTypeData, pCreateData, pType->pUser);
-		if ( iRet != XUI_OK ) return iRet;
-		/* A successful native return completed this stage even if its semantic
-		 * diagnostic refuses construction; rollback must destroy that stage. */
-		pWidget->pInitializedType=pType;
-		if(xrtGetError())return XUI_ERROR_CALLBACK_FAILED;
-	}
-    pWidget->pInitializedType=pType;
+	/* Roll back this completed stage even when its hook cancelled construction.
+	 * Stop before invoking derived hooks or acquiring resources. */
+	pWidget->pInitializedType = pType;
+	if ( !init ) return XUI_OK;
+	if ( xrtGetError() ) return XUI_ERROR_CALLBACK_FAILED;
+	if ( pWidget->bDestroyPending ) return XUI_ERROR_INVALID_STATE;
+	if ( xuiInternalContextDestroyPending(pWidget->pContext) )
+		return pWidget->pInternalOwner ? XUI_ERROR_INVALID_STATE : XUI_ERROR;
 	return XUI_OK;
 }
 
@@ -4554,7 +4552,7 @@ static int __xuiWidgetCreateInternal(xui_context pContext, xui_widget_type pType
 	}
     /* Init setters only borrow. Admit the final fields exactly once after the
      * full inheritance chain succeeds; partial failure rolls back held slots. */
-    iRet=pContext->pGroup && !xuiInternalWidgetIsValid(pWidget) ? XUI_ERROR_INVALID_STATE:__xuiTypeResourceAdmit(pWidget,pType);
+    iRet=__xuiTypeResourceAdmit(pWidget,pType);
     if(iRet!=XUI_OK){
         xerror* first=xrtTakeError();
         (void)xuiInternalWidgetRequestDestroy(pWidget,pNativeOwner);xrtSetErrorTake(first);return iRet;

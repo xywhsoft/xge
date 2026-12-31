@@ -280,7 +280,7 @@ static int test_widget_destroy_from_type_init(void)
 	tDesc.onInit = destroy_self_on_type_init;
 	TEST_CHECK(xuiWidgetRegisterType(pContext, &pType, &tDesc) == XUI_OK,
 		"type init register failed");
-	TEST_CHECK(xuiWidgetCreateTyped(pContext, pType, &pWidget, NULL) == XUI_ERROR,
+	TEST_CHECK(xuiWidgetCreateTyped(pContext, pType, &pWidget, NULL) == XUI_ERROR_INVALID_STATE,
 		"type init self-destroy should fail creation");
 	TEST_CHECK(pWidget == NULL, "type init self-destroy returned a dangling widget");
 	TEST_CHECK(tState.iFirstCount == 1, "type init callback was not called");

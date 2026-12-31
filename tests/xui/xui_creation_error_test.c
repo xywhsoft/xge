@@ -50,15 +50,17 @@ static void constructors(int mode,int dropError,int nested)
     if(nested){CHECK(!parent.destroy && !child.destroy);int ended=xuiCallScopeEnd(&outer);/* The C caller handled integer-only refusal; an outer receipt sees only a fresh TLS diagnostic. */CHECK(ended==(mode<2?XUI_OK:XUI_ERROR_CALLBACK_FAILED));if(mode<2)CHECK(xrtGetError()==previous);CHECK(parent.destroy==1 && child.destroy==(mode==0 || mode==2));}
     xrtClearError();xuiLifetimeUnwatch(&life);if(c)CHECK(xuiDestroyChecked(c)==XUI_OK);xrtClearError();
 }
-static void parent_diagnostic(void)
+static void parent_cancel(int mode,int expected)
 {
     xui_context c=NULL;CHECK(xuiCreate(&c)==XUI_OK);
-    state parent={.context=c,.mode=2},child={.context=c};
+    xui_lifetime_link_t life={0};CHECK(xuiContextLifetimeWatch(c,&life,contextGone,&c)==XUI_OK);
+    state parent={.context=c,.mode=mode},child={.context=c};
     xui_widget_type p=type(c,"failure.parent",NULL,&parent),t=type(c,"unreached.child",p,&child);
     seed();xui_widget output=(xui_widget)(uintptr_t)1;
-    CHECK(xuiWidgetCreateTyped(c,t,&output,NULL)==XUI_ERROR_CALLBACK_FAILED && !output && xrtErrorKind(xrtGetError())==XERR_RANGE);
+    CHECK(xuiWidgetCreateTyped(c,t,&output,NULL)==expected && !output);
+    CHECK(mode==2 ? xrtErrorKind(xrtGetError())==XERR_RANGE : !xrtGetError());
     CHECK(parent.init==1 && child.init==0 && parent.destroy==1 && child.destroy==0);
-    xrtClearError();CHECK(xuiDestroyChecked(c)==XUI_OK);xrtClearError();
+    xrtClearError();xuiLifetimeUnwatch(&life);if(c)CHECK(xuiDestroyChecked(c)==XUI_OK);xrtClearError();
 }
 static void parts(int closeOwner)
 {
@@ -79,5 +81,11 @@ static void controls(void)
 }
 int main(void)
 {
-    controls();parent_diagnostic();for(int mode=0;mode<=5;++mode){constructors(mode,0,0);if(mode<4)constructors(mode,0,1);}constructors(1,1,0);constructors(2,1,0);parts(0);parts(1);printf("PASS creation error boundaries: %u checks\n",checks);return 0;
+    controls();
+    parent_cancel(2,XUI_ERROR_CALLBACK_FAILED);
+    parent_cancel(4,XUI_ERROR);
+    parent_cancel(5,XUI_ERROR_INVALID_STATE);
+    for(int mode=0;mode<=5;++mode){constructors(mode,0,0);if(mode<4)constructors(mode,0,1);}
+    constructors(1,1,0);constructors(2,1,0);parts(0);parts(1);
+    printf("PASS creation error boundaries: %u checks\n",checks);return 0;
 }
