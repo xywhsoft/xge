@@ -243,6 +243,13 @@ int main(void)
 	               (tProp.tValue.iColor == XUI_COLOR_RGBA(8, 120, 220, 255)), "inherited token style failed");
 	XUI_TEST_CHECK(xuiWidgetGetResolvedStylePropertyCount(pChild) == 6, "resolved property count failed");
 
+	/* A new key, an override, then a duplicate must keep the first slot and last value. */
+	xui_style_property_t mixed[] = {arrInlineProps[1], arrInlineProps[0], arrInlineProps[1]};
+	mixed[2].tValue = __xuiTestString("last");
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pChild, mixed, 3) == XUI_OK &&
+		xuiWidgetGetResolvedStylePropertyCount(pChild) == 6 &&
+		xuiWidgetGetResolvedStylePropertyAt(pChild, 5, &tProp) == XUI_OK &&
+		!strcmp(tProp.sName, "inline.note") && !strcmp(tProp.tValue.sText, "last"), "mixed duplicate cascade");
 	iHashBefore = xuiWidgetGetStyleHash(pChild);
 	iRet = xuiWidgetSetInlineStyle(pChild, NULL, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "inline clear failed");
