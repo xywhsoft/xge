@@ -284,6 +284,12 @@ static int __xuiPageSyncState(xui_widget pWidget, xui_page_data_t* pData)
 	return xuiWidgetSetStateId(pWidget, __xuiPageStateId(pWidget, pData));
 }
 
+static int __xuiPageUpdateState(xui_widget pWidget, xui_page_data_t* pData)
+{
+	int iRet = __xuiPageSyncState(pWidget, pData);
+	return iRet == XUI_OK ? xuiLeafDirty(pWidget) : iRet;
+}
+
 static int __xuiPageRectContains(xui_rect_t tRect, float fX, float fY)
 {
 	return (tRect.fW > 0.0f) &&
@@ -379,7 +385,7 @@ static int __xuiPageReleaseCapture(xui_widget pWidget, xui_page_data_t* pData)
 }
 
 static int __xuiPageClearInteraction(xui_widget pWidget,
-	xui_page_data_t* pData, int bClearHover)
+	xui_page_data_t* pData, int bClearHover, int bStateEvent)
 {
 	int bChanged;
 	int iRet;
@@ -391,10 +397,10 @@ static int __xuiPageClearInteraction(xui_widget pWidget,
 	if ( bClearHover ) pData->iHover = -1;
 	iRet = __xuiPageReleaseCapture(pWidget, pData);
 	if ( !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
-	if ( !bChanged ) return iRet;
+	/* Blur and disable change state even without a press. A plain label edit does not. */
+	if ( !bChanged && !bStateEvent ) return iRet;
 	iCleanupRet = __xuiPageSyncState(pWidget, pData);
-	if ( iCleanupRet == XUI_OK ) iCleanupRet = xuiWidgetInvalidate(pWidget,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( bChanged && iCleanupRet == XUI_OK ) iCleanupRet = xuiLeafDirty(pWidget);
 	return (iRet == XUI_OK) ? iCleanupRet : iRet;
 }
 
@@ -414,7 +420,7 @@ static int __xuiPageSetCurrentInternal(xui_widget pWidget, xui_page_data_t* pDat
 	if ( iPage == iOldPage ) {
 		return XUI_OK;
 	}
-	iRet = __xuiPageReleaseCapture(pWidget, pData);
+	iRet = __xuiPageClearInteraction(pWidget, pData, 0, 0);
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
 	iOldHover = pData->iHover;
 	pData->iCurrentPage = iPage;
@@ -487,11 +493,10 @@ static int __xuiPagePointerMove(xui_widget pWidget, xui_page_data_t* pData, cons
 	int iHit;
 	int iHover;
 	int iActive;
-	int iRet;
 
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		return __xuiPageClearInteraction(pWidget, pData, 1);
+		return __xuiPageClearInteraction(pWidget, pData, 1, 0);
 	}
 
 	if ( pData->tPointerOwner.bActive &&
@@ -511,9 +516,7 @@ static int __xuiPagePointerMove(xui_widget pWidget, xui_page_data_t* pData, cons
 	if ( pData->iHover == iHover && pData->iActive == iActive ) return XUI_OK;
 	pData->iHover = iHover;
 	pData->iActive = iActive;
-	iRet = __xuiPageSyncState(pWidget, pData);
-	if ( iRet != XUI_OK ) return iRet;
-	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return __xuiPageUpdateState(pWidget, pData);
 }
 
 static int __xuiPagePointerDown(xui_widget pWidget, xui_page_data_t* pData, const xui_event_t* pEvent)
@@ -544,8 +547,7 @@ static int __xuiPagePointerDown(xui_widget pWidget, xui_page_data_t* pData, cons
 	pData->iPressedPage = pData->arrItems[iHit].iPage;
 	pData->iActive = iHit;
 	pData->iHover = iHit;
-	iRet = __xuiPageSyncState(pWidget, pData);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = __xuiPageUpdateState(pWidget, pData);
 	if ( iRet != XUI_OK ) {
 		int iOriginal = iRet;
 		(void)__xuiPageReleaseCapture(pWidget, pData);
@@ -572,7 +574,7 @@ static int __xuiPagePointerUp(xui_widget pWidget, xui_page_data_t* pData, const 
 	pContext = xuiWidgetGetContext(pWidget);
 	/* A queued up can run before the capture-loss event, but after the transfer. */
 	if ( xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
-		iRet = __xuiPageClearInteraction(pWidget, pData, 1);
+		iRet = __xuiPageClearInteraction(pWidget, pData, 1, 0);
 		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	iPressedType = pData->iPressedType;
@@ -597,7 +599,7 @@ static int __xuiPagePointerUp(xui_widget pWidget, xui_page_data_t* pData, const 
 	iRet = __xuiPageSyncState(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( iReleaseRet != XUI_OK ) {
-		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		(void)xuiLeafDirty(pWidget);
 		return iReleaseRet;
 	}
 	if ( bActivate && pData->iPressRevision == iRevision ) {
@@ -605,14 +607,14 @@ static int __xuiPagePointerUp(xui_widget pWidget, xui_page_data_t* pData, const 
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiLeafDirty(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	return (iPressedType != 0) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 }
 
 static int __xuiPageCancelCapture(xui_widget pWidget, xui_page_data_t* pData)
 {
-	return __xuiPageClearInteraction(pWidget, pData, 0);
+	return __xuiPageClearInteraction(pWidget, pData, 0, 0);
 }
 
 static void __xuiPageCancelAction(xui_widget pWidget, void* pUser)
@@ -655,7 +657,6 @@ static int __xuiPageKeyDown(xui_widget pWidget, xui_page_data_t* pData, const xu
 static int __xuiPageEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_page_data_t* pData;
-	int iRet;
 
 	(void)pUser;
 	if ( (pWidget == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -669,9 +670,7 @@ static int __xuiPageEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 	case XUI_EVENT_POINTER_LEAVE:
 		if ( pData->iActive < 0 && pData->iHover >= 0 ) {
 			pData->iHover = -1;
-			iRet = __xuiPageSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			return __xuiPageUpdateState(pWidget, pData);
 		}
 		break;
 	case XUI_EVENT_POINTER_DOWN:
@@ -687,24 +686,20 @@ static int __xuiPageEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 			return XUI_OK;
 		}
 		__xuiPageClearPressed(pData);
-		iRet = __xuiPageSyncState(pWidget, pData);
-		if ( iRet != XUI_OK ) return iRet;
-		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		return __xuiPageUpdateState(pWidget, pData);
 	case XUI_EVENT_FOCUS:
 		return __xuiPageSyncState(pWidget, pData);
 	case XUI_EVENT_BLUR:
-		return __xuiPageCancelCapture(pWidget, pData);
+		return __xuiPageClearInteraction(pWidget, pData, 0, 1);
 	case XUI_EVENT_KEY_DOWN:
 		return __xuiPageKeyDown(pWidget, pData, pEvent);
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
 		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 		     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-			return __xuiPageClearInteraction(pWidget, pData, 1);
+			return __xuiPageClearInteraction(pWidget, pData, 1, 1);
 		}
-		iRet = __xuiPageSyncState(pWidget, pData);
-		if ( iRet != XUI_OK ) return iRet;
-		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		return __xuiPageUpdateState(pWidget, pData);
 	default:
 		break;
 	}
@@ -1268,7 +1263,7 @@ XUI_API int xuiPageSetWindowSize(xui_widget pWidget, int iWindowSize)
 	iNewWindowSize = __xuiPageNormalizeWindowSize(iWindowSize);
 	if ( pData->iWindowSize == iNewWindowSize ) return XUI_OK;
 	iOldHover = pData->iHover;
-	iRet = __xuiPageClearInteraction(pWidget, pData, 1);
+	iRet = __xuiPageClearInteraction(pWidget, pData, 1, 0);
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
 	iOldWindowSize = pData->iWindowSize;
 	pData->iWindowSize = iNewWindowSize;
@@ -1298,7 +1293,7 @@ XUI_API int xuiPageSetText(xui_widget pWidget, const char* sFirst, const char* s
 	if ( memcmp(&t, &pData->tLabels, sizeof(t)) == 0 ) return XUI_OK;
 	int iRet = __xuiPageCancelCapture(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiLeafDirty(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	pData->tLabels = t;
 	pData->iItemCount = 0;
@@ -1347,7 +1342,7 @@ XUI_API int xuiPageSetMetrics(xui_widget pWidget, float fItemHeight, float fPage
 	__xuiPageDefaultMetrics(&t);
 	if ( memcmp(&t, &pData->tMetrics, sizeof(t)) == 0 ) return XUI_OK;
 	int iOldHover = pData->iHover;
-	int iRet = __xuiPageClearInteraction(pWidget, pData, 1);
+	int iRet = __xuiPageClearInteraction(pWidget, pData, 1, 0);
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -1423,7 +1418,7 @@ XUI_API int xuiPageSetFocusColor(xui_widget pWidget, uint32_t iColor)
 	if ( pData->iFocusColor == iColor ) return XUI_OK;
 	iOldColor = pData->iFocusColor;
 	pData->iFocusColor = iColor;
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiLeafDirty(pWidget);
 	if ( iRet != XUI_OK ) pData->iFocusColor = iOldColor;
 	return iRet;
 }

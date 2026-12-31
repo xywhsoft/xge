@@ -134,12 +134,22 @@ static int __xuiPageClippingTest(void)
 		"draw only the current page state by default");
 	XUI_TEST_CHECK(xuiWidgetSetStateId(pPage, XUI_WIDGET_STATE_HOVER) == XUI_OK &&
 		xuiPageSetText(pPage, "Start", "Last", "Prev", "Next") == XUI_OK &&
-		xuiRenderPrepare(pContext) == XUI_OK && xuiWidgetGetAccessibleNode(pPage, 2, &tNode) == XUI_OK &&
+		xuiWidgetGetStateId(pPage) == XUI_WIDGET_STATE_HOVER && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiWidgetGetAccessibleNode(pPage, 2, &tNode) == XUI_OK &&
 		!strcmp(tNode.sName, "Start"), "rebuild labels in the new state");
 	xui_surface pNormal = xuiWidgetGetCacheSurface(pPage, 0);
 	int iDraws = xuiTestSurfaceGetTextDrawCount(pNormal);
 	XUI_TEST_CHECK(xuiWidgetSetStateId(pPage, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
 		xuiTestSurfaceGetTextDrawCount(pNormal) == iDraws + 9, "refresh previous state on return");
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, pPage) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiWidgetGetStateId(pPage) == XUI_WIDGET_STATE_FOCUS &&
+		xuiSetFocusWidget(pContext, NULL) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiWidgetGetStateId(pPage) == 0, "keyboard blur restores the normal state without a press");
+	XUI_TEST_CHECK(xuiWidgetSetEnabled(pPage, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiWidgetGetStateId(pPage) == XUI_WIDGET_STATE_DISABLED && xuiWidgetSetEnabled(pPage, 1) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiWidgetGetStateId(pPage) == 0,
+		"idle disable and re-enable select the correct cache");
+
 	tPolicy.iFlags |= XUI_CACHE_UPDATE_ALL_STATES;
 	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(pPage, &tPolicy) == XUI_OK &&
 		xuiRenderPrepare(pContext) == XUI_OK && xuiWidgetGetCacheStateCount(pPage) == 5,
@@ -153,6 +163,14 @@ static int __xuiPageClippingTest(void)
 		tNext.iType == XUI_PAGE_ITEM_NEXT && tNext.tRect.fW >= 8, "clipping item geometry");
 	iX = 20 + tNext.tRect.fX;
 	iY = 20 + tNext.tRect.fY + tNext.tRect.fH / 2;
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, iX + 1, iY, 0) == XUI_OK &&
+		xuiInputPointerDown(pContext, iX + 1, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiWidgetGetStateId(pPage) == XUI_WIDGET_STATE_ACTIVE &&
+		xuiPageSetCurrent(pPage, 3, 0) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiWidgetGetStateId(pPage) == XUI_WIDGET_STATE_HOVER &&
+		xuiInputPointerUp(pContext, iX + 1, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiPageGetCurrent(pPage) == 3 &&
+		xuiPageSetCurrent(pPage, 1, 0) == XUI_OK, "a programmatic change ends the pressed state and consumes no click");
 	iCut = iX + tNext.tRect.fW / 2;
 	XUI_TEST_CHECK(xuiWidgetSetRect(pClip, (xui_rect_t){0, 0, iCut, 100}) == XUI_OK &&
 		xuiLayout(pContext) == XUI_OK &&
