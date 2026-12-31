@@ -607,31 +607,6 @@ static void __xuiSliderDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static int __xuiSliderInitCacheStates(xui_widget pWidget)
-{
-	static const uint32_t arrState[] = {
-		0,
-		XUI_WIDGET_STATE_HOVER,
-		XUI_WIDGET_STATE_ACTIVE,
-		XUI_WIDGET_STATE_FOCUS,
-		XUI_WIDGET_STATE_DISABLED
-	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, (int)(sizeof(arrState) / sizeof(arrState[0])));
-	if ( iRet != XUI_OK ) return iRet;
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, 0x79000000u + (uint32_t)i);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return XUI_OK;
-}
-
 static int __xuiSliderInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)
 {
 	xui_slider_data_t* pData;
@@ -681,7 +656,7 @@ static int __xuiSliderInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetSetTabStop(pWidget, 1);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiSliderInitCacheStates(pWidget);
+	iRet = xuiInternalWidgetInitInputStates(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalWidgetInitPressEvents(pWidget, __xuiSliderEvent, XUI_EVENT_POINTER_WHEEL);
 	if ( iRet != XUI_OK ) return iRet;

@@ -403,20 +403,7 @@ static int __xuiCheckCardInitCacheStates(xui_widget pWidget)
 		XUI_CHECKCARD_STATE_CHECKED | XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER,
 		XUI_CHECKCARD_STATE_CHECKED | XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_ACTIVE
 	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, (int)(sizeof(arrState) / sizeof(arrState[0])));
-	if ( iRet != XUI_OK ) return iRet;
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, 0x7c000000u + (uint32_t)i);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return XUI_OK;
+	return xuiInternalWidgetInitCacheStates(pWidget, arrState, (int)(sizeof(arrState) / sizeof(arrState[0])));
 }
 
 static int __xuiCheckCardInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser)

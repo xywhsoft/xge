@@ -616,20 +616,7 @@ static int __xuiHyperlinkInitCacheStates(xui_widget pWidget)
 		XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS,
 		XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_FOCUS
 	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, XUI_HYPERLINK_VISUAL_COUNT);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	for ( i = XUI_HYPERLINK_VISUAL_COUNT - 1; i >= 0; i-- ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	return XUI_OK;
+	return xuiInternalWidgetInitCacheStates(pWidget, arrState, (int)(sizeof(arrState) / sizeof(arrState[0])));
 }
 
 static int __xuiHyperlinkInitEvents(xui_widget pWidget)

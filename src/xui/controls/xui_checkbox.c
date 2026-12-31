@@ -698,26 +698,7 @@ static int __xuiCheckBoxInitCacheStates(xui_widget pWidget)
 		XUI_CHECKBOX_STATE_MIXED | XUI_WIDGET_STATE_FOCUS,
 		XUI_CHECKBOX_STATE_MIXED | XUI_WIDGET_STATE_DISABLED
 	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, XUI_CHECKBOX_VISUAL_COUNT);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	for ( i = 0; i < XUI_CHECKBOX_VISUAL_COUNT; i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, 0x71000000u + (uint32_t)i);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	for ( i = 0; i < XUI_CHECKBOX_VISUAL_COUNT; i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	return XUI_OK;
+	return xuiInternalWidgetInitCacheStates(pWidget, arrState, (int)(sizeof(arrState) / sizeof(arrState[0])));
 }
 
 static int __xuiCheckBoxInitEvents(xui_widget pWidget)

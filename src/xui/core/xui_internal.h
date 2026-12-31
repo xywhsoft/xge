@@ -37,6 +37,8 @@ int xuiInternalBreadcrumbCreatePart(xui_widget,xui_widget*,const xui_breadcrumb_
 int xuiInternalWidgetCreatePart(xui_widget pOwner,xui_widget_type pType,xui_widget* ppPart,const void* pCreateData);
 int xuiInternalWidgetCreateTypedWithInit(xui_context context,xui_widget_type type,xui_widget* output,
     const void* data,xui_widget_type_init_proc init);
+int xuiInternalWidgetInitCacheStates(xui_widget pWidget, const uint32_t* arrState, int iCount);
+int xuiInternalWidgetInitInputStates(xui_widget pWidget);
 int xuiInternalWidgetInitPressEvents(xui_widget pWidget, xui_widget_event_proc onEvent, int iExtra);
 int xuiInternalWidgetOverlayAttachPart(xui_widget pOwner,xui_widget pOverlayOwner,xui_widget pPart,int iLayer,int iZIndex);
 int xuiInternalWidgetBindPartSlot(xui_widget pOwner,xui_widget pPart,xui_widget* ppStableDataSlot);

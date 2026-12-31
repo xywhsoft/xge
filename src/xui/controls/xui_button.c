@@ -1215,26 +1215,7 @@ static int __xuiButtonInitCacheStates(xui_widget pWidget)
 		XUI_BUTTON_STATE_CHECKED,
 		XUI_BUTTON_STATE_CHECKED | XUI_WIDGET_STATE_FOCUS
 	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, XUI_BUTTON_CACHE_STATE_COUNT);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	for ( i = 0; i < XUI_BUTTON_CACHE_STATE_COUNT; i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, 0x70000000u + (uint32_t)i);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	for ( i = 0; i < XUI_BUTTON_CACHE_STATE_COUNT; i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	return XUI_OK;
+	return xuiInternalWidgetInitCacheStates(pWidget, arrState, (int)(sizeof(arrState) / sizeof(arrState[0])));
 }
 
 static int __xuiButtonInitEvents(xui_widget pWidget)

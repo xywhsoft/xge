@@ -419,20 +419,7 @@ static int __xuiSplitLayoutInitCacheStates(xui_widget pWidget)
 		XUI_WIDGET_STATE_DISABLED,
 		XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_FOCUS
 	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, (int)(sizeof(arrState) / sizeof(arrState[0])));
-	if ( iRet != XUI_OK ) return iRet;
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, 0x7a000000u + (uint32_t)i);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return XUI_OK;
+	return xuiInternalWidgetInitCacheStates(pWidget, arrState, (int)(sizeof(arrState) / sizeof(arrState[0])));
 }
 
 static void __xuiSplitLayoutDefaultCachePolicy(xui_cache_policy_t* pPolicy)

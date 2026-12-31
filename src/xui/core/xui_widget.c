@@ -9139,6 +9139,28 @@ XUI_API int xuiWidgetSetCacheStateCount(xui_widget widget,int count)
     status=xuiInternalCallScopeEndOutcome(&scope,status,&first);xrtSetErrorTake(first);return status;
 }
 
+/* Built-in constructors supply distinct IDs for an empty table. SetCacheStateCount
+ * already invalidates the widget once, before any of these slots are painted. */
+int xuiInternalWidgetInitCacheStates(xui_widget pWidget, const uint32_t* arrState, int iCount)
+{
+	if ( pWidget->iCacheCount != 0 ) return XUI_ERROR_ALREADY_INITIALIZED;
+	int iRet = xuiWidgetSetCacheStateCount(pWidget, iCount);
+	if ( iRet != XUI_OK ) return iRet;
+	for ( int i = 0; i < iCount; ++i ) {
+		pWidget->pCacheSlots[i].iStateId = arrState[i];
+		pWidget->pCacheSlots[i].iFlags = XUI_WIDGET_DIRTY_CACHE;
+	}
+	return XUI_OK;
+}
+
+int xuiInternalWidgetInitInputStates(xui_widget pWidget)
+{
+	static const uint32_t arrState[] = {
+		0, XUI_WIDGET_STATE_HOVER, XUI_WIDGET_STATE_ACTIVE, XUI_WIDGET_STATE_FOCUS, XUI_WIDGET_STATE_DISABLED
+	};
+	return xuiInternalWidgetInitCacheStates(pWidget, arrState, (int)(sizeof(arrState) / sizeof(arrState[0])));
+}
+
 XUI_API int xuiWidgetGetCacheStateCount(xui_widget pWidget)
 {
 	return __xuiWidgetValid(pWidget) ? pWidget->iCacheCount : 0;

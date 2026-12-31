@@ -1346,31 +1346,6 @@ static void __xuiScrollBarDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static int __xuiScrollBarInitCacheStates(xui_widget pWidget)
-{
-	static const uint32_t arrState[] = {
-		0,
-		XUI_WIDGET_STATE_HOVER,
-		XUI_WIDGET_STATE_ACTIVE,
-		XUI_WIDGET_STATE_FOCUS,
-		XUI_WIDGET_STATE_DISABLED
-	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, (int)(sizeof(arrState) / sizeof(arrState[0])));
-	if ( iRet != XUI_OK ) return iRet;
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, 0x78000000u + (uint32_t)i);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	for ( i = 0; i < (int)(sizeof(arrState) / sizeof(arrState[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return XUI_OK;
-}
-
 static int __xuiScrollBarInitEvents(xui_widget pWidget)
 {
 	int iRet;
@@ -1434,7 +1409,7 @@ static int __xuiScrollBarInit(xui_widget pWidget, void* pTypeData, const void* p
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetSetTabStop(pWidget, 1);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiScrollBarInitCacheStates(pWidget);
+	iRet = xuiInternalWidgetInitInputStates(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiScrollBarInitEvents(pWidget);
 	if ( iRet != XUI_OK ) return iRet;

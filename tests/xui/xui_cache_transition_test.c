@@ -545,6 +545,52 @@ cleanup:
 	return !iFailed;
 }
 
+/* Public slot order from the built-in constructors, including combined states. */
+static int control_cache_ids(xui_widget widget, const uint32_t* ids, int count)
+{
+	if (xuiWidgetGetCacheStateCount(widget) != count) return 0;
+	for (int i = 0; i < count; ++i) {
+		if (xuiWidgetGetCacheStateId(widget, i) != ids[i]) return 0;
+		for (int j = 0; j < i; ++j) if (ids[i] == ids[j]) return 0;
+	}
+	return xuiWidgetSetCacheStateId(widget, 0, ids[1]) == XUI_ERROR_ALREADY_INITIALIZED &&
+		xuiWidgetGetCacheStateId(widget, 0) == ids[0];
+}
+
+static int control_cache_states(void)
+{
+	xui_context context = NULL;
+	xui_widget widget = NULL, divider = NULL;
+	int iFailed = 0;
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK, "control state context");
+#define CHECK_STATES(name, ...) do { \
+		const uint32_t ids[] = {__VA_ARGS__}; \
+		XUI_TEST_CHECK(xui##name##Create(context, &widget, NULL) == XUI_OK && \
+			control_cache_ids(widget, ids, (int)(sizeof(ids) / sizeof(ids[0]))), #name " cache states"); \
+		xuiWidgetDestroy(widget); \
+	} while (0)
+	CHECK_STATES(Button, 0, 1, 2, 4, 8, 16, 20);
+	CHECK_STATES(CheckBox, 0, 1, 2, 4, 8, 16, 17, 18, 20, 24, 32, 33, 34, 36, 40);
+	CHECK_STATES(CheckCard, 0, 1, 2, 4, 8, 16, 17, 18, 20, 24, 5, 6, 21, 22);
+	CHECK_STATES(Hyperlink, 0, 1, 2, 4, 5, 6);
+	CHECK_STATES(Radio, 0, 1, 2, 4, 8, 16, 17, 18, 20, 24);
+	CHECK_STATES(Toggle, 0, 1, 2, 4, 8, 16, 17, 18, 20, 24);
+	CHECK_STATES(Page, 0, 1, 2, 4, 8);
+	CHECK_STATES(RangeSlider, 0, 1, 2, 4, 8);
+	CHECK_STATES(ScrollBar, 0, 1, 2, 4, 8);
+	CHECK_STATES(Slider, 0, 1, 2, 4, 8);
+	CHECK_STATES(VirtualJoystick, 0, 1, 2, 4, 8);
+#undef CHECK_STATES
+	XUI_TEST_CHECK(xuiSplitLayoutCreate(context, &widget, NULL) == XUI_OK, "split layout");
+	for (divider = xuiWidgetGetFirstChild(widget); divider; divider = xuiWidgetGetNextSibling(divider))
+		if (divider != xuiSplitLayoutGetPaneWidget(widget, 0) && divider != xuiSplitLayoutGetPaneWidget(widget, 1)) break;
+	XUI_TEST_CHECK(control_cache_ids(divider, (uint32_t[]){0, 1, 2, 4, 5, 8, 6}, 7), "divider cache states");
+	xuiWidgetDestroy(widget);
+cleanup:
+	if (context) xuiDestroy(context);
+	return !iFailed;
+}
+
 static int cache_state_table_growth(void)
 {
     const int largeCount=32769;
@@ -612,7 +658,7 @@ int main(void)
 	if (!cache_transitions()) return 1;
 	if (!transient_paint()) return 1;
 	if (!cache_budget()) return 1;
-	if (!cache_state_table_growth()) return 1;
+	if (!control_cache_states() || !cache_state_table_growth()) return 1;
 	if (!closed_window_empty_text_edit_first_paint()) return 1;
 	puts("xui_cache_transition_test: passed");
 	return 0;

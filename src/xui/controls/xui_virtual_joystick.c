@@ -1180,31 +1180,6 @@ static void __xuiVirtualJoystickDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static int __xuiVirtualJoystickInitCacheStates(xui_widget pWidget)
-{
-	static const uint32_t arrStates[] = {
-		0,
-		XUI_WIDGET_STATE_HOVER,
-		XUI_WIDGET_STATE_ACTIVE,
-		XUI_WIDGET_STATE_FOCUS,
-		XUI_WIDGET_STATE_DISABLED
-	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, (int)(sizeof(arrStates) / sizeof(arrStates[0])));
-	if ( iRet != XUI_OK ) return iRet;
-	for ( i = 0; i < (int)(sizeof(arrStates) / sizeof(arrStates[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, 0x87000000u + (uint32_t)i);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	for ( i = 0; i < (int)(sizeof(arrStates) / sizeof(arrStates[0])); i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrStates[i]);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	return XUI_OK;
-}
-
 static int __xuiVirtualJoystickInitEvents(xui_widget pWidget)
 {
 	int iRet;
@@ -1262,7 +1237,7 @@ static int __xuiVirtualJoystickInit(xui_widget pWidget, void* pTypeData, const v
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetFocusable(pWidget, 1);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetTabStop(pWidget, 1);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetHitTestVisible(pWidget, 1);
-	if ( iRet == XUI_OK ) iRet = __xuiVirtualJoystickInitCacheStates(pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiInternalWidgetInitInputStates(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiVirtualJoystickInitEvents(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
