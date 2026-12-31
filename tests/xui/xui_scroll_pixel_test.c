@@ -271,6 +271,60 @@ static void clear_focus(xui_widget bar, float value, void* user)
     CHECK(xuiSetFocusWidget(xuiWidgetGetContext(bar), NULL) == XUI_OK);
 }
 
+static void bar_value_event(xui_context c, xui_widget bar, const xui_accessibility_event_t* e, void* user)
+{
+    if (e->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) *(float*)user = xuiScrollBarGetValue(bar);
+}
+
+static int bar_custom_paint(xui_widget bar, xui_draw_context draw, uint32_t state, void* user)
+{
+    *(float*)user = xuiScrollBarGetValue(bar);
+    return XUI_OK;
+}
+
+static void bar_paint(void)
+{
+    xui_test_recorder_t p;
+    xui_context c = NULL;
+    xui_widget root = NULL, bar = NULL;
+    float observed = -1, painted = -1;
+    test_context(&p, &c, &root);
+    CHECK(xuiScrollBarCreate(c, &bar, NULL) == XUI_OK && xuiWidgetAddChild(root, bar) == XUI_OK);
+    CHECK(xuiWidgetSetRect(bar, (xui_rect_t){0, 0, 20, 125}) == XUI_OK);
+    CHECK(xuiScrollBarSetButtonMode(bar, XUI_SCROLLBAR_BUTTONS_OFF) == XUI_OK);
+    CHECK(xuiScrollBarSetRange(bar, 0, 100, 17) == XUI_OK && xuiUpdate(c, 0) == XUI_OK);
+    CHECK(xuiRenderPrepare(c) == XUI_OK);
+    xui_surface cache = xuiWidgetGetCacheSurface(bar, xuiWidgetGetStateId(bar));
+    CHECK(cache != NULL);
+    xuiTestSurfaceReset(cache);
+    CHECK(xuiSetAccessibilityEventCallback(c, bar_value_event, &observed) == XUI_OK);
+    xuiClearDamage(c);
+    int changes = xuiScrollBarGetChangeCount(bar);
+    CHECK(xuiScrollBarSetValue(bar, .2f) == XUI_OK && xuiUpdate(c, 0) == XUI_OK);
+    CHECK(observed == .2f && xuiScrollBarGetChangeCount(bar) == changes + 1);
+    CHECK(!xuiHasDamage(c) && xuiRenderPrepare(c) == XUI_OK && !xuiTestSurfaceGetDrawCount(cache));
+    xui_rect_t first = xuiScrollBarGetThumbRect(bar);
+    CHECK(xuiScrollBarSetValue(bar, .4f) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
+    xui_rect_t second = xuiScrollBarGetThumbRect(bar);
+    CHECK(first.fY == second.fY && first.fH + 1 == second.fH && xuiTestSurfaceGetDrawCount(cache) > 0);
+
+    CHECK(xuiScrollBarSetMetrics(bar, 0, .1f, 0) == XUI_OK && xuiScrollBarSetRange(bar, 0, 100000, 0) == XUI_OK);
+    CHECK(xuiScrollBarGetThumbRect(bar).fH == 1);
+    CHECK(xuiScrollBarSetValue(bar, 100000) == XUI_OK && xuiScrollBarGetThumbRect(bar).fY == 124);
+    CHECK(xuiWidgetSetCacheRenderCallback(bar, bar_custom_paint, &painted) == XUI_OK &&
+        xuiRenderPrepare(c) == XUI_OK && painted == 100000);
+    CHECK(xuiScrollBarSetValue(bar, 99999) == XUI_OK && xuiRenderPrepare(c) == XUI_OK && painted == 99999);
+
+    xui_widget frame;
+    xui_scroll_frame_desc_t desc = {.iSize = sizeof(desc), .fContentWidth = 100000, .fContentHeight = 100000};
+    CHECK(xuiScrollFrameCreate(c, &frame, &desc) == XUI_OK && xuiWidgetAddChild(root, frame) == XUI_OK);
+    CHECK(xuiWidgetSetRect(frame, (xui_rect_t){40, 0, 200, 200}) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
+    xui_widget h = xuiScrollFrameGetHScrollBarWidget(frame), v = xuiScrollFrameGetVScrollBarWidget(frame);
+    CHECK(xuiScrollFrameSetOffset(frame, 1, 2) == XUI_OK && xuiScrollBarGetValue(h) == 1 && xuiScrollBarGetValue(v) == 2);
+    CHECK(!((xuiWidgetGetDirtyFlags(h) | xuiWidgetGetDirtyFlags(v)) & XUI_WIDGET_DIRTY_CACHE));
+    xuiDestroy(c);
+}
+
 static void bar_interaction(void)
 {
     xui_test_recorder_t p;
@@ -539,6 +593,7 @@ static void view_contract(void)
 int main(void)
 {
     int odd, offset, metric;
+    bar_paint();
     bar_interaction();
     view_contract();
     for (odd = 0; odd <= 1; ++odd)

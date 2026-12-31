@@ -1070,13 +1070,7 @@ static bool __xuiProgressNumericPaintChanges(xui_widget pWidget,
 			     __xuiProgressFillPixels(iLength, xuiInternalProgressRateData(pCandidate)) ) return true;
 		}
 	}
-	/* A subtree-cache painter can also use this control's raw value or range. */
-	for ( xui_widget pParent = pWidget->pParent; pParent != NULL; pParent = pParent->pParent ) {
-		if ( pParent->onCacheRender != NULL &&
-		     (pParent->tCachePolicy.iPolicy == XUI_CACHE_POLICY_SUBTREE ||
-		      pParent->tCachePolicy.iPolicy == XUI_CACHE_POLICY_AUTO) ) return true;
-	}
-	return false;
+	return xuiLeafHasAncestorPainter(pWidget);
 }
 
 static int __xuiProgressCommitNumericChange(xui_widget pWidget, xui_progress_data_t* pData,

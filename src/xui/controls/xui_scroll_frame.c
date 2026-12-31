@@ -448,9 +448,9 @@ static int __xuiScrollFrameSyncBarModel(xui_widget pWidget, xui_scroll_frame_dat
 	if ( iRet != XUI_OK ) return iRet;
 	if ( arrChanged[0] && arrChanged[1] ) {
 		/* Reserve both damage rectangles before either bar can publish a change.
-		 * The setters reuse that damage and cannot need another rectangle. */
+		 * The setters reuse that damage and decide whether their thumbs need repainting. */
 		for ( i = 0; i < 2; ++i ) {
-			iRet = xuiWidgetInvalidate(arrBars[i], XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			iRet = xuiWidgetInvalidate(arrBars[i], XUI_WIDGET_DIRTY_RENDER);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}

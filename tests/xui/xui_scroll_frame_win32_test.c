@@ -147,11 +147,15 @@ static void native_keys_and_capture(void)
 	pump();
 	CHECK(xuiGetPointerCapture(ui) == horizontal && GetCapture() == window);
 	CHECK(xuiScrollBarGetActivePart(horizontal) == XUI_SCROLLBAR_PART_THUMB);
-	wheel(0, horizontal, at);
+	/* A zero-button mouse move would report a missed release before the wheel. */
+	SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(at.x, at.y));
+	wheel_message(0, MK_LBUTTON, at);
+	pump();
 	offsets("vertical wheel preserves the horizontal thumb drag", 60, 50, 30, 60);
 	CHECK(xuiGetPointerCapture(ui) == horizontal && GetCapture() == window);
 	CHECK(xuiScrollBarGetActivePart(horizontal) == XUI_SCROLLBAR_PART_THUMB);
-	wheel(1, horizontal, at);
+	wheel_message(1, MK_LBUTTON, at);
+	pump();
 	offsets("horizontal wheel replaces the horizontal thumb drag", 60, 50, 50, 60);
 	CHECK(xuiGetPointerCapture(ui) == NULL);
 	CHECK(xuiScrollBarGetActivePart(horizontal) == XUI_SCROLLBAR_PART_NONE);
@@ -159,6 +163,16 @@ static void native_keys_and_capture(void)
 	pump();
 	CHECK(GetCapture() == NULL);
 	offsets("stationary release does not undo the wheel", 60, 50, 50, 60);
+
+	const POINT thumb = center(horizontal, xuiScrollBarGetThumbRect(horizontal));
+	SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(thumb.x, thumb.y));
+	pump();
+	CHECK(xuiGetPointerCapture(ui) == horizontal && GetCapture() == window);
+	SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(thumb.x, thumb.y));
+	pump();
+	CHECK(xuiGetPointerCapture(ui) == NULL && GetCapture() == NULL);
+	CHECK(xuiScrollBarGetActivePart(horizontal) == XUI_SCROLLBAR_PART_NONE);
+	offsets("a move without the held button cancels the drag", 60, 50, 50, 60);
 }
 
 static void native_wheel_message_metadata(void)

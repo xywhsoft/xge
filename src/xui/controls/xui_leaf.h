@@ -47,6 +47,17 @@ static inline int xuiLeafDirty(xui_widget widget)
 	return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
+static inline bool xuiLeafHasAncestorPainter(xui_widget pWidget)
+{
+	/* A subtree-cache painter can also use this control's raw value or range. */
+	for ( xui_widget pParent = pWidget->pParent; pParent != NULL; pParent = pParent->pParent ) {
+		if ( pParent->onCacheRender != NULL &&
+		     (pParent->tCachePolicy.iPolicy == XUI_CACHE_POLICY_SUBTREE ||
+		      pParent->tCachePolicy.iPolicy == XUI_CACHE_POLICY_AUTO) ) return true;
+	}
+	return false;
+}
+
 static inline int xuiLeafPassive(xui_widget widget)
 {
 	int rc = xuiWidgetSetFocusable(widget, 0);
