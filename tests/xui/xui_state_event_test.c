@@ -91,6 +91,17 @@ static int interaction_cancel_handler(xui_widget pWidget, const xui_event_t* pEv
 	return XUI_OK;
 }
 
+static int move_and_hide_parent(xui_widget parent, const xui_event_t* event, void* user)
+{
+	(void)user;
+	if ( event->iPhase != XUI_EVENT_PHASE_TARGET ) return XUI_OK;
+	/* The child is already queued. Its event must describe the final tree. */
+	xuiWidgetSetEventHandler(parent, XUI_EVENT_BOUNDS_CHANGED, NULL, NULL);
+	xuiWidgetSetRect(parent, (xui_rect_t){30, 24, 100, 80});
+	xuiWidgetSetVisible(parent, 0);
+	return xuiWidgetSetEnabled(parent, 0);
+}
+
 static int test_direct_and_ancestor_changes(void)
 {
 	state_event_test_t tState;
@@ -185,10 +196,19 @@ static int test_direct_and_ancestor_changes(void)
 	TEST_CHECK(xuiWidgetSetHitTestVisible(pParent, 1) == XUI_OK,
 		"ancestor hit-test enable failed");
 
+	TEST_CHECK(xuiWidgetSetEventHandler(pParent, XUI_EVENT_BOUNDS_CHANGED, move_and_hide_parent, NULL) == XUI_OK &&
+		xuiWidgetSetRect(pParent, (xui_rect_t){25, 20, 100, 80}) == XUI_OK, "reentrant parent move failed");
+	TEST_CHECK(tState.iBoundsCount == 3 && tState.tWorldRect.fX == 37 && tState.tWorldRect.fY == 32 &&
+		tState.iVisibleCount == 5 && tState.iEnabledCount == 5 && tState.bVisible && tState.bEnabled &&
+		!xuiWidgetGetEffectiveVisible(pTarget) && !xuiWidgetGetEffectiveEnabled(pTarget),
+		"reentrant parent move lost or duplicated a descendant event");
+	TEST_CHECK(xuiWidgetSetVisible(pParent, 1) == XUI_OK && xuiWidgetSetEnabled(pParent, 1) == XUI_OK &&
+		tState.iVisibleCount == 6 && tState.iEnabledCount == 6, "parent restore failed");
+
 	tState.bDestroyOnVisible = 1;
 	TEST_CHECK(xuiWidgetSetVisible(pTarget, 0) == XUI_OK,
 		"self-destroying visible event failed");
-	TEST_CHECK(tState.iVisibleCount == 5, "self-destroying visible event was not emitted");
+	TEST_CHECK(tState.iVisibleCount == 7, "self-destroying visible event was not emitted");
 	TEST_CHECK(xuiWidgetGetChildCount(pParent) == 0,
 		"state callback destroyed target remained attached");
 	xuiDestroy(pContext);

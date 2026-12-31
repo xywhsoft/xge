@@ -174,31 +174,47 @@ static int __xuiWidgetRectEqual(xui_rect_t tA, xui_rect_t tB)
 	       (tA.fW == tB.fW) && (tA.fH == tB.fH);
 }
 
-static void __xuiWidgetStateEnsureQueued(xui_widget pWidget, const xui_rect_t* pOldWorldRect)
-{
-	xui_context pContext;
+typedef struct xui_widget_state_snapshot_t {
+	xui_rect_t world;
+	bool visible, enabled, attached;
+} xui_widget_state_snapshot_t;
 
-	if ( !__xuiWidgetValid(pWidget) || (pWidget->iPendingStateChanges != 0u) ) return;
-	pContext = pWidget->pContext;
-	pWidget->tPendingStateOldWorldRect = (pOldWorldRect != NULL) ?
-		*pOldWorldRect : xuiWidgetGetWorldRect(pWidget);
-	pWidget->bPendingStateOldVisible = __xuiWidgetEffectiveVisible(pWidget);
-	pWidget->bPendingStateOldEnabled = __xuiWidgetEffectiveEnabled(pWidget);
+static xui_widget_state_snapshot_t __xuiWidgetStateRead(xui_widget widget)
+{
+	if ( !__xuiWidgetValid(widget) ) return (xui_widget_state_snapshot_t){0};
+	xui_context context = widget->pContext;
+	xui_widget_state_snapshot_t state = {widget->tRect, widget->bVisible, widget->bEnabled, false};
+	while ( widget->pParent ) {
+		widget = widget->pParent;
+		state.world.fX += widget->tRect.fX;
+		state.world.fY += widget->tRect.fY;
+		state.visible &= widget->bVisible != 0;
+		state.enabled &= widget->bEnabled != 0;
+	}
+	state.attached = widget == context->pRoot || widget == context->pOverlayRoot;
+	return state;
+}
+
+static bool __xuiWidgetStatePainted(const xui_widget_state_snapshot_t* state)
+{
+	return state->visible && state->attached && state->world.fW > 0 && state->world.fH > 0;
+}
+
+static void __xuiWidgetStateQueue(xui_widget pWidget, const xui_widget_state_snapshot_t* state)
+{
+	xui_context pContext = pWidget->pContext;
+	pWidget->tPendingStateOldWorldRect = pWidget->tPendingDamageWorldRect = state->world;
+	pWidget->bPendingStateOldVisible = state->visible;
+	pWidget->bPendingStateOldEnabled = state->enabled;
+	pWidget->bPendingDamageVisible = __xuiWidgetStatePainted(state);
 	pWidget->pAccessibilityOldParent = pWidget->pParent;
 #if defined(_WIN32)
-	if ( pWidget->bPendingStateOldVisible && pWidget->pParent && pWidget->pParent == pContext->pOverlayRoot )
+	if ( state->visible && pWidget->pParent && pWidget->pParent == pContext->pOverlayRoot )
 		pWidget->iPendingStateChanges |= XUI_STATE_OLD_OVERLAY_EXPOSED;
 #endif
-	pWidget->tPendingDamageWorldRect = pWidget->tPendingStateOldWorldRect;
-	pWidget->bPendingDamageVisible = pWidget->bPendingStateOldVisible &&
-		__xuiWidgetAttachedToContext(pWidget) &&
-		pWidget->tPendingDamageWorldRect.fW > 0 && pWidget->tPendingDamageWorldRect.fH > 0;
 	pWidget->pStateChangeNext = NULL;
-	if ( pContext->pStateChangeTail != NULL ) {
-		pContext->pStateChangeTail->pStateChangeNext = pWidget;
-	} else {
-		pContext->pStateChangeHead = pWidget;
-	}
+	if ( pContext->pStateChangeTail != NULL ) pContext->pStateChangeTail->pStateChangeNext = pWidget;
+	else pContext->pStateChangeHead = pWidget;
 	pContext->pStateChangeTail = pWidget;
 }
 
@@ -227,51 +243,59 @@ static void __xuiWidgetStateUnqueue(xui_widget pWidget)
 	pWidget->iPendingStateChanges = 0u;
 }
 
-static void __xuiWidgetStateRecordBoundsTreeAt(xui_widget pWidget, xui_rect_t tOldWorldRect, bool bDamageCovered)
+static void __xuiWidgetStateRecordTree(xui_widget widget, uint32_t change,
+	const xui_widget_state_snapshot_t* parent)
 {
-	xui_widget pChild;
-	xui_rect_t tChildWorldRect;
-
-	if ( !__xuiWidgetValid(pWidget) ) return;
-	if ( pWidget->iPendingStateChanges & XUI_STATE_CHANGE_BOUNDS ) {
-		if ( bDamageCovered || !(pWidget->iPendingStateChanges & XUI_STATE_DAMAGE_COVERED) ) return;
+	if ( !__xuiWidgetValid(widget) ) return;
+	uint32_t pending = widget->iPendingStateChanges;
+	if ( pending & change ) {
 		/* An ordinary move can leave the clip that covered an earlier scroll. */
-		pWidget->iPendingStateChanges &= ~XUI_STATE_DAMAGE_COVERED;
-	} else {
-		const bool bOnlyClippedMove = bDamageCovered && pWidget->iPendingStateChanges == 0u;
-		__xuiWidgetStateEnsureQueued(pWidget, &tOldWorldRect);
-		pWidget->iPendingStateChanges |= XUI_STATE_CHANGE_BOUNDS | (bOnlyClippedMove ? XUI_STATE_DAMAGE_COVERED : 0u);
+		if ( change != XUI_STATE_CHANGE_BOUNDS || !(pending & XUI_STATE_DAMAGE_COVERED) ) return;
 	}
-	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
-		tChildWorldRect = pChild->tRect;
-		tChildWorldRect.fX += tOldWorldRect.fX;
-		tChildWorldRect.fY += tOldWorldRect.fY;
-		__xuiWidgetStateRecordBoundsTreeAt(pChild, tChildWorldRect, bDamageCovered);
-	}
+
+	/* Inherit the live parent state, even if an earlier change already saved
+	 * a different snapshot for that parent. Recording never invokes handlers. */
+	xui_widget_state_snapshot_t state;
+	if ( parent ) {
+		state.world = widget->tRect;
+		state.world.fX += parent->world.fX;
+		state.world.fY += parent->world.fY;
+		state.visible = parent->visible && widget->bVisible;
+		state.enabled = parent->enabled && widget->bEnabled;
+		state.attached = parent->attached;
+	} else state = __xuiWidgetStateRead(widget);
+	if ( !pending ) __xuiWidgetStateQueue(widget, &state);
+	widget->iPendingStateChanges |= change;
+	if ( pending ) widget->iPendingStateChanges &= ~XUI_STATE_DAMAGE_COVERED;
+	for ( xui_widget child = widget->pFirstChild; child; child = child->pNextSibling )
+		__xuiWidgetStateRecordTree(child, change, &state);
 }
 
-void xuiInternalStateRecordBoundsTree(xui_widget pWidget)
+void xuiInternalStateRecordBoundsTree(xui_widget widget)
 {
-	if ( !__xuiWidgetValid(pWidget) ) return;
-	__xuiWidgetStateRecordBoundsTreeAt(pWidget, xuiWidgetGetWorldRect(pWidget), false);
+	__xuiWidgetStateRecordTree(widget, XUI_STATE_CHANGE_BOUNDS, NULL);
 }
 
-void xuiInternalStateRecordClippedBoundsTree(xui_widget pWidget)
+void xuiInternalStateRecordClippedBoundsTree(xui_widget widget)
 {
-	if ( !__xuiWidgetValid(pWidget) ) return;
-	__xuiWidgetStateRecordBoundsTreeAt(pWidget, xuiWidgetGetWorldRect(pWidget), true);
+	__xuiWidgetStateRecordTree(widget, XUI_STATE_CHANGE_BOUNDS | XUI_STATE_DAMAGE_COVERED, NULL);
 }
 
-static void __xuiWidgetStateDamageBounds(xui_widget pWidget)
+void xuiInternalStateRecordVisible(xui_widget widget)
 {
-	xui_rect_t tWorldRect;
-	int bVisible;
+	__xuiWidgetStateRecordTree(widget, XUI_STATE_CHANGE_VISIBLE, NULL);
+}
+
+void xuiInternalStateRecordEnabled(xui_widget widget)
+{
+	__xuiWidgetStateRecordTree(widget, XUI_STATE_CHANGE_ENABLED, NULL);
+}
+
+static void __xuiWidgetStateDamageBounds(xui_widget pWidget, const xui_widget_state_snapshot_t* state)
+{
+	xui_rect_t tWorldRect = state->world;
+	bool bVisible = __xuiWidgetStatePainted(state);
 	int iRet = XUI_OK;
-	if ( !__xuiWidgetMemoryValid(pWidget) || pWidget->iPendingStateChanges == 0u ||
-	     (pWidget->iPendingStateChanges & XUI_STATE_DAMAGE_COVERED) ) return;
-	tWorldRect = xuiWidgetGetWorldRect(pWidget);
-	bVisible = __xuiWidgetEffectiveVisible(pWidget) && __xuiWidgetAttachedToContext(pWidget) &&
-		tWorldRect.fW > 0 && tWorldRect.fH > 0;
 	if ( pWidget->bPendingDamageVisible == bVisible &&
 		(!bVisible || __xuiWidgetRectEqual(pWidget->tPendingDamageWorldRect, tWorldRect)) ) return;
 	if ( pWidget->bPendingDamageVisible ) {
@@ -292,7 +316,9 @@ void xuiInternalStateDamageFlush(xui_context pContext)
 	xui_widget pWidget;
 	if ( !xuiInternalContextIsValid(pContext) ) return;
 	for ( pWidget = pContext->pStateChangeHead; pWidget != NULL; pWidget = pWidget->pStateChangeNext ) {
-		__xuiWidgetStateDamageBounds(pWidget);
+		if ( pWidget->iPendingStateChanges & XUI_STATE_DAMAGE_COVERED ) continue;
+		xui_widget_state_snapshot_t current = __xuiWidgetStateRead(pWidget);
+		__xuiWidgetStateDamageBounds(pWidget, &current);
 	}
 }
 
@@ -318,32 +344,6 @@ static void __xuiWidgetDamagePaintTree(xui_widget pWidget)
 		while ( pScan != pWidget && pScan->pNextSibling == NULL ) pScan = pScan->pParent;
 		if ( pScan == pWidget ) break;
 		pScan = pScan->pNextSibling;
-	}
-}
-
-void xuiInternalStateRecordVisible(xui_widget pWidget)
-{
-	xui_widget pChild;
-	if ( !__xuiWidgetValid(pWidget) ||
-	     ((pWidget->iPendingStateChanges & XUI_STATE_CHANGE_VISIBLE) != 0u) ) return;
-	__xuiWidgetStateEnsureQueued(pWidget, NULL);
-	pWidget->iPendingStateChanges &= ~XUI_STATE_DAMAGE_COVERED;
-	pWidget->iPendingStateChanges |= XUI_STATE_CHANGE_VISIBLE;
-	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
-		xuiInternalStateRecordVisible(pChild);
-	}
-}
-
-void xuiInternalStateRecordEnabled(xui_widget pWidget)
-{
-	xui_widget pChild;
-	if ( !__xuiWidgetValid(pWidget) ||
-	     ((pWidget->iPendingStateChanges & XUI_STATE_CHANGE_ENABLED) != 0u) ) return;
-	__xuiWidgetStateEnsureQueued(pWidget, NULL);
-	pWidget->iPendingStateChanges &= ~XUI_STATE_DAMAGE_COVERED;
-	pWidget->iPendingStateChanges |= XUI_STATE_CHANGE_ENABLED;
-	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
-		xuiInternalStateRecordEnabled(pChild);
 	}
 }
 
@@ -389,12 +389,6 @@ static void __xuiWidgetDispatchStateEvent(xui_context pContext, xui_widget pWidg
 void xuiInternalStateChangeFlush(xui_context pContext)
 {
 	xui_widget pWidget;
-	xui_rect_t tOldWorldRect;
-	uint32_t iChanges;
-	uint32_t iAccessibilityEvents;
-	int iEventType;
-	int bOldVisible;
-	int bOldEnabled;
 
 	if ( !xuiInternalContextIsValid(pContext) ) return;
 	while ( (pWidget = pContext->pStateChangeHead) != NULL ) {
@@ -402,48 +396,39 @@ void xuiInternalStateChangeFlush(xui_context pContext)
 		pContext->pStateChangeHead = pWidget->pStateChangeNext;
 		if ( pContext->pStateChangeHead == NULL ) pContext->pStateChangeTail = NULL;
 		pWidget->pStateChangeNext = NULL;
-		__xuiWidgetStateDamageBounds(pWidget);
-		iChanges = pWidget->iPendingStateChanges;
-		iAccessibilityEvents = 0;
-		tOldWorldRect = pWidget->tPendingStateOldWorldRect;
-		bOldVisible = pWidget->bPendingStateOldVisible;
-		bOldEnabled = pWidget->bPendingStateOldEnabled;
+		xui_widget_state_snapshot_t current = __xuiWidgetStateRead(pWidget);
+		uint32_t iChanges = pWidget->iPendingStateChanges;
+		if ( !(iChanges & XUI_STATE_DAMAGE_COVERED) ) __xuiWidgetStateDamageBounds(pWidget, &current);
+		int bOldVisible = pWidget->bPendingStateOldVisible, bOldEnabled = pWidget->bPendingStateOldEnabled;
 		pWidget->iPendingStateChanges = 0u;
 		if ( pWidget->pAccessibilityOldParent != pWidget->pParent ) {
 			xuiInternalAccessibilityQueue(pWidget->pAccessibilityOldParent, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 			xuiInternalAccessibilityQueue(pWidget->pParent, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 		}
 		if ( !__xuiWidgetValid(pWidget) ) goto overlay_state;
-		if ( bOldVisible != __xuiWidgetEffectiveVisible(pWidget) || bOldEnabled != __xuiWidgetEffectiveEnabled(pWidget) )
-			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
-		if ( (iChanges & XUI_STATE_CHANGE_BOUNDS) != 0u &&
-		     !__xuiWidgetRectEqual(tOldWorldRect, xuiWidgetGetWorldRect(pWidget)) ) {
-			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED - 1);
-			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_BOUNDS_CHANGED,
-				"state.bounds_changed");
+		bool stateChanged = bOldVisible != current.visible || bOldEnabled != current.enabled;
+		bool boundsChanged = (iChanges & XUI_STATE_CHANGE_BOUNDS) &&
+			!__xuiWidgetRectEqual(pWidget->tPendingStateOldWorldRect, current.world);
+		if ( boundsChanged ) {
+			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_BOUNDS_CHANGED, "state.bounds_changed");
+			if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) goto overlay_state;
 		}
-		if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) goto overlay_state;
-		if ( (iChanges & XUI_STATE_CHANGE_VISIBLE) != 0u &&
-		     (bOldVisible != __xuiWidgetEffectiveVisible(pWidget)) ) {
-			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
-			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_VISIBLE_CHANGED,
-				"state.visible_changed");
+		/* A preceding handler may have changed the next property or retired this widget. */
+		if ( (iChanges & XUI_STATE_CHANGE_VISIBLE) && bOldVisible != __xuiWidgetEffectiveVisible(pWidget) ) {
+			stateChanged = true;
+			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_VISIBLE_CHANGED, "state.visible_changed");
+			if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) goto overlay_state;
 		}
-		if ( xuiInternalContextDestroyPending(pContext) || !__xuiWidgetValid(pWidget) ) goto overlay_state;
-		if ( (iChanges & XUI_STATE_CHANGE_ENABLED) != 0u &&
-		     (bOldEnabled != __xuiWidgetEffectiveEnabled(pWidget)) ) {
-			iAccessibilityEvents |= 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
+		if ( (iChanges & XUI_STATE_CHANGE_ENABLED) && bOldEnabled != __xuiWidgetEffectiveEnabled(pWidget) ) {
+			stateChanged = true;
 #if defined(_WIN32) && XUI_ENABLE_TREE_VIEW
 			xuiInternalNativeAccessibilityTrackTreeViewItems(pWidget, bOldEnabled);
 #endif
-			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_ENABLED_CHANGED,
-				"state.enabled_changed");
+			__xuiWidgetDispatchStateEvent(pContext, pWidget, XUI_EVENT_ENABLED_CHANGED, "state.enabled_changed");
+			if ( xuiInternalContextDestroyPending(pContext) ) break;
 		}
-		if ( xuiInternalContextDestroyPending(pContext) ) break;
-		for ( iEventType = XUI_ACCESSIBLE_EVENT_TREE_CHANGED; iEventType <= XUI_ACCESSIBLE_EVENT_STATE_CHANGED; iEventType++ ) {
-			if ( (iAccessibilityEvents & (1u << (iEventType - 1))) != 0 )
-				xuiInternalAccessibilityQueue(pWidget, iEventType);
-		}
+		if ( boundsChanged ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_BOUNDS_CHANGED);
+		if ( stateChanged ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 overlay_state:
 #if defined(_WIN32)
 		if ( !xuiInternalContextDestroyPending(pContext) ) {
@@ -5377,11 +5362,6 @@ XUI_API int xuiWidgetGetChildCount(xui_widget pWidget)
 	return __xuiWidgetValid(pWidget) ? pWidget->iChildCount : 0;
 }
 
-static int __xuiWidgetRectsEqual(xui_rect_t a, xui_rect_t b)
-{
-	return a.fX == b.fX && a.fY == b.fY && a.fW == b.fW && a.fH == b.fH;
-}
-
 int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int bParentLocal)
 {
 	xui_rect_t tOldRect;
@@ -5393,8 +5373,8 @@ int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int 
 	}
 	tRect = xuiInternalSnapRect(tRect);
 	bParentLocal = bParentLocal != 0;
-	if ( __xuiWidgetRectsEqual(pWidget->tRect, tRect) ) {
-		if ( __xuiWidgetRectsEqual(pWidget->tRequestedRect, tRect) &&
+	if ( __xuiWidgetRectEqual(pWidget->tRect, tRect) ) {
+		if ( __xuiWidgetRectEqual(pWidget->tRequestedRect, tRect) &&
 			 pWidget->bRequestedRectParentLocal == bParentLocal ) return XUI_OK;
 		pWidget->tRequestedRect = tRect;
 		pWidget->bRequestedRectParentLocal = bParentLocal;
@@ -6258,7 +6238,7 @@ static int __xuiWidgetArrangeOperation(xui_widget pParent, xui_widget pWidget, x
 	}
 	tOldRect = xuiWidgetGetWorldRect(pWidget);
 	if ( pParent == NULL && pWidget->pParent == NULL &&
-		 (pWidget->bRequestedRectParentLocal || !__xuiWidgetRectsEqual(pWidget->tRequestedRect, tRect)) ) {
+		 (pWidget->bRequestedRectParentLocal || !__xuiWidgetRectEqual(pWidget->tRequestedRect, tRect)) ) {
 		pWidget->tRequestedRect = xuiInternalSnapRect(tRect);
 		pWidget->bRequestedRectParentLocal = 0;
 		__xuiWidgetBumpLayoutVersion(pWidget);
