@@ -266,32 +266,12 @@ static int __xuiTabsIconRectValid(xui_rect_t tRect)
 		tRect.fH >= 0 && tRect.fH <= (int)XUI_LAYOUT_UNBOUNDED;
 }
 
-static int __xuiTabsStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	if ( !pWidget->iResolvedStyleCount ) return 0;
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     isfinite(tProperty.tValue.fFloat) &&
-	     (tProperty.tValue.fFloat >= 0.0f) &&
-	     (tProperty.tValue.fFloat <= XUI_LAYOUT_UNBOUNDED) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiTabsResolve(xui_widget pWidget, xui_tabs_data_t* pData)
 {
 	pData->fResolvedTabWidth = pData->fTabWidth;
 	pData->fResolvedTabHeight = pData->fTabHeight;
-	(void)__xuiTabsStyleFloat(pWidget, "tabs.tab.width", &pData->fResolvedTabWidth);
-	(void)__xuiTabsStyleFloat(pWidget, "tabs.tab.height", &pData->fResolvedTabHeight);
+	(void)xuiInternalStyleMetric(pWidget, "tabs.tab.width", &pData->fResolvedTabWidth);
+	(void)xuiInternalStyleMetric(pWidget, "tabs.tab.height", &pData->fResolvedTabHeight);
 	if ( pData->fResolvedTabWidth < 24.0f ) {
 		pData->fResolvedTabWidth = 24.0f;
 	}

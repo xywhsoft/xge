@@ -444,23 +444,6 @@ static int __xuiColorPickerPlacementValid(int iPlacement)
 	       (iPlacement == XUI_COLOR_PICKER_POPUP_TOP);
 }
 
-static int __xuiColorPickerStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiColorPickerMetricValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiColorPickerDefaultPalette(xui_color_picker_data_t* pData)
 {
 	static const uint32_t arrDefault[] = {
@@ -628,7 +611,7 @@ static void __xuiColorPickerResolve(xui_widget pWidget, xui_color_picker_data_t*
 	(void)xuiInternalStyleColor(pWidget, "colorpicker.marker.border_color", &pResolved->iMarkerBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "colorpicker.checker.light_color", &pResolved->iCheckerLightColor);
 	(void)xuiInternalStyleColor(pWidget, "colorpicker.checker.dark_color", &pResolved->iCheckerDarkColor);
-	(void)__xuiColorPickerStyleFloat(pWidget, "colorpicker.border.width", &pResolved->fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "colorpicker.border.width", &pResolved->fBorderWidth);
 }
 
 static int __xuiColorPickerFindPaletteColor(xui_color_picker_data_t* pData, uint32_t iColor)

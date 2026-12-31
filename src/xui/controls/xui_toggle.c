@@ -257,38 +257,6 @@ static int __xuiToggleDataAlive(xui_widget pWidget, const xui_toggle_data_t* pDa
 	return (pData != NULL) && (__xuiToggleGetData(pWidget) == pData);
 }
 
-static int __xuiToggleStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiToggleNonNegativeFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiToggleStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiToggleResolve(xui_widget pWidget, xui_toggle_data_t* pData, xui_toggle_data_t* pResolved)
 {
 	int iTextFlags;
@@ -323,15 +291,15 @@ static void __xuiToggleResolve(xui_widget pWidget, xui_toggle_data_t* pData, xui
 	(void)xuiInternalStyleColor(pWidget, "toggle.track.disabled_border_color", &pResolved->iDisabledTrackBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "toggle.thumb.disabled_color", &pResolved->iDisabledThumbColor);
 	(void)xuiInternalStyleColor(pWidget, "toggle.thumb.disabled_border_color", &pResolved->iDisabledThumbBorderColor);
-	(void)__xuiToggleStyleFloat(pWidget, "toggle.track.width", &pResolved->fTrackWidth);
-	(void)__xuiToggleStyleFloat(pWidget, "toggle.track.height", &pResolved->fTrackHeight);
-	(void)__xuiToggleStyleFloat(pWidget, "toggle.thumb.size", &pResolved->fThumbSize);
-	(void)__xuiToggleStyleFloat(pWidget, "choice.indicator.gap", &pResolved->fGap);
-	(void)__xuiToggleStyleFloat(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
-	(void)__xuiToggleStyleFloat(pWidget, "toggle.inner_text.padding", &pResolved->fInnerTextPadding);
-	(void)__xuiToggleStyleFloat(pWidget, "toggle.inner_text.gap", &pResolved->fInnerTextGap);
+	(void)xuiInternalStyleMetric(pWidget, "toggle.track.width", &pResolved->fTrackWidth);
+	(void)xuiInternalStyleMetric(pWidget, "toggle.track.height", &pResolved->fTrackHeight);
+	(void)xuiInternalStyleMetric(pWidget, "toggle.thumb.size", &pResolved->fThumbSize);
+	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.gap", &pResolved->fGap);
+	(void)xuiInternalStyleMetric(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
+	(void)xuiInternalStyleMetric(pWidget, "toggle.inner_text.padding", &pResolved->fInnerTextPadding);
+	(void)xuiInternalStyleMetric(pWidget, "toggle.inner_text.gap", &pResolved->fInnerTextGap);
 	iTextFlags = (int)pResolved->iTextFlags;
-	if ( __xuiToggleStyleInt(pWidget, "text.flags", &iTextFlags) ) {
+	if ( xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags) ) {
 		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
 	}
 	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);

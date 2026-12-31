@@ -392,38 +392,6 @@ static xui_vec2_t __xuiToolbarMeasureText(xui_widget pWidget, xui_font pFont, co
 	return tSize;
 }
 
-static int __xuiToolbarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiToolbarMetricValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiToolbarStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static const xui_toolbar_metrics_t* __xuiToolbarLayoutMetrics(xui_widget pWidget, xui_toolbar_data_t* pData)
 {
 	if ( pData->bMetricsValid && pData->iLayoutStyleVersion == pWidget->iStyleVersion ) {
@@ -432,19 +400,19 @@ static const xui_toolbar_metrics_t* __xuiToolbarLayoutMetrics(xui_widget pWidget
 	xui_toolbar_metrics_t tMetrics = pData->tMetrics;
 	if ( pWidget->iResolvedStyleCount ) {
 		int iValue = tMetrics.iOrientation;
-		if ( __xuiToolbarStyleInt(pWidget, "toolbar.orientation", &iValue) && __xuiToolbarOrientationValid(iValue) ) {
+		if ( xuiInternalStyleInt(pWidget, "toolbar.orientation", &iValue) && __xuiToolbarOrientationValid(iValue) ) {
 			tMetrics.iOrientation = iValue;
 		}
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.item.width", &tMetrics.fItemWidth);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.item.height", &tMetrics.fItemHeight);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.separator.size", &tMetrics.fSeparatorSize);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.group_gap", &tMetrics.fGroupGap);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.padding.x", &tMetrics.fPaddingX);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.padding.y", &tMetrics.fPaddingY);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.overflow.size", &tMetrics.fOverflowSize);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.border.width", &tMetrics.fBorderWidth);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.size", &tMetrics.fIconSize);
-		(void)__xuiToolbarStyleFloat(pWidget, "toolbar.icon.gap", &tMetrics.fIconGap);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.item.width", &tMetrics.fItemWidth);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.item.height", &tMetrics.fItemHeight);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.separator.size", &tMetrics.fSeparatorSize);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.group_gap", &tMetrics.fGroupGap);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.padding.x", &tMetrics.fPaddingX);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.padding.y", &tMetrics.fPaddingY);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.overflow.size", &tMetrics.fOverflowSize);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.border.width", &tMetrics.fBorderWidth);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.icon.size", &tMetrics.fIconSize);
+		(void)xuiInternalStyleMetric(pWidget, "toolbar.icon.gap", &tMetrics.fIconGap);
 	}
 	if ( tMetrics.fItemWidth < 1.0f ) tMetrics.fItemWidth = 1.0f;
 	if ( tMetrics.fItemHeight < 1.0f ) tMetrics.fItemHeight = 1.0f;

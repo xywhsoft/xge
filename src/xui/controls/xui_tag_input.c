@@ -286,23 +286,6 @@ static void __xuiTagInputApplyDesc(xui_tag_input_data_t* pData, const xui_tag_in
 	if ( pDesc->fTagHeight > 0.0f ) pData->fTagHeight = pDesc->fTagHeight;
 }
 
-static int __xuiTagInputStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     isfinite(tProperty.tValue.fFloat) && tProperty.tValue.fFloat >= 0.0f &&
-	     tProperty.tValue.fFloat <= XUI_LAYOUT_UNBOUNDED ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static xui_font __xuiTagInputResolveFontOverride(xui_widget pWidget, xui_tag_input_data_t* pData)
 {
 	xui_style_property_t tProperty;
@@ -350,8 +333,8 @@ static void __xuiTagInputResolve(xui_widget pWidget, xui_tag_input_data_t* pData
 	(void)xuiInternalStyleColor(pWidget, "taginput.tag.text_color", &pResolved->iTagTextColor);
 	(void)xuiInternalStyleColor(pWidget, "taginput.tag.close_color", &pResolved->iTagCloseColor);
 	(void)xuiInternalStyleColor(pWidget, "taginput.tag.close_hover_color", &pResolved->iTagCloseHoverColor);
-	(void)__xuiTagInputStyleFloat(pWidget, "taginput.border.width", &pResolved->fBorderWidth);
-	(void)__xuiTagInputStyleFloat(pWidget, "taginput.tag.height", &pResolved->fTagHeight);
+	(void)xuiInternalStyleMetric(pWidget, "taginput.border.width", &pResolved->fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "taginput.tag.height", &pResolved->fTagHeight);
 }
 
 static void __xuiTagInputNotify(xui_widget pWidget, xui_tag_input_data_t* pData)
@@ -867,7 +850,7 @@ static int __xuiTagInputContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 	}
 	pFont = __xuiTagInputResolveFont(pWidget, pData);
 	fTagHeight = pData->fTagHeight;
-	(void)__xuiTagInputStyleFloat(pWidget, "taginput.tag.height", &fTagHeight);
+	(void)xuiInternalStyleMetric(pWidget, "taginput.tag.height", &fTagHeight);
 	fWidth = tConstraint.fX;
 	if ( (fWidth <= 0.0f) || (fWidth > XUI_LAYOUT_UNBOUNDED) ) {
 		fWidth = XUI_TAG_INPUT_DEFAULT_WIDTH;
@@ -902,7 +885,7 @@ static int __xuiTagInputLayoutChildren(xui_widget pWidget, xui_rect_t tContentRe
 	}
 	pFont = __xuiTagInputResolveFont(pWidget, pData);
 	fTagHeight = pData->fTagHeight;
-	(void)__xuiTagInputStyleFloat(pWidget, "taginput.tag.height", &fTagHeight);
+	(void)xuiInternalStyleMetric(pWidget, "taginput.tag.height", &fTagHeight);
 	__xuiTagInputLayoutRects(pWidget, pData, pFont, fTagHeight, tContentRect, 1);
 	pData->bRectsValid = 1;
 	return xuiLayoutArrangeChild(pWidget, pData->pInput, pData->tInputRect);

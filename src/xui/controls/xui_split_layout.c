@@ -161,31 +161,14 @@ static int __xuiSplitLayoutWidgetAlive(xui_widget pWidget)
 	return xuiInternalContextIsValid(pContext) && !xuiInternalContextDestroyPending(pContext);
 }
 
-static int __xuiSplitLayoutStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiSplitLayoutFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiSplitLayoutResolve(xui_widget pWidget, xui_split_layout_data_t* pData)
 {
 	pData->fResolvedDividerSize = pData->fDividerSize;
 	pData->fResolvedDividerVisualSize = pData->fDividerVisualSize;
 	pData->fResolvedDividerHitSize = pData->fDividerHitSize;
-	(void)__xuiSplitLayoutStyleFloat(pWidget, "splitlayout.divider.size", &pData->fResolvedDividerSize);
-	(void)__xuiSplitLayoutStyleFloat(pWidget, "splitlayout.divider.visual_size", &pData->fResolvedDividerVisualSize);
-	(void)__xuiSplitLayoutStyleFloat(pWidget, "splitlayout.divider.hit_size", &pData->fResolvedDividerHitSize);
+	(void)xuiInternalStyleMetric(pWidget, "splitlayout.divider.size", &pData->fResolvedDividerSize);
+	(void)xuiInternalStyleMetric(pWidget, "splitlayout.divider.visual_size", &pData->fResolvedDividerVisualSize);
+	(void)xuiInternalStyleMetric(pWidget, "splitlayout.divider.hit_size", &pData->fResolvedDividerHitSize);
 	if ( pData->fResolvedDividerSize <= 0.0f ) {
 		pData->fResolvedDividerSize = 3.0f;
 	}

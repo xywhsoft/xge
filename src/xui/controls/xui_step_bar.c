@@ -232,15 +232,6 @@ typedef struct xui_step_bar_metrics_t {
 	float fBarHeight, fDotRadius;
 } xui_step_bar_metrics_t;
 
-static float __xuiStepBarStyleFloat(xui_widget pWidget, const char* sName, float fDefault)
-{
-	xui_style_property_t t = {.iSize = sizeof(t)};
-	if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &t) == XUI_OK &&
-	     t.tValue.iType == XUI_STYLE_VALUE_FLOAT && __xuiStepBarNonNegativeFloatValid(t.tValue.fFloat) )
-		return t.tValue.fFloat;
-	return fDefault;
-}
-
 static xui_step_bar_metrics_t __xuiStepBarMetrics(xui_widget pWidget, const xui_step_bar_data_t* pData)
 {
 	xui_step_bar_metrics_t t = {pData->iStyle, pData->iStepCount, pData->fBarHeight, pData->fDotRadius};
@@ -250,9 +241,9 @@ static xui_step_bar_metrics_t __xuiStepBarMetrics(xui_widget pWidget, const xui_
 		     (prop.tValue.iType == XUI_STYLE_VALUE_INT || prop.tValue.iType == XUI_STYLE_VALUE_BOOL) &&
 		     __xuiStepBarStyleValid(prop.tValue.iInt) ) t.iStyle = prop.tValue.iInt;
 		if ( t.iStyle == XUI_STEP_BAR_STYLE_ARROW )
-			t.fBarHeight = __xuiStepBarStyleFloat(pWidget, "stepbar.bar_height", t.fBarHeight);
+			t.fBarHeight = xuiInternalStyleMetricOr(pWidget, "stepbar.bar_height", t.fBarHeight);
 		else
-			t.fDotRadius = __xuiStepBarStyleFloat(pWidget, "stepbar.dot_radius", t.fDotRadius);
+			t.fDotRadius = xuiInternalStyleMetricOr(pWidget, "stepbar.dot_radius", t.fDotRadius);
 	}
 	if ( t.fBarHeight <= 0 ) t.fBarHeight = XUI_STEP_BAR_ARROW_H;
 	if ( t.fDotRadius <= 0 ) t.fDotRadius = 11.0f;
@@ -281,7 +272,7 @@ static void __xuiStepBarResolve(xui_widget pWidget, const xui_step_bar_data_t* p
 	(void)xuiInternalStyleColor(pWidget, "stepbar.arrow.text_color", &pResolved->iArrowTextColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.check.active_color", &pResolved->iActiveCheckColor);
 	(void)xuiInternalStyleColor(pWidget, "stepbar.background.color", &pResolved->iBackgroundColor);
-	pResolved->fLineWidth = __xuiStepBarStyleFloat(pWidget, "stepbar.line_width", pData->fLineWidth);
+	pResolved->fLineWidth = xuiInternalStyleMetricOr(pWidget, "stepbar.line_width", pData->fLineWidth);
 }
 
 static uint32_t __xuiStepBarStatusColor(const xui_step_bar_data_t* pData, int iIndex)

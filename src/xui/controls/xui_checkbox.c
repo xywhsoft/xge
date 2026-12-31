@@ -173,38 +173,6 @@ static int __xuiCheckBoxDataAlive(xui_widget pWidget, const xui_checkbox_data_t*
 	return (pData != NULL) && (__xuiCheckBoxGetData(pWidget) == pData);
 }
 
-static int __xuiCheckBoxStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiCheckBoxNonNegativeFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiCheckBoxStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiCheckBoxResolve(xui_widget pWidget, xui_checkbox_data_t* pData, xui_checkbox_data_t* pResolved)
 {
 	int iTextFlags;
@@ -232,11 +200,11 @@ static void __xuiCheckBoxResolve(xui_widget pWidget, xui_checkbox_data_t* pData,
 	(void)xuiInternalStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "checkbox.check.color", &pResolved->iCheckColor);
 	(void)xuiInternalStyleColor(pWidget, "checkbox.check.disabled_color", &pResolved->iDisabledCheckColor);
-	(void)__xuiCheckBoxStyleFloat(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
-	(void)__xuiCheckBoxStyleFloat(pWidget, "choice.indicator.gap", &pResolved->fGap);
-	(void)__xuiCheckBoxStyleFloat(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
+	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
+	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.gap", &pResolved->fGap);
+	(void)xuiInternalStyleMetric(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
 	iTextFlags = (int)pResolved->iTextFlags;
-	if ( __xuiCheckBoxStyleInt(pWidget, "text.flags", &iTextFlags) ) {
+	if ( xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags) ) {
 		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
 	}
 	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);

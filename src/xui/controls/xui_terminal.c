@@ -6339,27 +6339,6 @@ static int __xuiTerminalInitMenu(xui_widget pWidget, xui_terminal_data_t* pData)
 	return __xuiTerminalUpdateMenu(pWidget, pData, 0);
 }
 
-static int __xuiTerminalFloatValid(float fValue)
-{
-	return (fValue == fValue) && (fValue >= 0.0f) && (fValue <= XUI_LAYOUT_UNBOUNDED);
-}
-
-static int __xuiTerminalStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pValue == NULL) ) return 0;
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) && __xuiTerminalFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static xui_font __xuiTerminalBaseFont(xui_widget pWidget, const xui_terminal_data_t* pData)
 {
 	return pData->pBaseFont != NULL ? pData->pBaseFont : xuiGetDefaultFont(pWidget->pContext);
@@ -6464,9 +6443,9 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 		snprintf(sName, sizeof(sName), "terminal.palette.%d", i);
 		(void)xuiInternalStyleColor(pWidget, sName, &pData->arrPalette[i]);
 	}
-	(void)__xuiTerminalStyleFloat(pWidget, "terminal.cell.width", &pData->fCellWidth);
-	(void)__xuiTerminalStyleFloat(pWidget, "terminal.cell.height", &pData->fCellHeight);
-	(void)__xuiTerminalStyleFloat(pWidget, "terminal.padding", &pData->fPadding);
+	(void)xuiInternalStyleMetric(pWidget, "terminal.cell.width", &pData->fCellWidth);
+	(void)xuiInternalStyleMetric(pWidget, "terminal.cell.height", &pData->fCellHeight);
+	(void)xuiInternalStyleMetric(pWidget, "terminal.padding", &pData->fPadding);
 
 	if (pData->fCellWidth <= 0.0f) {
 		if ( xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText="M", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > 0.0f ) {

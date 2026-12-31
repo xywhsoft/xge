@@ -188,16 +188,6 @@ static XUI_NOINLINE xui_progress_data_t* __xuiProgressGetData(xui_widget pWidget
 	return xuiInternalWidgetDataAs(pWidget, "progress");
 }
 
-static int __xuiProgressStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	if ( !pWidget->iResolvedStyleCount ) return 0;
-	xui_style_property_t tProperty = {.iSize = sizeof(tProperty)};
-	if ( xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty) != XUI_OK ||
-	     (tProperty.tValue.iType != XUI_STYLE_VALUE_INT && tProperty.tValue.iType != XUI_STYLE_VALUE_BOOL) ) return 0;
-	*pValue = tProperty.tValue.iInt;
-	return 1;
-}
-
 static uint32_t __xuiProgressResolveTextColor(xui_widget pWidget, uint32_t iColor)
 {
 	if ( pWidget->iResolvedStyleCount && !xuiInternalStyleColor(pWidget, "progress.text_color", &iColor) )
@@ -208,7 +198,7 @@ static uint32_t __xuiProgressResolveTextColor(xui_widget pWidget, uint32_t iColo
 static int __xuiProgressResolveDirection(xui_widget pWidget, int iDefault)
 {
 	int iValue;
-	if ( __xuiProgressStyleInt(pWidget, "progress.fill_direction", &iValue) && __xuiProgressDirectionValid(iValue) ) {
+	if ( xuiInternalStyleInt(pWidget, "progress.fill_direction", &iValue) && __xuiProgressDirectionValid(iValue) ) {
 		return iValue;
 	}
 	return __xuiProgressDirectionValid(iDefault) ? iDefault : XUI_PROGRESS_LEFT_TO_RIGHT;
@@ -233,8 +223,8 @@ static void __xuiProgressResolve(xui_widget pWidget, const xui_progress_data_t* 
 	pResolved->iTextColor = __xuiProgressResolveTextColor(pWidget, pData->iTextColor);
 	pResolved->iFillTextColor = xuiLeafColor(pWidget, "progress.fill_text_color", pData->iFillTextColor);
 	pResolved->iTextFlags = pData->iTextFlags;
-	if ( __xuiProgressStyleInt(pWidget, "progress.text_flags", &iFlags) ||
-	     __xuiProgressStyleInt(pWidget, "text.flags", &iFlags) ) pResolved->iTextFlags = (uint32_t)iFlags;
+	if ( xuiInternalStyleInt(pWidget, "progress.text_flags", &iFlags) ||
+	     xuiInternalStyleInt(pWidget, "text.flags", &iFlags) ) pResolved->iTextFlags = (uint32_t)iFlags;
 	pResolved->iTextFlags |= XUI_TEXT_CLIP;
 }
 
@@ -442,7 +432,7 @@ static bool __xuiProgressRevealsPatch(xui_widget pWidget, const xui_progress_dat
 	const xui_thickness_t tSlice = pData->tFillPatch.tSlice;
 	int iMode;
 	if ( tSlice.fLeft || tSlice.fTop || tSlice.fRight || tSlice.fBottom ) return false;
-	if ( !__xuiProgressStyleInt(pWidget, "progress.fill_patch_mode", &iMode) || !__xuiProgressPatchModeValid(iMode) )
+	if ( !xuiInternalStyleInt(pWidget, "progress.fill_patch_mode", &iMode) || !__xuiProgressPatchModeValid(iMode) )
 		iMode = pData->iFillPatchMode;
 	return iMode == XUI_PROGRESS_FILL_REVEAL;
 }

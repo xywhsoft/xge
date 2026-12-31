@@ -73,25 +73,6 @@ static XUI_NOINLINE xui_separator_data_t* __xuiSeparatorGetData(xui_widget pWidg
 	return xuiInternalWidgetDataAs(pWidget, "separator");
 }
 
-static int __xuiSeparatorStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pValue == NULL) ) {
-		return 0;
-	}
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiSeparatorThicknessValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiSeparatorStyleInt(xui_widget pWidget, const char* sName, int* pValue)
 {
 	xui_style_property_t tProperty;
@@ -116,7 +97,7 @@ static void __xuiSeparatorResolve(xui_widget pWidget, const xui_separator_data_t
 
 	*pResolved = *pData;
 	(void)xuiInternalStyleColor(pWidget, "separator.color", &pResolved->iColor);
-	(void)__xuiSeparatorStyleFloat(pWidget, "separator.thickness", &pResolved->fThickness);
+	(void)xuiInternalStyleMetric(pWidget, "separator.thickness", &pResolved->fThickness);
 	iValue = pResolved->iOrientation;
 	if ( __xuiSeparatorStyleInt(pWidget, "separator.orientation", &iValue) && __xuiSeparatorOrientationValid(iValue) ) {
 		pResolved->iOrientation = iValue;

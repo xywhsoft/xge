@@ -506,21 +506,6 @@ static void __xuiTreeViewApplyDesc(xui_tree_view_data_t* pData, const xui_tree_v
 	if ( __xuiTreeViewAlpha(pDesc->iScrollbarDisabledColor) != 0 ) pData->iScrollbarDisabledColor = pDesc->iScrollbarDisabledColor;
 }
 
-static int __xuiTreeViewStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) && __xuiTreeViewFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static xui_font __xuiTreeViewBaseFont(xui_widget pWidget, const xui_tree_view_data_t* pData)
 {
 	return pData->pFont ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
@@ -536,10 +521,10 @@ static void __xuiTreeViewResolveMetrics(xui_widget pWidget, xui_tree_view_data_t
 	/* First access can install the system font and invalidate layout. */
 	pResolved->pFont = __xuiTreeViewBaseFont(pWidget, pData);
 	if ( pWidget->iResolvedStyleCount ) {
-		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.item.height", &pResolved->fItemHeight);
-		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.indent", &pResolved->fIndent);
-		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.padding", &pResolved->fPadding);
-		(void)__xuiTreeViewStyleFloat(pWidget, "treeview.border.width", &pResolved->fBorderWidth);
+		(void)xuiInternalStyleMetric(pWidget, "treeview.item.height", &pResolved->fItemHeight);
+		(void)xuiInternalStyleMetric(pWidget, "treeview.indent", &pResolved->fIndent);
+		(void)xuiInternalStyleMetric(pWidget, "treeview.padding", &pResolved->fPadding);
+		(void)xuiInternalStyleMetric(pWidget, "treeview.border.width", &pResolved->fBorderWidth);
 	}
 	if ( pResolved->fItemHeight < 1.0f ) {
 		pResolved->fItemHeight = XUI_TREE_VIEW_DEFAULT_ITEM_HEIGHT;

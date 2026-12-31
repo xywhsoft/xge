@@ -298,23 +298,6 @@ static int __xuiComboBoxItemsEqual(const xui_combobox_data_t* pData,
 	return 1;
 }
 
-static int __xuiComboBoxStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiComboBoxMetricValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiComboBoxDefaults(xui_combobox_data_t* pData)
 {
 	memset(pData, 0, sizeof(*pData));
@@ -413,7 +396,7 @@ static void __xuiComboBoxResolve(xui_widget pWidget, xui_combobox_data_t* pData,
 	(void)xuiInternalStyleColor(pWidget, "combobox.popup.hover_text_color", &pResolved->iPopupHoverTextColor);
 	(void)xuiInternalStyleColor(pWidget, "combobox.popup.disabled_text_color", &pResolved->iPopupDisabledTextColor);
 	(void)xuiInternalStyleColor(pWidget, "combobox.popup.separator_color", &pResolved->iPopupSeparatorColor);
-	(void)__xuiComboBoxStyleFloat(pWidget, "combobox.border.width", &pResolved->fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "combobox.border.width", &pResolved->fBorderWidth);
 }
 
 static int __xuiComboBoxItemEnabled(const xui_combobox_data_t* pData, int iIndex)

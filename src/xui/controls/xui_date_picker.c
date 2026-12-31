@@ -931,23 +931,6 @@ static void __xuiDatePickerApplyDesc(xui_date_picker_data_t* pData, const xui_da
 	__xuiDatePickerSyncText(pData);
 }
 
-static int __xuiDatePickerStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pValue == NULL) ) return 0;
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiDatePickerMetricValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static xui_font __xuiDatePickerStyleFont(xui_widget pWidget, xui_font pBaseFont)
 {
 	xui_style_property_t tProperty;
@@ -1002,7 +985,7 @@ static void __xuiDatePickerResolve(xui_widget pWidget, xui_date_picker_data_t* p
 	(void)xuiInternalStyleColor(pWidget, "datepicker.selection.color", &pResolved->iSelectionColor);
 	(void)xuiInternalStyleColor(pWidget, "datepicker.field.error_border_color", &pResolved->iErrorBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "datepicker.option.hover_color", &pResolved->iOptionHoverColor);
-	(void)__xuiDatePickerStyleFloat(pWidget, "datepicker.border.width", &pResolved->fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "datepicker.border.width", &pResolved->fBorderWidth);
 }
 
 static int __xuiDatePickerInvalidateAll(xui_widget pWidget, xui_date_picker_data_t* pData)

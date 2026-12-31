@@ -8890,24 +8890,46 @@ XUI_API uint32_t xuiWidgetGetStyleHash(xui_widget pWidget)
 	return __xuiWidgetValid(pWidget) ? pWidget->iResolvedStyleHash : 0;
 }
 
-int xuiInternalStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor)
+static inline const xui_style_value_t* __xuiWidgetStyleValue(xui_widget widget, const char* name)
 {
-	if ( !__xuiWidgetValid(pWidget) || !pWidget->iResolvedStyleCount || !sName || !pColor ) return 0;
-	const xui_style_prop_t* p = __xuiStyleFindPropConst(pWidget->pResolvedStyle, pWidget->iResolvedStyleCount, sName);
-	if ( !p || p->tValue.iType != XUI_STYLE_VALUE_COLOR ) return 0;
-	*pColor = p->tValue.iColor;
+	if ( !__xuiWidgetValid(widget) || !widget->iResolvedStyleCount || !name ) return NULL;
+	const xui_style_prop_t* prop = __xuiStyleFindPropConst(widget->pResolvedStyle, widget->iResolvedStyleCount, name);
+	return prop ? &prop->tValue : NULL;
+}
+
+int xuiInternalStyleColor(xui_widget widget, const char* name, uint32_t* color)
+{
+	const xui_style_value_t* style = __xuiWidgetStyleValue(widget, name);
+	if ( !style || style->iType != XUI_STYLE_VALUE_COLOR || !color ) return 0;
+	*color = style->iColor;
 	return 1;
 }
 
-xui_font xuiInternalStyleFont(xui_widget pWidget, xui_font pBaseFont)
+int xuiInternalStyleInt(xui_widget widget, const char* name, int* value)
 {
-	if ( !__xuiWidgetValid(pWidget) || !pWidget->iResolvedStyleCount ) return pBaseFont;
-	const xui_style_prop_t* p = __xuiStyleFindPropConst(pWidget->pResolvedStyle, pWidget->iResolvedStyleCount, "font.name");
-	if ( p && p->tValue.iType == XUI_STYLE_VALUE_STRING && p->tValue.sText ) {
-		xui_font pFont = xuiFindFont(pWidget->pContext, p->tValue.sText);
-		if ( pFont ) return pFont;
+	const xui_style_value_t* style = __xuiWidgetStyleValue(widget, name);
+	if ( !style || (style->iType != XUI_STYLE_VALUE_INT && style->iType != XUI_STYLE_VALUE_BOOL) || !value ) return 0;
+	*value = style->iInt;
+	return 1;
+}
+
+int xuiInternalStyleBoundedMetric(xui_widget widget, const char* name, float maximum, float* value)
+{
+	const xui_style_value_t* style = __xuiWidgetStyleValue(widget, name);
+	if ( !style || style->iType != XUI_STYLE_VALUE_FLOAT || !value ||
+	     !(style->fFloat >= 0.0f && style->fFloat <= maximum) ) return 0;
+	*value = style->fFloat;
+	return 1;
+}
+
+xui_font xuiInternalStyleFont(xui_widget widget, xui_font base)
+{
+	const xui_style_value_t* style = __xuiWidgetStyleValue(widget, "font.name");
+	if ( style && style->iType == XUI_STYLE_VALUE_STRING && style->sText ) {
+		xui_font font = xuiFindFont(widget->pContext, style->sText);
+		if ( font ) return font;
 	}
-	return pBaseFont;
+	return base;
 }
 
 XUI_API int xuiWidgetGetResolvedStyleProperty(xui_widget pWidget, const char* sName, xui_style_property_t* pProperty)

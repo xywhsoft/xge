@@ -363,22 +363,6 @@ static float __xuiStatusBarMeasureTextWidth(xui_widget pWidget, xui_statusbar_da
 	return tSize.fX;
 }
 
-static int __xuiStatusBarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiStatusBarNonNegativeFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiStatusBarResolve(xui_widget pWidget, const xui_statusbar_data_t* pData, xui_statusbar_resolved_t* pOut)
 {
 	xui_statusbar_metrics_t tMetrics;
@@ -389,15 +373,15 @@ static void __xuiStatusBarResolve(xui_widget pWidget, const xui_statusbar_data_t
 	pOut->tColors = pData->tColors;
 	pOut->tColors.iSize = sizeof(pOut->tColors);
 	pOut->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.height", &tMetrics.fHeight);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.padding.x", &tMetrics.fPaddingX);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.padding.y", &tMetrics.fPaddingY);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.gap", &tMetrics.fGap);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.item.padding.x", &tMetrics.fItemPaddingX);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.item.padding.y", &tMetrics.fItemPaddingY);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.progress.height", &tMetrics.fProgressHeight);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.border.width", &tMetrics.fBorderWidth);
-	(void)__xuiStatusBarStyleFloat(pWidget, "statusbar.top_border.width", &tMetrics.fTopBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.height", &tMetrics.fHeight);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.padding.x", &tMetrics.fPaddingX);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.padding.y", &tMetrics.fPaddingY);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.gap", &tMetrics.fGap);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.item.padding.x", &tMetrics.fItemPaddingX);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.item.padding.y", &tMetrics.fItemPaddingY);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.progress.height", &tMetrics.fProgressHeight);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.border.width", &tMetrics.fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "statusbar.top_border.width", &tMetrics.fTopBorderWidth);
 	(void)xuiInternalStyleColor(pWidget, "statusbar.background.color", &pOut->tColors.iBackgroundColor);
 	(void)xuiInternalStyleColor(pWidget, "statusbar.border.color", &pOut->tColors.iBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "statusbar.highlight.color", &pOut->tColors.iHighlightColor);

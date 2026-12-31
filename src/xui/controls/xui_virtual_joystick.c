@@ -177,45 +177,12 @@ static int __xuiVirtualJoystickWidgetAlive(xui_widget pWidget, xui_virtual_joyst
 		__xuiVirtualJoystickGetData(pWidget) == pData;
 }
 
-static int __xuiVirtualJoystickStyleFloat(xui_widget pWidget, const char* sName,
-	float fMax, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiVirtualJoystickMetricValid(tProperty.tValue.fFloat, fMax) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiVirtualJoystickStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static float __xuiVirtualJoystickResolveRadius(xui_widget pWidget,
 	const xui_virtual_joystick_data_t* pData)
 {
 	float fRadius = pData->fRadius;
 
-	(void)__xuiVirtualJoystickStyleFloat(pWidget, "virtual_joystick.radius",
+	(void)xuiInternalStyleBoundedMetric(pWidget, "virtual_joystick.radius",
 		XUI_VIRTUAL_JOYSTICK_MAX_RADIUS, &fRadius);
 	if ( fRadius <= 0.0f ) fRadius = 84.0f;
 	if ( fRadius < 24.0f ) fRadius = 24.0f;
@@ -228,7 +195,7 @@ static void __xuiVirtualJoystickResolveGeometry(xui_widget pWidget,
 	float fRadius = __xuiVirtualJoystickResolveRadius(pWidget, pData);
 	float fKnobSize = pData->fKnobSize;
 
-	(void)__xuiVirtualJoystickStyleFloat(pWidget, "virtual_joystick.knob_size",
+	(void)xuiInternalStyleBoundedMetric(pWidget, "virtual_joystick.knob_size",
 		XUI_LAYOUT_UNBOUNDED, &fKnobSize);
 	if ( fKnobSize <= 0.0f ) fKnobSize = fRadius * 0.64f;
 	if ( fKnobSize < 18.0f ) fKnobSize = 18.0f;
@@ -271,7 +238,7 @@ static void __xuiVirtualJoystickResolve(xui_widget pWidget, const xui_virtual_jo
 	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.focus.color", &pResolved->iFocusColor);
 	(void)xuiInternalStyleColor(pWidget, "virtual_joystick.disabled.color", &pResolved->iDisabledColor);
 	iUseAtlas = pResolved->bUseBuiltinAtlas;
-	if ( __xuiVirtualJoystickStyleInt(pWidget, "virtual_joystick.atlas.enabled", &iUseAtlas) ) {
+	if ( xuiInternalStyleInt(pWidget, "virtual_joystick.atlas.enabled", &iUseAtlas) ) {
 		pResolved->bUseBuiltinAtlas = iUseAtlas ? 1 : 0;
 	}
 }
@@ -389,7 +356,7 @@ static int __xuiVirtualJoystickSetStateInternal(
 	iOldRawPointerId = pData->iRawPointerId;
 	iOldRawPointerType = pData->iRawPointerType;
 	fDeadZone = pData->fDeadZone;
-	(void)__xuiVirtualJoystickStyleFloat(pWidget, "virtual_joystick.deadzone", 1.0f, &fDeadZone);
+	(void)xuiInternalStyleBoundedMetric(pWidget, "virtual_joystick.deadzone", 1.0f, &fDeadZone);
 	__xuiVirtualJoystickNormalize(&fX, &fY, &tState.fMagnitude, &tState.fAngle, fDeadZone);
 	tState.iSize = sizeof(tState);
 	tState.fX = fX;

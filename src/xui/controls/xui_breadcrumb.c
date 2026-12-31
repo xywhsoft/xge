@@ -353,33 +353,16 @@ static int __xuiBreadcrumbCancelPress(xui_widget pWidget, xui_breadcrumb_data_t*
 	return iRet;
 }
 
-static int __xuiBreadcrumbStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	if ( (pWidget == NULL) || (sName == NULL) || (pValue == NULL) ) return 0;
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiBreadcrumbMetricValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static xui_breadcrumb_metrics_t __xuiBreadcrumbResolveMetrics(xui_widget pWidget, const xui_breadcrumb_data_t* pData)
 {
 	xui_breadcrumb_metrics_t tMetrics = {pData->pFont, pData->fSeparatorIconSize,
 		pData->fGap, pData->fPaddingX, pData->fPaddingY};
 	if ( tMetrics.pFont == NULL ) tMetrics.pFont = xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 	tMetrics.pFont = xuiInternalStyleFont(pWidget, tMetrics.pFont);
-	(void)__xuiBreadcrumbStyleFloat(pWidget, "breadcrumb.gap", &tMetrics.fGap);
-	(void)__xuiBreadcrumbStyleFloat(pWidget, "breadcrumb.padding_x", &tMetrics.fPaddingX);
-	(void)__xuiBreadcrumbStyleFloat(pWidget, "breadcrumb.padding_y", &tMetrics.fPaddingY);
-	(void)__xuiBreadcrumbStyleFloat(pWidget, "breadcrumb.separator.icon_size", &tMetrics.fIconSize);
+	(void)xuiInternalStyleMetric(pWidget, "breadcrumb.gap", &tMetrics.fGap);
+	(void)xuiInternalStyleMetric(pWidget, "breadcrumb.padding_x", &tMetrics.fPaddingX);
+	(void)xuiInternalStyleMetric(pWidget, "breadcrumb.padding_y", &tMetrics.fPaddingY);
+	(void)xuiInternalStyleMetric(pWidget, "breadcrumb.separator.icon_size", &tMetrics.fIconSize);
 	if ( tMetrics.fIconSize <= 0.0f ) tMetrics.fIconSize = XUI_BREADCRUMB_DEFAULT_ICON;
 	return tMetrics;
 }

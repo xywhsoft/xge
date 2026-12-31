@@ -1,4 +1,4 @@
-#include "xui.h"
+#include "xui_internal.h"
 #include "xui_test_recorder.h"
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +8,24 @@ static const char* value(xui_widget widget,const char* key){xui_style_property_t
 int main(void){int checks=0,failed=0;xui_context context=NULL;xui_widget root=NULL,child=NULL;xui_msgbox box=NULL;xui_font font=NULL;xui_test_recorder_t proxy;xuiTestRecorderInit(&proxy);
  CHECK(xuiTestCreate(&proxy.hooks, NULL, &context)==XUI_OK);
  CHECK(xuiWidgetCreate(context,&root)==XUI_OK && xuiWidgetCreate(context,&child)==XUI_OK && xuiSetRootWidget(context,root)==XUI_OK && xuiWidgetAddChild(root,child)==XUI_OK);
+ {
+    xui_style_property_t prop={.iSize=sizeof(prop),.sName="test.metric",
+        .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_FLOAT}};
+    const float inputs[]={0.0f,1.0f,1.5f,XUI_LAYOUT_UNBOUNDED,XUI_LAYOUT_UNBOUNDED*2,-1.0f,NAN,INFINITY};
+    for(size_t i=0;i<sizeof(inputs)/sizeof(*inputs);++i){
+        prop.tValue.fFloat=inputs[i];
+        CHECK(xuiWidgetSetInlineStyle(child,&prop,1)==XUI_OK);
+        float bounded=7.0f;
+        CHECK(xuiInternalStyleBoundedMetric(child,prop.sName,1.0f,&bounded)==(i<2));
+        CHECK(bounded==(i<2?inputs[i]:7.0f));
+        CHECK(xuiInternalStyleMetricOr(child,prop.sName,9.0f)==(i<4?inputs[i]:9.0f));
+    }
+    int flag=3;
+    CHECK(!xuiInternalStyleInt(child,prop.sName,&flag) && flag==3);
+    prop.tValue.iType=XUI_STYLE_VALUE_BOOL;prop.tValue.iInt=0;
+    CHECK(xuiWidgetSetInlineStyle(child,&prop,1)==XUI_OK && xuiInternalStyleInt(child,prop.sName,&flag) && flag==0);
+    CHECK(xuiInternalStyleMetricOr(child,prop.sName,9.0f)==9.0f && xuiWidgetSetInlineStyle(child,NULL,0)==XUI_OK);
+ }
  uint32_t g=xuiStyleGetGeneration(context);xui_widget_type window=xuiWindowGetType(context);CHECK(window && xuiStyleGetGeneration(context)==g+1);g=xuiStyleGetGeneration(context);
  for(int i=0;i<100;++i)CHECK(xuiWindowGetType(context)==window && xuiStyleGetGeneration(context)==g);
  CHECK(xuiStyleBeginUpdate(context)==XUI_OK);xui_widget_type picker=xuiIconPickerGetType(context);CHECK(picker && xuiStyleGetGeneration(context)==g);CHECK(xuiStyleEndUpdate(context)==XUI_OK && xuiStyleGetGeneration(context)==g+1);g=xuiStyleGetGeneration(context);

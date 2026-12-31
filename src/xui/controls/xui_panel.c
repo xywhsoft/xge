@@ -124,37 +124,6 @@ static XUI_NOINLINE xui_panel_data_t* __xuiPanelGetData(xui_widget pWidget)
 	return xuiInternalWidgetDataAs(pWidget, "panel");
 }
 
-static int __xuiPanelStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) && __xuiPanelFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiPanelStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiPanelResolve(xui_widget pWidget, const xui_panel_data_t* pData,
 	xui_panel_resolved_t* pResolved, uint32_t iMask)
 {
@@ -172,24 +141,24 @@ static void __xuiPanelResolve(xui_widget pWidget, const xui_panel_data_t* pData,
 	}
 	if ( (iMask & XUI_PANEL_SYNC_TITLE_FLAGS) != 0u ) {
 		int iValue = (int)pData->iTitleFlags;
-		(void)__xuiPanelStyleInt(pWidget, "text.flags", &iValue);
+		(void)xuiInternalStyleInt(pWidget, "text.flags", &iValue);
 		pResolved->iTitleFlags = (uint32_t)iValue | XUI_TEXT_CLIP;
 	}
 	if ( (iMask & XUI_PANEL_SYNC_HEADER_HEIGHT) != 0u ) {
 		pResolved->fHeaderHeight = pData->fHeaderHeight;
-		(void)__xuiPanelStyleFloat(pWidget, "panel.header.height", &pResolved->fHeaderHeight);
+		(void)xuiInternalStyleMetric(pWidget, "panel.header.height", &pResolved->fHeaderHeight);
 	}
 	if ( (iMask & XUI_PANEL_SYNC_HEADER_GAP) != 0u ) {
 		pResolved->fHeaderGap = pData->fHeaderGap;
-		(void)__xuiPanelStyleFloat(pWidget, "panel.header.gap", &pResolved->fHeaderGap);
+		(void)xuiInternalStyleMetric(pWidget, "panel.header.gap", &pResolved->fHeaderGap);
 	}
 	if ( (iMask & XUI_PANEL_SYNC_ICON_SIZE) != 0u ) {
 		pResolved->fIconSize = pData->fIconSize;
-		(void)__xuiPanelStyleFloat(pWidget, "panel.icon.size", &pResolved->fIconSize);
+		(void)xuiInternalStyleMetric(pWidget, "panel.icon.size", &pResolved->fIconSize);
 	}
 	if ( (iMask & XUI_PANEL_SYNC_CLIENT_CLIP) != 0u ) {
 		int iValue = pData->bClipClient;
-		(void)__xuiPanelStyleInt(pWidget, "panel.client.clip", &iValue);
+		(void)xuiInternalStyleInt(pWidget, "panel.client.clip", &iValue);
 		pResolved->bClipClient = iValue ? 1 : 0;
 	}
 	if ( (iMask & XUI_PANEL_RESOLVE_CHROME) != 0u ) {
@@ -202,7 +171,7 @@ static void __xuiPanelResolve(xui_widget pWidget, const xui_panel_data_t* pData,
 		(void)xuiInternalStyleColor(pWidget, "panel.header.color", &pResolved->iHeaderColor);
 		(void)xuiInternalStyleColor(pWidget, "panel.client.color", &pResolved->iClientColor);
 		(void)xuiInternalStyleColor(pWidget, "panel.border.color", &pResolved->iBorderColor);
-		(void)__xuiPanelStyleFloat(pWidget, "panel.border.width", &pResolved->fBorderWidth);
+		(void)xuiInternalStyleMetric(pWidget, "panel.border.width", &pResolved->fBorderWidth);
 	}
 }
 

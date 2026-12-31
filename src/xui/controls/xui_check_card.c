@@ -94,22 +94,6 @@ static xui_widget __xuiCheckCardResolveRadioGroup(xui_widget pWidget)
 	return __xuiCheckCardIsRadioGroup(pWidget, pParent) ? pParent : NULL;
 }
 
-static int __xuiCheckCardStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiCheckCardNonNegativeFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiCheckCardResolve(xui_widget pWidget, const xui_check_card_data_t* pData, xui_check_card_data_t* pResolved)
 {
 	*pResolved = *pData;
@@ -124,10 +108,10 @@ static void __xuiCheckCardResolve(xui_widget pWidget, const xui_check_card_data_
 	(void)xuiInternalStyleColor(pWidget, "checkcard.corner.color", &pResolved->iCornerColor);
 	(void)xuiInternalStyleColor(pWidget, "checkcard.check.color", &pResolved->iCheckColor);
 	(void)xuiInternalStyleColor(pWidget, "checkcard.focus.color", &pResolved->iFocusColor);
-	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.border.width", &pResolved->fBorderWidth);
-	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.border.checked_width", &pResolved->fCheckedBorderWidth);
-	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.corner.size", &pResolved->fCornerSize);
-	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.focus.width", &pResolved->fFocusWidth);
+	(void)xuiInternalStyleMetric(pWidget, "checkcard.border.width", &pResolved->fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "checkcard.border.checked_width", &pResolved->fCheckedBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "checkcard.corner.size", &pResolved->fCornerSize);
+	(void)xuiInternalStyleMetric(pWidget, "checkcard.focus.width", &pResolved->fFocusWidth);
 }
 
 static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_card_data_t* pData)
@@ -828,9 +812,9 @@ XUI_API xui_rect_t xuiCheckCardGetCornerRect(xui_widget pWidget)
 	tRect = __xuiCheckCardLocalRect(pWidget);
 	fBorderWidth = pData->bChecked ? pData->fCheckedBorderWidth : pData->fBorderWidth;
 	fCornerSize = pData->fCornerSize;
-	(void)__xuiCheckCardStyleFloat(pWidget,
+	(void)xuiInternalStyleMetric(pWidget,
 		pData->bChecked ? "checkcard.border.checked_width" : "checkcard.border.width", &fBorderWidth);
-	(void)__xuiCheckCardStyleFloat(pWidget, "checkcard.corner.size", &fCornerSize);
+	(void)xuiInternalStyleMetric(pWidget, "checkcard.corner.size", &fCornerSize);
 	float fRadius = xuiInternalBoxRadius(tRect, xuiInternalStyleRadius(pWidget, "checkcard.radius", pData->fRadius));
 	return __xuiCheckCardCornerRect(tRect, __xuiCheckCardClampBorderWidth(tRect, fBorderWidth), fCornerSize, fRadius);
 }

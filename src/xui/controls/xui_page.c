@@ -204,23 +204,6 @@ static int __xuiPageWidgetAlive(xui_widget pWidget, xui_page_data_t* pData)
 		__xuiPageGetData(pWidget) == pData;
 }
 
-static int __xuiPageStyleFloat(xui_widget pWidget, const char* sName,
-	float fMax, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiPageMetricValid(tProperty.tValue.fFloat, fMax) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiPageResolve(xui_widget pWidget, const xui_page_data_t* pData, xui_page_style_t* pResolved)
 {
 	memset(pResolved, 0, sizeof(*pResolved));
@@ -331,11 +314,11 @@ static void __xuiPageRefreshItems(xui_widget pWidget, xui_page_data_t* pData)
 
 	xui_page_metrics_t m = pData->tMetrics;
 	if ( pWidget->iResolvedStyleCount ) {
-		__xuiPageStyleFloat(pWidget, "page.item.height", XUI_LAYOUT_UNBOUNDED, &m.fItemHeight);
-		__xuiPageStyleFloat(pWidget, "page.width.page", XUI_PAGE_MAX_ITEM_WIDTH, &m.fPageWidth);
-		__xuiPageStyleFloat(pWidget, "page.width.text", XUI_PAGE_MAX_ITEM_WIDTH, &m.fTextWidth);
-		__xuiPageStyleFloat(pWidget, "page.width.nav", XUI_PAGE_MAX_ITEM_WIDTH, &m.fNavWidth);
-		__xuiPageStyleFloat(pWidget, "page.width.ellipsis", XUI_PAGE_MAX_ITEM_WIDTH, &m.fEllipsisWidth);
+		xuiInternalStyleBoundedMetric(pWidget, "page.item.height", XUI_LAYOUT_UNBOUNDED, &m.fItemHeight);
+		xuiInternalStyleBoundedMetric(pWidget, "page.width.page", XUI_PAGE_MAX_ITEM_WIDTH, &m.fPageWidth);
+		xuiInternalStyleBoundedMetric(pWidget, "page.width.text", XUI_PAGE_MAX_ITEM_WIDTH, &m.fTextWidth);
+		xuiInternalStyleBoundedMetric(pWidget, "page.width.nav", XUI_PAGE_MAX_ITEM_WIDTH, &m.fNavWidth);
+		xuiInternalStyleBoundedMetric(pWidget, "page.width.ellipsis", XUI_PAGE_MAX_ITEM_WIDTH, &m.fEllipsisWidth);
 		__xuiPageDefaultMetrics(&m);
 	}
 	pData->tContent = tContent;

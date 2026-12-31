@@ -313,21 +313,6 @@ static int __xuiWindowRectContains(xui_rect_t tRect, float fX, float fY)
 	       (fY < (tRect.fY + tRect.fH));
 }
 
-static int __xuiWindowStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) && __xuiWindowFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static xui_font __xuiWindowTitleFont(xui_widget pWidget, const xui_window_data_t* pData)
 {
 	xui_style_property_t tProperty;
@@ -388,12 +373,12 @@ static void __xuiWindowResolve(xui_widget pWidget, const xui_window_data_t* pDat
 	pResolved->iTopMostColor = XUI_COLOR_RGBA(47, 128, 208, 255);
 	(void)xuiInternalStyleColor(pWidget, "window.close.icon_color", &pResolved->iCloseIconColor);
 	(void)xuiInternalStyleColor(pWidget, "window.titlebar.topmost_color", &pResolved->iTopMostColor);
-	(void)__xuiWindowStyleFloat(pWidget, "window.titlebar.height", &pResolved->fTitleBarHeight);
-	(void)__xuiWindowStyleFloat(pWidget, "window.border.width", &pResolved->fBorderWidth);
-	(void)__xuiWindowStyleFloat(pWidget, "window.button.size", &pResolved->fButtonSize);
-	(void)__xuiWindowStyleFloat(pWidget, "window.icon.size", &pResolved->fIconSize);
-	(void)__xuiWindowStyleFloat(pWidget, "window.min_width", &pResolved->fMinWidth);
-	(void)__xuiWindowStyleFloat(pWidget, "window.min_height", &pResolved->fMinHeight);
+	(void)xuiInternalStyleMetric(pWidget, "window.titlebar.height", &pResolved->fTitleBarHeight);
+	(void)xuiInternalStyleMetric(pWidget, "window.border.width", &pResolved->fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "window.button.size", &pResolved->fButtonSize);
+	(void)xuiInternalStyleMetric(pWidget, "window.icon.size", &pResolved->fIconSize);
+	(void)xuiInternalStyleMetric(pWidget, "window.min_width", &pResolved->fMinWidth);
+	(void)xuiInternalStyleMetric(pWidget, "window.min_height", &pResolved->fMinHeight);
 
 	if ( pResolved->fTitleBarHeight < 0.0f ) pResolved->fTitleBarHeight = 0.0f;
 	if ( pResolved->fButtonSize < 12.0f ) pResolved->fButtonSize = 12.0f;
@@ -714,7 +699,7 @@ static uint32_t __xuiWindowResizeEdgesAtData(xui_widget pWidget, const xui_windo
 	      (pData->bShowMaximize && __xuiWindowRectContains(pData->tMaximizeButtonRect, fX - tWorld.fX, fY - tWorld.fY)) ||
 	      (pData->bShowCollapse && __xuiWindowRectContains(pData->tCollapseButtonRect, fX - tWorld.fX, fY - tWorld.fY))) ) return 0u;
 	tMetrics.fResizeGrip = pData->fResizeGrip;
-	(void)__xuiWindowStyleFloat(pWidget, "window.resize_grip", &tMetrics.fResizeGrip);
+	(void)xuiInternalStyleMetric(pWidget, "window.resize_grip", &tMetrics.fResizeGrip);
 	tMetrics.iResizeEdges = pData->bCollapsed ?
 		pData->iResizeEdges & (XUI_WINDOW_EDGE_LEFT | XUI_WINDOW_EDGE_RIGHT) : pData->iResizeEdges;
 	tMetrics.bShowTitleBar = pData->bShowTitleBar;
@@ -905,7 +890,7 @@ static xui_window_capture_geometry_t __xuiWindowCaptureGeometry(xui_widget pWidg
 	tGeometry.fBorderWidth = pResolved->fBorderWidth;
 	tGeometry.fButtonSize = pResolved->fButtonSize;
 	tGeometry.fResizeGrip = pData->fResizeGrip;
-	(void)__xuiWindowStyleFloat(pWidget, "window.resize_grip", &tGeometry.fResizeGrip);
+	(void)xuiInternalStyleMetric(pWidget, "window.resize_grip", &tGeometry.fResizeGrip);
 	tGeometry.fResizeGrip = __xuiWindowMax(2.0f, tGeometry.fResizeGrip);
 	if ( bResize ) {
 		tGeometry.fMinWidth = __xuiWindowMinWidth(pData, pResolved);

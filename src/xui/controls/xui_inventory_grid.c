@@ -522,37 +522,6 @@ static void __xuiInventoryApplyColors(xui_inventory_grid_colors_t* pDst, const x
 	if ( pSrc->iDropColor != 0u ) pDst->iDropColor = pSrc->iDropColor;
 }
 
-static int __xuiInventoryStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) && __xuiInventoryFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiInventoryStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiInventoryResolve(xui_widget pWidget, const xui_inventory_grid_data_t* pData, xui_inventory_grid_style_t* pResolved)
 {
 	int iValue;
@@ -580,15 +549,15 @@ static void __xuiInventoryResolve(xui_widget pWidget, const xui_inventory_grid_d
 	(void)xuiInternalStyleColor(pWidget, "inventory.durability.color", &pResolved->tColors.iDurabilityColor);
 	(void)xuiInternalStyleColor(pWidget, "inventory.drag.color", &pResolved->tColors.iDragColor);
 	(void)xuiInternalStyleColor(pWidget, "inventory.drop.color", &pResolved->tColors.iDropColor);
-	(void)__xuiInventoryStyleFloat(pWidget, "inventory.slot.size", &pResolved->tLayout.fSlotSize);
-	(void)__xuiInventoryStyleFloat(pWidget, "inventory.slot.gap", &pResolved->tLayout.fSlotGap);
-	(void)__xuiInventoryStyleFloat(pWidget, "inventory.padding", &pResolved->tLayout.fPadding);
-	(void)__xuiInventoryStyleFloat(pWidget, "inventory.icon.padding", &pResolved->tLayout.fIconPadding);
-	(void)__xuiInventoryStyleFloat(pWidget, "inventory.border.width", &pResolved->tLayout.fBorderWidth);
-	(void)__xuiInventoryStyleFloat(pWidget, "inventory.wheel.step", &pResolved->tLayout.fWheelStep);
-	(void)__xuiInventoryStyleFloat(pWidget, "inventory.drag.threshold", &pResolved->tLayout.fDragThreshold);
+	(void)xuiInternalStyleMetric(pWidget, "inventory.slot.size", &pResolved->tLayout.fSlotSize);
+	(void)xuiInternalStyleMetric(pWidget, "inventory.slot.gap", &pResolved->tLayout.fSlotGap);
+	(void)xuiInternalStyleMetric(pWidget, "inventory.padding", &pResolved->tLayout.fPadding);
+	(void)xuiInternalStyleMetric(pWidget, "inventory.icon.padding", &pResolved->tLayout.fIconPadding);
+	(void)xuiInternalStyleMetric(pWidget, "inventory.border.width", &pResolved->tLayout.fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "inventory.wheel.step", &pResolved->tLayout.fWheelStep);
+	(void)xuiInternalStyleMetric(pWidget, "inventory.drag.threshold", &pResolved->tLayout.fDragThreshold);
 	iValue = pResolved->tLayout.iColumns;
-	if ( __xuiInventoryStyleInt(pWidget, "inventory.columns", &iValue) && iValue >= 0 ) pResolved->tLayout.iColumns = iValue;
+	if ( xuiInternalStyleInt(pWidget, "inventory.columns", &iValue) && iValue >= 0 ) pResolved->tLayout.iColumns = iValue;
 	if ( pResolved->tLayout.fSlotSize < 1.0f ) pResolved->tLayout.fSlotSize = XUI_INVENTORY_DEFAULT_SLOT_SIZE;
 	if ( pResolved->tLayout.fWheelStep <= 0.0f ) pResolved->tLayout.fWheelStep = pResolved->tLayout.fSlotSize + pResolved->tLayout.fSlotGap;
 }

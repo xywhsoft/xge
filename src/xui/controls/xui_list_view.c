@@ -338,16 +338,6 @@ static void __xuiListViewApplyDesc(xui_list_view_data_t* pData, const xui_list_v
 	if ( __xuiListViewAlpha(pDesc->iScrollbarDisabledColor) != 0 ) pData->scrollbar.disabled = pDesc->iScrollbarDisabledColor;
 }
 
-static float __xuiListViewStyleFloat(xui_widget w, const char* name, float fallback)
-{
-	if ( !w->iResolvedStyleCount ) return fallback;
-	xui_style_property_t prop = {.iSize = sizeof(prop)};
-	if ( xuiWidgetGetResolvedStyleProperty(w, name, &prop) == XUI_OK &&
-	     prop.tValue.iType == XUI_STYLE_VALUE_FLOAT && __xuiListViewFloatValid(prop.tValue.fFloat) )
-		return prop.tValue.fFloat;
-	return fallback;
-}
-
 static xui_font __xuiListViewResolveFont(xui_widget w, const xui_list_view_data_t* data)
 {
 	if ( w->iResolvedStyleCount ) {
@@ -363,15 +353,15 @@ static xui_font __xuiListViewResolveFont(xui_widget w, const xui_list_view_data_
 
 static float __xuiListViewHeight(xui_widget w, float base)
 {
-	float height = __xuiListViewStyleFloat(w, "listview.item.height", base);
+	float height = xuiInternalStyleMetricOr(w, "listview.item.height", base);
 	return height < 1 ? XUI_LIST_VIEW_DEFAULT_ITEM_HEIGHT : height;
 }
 
 static xui_list_view_metrics_t __xuiListViewMetrics(xui_widget w, xui_list_view_metrics_t m, bool measure)
 {
 	m.height = __xuiListViewHeight(w, m.height);
-	m.border = __xuiListViewStyleFloat(w, "listview.border.width", m.border);
-	if ( !measure ) m.padding = __xuiListViewStyleFloat(w, "listview.padding", m.padding);
+	m.border = xuiInternalStyleMetricOr(w, "listview.border.width", m.border);
+	if ( !measure ) m.padding = xuiInternalStyleMetricOr(w, "listview.padding", m.padding);
 	return m;
 }
 

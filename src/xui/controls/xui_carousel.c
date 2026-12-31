@@ -144,39 +144,6 @@ static int __xuiCarouselWidgetAlive(xui_widget pWidget, xui_carousel_data_t* pDa
 		__xuiCarouselGetData(pWidget) == pData;
 }
 
-static int __xuiCarouselStyleFloat(xui_widget pWidget, const char* sName,
-	float fMax, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiCarouselMetricValid(tProperty.tValue.fFloat, fMax) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiCarouselStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiCarouselInvalidate(xui_widget pWidget, xui_carousel_data_t* pData, uint32_t iFlags)
 {
 	int iRet;
@@ -199,12 +166,12 @@ static xui_carousel_layout_t __xuiCarouselLayout(xui_widget pWidget, const xui_c
 	int bIndicators = pData->bShowIndicators;
 	t.bArrowsOnHover = pData->bShowArrowsOnHover;
 	if ( pWidget->iResolvedStyleCount ) {
-		__xuiCarouselStyleFloat(pWidget, "carousel.arrow.size", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fArrow);
-		__xuiCarouselStyleFloat(pWidget, "carousel.indicator.size", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fSize);
-		__xuiCarouselStyleFloat(pWidget, "carousel.indicator.gap", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fGap);
-		__xuiCarouselStyleFloat(pWidget, "carousel.indicator.bottom", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fBottom);
-		__xuiCarouselStyleInt(pWidget, "carousel.indicator.visible", &bIndicators);
-		__xuiCarouselStyleInt(pWidget, "carousel.arrow.hover_only", &t.bArrowsOnHover);
+		xuiInternalStyleBoundedMetric(pWidget, "carousel.arrow.size", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fArrow);
+		xuiInternalStyleBoundedMetric(pWidget, "carousel.indicator.size", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fSize);
+		xuiInternalStyleBoundedMetric(pWidget, "carousel.indicator.gap", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fGap);
+		xuiInternalStyleBoundedMetric(pWidget, "carousel.indicator.bottom", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fBottom);
+		xuiInternalStyleInt(pWidget, "carousel.indicator.visible", &bIndicators);
+		xuiInternalStyleInt(pWidget, "carousel.arrow.hover_only", &t.bArrowsOnHover);
 	}
 	int iArrow = xuiInternalSnapPixel(fArrow < 16 ? 16 : fArrow);
 	t.tPrev = (xui_rect_t){tContent.fX + 18, tContent.fY + (tContent.fH - iArrow) / 2, iArrow, iArrow};
@@ -923,11 +890,11 @@ static float __xuiCarouselAutoInterval(xui_widget pWidget, const xui_carousel_da
 	if ( !__xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_NEXT) || pData->bHover ||
 	     pData->iActiveArrow != XUI_CAROUSEL_ARROW_NONE || pData->iActiveIndicator >= 0 ) return 0.0f;
 	int bEnabled = pData->bAutoPlay;
-	if ( pWidget->iResolvedStyleCount ) __xuiCarouselStyleInt(pWidget, "carousel.auto.enabled", &bEnabled);
+	if ( pWidget->iResolvedStyleCount ) xuiInternalStyleInt(pWidget, "carousel.auto.enabled", &bEnabled);
 	if ( !bEnabled || !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) return 0.0f;
 	float fInterval = pData->fAutoInterval;
-	if ( pWidget->iResolvedStyleCount ) __xuiCarouselStyleFloat(pWidget, "carousel.auto.interval", FLT_MAX, &fInterval);
+	if ( pWidget->iResolvedStyleCount ) xuiInternalStyleBoundedMetric(pWidget, "carousel.auto.interval", FLT_MAX, &fInterval);
 	return fInterval > 0.0f ? fInterval : 3.0f;
 }
 

@@ -1356,6 +1356,17 @@ void xuiInternalRegisterControlStyles(xui_context context, xui_widget_type type,
 	const xui_control_style_t* properties, size_t count);
 
 int xuiInternalStyleColor(xui_widget pWidget, const char* sName, uint32_t* pColor);
+int xuiInternalStyleInt(xui_widget widget, const char* name, int* value);
+int xuiInternalStyleBoundedMetric(xui_widget widget, const char* name, float maximum, float* value);
+static inline int xuiInternalStyleMetric(xui_widget widget, const char* name, float* value)
+{
+	return xuiInternalStyleBoundedMetric(widget, name, XUI_LAYOUT_UNBOUNDED, value);
+}
+static inline float xuiInternalStyleMetricOr(xui_widget widget, const char* name, float fallback)
+{
+	xuiInternalStyleMetric(widget, name, &fallback);
+	return fallback;
+}
 xui_font xuiInternalStyleFont(xui_widget pWidget, xui_font pBaseFont);
 int xuiInternalWidgetSetRequestedRect(xui_widget pWidget, xui_rect_t tRect, int bParentLocal);
 int xuiInternalWidgetEffectiveCachePolicy(xui_widget pWidget);

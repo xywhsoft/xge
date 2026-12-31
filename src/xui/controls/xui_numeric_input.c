@@ -259,23 +259,6 @@ static int __xuiNumericInputPointerMatches(const xui_numeric_input_data_t* pData
 		(pData->iActivePointerType == pEvent->iPointerType);
 }
 
-static int __xuiNumericInputStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     isfinite(tProperty.tValue.fFloat) && (tProperty.tValue.fFloat >= 0.0f) &&
-	     (tProperty.tValue.fFloat <= XUI_LAYOUT_UNBOUNDED) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiNumericInputResolve(xui_widget pWidget, const xui_numeric_input_data_t* pData, xui_numeric_input_data_t* pResolved)
 {
 	*pResolved = *pData;
@@ -302,8 +285,8 @@ static void __xuiNumericInputResolve(xui_widget pWidget, const xui_numeric_input
 	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.border_color", &pResolved->iSpinnerBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.icon_color", &pResolved->iSpinnerIconColor);
 	(void)xuiInternalStyleColor(pWidget, "numeric_input.spinner.icon_disabled_color", &pResolved->iSpinnerDisabledIconColor);
-	(void)__xuiNumericInputStyleFloat(pWidget, "numeric_input.border.width", &pResolved->fBorderWidth);
-	(void)__xuiNumericInputStyleFloat(pWidget, "numeric_input.spinner.width", &pResolved->fSpinnerWidth);
+	(void)xuiInternalStyleMetric(pWidget, "numeric_input.border.width", &pResolved->fBorderWidth);
+	(void)xuiInternalStyleMetric(pWidget, "numeric_input.spinner.width", &pResolved->fSpinnerWidth);
 	/* Keep a null override so the editor and its menu inherit the Context font. */
 	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
 	if ( pResolved->fBorderWidth < 0.0f ) pResolved->fBorderWidth = 0.0f;

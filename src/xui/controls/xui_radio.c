@@ -206,38 +206,6 @@ static int __xuiRadioGroupDataAlive(xui_widget pWidget, const xui_radio_group_da
 
 
 #endif
-static int __xuiRadioStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiRadioNonNegativeFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiRadioStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiRadioResolve(xui_widget pWidget, xui_radio_data_t* pData, xui_radio_data_t* pResolved)
 {
 	int iTextFlags;
@@ -266,14 +234,14 @@ static void __xuiRadioResolve(xui_widget pWidget, xui_radio_data_t* pData, xui_r
 	(void)xuiInternalStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "radio.dot.color", &pResolved->iDotColor);
 	(void)xuiInternalStyleColor(pWidget, "radio.dot.disabled_color", &pResolved->iDisabledDotColor);
-	(void)__xuiRadioStyleFloat(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
-	(void)__xuiRadioStyleFloat(pWidget, "choice.indicator.gap", &pResolved->fGap);
-	(void)__xuiRadioStyleFloat(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
-	(void)__xuiRadioStyleFloat(pWidget, "radio.dot.scale", &pResolved->fDotScale);
+	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
+	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.gap", &pResolved->fGap);
+	(void)xuiInternalStyleMetric(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
+	(void)xuiInternalStyleMetric(pWidget, "radio.dot.scale", &pResolved->fDotScale);
 	if ( pResolved->fDotScale < 0.0f ) pResolved->fDotScale = 0.0f;
 	if ( pResolved->fDotScale > 1.0f ) pResolved->fDotScale = 1.0f;
 	iTextFlags = (int)pResolved->iTextFlags;
-	if ( __xuiRadioStyleInt(pWidget, "text.flags", &iTextFlags) ) {
+	if ( xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags) ) {
 		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
 	}
 	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);

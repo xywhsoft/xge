@@ -237,22 +237,6 @@ static int __xuiScrollBarPointerMatches(const xui_scrollbar_data_t* pData,
 	       pData->iActivePointerType == pEvent->iPointerType;
 }
 
-static int __xuiScrollBarStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiScrollBarMetricValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static void __xuiScrollBarResolve(xui_widget pWidget, const xui_scrollbar_data_t* pData, xui_scrollbar_data_t* pResolved, int bPaint)
 {
 	*pResolved = *pData;
@@ -275,9 +259,9 @@ static void __xuiScrollBarResolve(xui_widget pWidget, const xui_scrollbar_data_t
 			}
 		}
 	}
-	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.thickness", &pResolved->fThickness);
-	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.min_thumb_size", &pResolved->fMinThumbSize);
-	(void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.button_size", &pResolved->fButtonSize);
+	(void)xuiInternalStyleMetric(pWidget, "scrollbar.thickness", &pResolved->fThickness);
+	(void)xuiInternalStyleMetric(pWidget, "scrollbar.min_thumb_size", &pResolved->fMinThumbSize);
+	(void)xuiInternalStyleMetric(pWidget, "scrollbar.button_size", &pResolved->fButtonSize);
 	if ( pResolved->fMinThumbSize <= 0.0f ) {
 		pResolved->fMinThumbSize = 18.0f;
 	}
@@ -1304,7 +1288,7 @@ static int __xuiScrollBarContentMeasure(xui_widget pWidget, xui_vec2_t tConstrai
 	xui_scrollbar_data_t* pData = __xuiScrollBarGetData(pWidget);
 	if ( !pData || !pSize ) return XUI_ERROR_INVALID_ARGUMENT;
 	float fThickness = pData->fThickness;
-	if ( pWidget->iResolvedStyleCount ) (void)__xuiScrollBarStyleFloat(pWidget, "scrollbar.thickness", &fThickness);
+	if ( pWidget->iResolvedStyleCount ) (void)xuiInternalStyleMetric(pWidget, "scrollbar.thickness", &fThickness);
 	if ( fThickness <= 0 ) fThickness = pData->iMode == XUI_SCROLLBAR_MODE_COMPACT ? 8.0f : 18.0f;
 	float fLong = xuiSliderCommonClamp(fThickness * 6.0f, 96.0f, XUI_LAYOUT_UNBOUNDED);
 	return pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ?

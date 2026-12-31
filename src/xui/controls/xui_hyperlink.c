@@ -126,38 +126,6 @@ static int __xuiHyperlinkQueryCursor(xui_widget pWidget, int iX, int iY, void* p
 	return xuiWidgetGetEffectiveEnabled(pWidget) ? XUI_CURSOR_HAND : XUI_CURSOR_NOT_ALLOWED;
 }
 
-static int __xuiHyperlinkStyleInt(xui_widget pWidget, const char* sName, int* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     ((tProperty.tValue.iType == XUI_STYLE_VALUE_INT) || (tProperty.tValue.iType == XUI_STYLE_VALUE_BOOL)) ) {
-		*pValue = tProperty.tValue.iInt;
-		return 1;
-	}
-	return 0;
-}
-
-static int __xuiHyperlinkStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     __xuiHyperlinkNonNegativeFloatValid(tProperty.tValue.fFloat) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
 static int __xuiHyperlinkVisualIndexFromStateId(uint32_t iStateId)
 {
 	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) {
@@ -245,20 +213,20 @@ static void __xuiHyperlinkResolve(xui_widget pWidget, xui_hyperlink_data_t* pDat
 
 	(void)xuiInternalStyleColor(pWidget, "text.color", &iTextColor);
 	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &iDisabledTextColor);
-	if ( __xuiHyperlinkStyleInt(pWidget, "text.flags", &iStyleTextFlags) ) {
+	if ( xuiInternalStyleInt(pWidget, "text.flags", &iStyleTextFlags) ) {
 		iTextFlags = (uint32_t)iStyleTextFlags;
 	}
-	(void)__xuiHyperlinkStyleInt(pWidget, "text.wrap", &iWrapMode);
-	(void)__xuiHyperlinkStyleInt(pWidget, "text.underline", &bUnderline);
-	(void)__xuiHyperlinkStyleFloat(pWidget, "text.line_gap", &fLineGap);
-	(void)__xuiHyperlinkStyleFloat(pWidget, "text.paragraph_gap", &fParagraphGap);
+	(void)xuiInternalStyleInt(pWidget, "text.wrap", &iWrapMode);
+	(void)xuiInternalStyleInt(pWidget, "text.underline", &bUnderline);
+	(void)xuiInternalStyleMetric(pWidget, "text.line_gap", &fLineGap);
+	(void)xuiInternalStyleMetric(pWidget, "text.paragraph_gap", &fParagraphGap);
 
 	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.color", &iTextColor);
 	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.hover_color", &iHoverTextColor);
 	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.active_color", &iActiveTextColor);
 	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.disabled_color", &iDisabledTextColor);
-	(void)__xuiHyperlinkStyleInt(pWidget, "hyperlink.text.hover_underline", &bHoverUnderline);
-	(void)__xuiHyperlinkStyleInt(pWidget, "hyperlink.text.active_underline", &bActiveUnderline);
+	(void)xuiInternalStyleInt(pWidget, "hyperlink.text.hover_underline", &bHoverUnderline);
+	(void)xuiInternalStyleInt(pWidget, "hyperlink.text.active_underline", &bActiveUnderline);
 	pFont = xuiInternalStyleFont(pWidget, pFont);
 
 	if ( !__xuiHyperlinkWrapModeValid(iWrapMode) ) {
@@ -405,7 +373,7 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 		iFocusColor = pData->iFocusColor;
 		fFocusWidth = pData->fFocusWidth;
 		(void)xuiInternalStyleColor(pWidget, "hyperlink.focus.color", &iFocusColor);
-		(void)__xuiHyperlinkStyleFloat(pWidget, "hyperlink.focus.width", &fFocusWidth);
+		(void)xuiInternalStyleMetric(pWidget, "hyperlink.focus.width", &fFocusWidth);
 		if ( fFocusWidth > 0.0f && (iFocusColor & 0xffu) != 0u ) {
 			if ( tContent.fW > fFocusWidth && tContent.fH > fFocusWidth ) {
 				tFocusRect = xuiInternalStrokeCenterRectInside(tContent,
