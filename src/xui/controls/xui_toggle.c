@@ -313,7 +313,7 @@ static uint32_t __xuiToggleComputeState(xui_widget pWidget, xui_toggle_data_t* p
 	if ( (pData != NULL) && pData->bChecked ) {
 		iState |= XUI_TOGGLE_STATE_CHECKED;
 	}
-	if ( (pData != NULL) && xuiInternalChoicePressed(&pData->tPress) ) {
+	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;

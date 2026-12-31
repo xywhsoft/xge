@@ -1600,6 +1600,7 @@ void xuiInternalContextDeactivateWidget(xui_context pContext, xui_widget pWidget
 			pContext->pFocusWidget->iInputState &= ~XUI_WIDGET_STATE_FOCUS;
 		}
 		pContext->pFocusWidget = NULL;
+		++pContext->iFocusGeneration;
 	}
 	if ( __xuiContextWidgetContains(pWidget, pContext->pMenuBarFocusRestore) ) {
 		pContext->pMenuBarFocusRestore = NULL;

@@ -507,6 +507,7 @@ struct xui_context_t {
 	int bCaretBlinkClockValid;
 	int bCaretBlinkVisible;
 	uint32_t iGeneration;
+	uint32_t iFocusGeneration; /* Key handlers can run before pending focus events. */
 	xui_widget pRoot;
 	xui_widget pOverlayRoot;
 	/* Actual context ownership, including unattached widgets. Tree membership

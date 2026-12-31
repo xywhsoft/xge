@@ -1111,6 +1111,7 @@ int xuiInternalInputCancelFocusSubtree(xui_context pContext, xui_widget pWidget,
 	}
 	iResult = XUI_OK;
 	pContext->pFocusWidget = NULL;
+	++pContext->iFocusGeneration;
 	pContext->bImeCompositionActive = 0;
 	xuiInternalAccessibilityQueue(pFocus, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	iRet = __xuiInputSetWidgetFlag(pFocus, XUI_WIDGET_STATE_FOCUS, 0);
@@ -2936,6 +2937,7 @@ static int __xuiSetFocusWidgetOperation(xui_context pContext, xui_widget pWidget
 	}
 	pContext->bImeCompositionActive = 0;
 	pContext->pFocusWidget = pWidget;
+	++pContext->iFocusGeneration;
 	xuiInternalAccessibilityQueue(pOldWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	xuiInternalCaretBlinkReset(pContext);

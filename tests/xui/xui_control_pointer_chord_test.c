@@ -237,10 +237,48 @@ setup_failed:
 	pixel_cleanup(&fixture);
 }
 
+enum { DISABLE_CHILD, HIDE_CHILD, RETURN_BEFORE_UP, RETURN_BEFORE_DOWN, OWNER_CASES };
+
+static void keyboard_owner(const control_t* control, int scenario, int key)
+{
+	pixel_fixture_t fixture;
+	xui_widget widget = NULL, child = NULL;
+	activation_t activation = {0};
+	if (!pixel_init(&fixture) || !place_control(&fixture, control, START, &widget, &activation)) {
+		PIXEL_CHECK(0);
+		goto done;
+	}
+	xui_context ctx = fixture.context;
+	PIXEL_CHECK(xuiWidgetCreate(ctx, &child) == XUI_OK && xuiWidgetAddChild(widget, child) == XUI_OK);
+	PIXEL_CHECK(xuiSetFocusWidget(ctx, widget) == XUI_OK && xuiDispatchPendingEvents(ctx) == XUI_OK);
+	/* Key events are immediate. Focus changes can still be in the queue. */
+	if (scenario != RETURN_BEFORE_DOWN) PIXEL_CHECK(xuiInputKeyDown(ctx, key, 0) == XUI_OK);
+	if (scenario == DISABLE_CHILD) PIXEL_CHECK(xuiWidgetSetEnabled(child, 0) == XUI_OK);
+	if (scenario == HIDE_CHILD) PIXEL_CHECK(xuiWidgetSetVisible(child, 0) == XUI_OK);
+	if (scenario == RETURN_BEFORE_UP || scenario == RETURN_BEFORE_DOWN) {
+		PIXEL_CHECK(xuiSetFocusWidget(ctx, NULL) == XUI_OK && xuiSetFocusWidget(ctx, widget) == XUI_OK);
+		if (scenario == RETURN_BEFORE_DOWN) {
+			PIXEL_CHECK(xuiInputKeyDown(ctx, key, 0) == XUI_OK);
+			PIXEL_CHECK(xuiDispatchPendingEvents(ctx) == XUI_OK);
+		}
+	}
+	PIXEL_CHECK(xuiGetFocusWidget(ctx) == widget && activation.count == 0);
+	if (scenario != RETURN_BEFORE_UP) PIXEL_CHECK(xuiWidgetGetStateId(widget) & XUI_WIDGET_STATE_ACTIVE);
+	PIXEL_CHECK(xuiInputKeyUp(ctx, key, 0) == XUI_OK);
+	PIXEL_CHECK(!(xuiWidgetGetStateId(widget) & XUI_WIDGET_STATE_ACTIVE));
+	PIXEL_CHECK(xuiDispatchPendingEvents(ctx) == XUI_OK && activation.count == (scenario != RETURN_BEFORE_UP));
+done:
+	pixel_cleanup(&fixture);
+}
+
 static int run_matrix(void)
 {
 	for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); ++i) {
 		int checks = g_checks, failures = g_failures;
+		for (int scenario = 0; scenario < OWNER_CASES; ++scenario) {
+			keyboard_owner(&controls[i], scenario, XUI_KEY_SPACE);
+			if (controls[i].create == create_CheckCard) keyboard_owner(&controls[i], scenario, XUI_KEY_ENTER);
+		}
 		for (size_t j = 0; j < sizeof(cases) / sizeof(cases[0]); ++j)
 			run_case(&controls[i], cases[j].name, cases[j].steps, 0);
 		run_case(&controls[i], "right on sibling, left holds capture", sibling_chord, 1);

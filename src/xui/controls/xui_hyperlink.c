@@ -1,7 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_HYPERLINK
 #include "xui_internal.h"
-#include "xui_pointer_press_internal.h"
+#include "xui_choice_press.h"
 #include "xui_text_internal.h"
 
 #include <limits.h>
@@ -13,12 +13,6 @@
 #define XUI_HYPERLINK_VISUAL_ACTIVE	2
 #define XUI_HYPERLINK_VISUAL_FOCUS	3
 #define XUI_HYPERLINK_VISUAL_COUNT	6
-
-enum {
-	XUI_HYPERLINK_KEY_IDLE,
-	XUI_HYPERLINK_KEY_ARMED,
-	XUI_HYPERLINK_KEY_CANCELLED
-};
 
 typedef struct xui_hyperlink_data_t {
     xui_text_layout pLayout; /* actual font/paint owner, not a temporary */
@@ -40,8 +34,7 @@ typedef struct xui_hyperlink_data_t {
 	int bUnderline;
 	int bHoverUnderline;
 	int bActiveUnderline;
-	int iKeyboardPress;
-	xui_pointer_press_t tPointerPress;
+	xui_choice_press_t tPress;
 	int iClickCount;
 	float fLineGap;
 	float fParagraphGap;
@@ -145,7 +138,7 @@ static uint32_t __xuiHyperlinkComputeState(xui_widget pWidget, xui_hyperlink_dat
 	uint32_t iState;
 
 	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( (pData != NULL) && (pData->iKeyboardPress == XUI_HYPERLINK_KEY_ARMED || pData->tPointerPress.tOwner.bActive) ) {
+	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
@@ -432,118 +425,27 @@ static void __xuiHyperlinkDefaultAction(xui_widget pWidget, void* pUser)
 
 static int __xuiHyperlinkEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
-	xui_hyperlink_data_t* pData;
-	xui_context pContext;
-	int bLeftButton;
-	int iRet;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pEvent == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	/* Let interactive descendants handle pointer gestures before the link. */
+	xui_hyperlink_data_t* pData = __xuiHyperlinkGetData(pWidget);
+	if ( !pData || !pEvent ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
-	pData = __xuiHyperlinkGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		pData->iKeyboardPress = XUI_HYPERLINK_KEY_IDLE;
-		iRet = xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
+
+	bool bSync, bActivate;
+	int iResult = xuiInternalChoicePressEvent(pWidget, pEvent, &pData->tPress,
+		XUI_CHOICE_ACTION, &bSync, &bActivate);
+	if ( bActivate ) {
+		int iRet = __xuiHyperlinkDoClick(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
-		return __xuiHyperlinkSyncState(pWidget, pData);
+	} else if ( bSync ) {
+		if ( pEvent->iType == XUI_EVENT_POINTER_UP && __xuiHyperlinkGetData(pWidget) != pData ) return iResult;
+		int iRet = __xuiHyperlinkSyncState(pWidget, pData);
+		if ( iRet != XUI_OK ) {
+			if ( pEvent->iType == XUI_EVENT_POINTER_DOWN )
+				(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget, &pData->tPress.tPointer);
+			return iRet;
+		}
 	}
-	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
-	switch ( pEvent->iType ) {
-	case XUI_EVENT_POINTER_ENTER:
-	case XUI_EVENT_POINTER_LEAVE:
-	case XUI_EVENT_POINTER_MOVE:
-	case XUI_EVENT_FOCUS:
-		return __xuiHyperlinkSyncState(pWidget, pData);
-	case XUI_EVENT_BLUR:
-		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		pData->iKeyboardPress = XUI_HYPERLINK_KEY_IDLE;
-		return __xuiHyperlinkSyncState(pWidget, pData);
-	case XUI_EVENT_ENABLED_CHANGED:
-	case XUI_EVENT_VISIBLE_CHANGED:
-		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		pData->iKeyboardPress = XUI_HYPERLINK_KEY_IDLE;
-		iRet = xuiInternalPointerPressCancel(pContext, pWidget,
-			&pData->tPointerPress);
-		if ( iRet != XUI_OK ) return iRet;
-		return __xuiHyperlinkSyncState(pWidget, pData);
-	case XUI_EVENT_POINTER_DOWN:
-		if ( bLeftButton ) {
-			if ( pData->tPointerPress.tOwner.bActive ) {
-				return xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ?
-					XUI_EVENT_DISPATCH_STOP : XUI_OK;
-			}
-			iRet = xuiInternalPointerPressBegin(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiHyperlinkSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) {
-				(void)xuiInternalPointerPressCancel(pContext, pWidget, &pData->tPointerPress);
-				return iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_UP:
-		if ( bLeftButton && xuiInternalPointerPressMatches(&pData->tPointerPress, pEvent) ) {
-			iRet = xuiInternalPointerPressEnd(pContext, pWidget, pEvent,
-				&pData->tPointerPress);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiHyperlinkSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( pEvent->pTarget != pWidget ) return XUI_OK;
-		if ( !xuiInternalPointerPressCaptureLost(&pData->tPointerPress, pEvent) ) return XUI_OK;
-		return __xuiHyperlinkSyncState(pWidget, pData);
-	case XUI_EVENT_POINTER_CLICK:
-		if ( bLeftButton ) {
-			if ( !xuiInternalPointerPressAcceptClick(&pData->tPointerPress, pEvent) ) {
-				return XUI_EVENT_DISPATCH_STOP;
-			}
-			iRet = __xuiHyperlinkDoClick(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_KEY_DOWN:
-		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_ESCAPE &&
-		     pData->iKeyboardPress == XUI_HYPERLINK_KEY_ARMED ) {
-			/* Disarm Space without taking Escape away from the containing dialog. */
-			pData->iKeyboardPress = XUI_HYPERLINK_KEY_CANCELLED;
-			return __xuiHyperlinkSyncState(pWidget, pData);
-		}
-		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_SPACE ) {
-			/* Only a new press, not auto-repeat after Escape, can arm Space. */
-			if ( pData->iKeyboardPress != XUI_HYPERLINK_KEY_IDLE || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) )
-				return XUI_EVENT_DISPATCH_STOP;
-			pData->iKeyboardPress = XUI_HYPERLINK_KEY_ARMED;
-			iRet = __xuiHyperlinkSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	case XUI_EVENT_KEY_UP:
-		if ( pEvent->pTarget == pWidget && pEvent->iKey == XUI_KEY_SPACE ) {
-			int bActivate = pData->iKeyboardPress == XUI_HYPERLINK_KEY_ARMED;
-			pData->iKeyboardPress = XUI_HYPERLINK_KEY_IDLE;
-			iRet = bActivate ? __xuiHyperlinkDoClick(pWidget, pData) : __xuiHyperlinkSyncState(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	default:
-		break;
-	}
-	return XUI_OK;
+	return iResult;
 }
 
 static void __xuiHyperlinkDefaultLayout(xui_layout_t* pLayout)
@@ -665,7 +567,7 @@ static void __xuiHyperlinkDestroy(xui_widget pWidget, void* pTypeData, void* pUs
 		return;
 	}
 	(void)xuiInternalPointerPressCancel(xuiWidgetGetContext(pWidget), pWidget,
-		&pData->tPointerPress);
+		&pData->tPress.tPointer);
     if(pData->pLayout){bool consumed=false;int status=xuiTextLayoutDestroyOwnerChecked(pData->pLayout,&consumed);if(status<0)xuiInternalContextRecordFailure(pWidget->pContext,status);if(consumed)pData->pLayout=NULL;}
 	if ( pData->sText != NULL ) {
 		xrtFree(pData->sText);

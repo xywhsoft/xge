@@ -255,7 +255,7 @@ static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pDa
 	if ( (pData != NULL) && pData->bChecked ) {
 		iState |= XUI_RADIO_STATE_CHECKED;
 	}
-	if ( (pData != NULL) && xuiInternalChoicePressed(&pData->tPress) ) {
+	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;

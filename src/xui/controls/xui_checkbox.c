@@ -220,7 +220,7 @@ static uint32_t __xuiCheckBoxComputeState(xui_widget pWidget, xui_checkbox_data_
 	} else if ( (pData != NULL) && pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED ) {
 		iState |= XUI_CHECKBOX_STATE_MIXED;
 	}
-	if ( (pData != NULL) && xuiInternalChoicePressed(&pData->tPress) ) {
+	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
 		iState |= XUI_WIDGET_STATE_ACTIVE;
 	}
 	return iState;
