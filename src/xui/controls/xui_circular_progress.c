@@ -127,6 +127,18 @@ XUI_API int xuiCircularProgressCreate(xui_context ctx, xui_widget* out, const xu
 	return type ? xuiWidgetCreateTyped(ctx, type, out, desc) : XUI_ERROR_NOT_INITIALIZED;
 }
 
+static void trackValue(xui_widget w, const xui_progress_value_t* current)
+{
+#if defined(_WIN32)
+	if (xuiInternalNativeAccessibilityListening(w->pContext)) {
+		const char* text = current->sDisplayText;
+		xuiInternalNativeAccessibilityTrackDualValue(w, text && *text ? text : NULL, true, current->fValue);
+	}
+#else
+	(void)w; (void)current;
+#endif
+}
+
 static int changeValue(xui_widget w, xui_progress_value_t* current, float lo, float hi, float value)
 {
 	value = xuiInternalProgressClampFloat(value, lo, hi);
@@ -135,24 +147,17 @@ static int changeValue(xui_widget w, xui_progress_value_t* current, float lo, fl
 	next.fMin = lo;
 	next.fMax = hi;
 	next.fValue = value;
-	int rc = xuiLeafDirty(w);
+	xui_progress_prepared_text_t prepared;
+	int rc = xuiInternalProgressPrepareNumeric(&next, &prepared);
 	if (rc != XUI_OK) return rc;
-#if defined(_WIN32)
-	if (xuiInternalNativeAccessibilityListening(w->pContext))
-		xuiInternalNativeAccessibilityTrackDualValue(w, current->sDisplayText, true, current->fValue);
-#endif
-	if (next.bTemplateDynamic) {
-		int reuse;
-		size_t length;
-		rc = xuiInternalProgressPrepareDynamicDisplay(&next, current, &next.sDisplayText,
-			&next.iDisplayCapacity, &reuse);
-		if (rc != XUI_OK) return rc;
-		if (reuse) {
-			rc = xuiInternalProgressFormatTemplateInto(&next, next.sDisplayText, next.iDisplayCapacity, &length);
-			if (rc != XUI_OK) return rc;
-		} else xuiInternalProgressReleaseDisplayText(current);
+	rc = xuiLeafDirty(w);
+	if (rc != XUI_OK) {
+		xuiInternalProgressPreparedTextClear(&prepared);
+		return rc;
 	}
-	*current = next;
+	trackValue(w, current);
+	rc = xuiInternalProgressCommitNumeric(current, &next, &prepared);
+	if (rc != XUI_OK) return rc;
 	xuiInternalAccessibilityQueue(w, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	return XUI_OK;
 }
@@ -199,10 +204,20 @@ XUI_API int xuiCircularProgressSetTextTemplate(xui_widget w, const char* text)
 	if (!d) return XUI_ERROR_INVALID_ARGUMENT;
 	const char* old = d->value.sTextTemplate;
 	if (text == old || (text && old && !strcmp(text, old))) return XUI_OK;
-	int rc = xuiLeafDirty(w);
-	if (rc == XUI_OK) rc = xuiInternalProgressSetTextTemplateData(&d->value, text);
-	if (rc == XUI_OK) xuiInternalAccessibilityQueue(w, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	return rc;
+	xui_progress_prepared_text_t prepared;
+	int rc = xuiInternalProgressPrepareText(&d->value, text, &prepared);
+	if (rc != XUI_OK) return rc;
+	rc = xuiLeafDirty(w);
+	if (rc != XUI_OK) {
+		xuiInternalProgressPreparedTextClear(&prepared);
+		return rc;
+	}
+	const char* before = d->value.sDisplayText;
+	bool changed = strcmp(before ? before : "", prepared.sDisplay ? prepared.sDisplay : "") != 0;
+	if (changed) trackValue(w, &d->value);
+	xuiInternalProgressCommitPreparedText(&d->value, &prepared);
+	if (changed) xuiInternalAccessibilityQueue(w, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+	return XUI_OK;
 }
 
 XUI_API const char* xuiCircularProgressGetTextTemplate(xui_widget w)

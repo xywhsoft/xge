@@ -142,7 +142,10 @@ static int __xuiProgressDrawReentry(xui_test_hooks hooks, xui_draw_context pDraw
 	if ( g_pReenterProgressText != NULL ) {
 		xui_widget pProgress = g_pReenterProgressText;
 		g_pReenterProgressText = NULL;
-		g_iProgressTextReentryResult = xuiProgressSetTextTemplate(pProgress, "New");
+		g_iProgressTextReentryResult = xuiProgressSetValue(pProgress, 86);
+		if ( g_iProgressTextReentryResult == XUI_OK &&
+		     strcmp(xuiProgressGetDisplayText(pProgress), "86%") == 0 )
+			g_iProgressTextReentryResult = xuiProgressSetTextTemplate(pProgress, "New");
 		g_bProgressCallbackTextStable = strcmp(pItem->sText, "85%") == 0;
 	}
 	return g_onDrawProgressText(hooks, pDraw, pItem, tRect, iColor, iFlags);
@@ -301,6 +304,32 @@ static int __xuiProgressTestStablePixels(xui_test_recorder_t* pProxyState,
 		xuiTestSurfaceGetRectFillCount(pCache) > iDraws &&
 		strcmp(xuiProgressGetDisplayText(pProgress), "269") == 0,
 		"text-only visual change rebuilds the progress cache");
+	XUI_TEST_CHECK(xuiProgressSetTextTemplate(pProgress, "%.0f%%") == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "rounded progress setup");
+	iDraws = xuiTestSurfaceGetRectFillCount(pCache);
+	iRevision = xuiWidgetGetAccessibilityRevision(pProgress);
+	for ( i = 1; i <= 128; i++ ) {
+		XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 269.0f + i / 128.0f) == XUI_OK &&
+			xuiUpdate(pContext, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+			"rounded progress frame");
+	}
+	XUI_TEST_CHECK(xuiTestSurfaceGetRectFillCount(pCache) == iDraws &&
+		strcmp(xuiProgressGetDisplayText(pProgress), "27%") == 0 &&
+		xuiWidgetGetAccessibilityRevision(pProgress) == iRevision + 128 &&
+		xuiWidgetGetAccessibleNode(pProgress, 0, &tNode) == XUI_OK && tNode.tRange.fValue == 270,
+		"stable rounded labels and fill reuse the cache without losing numeric events");
+	XUI_TEST_CHECK(xuiProgressSetTextTemplate(pProgress, "{max}") == XUI_OK &&
+		xuiProgressSetFillDirection(pProgress, XUI_PROGRESS_BOTTOM_TO_TOP) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "fixed label on a vertical track");
+	iDraws = xuiTestSurfaceGetRectFillCount(pCache);
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 280) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiProgressGetFillRect(pProgress).fH == 6 && xuiTestSurfaceGetRectFillCount(pCache) > iDraws,
+		"vertical fill moves even with a fixed dynamic label");
+	iDraws = xuiTestSurfaceGetRectFillCount(pCache);
+	XUI_TEST_CHECK(xuiProgressSetValue(pProgress, 290) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetRectFillCount(pCache) == iDraws, "vertical caching depends on height");
+	XUI_TEST_CHECK(xuiProgressSetFillDirection(pProgress, XUI_PROGRESS_LEFT_TO_RIGHT) == XUI_OK &&
+		xuiProgressSetValue(pProgress, 269) == XUI_OK, "restore texture baseline");
 	XUI_TEST_CHECK(xuiProgressSetTextTemplate(pProgress, "Working") == XUI_OK &&
 		xuiTestSurfaceCreate(pProxyState, &pTexture, 4096, 4, XUI_SURFACE_ALPHA_PREMULTIPLIED) == XUI_OK,
 		"texture with finer increments than the progress track");
@@ -760,6 +789,19 @@ int main(void)
 			strcmp(xuiProgressGetDisplayText(pProgress), "42 / 200") == 0,
 			"dynamic template reuses display capacity");
 	}
+	/* Exactly 128 bytes before the suffix, including two capped fields. */
+	XUI_TEST_CHECK(xuiProgressSetTextTemplate(pProgress, "%099.1f%064.1f/{value}") == XUI_OK &&
+		strlen(xuiProgressGetDisplayText(pProgress)) == 131, "long dynamic display");
+	memset(&tScope, 0, sizeof(tScope));
+	XUI_TEST_CHECK(xrtAllocationBudgetCreate(1u, &pBudget) && xrtAllocationBudgetEnter(pBudget, &tScope),
+		"limit allocations for long dynamic text");
+	iRet = xuiProgressSetValue(pProgress, 43);
+	XUI_TEST_CHECK(xrtAllocationBudgetLeave(&tScope), "leave long dynamic text budget");
+	xrtAllocationBudgetFree(pBudget);
+	pBudget = NULL;
+	XUI_TEST_CHECK(iRet == XUI_OK && strlen(xuiProgressGetDisplayText(pProgress)) == 131 &&
+		strcmp(xuiProgressGetDisplayText(pProgress) + 124, "21.5/43") == 0,
+		"long dynamic text reuses capacity and updates past the buffer boundary");
 	XUI_TEST_CHECK(xuiProgressSetRange(pProgress, -FLT_MAX, FLT_MAX) == XUI_OK &&
 		xuiProgressSetValue(pProgress, 0.0f) == XUI_OK,
 		"prepare dynamic growth range");

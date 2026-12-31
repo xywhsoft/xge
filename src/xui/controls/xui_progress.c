@@ -525,13 +525,17 @@ static int __xuiProgressUpdatePatchGeneration(xui_widget pWidget, int bHasPatch,
 	return 1;
 }
 
+static int __xuiProgressFillPixels(int iLength, float fRate)
+{
+	return fRate >= 1.0f ? iLength : xuiInternalSnapPixel(iLength * fRate);
+}
+
 static xui_rect_t __xuiProgressFillRect(xui_rect_t tContent, float fRate, int iFillDirection)
 {
 	if ( tContent.fW <= 0 || tContent.fH <= 0 || fRate <= 0.0f )
 		return (xui_rect_t){tContent.fX, tContent.fY, 0, 0};
-	if ( fRate >= 1.0f ) return tContent;
 	int iLength = __xuiProgressDirectionVertical(iFillDirection) ? tContent.fH : tContent.fW;
-	return __xuiProgressSegment(tContent, iFillDirection, 0, xuiInternalSnapPixel(iLength * fRate));
+	return __xuiProgressSegment(tContent, iFillDirection, 0, __xuiProgressFillPixels(iLength, fRate));
 }
 
 static xui_rect_t __xuiProgressMarqueeRect(xui_rect_t tContent, float fPhase, int iFillDirection)
@@ -1051,16 +1055,20 @@ XUI_API int xuiProgressCreate(xui_context pContext, xui_widget* ppWidget, const 
 }
 
 static bool __xuiProgressNumericPaintChanges(xui_widget pWidget,
-	const xui_progress_data_t* pData, const xui_progress_data_t* pCandidate)
+	const xui_progress_data_t* pData, const xui_progress_value_t* pCandidate)
 {
-	if ( pData->tValue.bTemplateDynamic || pWidget->onCacheRender != __xuiProgressCacheRender ) return true;
+	if ( pWidget->onCacheRender != __xuiProgressCacheRender ) return true;
 	if ( !pData->bIndeterminate ) {
 		/* A reveal crop can change texels even when the destination stays put. */
 		if ( pData->bHasFillPatch && __xuiProgressRevealsPatch(pWidget, pData) ) return true;
 		int iDirection = __xuiProgressResolveDirection(pWidget, pData->iFillDirection);
 		xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
-		if ( !__xuiProgressRectEqual(__xuiProgressFillRect(tContent, xuiInternalProgressRateData(&pData->tValue), iDirection),
-		     __xuiProgressFillRect(tContent, xuiInternalProgressRateData(&pCandidate->tValue), iDirection)) ) return true;
+		if ( tContent.fW > 0 && tContent.fH > 0 ) {
+			/* With a fixed track and direction, only the filled span can move. */
+			int iLength = __xuiProgressDirectionVertical(iDirection) ? tContent.fH : tContent.fW;
+			if ( __xuiProgressFillPixels(iLength, xuiInternalProgressRateData(&pData->tValue)) !=
+			     __xuiProgressFillPixels(iLength, xuiInternalProgressRateData(pCandidate)) ) return true;
+		}
 	}
 	/* A subtree-cache painter can also use this control's raw value or range. */
 	for ( xui_widget pParent = pWidget->pParent; pParent != NULL; pParent = pParent->pParent ) {
@@ -1072,41 +1080,21 @@ static bool __xuiProgressNumericPaintChanges(xui_widget pWidget,
 }
 
 static int __xuiProgressCommitNumericChange(xui_widget pWidget, xui_progress_data_t* pData,
-	const xui_progress_data_t* pCandidate)
+	const xui_progress_value_t* pCandidate)
 {
-	char* sNewDisplay = NULL;
-	size_t iNewCapacity = 0u;
-	size_t iFormattedLength;
-	int bReuseDisplay = 0;
-	int iRet;
-
-	if ( pData->tValue.bTemplateDynamic ) {
-		iRet = xuiInternalProgressPrepareDynamicDisplay(&pCandidate->tValue, &pData->tValue,
-			&sNewDisplay, &iNewCapacity, &bReuseDisplay);
-		if ( iRet != XUI_OK ) return iRet;
-	}
-	if ( __xuiProgressNumericPaintChanges(pWidget, pData, pCandidate) ) {
+	xui_progress_prepared_text_t tPrepared;
+	int iRet = xuiInternalProgressPrepareNumeric(pCandidate, &tPrepared);
+	if ( iRet != XUI_OK ) return iRet;
+	if ( tPrepared.bDisplayChanged || __xuiProgressNumericPaintChanges(pWidget, pData, pCandidate) ) {
 		iRet = xuiLeafDirty(pWidget);
 		if ( iRet != XUI_OK ) {
-			if ( !bReuseDisplay && sNewDisplay != NULL ) xrtFree(sNewDisplay);
+			xuiInternalProgressPreparedTextClear(&tPrepared);
 			return iRet;
 		}
 	}
 	__xuiProgressTrackValue(pWidget, pData);
-	if ( pData->tValue.bTemplateDynamic ) {
-		if ( bReuseDisplay ) {
-			iRet = xuiInternalProgressFormatTemplateInto(&pCandidate->tValue, sNewDisplay,
-				iNewCapacity, &iFormattedLength);
-			if ( iRet != XUI_OK ) return iRet;
-		} else {
-			xuiInternalProgressReleaseDisplayText(&pData->tValue);
-			pData->tValue.sDisplayText = sNewDisplay;
-			pData->tValue.iDisplayCapacity = iNewCapacity;
-		}
-	}
-	pData->tValue.fMin = pCandidate->tValue.fMin;
-	pData->tValue.fMax = pCandidate->tValue.fMax;
-	pData->tValue.fValue = pCandidate->tValue.fValue;
+	iRet = xuiInternalProgressCommitNumeric(&pData->tValue, pCandidate, &tPrepared);
+	if ( iRet != XUI_OK ) return iRet;
 	__xuiProgressQueueValueChange(pWidget, pData);
 	return XUI_OK;
 }
@@ -1114,17 +1102,17 @@ static int __xuiProgressCommitNumericChange(xui_widget pWidget, xui_progress_dat
 XUI_API int xuiProgressSetRange(xui_widget pWidget, float fMin, float fMax)
 {
 	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
-	xui_progress_data_t tCandidate;
+	xui_progress_value_t tCandidate;
 
 	if ( pData == NULL || !__xuiProgressFloatValid(fMin) || !__xuiProgressFloatValid(fMax) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	xuiInternalProgressNormalizeRange(&fMin, &fMax);
 	if ( pData->tValue.fMin == fMin && pData->tValue.fMax == fMax ) return XUI_OK;
-	tCandidate = *pData;
-	tCandidate.tValue.fMin = fMin;
-	tCandidate.tValue.fMax = fMax;
-	tCandidate.tValue.fValue = xuiInternalProgressClampFloat(pData->tValue.fValue, fMin, fMax);
+	tCandidate = pData->tValue;
+	tCandidate.fMin = fMin;
+	tCandidate.fMax = fMax;
+	tCandidate.fValue = xuiInternalProgressClampFloat(pData->tValue.fValue, fMin, fMax);
 	return __xuiProgressCommitNumericChange(pWidget, pData, &tCandidate);
 }
 
@@ -1148,7 +1136,7 @@ XUI_API int xuiProgressGetRange(xui_widget pWidget, float* pMin, float* pMax)
 XUI_API int xuiProgressSetValue(xui_widget pWidget, float fValue)
 {
 	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
-	xui_progress_data_t tCandidate;
+	xui_progress_value_t tCandidate;
 
 	if ( (pData == NULL) || !__xuiProgressFloatValid(fValue) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
@@ -1157,8 +1145,8 @@ XUI_API int xuiProgressSetValue(xui_widget pWidget, float fValue)
 	if ( pData->tValue.fValue == fValue ) {
 		return XUI_OK;
 	}
-	tCandidate = *pData;
-	tCandidate.tValue.fValue = fValue;
+	tCandidate = pData->tValue;
+	tCandidate.fValue = fValue;
 	return __xuiProgressCommitNumericChange(pWidget, pData, &tCandidate);
 }
 

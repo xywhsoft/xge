@@ -52,321 +52,146 @@ float xuiInternalProgressRateData(const xui_progress_value_t* pData)
 	return (float)fRate;
 }
 
-static int __xuiProgressParsePercentFormat(const char* sText,
-	size_t* pLength, int* pWidth, int* pPrecision, int* pZeroPad,
-	char* pConversion)
+static int __xuiProgressFormatPercent(const char* s, double fPercent,
+	char* sNumber, size_t iCapacity, size_t* pToken)
 {
-	size_t i;
-	int iWidth;
-	int iPrecision;
-	int bZeroPad;
-	char cConversion;
-
-	if ( (sText == NULL) || (sText[0] != '%') || (sText[1] == '%') ) {
-		return 0;
-	}
-	i = 1u;
-	bZeroPad = 0;
-	if ( sText[i] == '0' ) {
-		bZeroPad = 1;
+	size_t i = 1;
+	int iWidth = 0, iPrecision = -1;
+	char sFormat[7];
+	int iFormat = 0;
+	sFormat[iFormat++] = '%';
+	if ( s[i] == '0' ) {
+		sFormat[iFormat++] = '0';
 		i++;
 	}
-	iWidth = 0;
-	while ( sText[i] >= '0' && sText[i] <= '9' ) {
-		if ( iWidth < 64 ) iWidth = iWidth * 10 + (sText[i] - '0');
+	while ( s[i] >= '0' && s[i] <= '9' ) {
+		iWidth = iWidth * 10 + (s[i++] - '0');
 		if ( iWidth > 64 ) iWidth = 64;
-		i++;
 	}
-	iPrecision = -1;
-	if ( sText[i] == '.' ) {
+	if ( s[i] == '.' ) {
 		i++;
 		iPrecision = 0;
-		while ( sText[i] >= '0' && sText[i] <= '9' ) {
-			if ( iPrecision < 12 ) iPrecision = iPrecision * 10 + (sText[i] - '0');
+		while ( s[i] >= '0' && s[i] <= '9' ) {
+			iPrecision = iPrecision * 10 + (s[i++] - '0');
 			if ( iPrecision > 12 ) iPrecision = 12;
-			i++;
 		}
 	}
-	cConversion = sText[i];
-	if ( cConversion != 'f' && cConversion != 'F' &&
-	     cConversion != 'g' && cConversion != 'G' &&
-	     cConversion != 'e' && cConversion != 'E' ) {
-		return 0;
-	}
-	if ( pLength != NULL ) *pLength = i + 1u;
-	if ( pWidth != NULL ) *pWidth = iWidth;
-	if ( pPrecision != NULL ) *pPrecision = iPrecision;
-	if ( pZeroPad != NULL ) *pZeroPad = bZeroPad;
-	if ( pConversion != NULL ) *pConversion = cConversion;
-	return 1;
+	if ( !s[i] || !strchr("fFgGeE", s[i]) ) return 0;
+	/* Only pass a validated conversion. Negative precision via * means unspecified. */
+	sFormat[iFormat++] = '*';
+	sFormat[iFormat++] = '.';
+	sFormat[iFormat++] = '*';
+	sFormat[iFormat++] = s[i];
+	sFormat[iFormat] = '\0';
+	*pToken = i + 1;
+	return snprintf(sNumber, iCapacity, sFormat, iWidth, iPrecision, fPercent);
 }
 
-static int __xuiProgressTemplateIsDynamic(const char* sTextTemplate)
+/* Format short labels in one pass. Keep counting past the local buffer so
+ * unusually long labels can still reuse the widget's existing allocation. */
+static int __xuiProgressFormat(const xui_progress_value_t* pData,
+	char* sOutput, size_t iCapacity, xui_progress_prepared_text_t* pPrepared)
 {
-	size_t i;
+	const char* s = pData->sTextTemplate;
+	size_t iLength = 0;
+	double fRate = pData->fMax != pData->fMin ?
+		((double)pData->fValue - pData->fMin) / ((double)pData->fMax - pData->fMin) : 0.0;
+	double fPercent = fRate < 0.0 ? 0.0 : fRate >= 1.0 ? 100.0 : fRate * 100.0;
 
-	if ( sTextTemplate == NULL ) {
-		return 0;
-	}
-	for ( i = 0u; sTextTemplate[i] != 0; i++ ) {
-		if ( sTextTemplate[i] == '{' ) {
-			if ( sTextTemplate[i + 1] == '{' ) {
-				i++;
-				continue;
+	pPrepared->bDynamic = 0;
+	while ( *s ) {
+		char sNumber[128];
+		const char* sPart = s;
+		size_t iPart = 1, iToken = 1;
+		int iNumber = 0;
+		if ( (*s == '{' || *s == '}' || *s == '%') && s[1] == *s ) {
+			iToken = 2;
+		} else if ( *s == '%' ) {
+			iNumber = __xuiProgressFormatPercent(s, fPercent, sNumber, sizeof(sNumber), &iToken);
+		} else if ( *s == '{' ) {
+			double fValue;
+			if ( strncmp(s, "{value}", 7) == 0 ) {
+				fValue = pData->fValue;
+				iToken = 7;
+			} else if ( strncmp(s, "{min}", 5) == 0 ) {
+				fValue = pData->fMin;
+				iToken = 5;
+			} else if ( strncmp(s, "{max}", 5) == 0 ) {
+				fValue = pData->fMax;
+				iToken = 5;
+			} else if ( strncmp(s, "{percent}", 9) == 0 ) {
+				fValue = fPercent;
+				iToken = 9;
 			}
-			if ( strncmp(sTextTemplate + i, "{value}", 7u) == 0 ||
-			     strncmp(sTextTemplate + i, "{min}", 5u) == 0 ||
-			     strncmp(sTextTemplate + i, "{max}", 5u) == 0 ||
-			     strncmp(sTextTemplate + i, "{percent}", 9u) == 0 ) {
-				return 1;
-			}
-			continue;
+			if ( iToken > 1 ) iNumber = snprintf(sNumber, sizeof(sNumber), "%.9g", fValue);
+		} else {
+			while ( s[iToken] && s[iToken] != '{' && s[iToken] != '}' && s[iToken] != '%' ) iToken++;
+			iPart = iToken;
 		}
-		if ( sTextTemplate[i] == '}' && sTextTemplate[i + 1] == '}' ) {
-			i++;
-			continue;
+		if ( iNumber != 0 ) {
+			if ( iNumber < 0 || (size_t)iNumber >= sizeof(sNumber) ) return XUI_ERROR_INVALID_ARGUMENT;
+			pPrepared->bDynamic = 1;
+			sPart = sNumber;
+			iPart = (size_t)iNumber;
 		}
-		if ( sTextTemplate[i] != '%' ) {
-			continue;
-		}
-		if ( sTextTemplate[i + 1] == '%' ) {
-			i++;
-			continue;
-		}
-		if ( __xuiProgressParsePercentFormat(sTextTemplate + i,
-			NULL, NULL, NULL, NULL, NULL) ) return 1;
+		if ( iPart > SIZE_MAX - iLength - 1 ) return XUI_ERROR_OUT_OF_MEMORY;
+		if ( iLength + iPart < iCapacity ) memcpy(sOutput + iLength, sPart, iPart);
+		iLength += iPart;
+		s += iToken;
 	}
-	return 0;
-}
-
-static int __xuiProgressTemplateNeedsFormatting(const char* sTextTemplate)
-{
-	size_t i;
-
-	if ( sTextTemplate == NULL ) return 0;
-	if ( __xuiProgressTemplateIsDynamic(sTextTemplate) ) return 1;
-	for ( i = 0u; sTextTemplate[i] != '\0'; i++ ) {
-		if ( ((sTextTemplate[i] == '{' || sTextTemplate[i] == '}') &&
-		      sTextTemplate[i + 1] == sTextTemplate[i]) ||
-		     (sTextTemplate[i] == '%' && sTextTemplate[i + 1] == '%') ) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
-static char* __xuiProgressCopyText(const char* sText)
-{
-	return xuiInternalStringDuplicateNullable(sText);
-}
-
-typedef struct xui_progress_text_writer_t {
-	char* sText;
-	size_t iLength;
-	size_t iCapacity;
-} xui_progress_text_writer_t;
-
-
-static int __xuiProgressWriterAppend(xui_progress_text_writer_t* pWriter,
-	const char* sText, size_t iTextLength)
-{
-	size_t iNeed;
-
-	if ( pWriter == NULL || (iTextLength > 0u && sText == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( iTextLength > SIZE_MAX - pWriter->iLength - 1u ) {
-		return XUI_ERROR_OUT_OF_MEMORY;
-	}
-	iNeed = pWriter->iLength + iTextLength + 1u;
-	if ( pWriter->sText != NULL ) {
-		if ( iNeed > pWriter->iCapacity ) return XUI_ERROR_OUT_OF_MEMORY;
-		if ( iTextLength > 0u ) {
-			memcpy(pWriter->sText + pWriter->iLength, sText, iTextLength);
-		}
-		pWriter->sText[pWriter->iLength + iTextLength] = '\0';
-	}
-	pWriter->iLength += iTextLength;
+	if ( iLength < iCapacity ) sOutput[iLength] = '\0';
+	pPrepared->iLength = iLength;
 	return XUI_OK;
 }
 
-static int __xuiProgressWriterAppendNumber(xui_progress_text_writer_t* pWriter,
-	double fValue)
+static size_t __xuiProgressCapacityForLength(size_t iLength)
 {
-	char sNumber[64];
-	int iLength;
-
-	iLength = snprintf(sNumber, sizeof(sNumber), "%.9g", fValue);
-	if ( iLength < 0 || (size_t)iLength >= sizeof(sNumber) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	size_t iCapacity = 64;
+	while ( iCapacity <= iLength ) {
+		if ( iCapacity > SIZE_MAX / 2 ) return iLength + 1;
+		iCapacity *= 2;
 	}
-	return __xuiProgressWriterAppend(pWriter, sNumber, (size_t)iLength);
+	return iCapacity;
 }
 
-int xuiInternalProgressFormatTemplateInto(const xui_progress_value_t* pData,
-	char* sOutput, size_t iCapacity, size_t* pLength)
+static int __xuiProgressWriteDisplay(const xui_progress_value_t* pData,
+	xui_progress_prepared_text_t* pPrepared, char* sDisplay, size_t iCapacity)
 {
-	xui_progress_text_writer_t tWriter;
-	const char* sTemplate;
-	char sFormat[32];
-	char sNumber[128];
-	size_t iTokenLength;
-	size_t i;
-	int iRet;
-	int iWidth;
-	int iPrecision;
-	int bZeroPad;
-	char cConversion;
-	double fRate;
-	double fPercent;
-
-	if ( pData == NULL || pData->sTextTemplate == NULL || pLength == NULL ||
-	     (sOutput != NULL && iCapacity == 0u) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pPrepared->iLength < sizeof(pPrepared->sLocal) ) {
+		memcpy(sDisplay, pPrepared->sLocal, pPrepared->iLength + 1);
+		return XUI_OK;
 	}
-	memset(&tWriter, 0, sizeof(tWriter));
-	tWriter.sText = sOutput;
-	tWriter.iCapacity = iCapacity;
-	if ( sOutput != NULL ) sOutput[0] = '\0';
-	sTemplate = pData->sTextTemplate;
-	fRate = pData->fMax != pData->fMin ?
-		((double)pData->fValue - (double)pData->fMin) /
-		((double)pData->fMax - (double)pData->fMin) : 0.0;
-	if ( fRate < 0.0 ) fRate = 0.0;
-	if ( fRate > 1.0 ) fRate = 1.0;
-	fPercent = fRate * 100.0;
-
-	for ( i = 0u; sTemplate[i] != '\0'; ) {
-		if ( sTemplate[i] == '{' ) {
-			if ( sTemplate[i + 1] == '{' ) {
-				iRet = __xuiProgressWriterAppend(&tWriter, "{", 1u);
-				i += 2u;
-			} else if ( strncmp(sTemplate + i, "{value}", 7u) == 0 ) {
-				iRet = __xuiProgressWriterAppendNumber(&tWriter, pData->fValue);
-				i += 7u;
-			} else if ( strncmp(sTemplate + i, "{min}", 5u) == 0 ) {
-				iRet = __xuiProgressWriterAppendNumber(&tWriter, pData->fMin);
-				i += 5u;
-			} else if ( strncmp(sTemplate + i, "{max}", 5u) == 0 ) {
-				iRet = __xuiProgressWriterAppendNumber(&tWriter, pData->fMax);
-				i += 5u;
-			} else if ( strncmp(sTemplate + i, "{percent}", 9u) == 0 ) {
-				iRet = __xuiProgressWriterAppendNumber(&tWriter, fPercent);
-				i += 9u;
-			} else {
-				iRet = __xuiProgressWriterAppend(&tWriter, sTemplate + i, 1u);
-				i++;
-			}
-			if ( iRet != XUI_OK ) return iRet;
-			continue;
-		}
-		if ( sTemplate[i] == '}' && sTemplate[i + 1] == '}' ) {
-			iRet = __xuiProgressWriterAppend(&tWriter, "}", 1u);
-			if ( iRet != XUI_OK ) return iRet;
-			i += 2u;
-			continue;
-		}
-		if ( sTemplate[i] != '%' ) {
-			iRet = __xuiProgressWriterAppend(&tWriter, sTemplate + i, 1u);
-			if ( iRet != XUI_OK ) return iRet;
-			i++;
-			continue;
-		}
-		if ( sTemplate[i + 1] == '%' ) {
-			iRet = __xuiProgressWriterAppend(&tWriter, "%", 1u);
-			if ( iRet != XUI_OK ) return iRet;
-			i += 2u;
-			continue;
-		}
-		if ( __xuiProgressParsePercentFormat(sTemplate + i, &iTokenLength,
-			&iWidth, &iPrecision, &bZeroPad, &cConversion) ) {
-			if ( iPrecision >= 0 && iWidth > 0 ) {
-				(void)snprintf(sFormat, sizeof(sFormat), "%%%s%d.%d%c",
-					bZeroPad ? "0" : "", iWidth, iPrecision, cConversion);
-			} else if ( iPrecision >= 0 ) {
-				(void)snprintf(sFormat, sizeof(sFormat), "%%.%d%c", iPrecision, cConversion);
-			} else if ( iWidth > 0 ) {
-				(void)snprintf(sFormat, sizeof(sFormat), "%%%s%d%c",
-					bZeroPad ? "0" : "", iWidth, cConversion);
-			} else {
-				(void)snprintf(sFormat, sizeof(sFormat), "%%%c", cConversion);
-			}
-			iRet = snprintf(sNumber, sizeof(sNumber), sFormat, fPercent);
-			if ( iRet < 0 || (size_t)iRet >= sizeof(sNumber) ) {
-				return XUI_ERROR_INVALID_ARGUMENT;
-			}
-			iRet = __xuiProgressWriterAppend(&tWriter, sNumber, (size_t)iRet);
-			if ( iRet != XUI_OK ) return iRet;
-			i += iTokenLength;
-			continue;
-		}
-		iRet = __xuiProgressWriterAppend(&tWriter, "%", 1u);
-		if ( iRet != XUI_OK ) return iRet;
-		i++;
-	}
-	*pLength = tWriter.iLength;
-	return XUI_OK;
+	int iRet = __xuiProgressFormat(pData, sDisplay, iCapacity, pPrepared);
+	if ( iRet != XUI_OK ) return iRet;
+	return pPrepared->iLength < iCapacity ? XUI_OK : XUI_ERROR_OUT_OF_MEMORY;
 }
 
-static int __xuiProgressCapacityForLength(size_t iLength, size_t* pCapacity)
+static int __xuiProgressPrepareDisplay(const xui_progress_value_t* pData,
+	xui_progress_prepared_text_t* pPrepared, bool bReuse)
 {
-	size_t iNeed;
-	size_t iCapacity;
+	int iRet = __xuiProgressFormat(pData, pPrepared->sLocal,
+		sizeof(pPrepared->sLocal), pPrepared);
+	if ( iRet != XUI_OK ) return iRet;
 
-	if ( pCapacity == NULL || iLength == SIZE_MAX ) return XUI_ERROR_OUT_OF_MEMORY;
-	iNeed = iLength + 1u;
-	iCapacity = 64u;
-	while ( iCapacity < iNeed ) {
-		if ( iCapacity > SIZE_MAX / 2u ) {
-			iCapacity = iNeed;
-			break;
-		}
-		iCapacity *= 2u;
+	/* Keep the old bytes intact until invalidation and accessibility tracking succeed. */
+	if ( bReuse && pData->sDisplayText != pData->sPaintingText &&
+	     pPrepared->iLength < pData->iDisplayCapacity ) {
+		pPrepared->bDisplayChanged = pPrepared->iLength >= sizeof(pPrepared->sLocal) ||
+			strcmp(pData->sDisplayText, pPrepared->sLocal) != 0;
+		return XUI_OK;
 	}
-	*pCapacity = iCapacity;
-	return XUI_OK;
-}
-
-static int __xuiProgressBuildDisplayText(const xui_progress_value_t* pData,
-	char** psText, size_t* pCapacity)
-{
-	char* sNew;
-	size_t iLength;
-	size_t iCapacity;
-	int iRet;
-
-	if ( pData == NULL || psText == NULL || pCapacity == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	pPrepared->bDisplayChanged = true;
+	size_t iCapacity = pPrepared->bDynamic ?
+		__xuiProgressCapacityForLength(pPrepared->iLength) : pPrepared->iLength + 1;
+	char* sDisplay = (char*)xrtMalloc(iCapacity);
+	if ( !sDisplay ) return XUI_ERROR_OUT_OF_MEMORY;
+	iRet = __xuiProgressWriteDisplay(pData, pPrepared, sDisplay, iCapacity);
+	if ( iRet != XUI_OK ) {
+		xrtFree(sDisplay);
+		return iRet;
 	}
-	*psText = NULL;
-	*pCapacity = 0u;
-	if ( pData->sTextTemplate == NULL ) return XUI_OK;
-	if ( pData->bTemplateFormatted ) {
-		iRet = xuiInternalProgressFormatTemplateInto(pData, NULL, 0u, &iLength);
-		if ( iRet != XUI_OK ) return iRet;
-	} else {
-		iLength = strlen(pData->sTextTemplate);
-	}
-	if ( pData->bTemplateDynamic ) {
-		iRet = __xuiProgressCapacityForLength(iLength, &iCapacity);
-		if ( iRet != XUI_OK ) return iRet;
-	} else {
-		if ( iLength == SIZE_MAX ) return XUI_ERROR_OUT_OF_MEMORY;
-		iCapacity = iLength + 1u;
-	}
-	sNew = (char*)xrtMalloc(iCapacity);
-	if ( sNew == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	if ( pData->bTemplateFormatted ) {
-		iRet = xuiInternalProgressFormatTemplateInto(pData, sNew, iCapacity, &iLength);
-		if ( iRet != XUI_OK ) {
-			xrtFree(sNew);
-			return iRet;
-		}
-	} else {
-		memcpy(sNew, pData->sTextTemplate, iLength + 1u);
-	}
-	*psText = sNew;
-	*pCapacity = iCapacity;
+	pPrepared->sDisplay = sDisplay;
+	pPrepared->iDisplayCapacity = iCapacity;
 	return XUI_OK;
 }
 
@@ -386,18 +211,12 @@ int xuiInternalProgressPrepareText(const xui_progress_value_t* pData,
 
 	if ( pData == NULL || pPrepared == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(pPrepared, 0, sizeof(*pPrepared));
-	pPrepared->sTemplate = __xuiProgressCopyText(sTextTemplate);
-	if ( sTextTemplate != NULL && pPrepared->sTemplate == NULL ) {
-		return XUI_ERROR_OUT_OF_MEMORY;
-	}
-	pPrepared->bFormatted = __xuiProgressTemplateNeedsFormatting(pPrepared->sTemplate);
-	pPrepared->bDynamic = __xuiProgressTemplateIsDynamic(pPrepared->sTemplate);
+	if ( sTextTemplate == NULL ) return XUI_OK;
+	pPrepared->sTemplate = xuiInternalStringDuplicateNullable(sTextTemplate);
+	if ( !pPrepared->sTemplate ) return XUI_ERROR_OUT_OF_MEMORY;
 	tCandidate = *pData;
 	tCandidate.sTextTemplate = pPrepared->sTemplate;
-	tCandidate.bTemplateFormatted = pPrepared->bFormatted;
-	tCandidate.bTemplateDynamic = pPrepared->bDynamic;
-	iRet = __xuiProgressBuildDisplayText(&tCandidate, &pPrepared->sDisplay,
-		&pPrepared->iDisplayCapacity);
+	iRet = __xuiProgressPrepareDisplay(&tCandidate, pPrepared, false);
 	if ( iRet != XUI_OK ) xuiInternalProgressPreparedTextClear(pPrepared);
 	return iRet;
 }
@@ -418,7 +237,6 @@ void xuiInternalProgressCommitPreparedText(xui_progress_value_t* pData,
 	pData->sTextTemplate = pPrepared->sTemplate;
 	pData->sDisplayText = pPrepared->sDisplay;
 	pData->iDisplayCapacity = pPrepared->iDisplayCapacity;
-	pData->bTemplateFormatted = pPrepared->bFormatted;
 	pData->bTemplateDynamic = pPrepared->bDynamic;
 	memset(pPrepared, 0, sizeof(*pPrepared));
 }
@@ -436,40 +254,32 @@ int xuiInternalProgressSetTextTemplateData(xui_progress_value_t* pData,
 	return XUI_OK;
 }
 
-int xuiInternalProgressPrepareDynamicDisplay(const xui_progress_value_t* pCandidate,
-	const xui_progress_value_t* pCurrent, char** psDisplay, size_t* pCapacity,
-	int* pReuseCurrent)
+int xuiInternalProgressPrepareNumeric(const xui_progress_value_t* pCandidate,
+	xui_progress_prepared_text_t* pPrepared)
 {
-	char* sDisplay;
-	size_t iLength;
-	size_t iCapacity;
-	int iRet;
+	pPrepared->sTemplate = NULL;
+	pPrepared->sDisplay = NULL;
+	pPrepared->bDisplayChanged = false;
+	if ( !pCandidate->bTemplateDynamic ) return XUI_OK;
+	return __xuiProgressPrepareDisplay(pCandidate, pPrepared, true);
+}
 
-	if ( pCandidate == NULL || pCurrent == NULL || psDisplay == NULL ||
-	     pCapacity == NULL || pReuseCurrent == NULL ||
-	     !pCandidate->bTemplateDynamic ) return XUI_ERROR_INVALID_ARGUMENT;
-	iRet = xuiInternalProgressFormatTemplateInto(pCandidate, NULL, 0u, &iLength);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( pCurrent->sDisplayText != NULL && pCurrent->sDisplayText != pCurrent->sPaintingText &&
-	     iLength < pCurrent->iDisplayCapacity ) {
-		*psDisplay = pCurrent->sDisplayText;
-		*pCapacity = pCurrent->iDisplayCapacity;
-		*pReuseCurrent = 1;
-		return XUI_OK;
+int xuiInternalProgressCommitNumeric(xui_progress_value_t* pCurrent,
+	const xui_progress_value_t* pCandidate, xui_progress_prepared_text_t* pPrepared)
+{
+	if ( pPrepared->sDisplay ) {
+		xuiInternalProgressReleaseDisplayText(pCurrent);
+		pCurrent->sDisplayText = pPrepared->sDisplay;
+		pCurrent->iDisplayCapacity = pPrepared->iDisplayCapacity;
+		pPrepared->sDisplay = NULL;
+	} else if ( pPrepared->bDisplayChanged ) {
+		int iRet = __xuiProgressWriteDisplay(pCandidate, pPrepared,
+			pCurrent->sDisplayText, pCurrent->iDisplayCapacity);
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	iRet = __xuiProgressCapacityForLength(iLength, &iCapacity);
-	if ( iRet != XUI_OK ) return iRet;
-	sDisplay = (char*)xrtMalloc(iCapacity);
-	if ( sDisplay == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	iRet = xuiInternalProgressFormatTemplateInto(pCandidate, sDisplay, iCapacity,
-		&iLength);
-	if ( iRet != XUI_OK ) {
-		xrtFree(sDisplay);
-		return iRet;
-	}
-	*psDisplay = sDisplay;
-	*pCapacity = iCapacity;
-	*pReuseCurrent = 0;
+	pCurrent->fMin = pCandidate->fMin;
+	pCurrent->fMax = pCandidate->fMax;
+	pCurrent->fValue = pCandidate->fValue;
 	return XUI_OK;
 }
 
