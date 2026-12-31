@@ -40,8 +40,8 @@ typedef struct xui_button_data_t {
 	int iSemantic;
 	int bSelectable;
 	int bSelected;
-	xui_choice_press_t tPress;
 	int iClickCount;
+	xui_choice_press_t tPress;
 	xui_surface pIconSurface;
 	xui_rect_t tIconSrc;
 	int iIconPlacement;

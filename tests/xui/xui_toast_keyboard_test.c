@@ -186,6 +186,22 @@ cleanup:
 	fixture_close(&f);
 }
 
+static void queued_blur(int fresh)
+{
+	fixture f = {0};
+	REQUIRE(fixture_open(&f, 1) && enable_shortcut(&f));
+	REQUIRE(show(&f, 0, clicked) > 0 && focus_toast(&f, 0));
+	xui_widget slot = xuiGetFocusWidget(f.context);
+	if (!fresh) REQUIRE(down(&f, XUI_KEY_SPACE, 0, 1));
+	REQUIRE(xuiSetFocusWidget(f.context, f.before) == XUI_OK && xuiSetFocusWidget(f.context, slot) == XUI_OK);
+	if (fresh) REQUIRE(down(&f, XUI_KEY_SPACE, 0, 1) && xuiDispatchPendingEvents(f.context) == XUI_OK);
+	REQUIRE(xuiInputKeyUp(f.context, XUI_KEY_SPACE, 0) == XUI_OK && xuiDispatchPendingEvents(f.context) == XUI_OK);
+	REQUIRE(xuiUpdate(f.context, 0) == XUI_OK);
+	CHECK(f.clicks == fresh && f.closes == fresh);
+cleanup:
+	fixture_close(&f);
+}
+
 static void focus_lifetime(void)
 {
 	fixture f = {0};
@@ -213,6 +229,8 @@ int main(void)
 {
 	action_and_close();
 	reused_slots();
+	queued_blur(0);
+	queued_blur(1);
 	focus_lifetime();
 	printf("Toast keyboard: %d failure(s)\n", failures);
 	return failures != 0;

@@ -147,10 +147,11 @@ typedef struct xui_chart_data_t {
 	uint64_t iAccessibleSelectedId;
 	int bAutoFocusable;
 	int iActiveKey;
-	int bPointerDown;
+	uint32_t iFocusGeneration;
 	int bKeyboardBrush;
 	double fKeyboardBrushX;
 	double fKeyboardBrushY;
+	int bPointerDown;
 	int bPanning;
 	float fPanStartX;
 	float fPanStartY;
@@ -2644,7 +2645,7 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 	}
 	if ( iKey == XUI_KEY_ENTER || iKey == XUI_KEY_SPACE ) {
 		if ( pEvent->iModifiers != 0 ) return XUI_OK;
-		if ( pData->iActiveKey == 0 && !pData->bPointerDown ) {
+		if ( !pData->iActiveKey && !pData->bPointerDown && !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ) {
 			if ( !__xuiChartTargetValid(pData, &pData->tSelected) && __xuiChartStepTarget(pData, &tNone, 1, &tNext) ) {
 				(void)__xuiChartSelectTarget(pWidget, pData, tNext);
 				iRet = __xuiChartInvalidate(pWidget, pData, XUI_CHART_DIRTY_OVERLAY,
@@ -2652,6 +2653,7 @@ static int __xuiChartKey(xui_widget pWidget, xui_chart_data_t* pData, const xui_
 				if ( iRet != XUI_OK ) return iRet;
 			}
 			pData->iActiveKey = iKey;
+			pData->iFocusGeneration = pContext->iFocusGeneration;
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	}
@@ -2749,7 +2751,13 @@ static int __xuiChartEvent(xui_widget pWidget, const xui_event_t* pEvent, void* 
 	if ( (pData == NULL) || (pEvent == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	if ( xuiInternalPressChildNotification(pWidget, pEvent) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
+	if ( pData->iActiveKey ) {
+		if ( pData->iFocusGeneration != pContext->iFocusGeneration ) {
+			pData->iActiveKey = 0;
+		} else if ( pEvent->iType == XUI_EVENT_BLUR ) return XUI_OK;
+	}
 	memset(&tHit, 0, sizeof(tHit));
 	tHit.iSize = sizeof(tHit);
 	if ( pEvent->iType == XUI_EVENT_BLUR || pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||

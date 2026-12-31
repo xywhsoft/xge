@@ -1,4 +1,4 @@
-#include "xui.h"
+#include "xui_internal.h"
 #include "xui_test_recorder.h"
 
 #include <math.h>
@@ -178,6 +178,29 @@ static void check_hit(keyboard_test_t* pTest, int iPart, int iSeries, int iItem)
 		pTest->tHit.iSeries == iSeries && pTest->tHit.iItem == iItem, "Shift+F10 shares the chart keyboard target");
 }
 
+enum { OLD_PRESS, NEW_PRESS, REPEAT_PRESS, HIDE_CHILD };
+
+static void space_between_focus_events(keyboard_test_t* test, int scenario)
+{
+	xui_context ctx = test->pContext;
+	if ( scenario != NEW_PRESS ) key_down(test, XUI_KEY_SPACE, 0);
+	if ( scenario == HIDE_CHILD ) {
+		xui_widget child = NULL;
+		CHECK(xuiWidgetCreate(ctx, &child) == XUI_OK && xuiWidgetAddChild(test->pWidget, child) == XUI_OK &&
+		      xuiWidgetSetVisible(child, 0) == XUI_OK, "hide a child during Space");
+		xuiWidgetDestroy(child);
+	} else {
+		CHECK(xuiSetFocusWidget(ctx, test->pAfter) == XUI_OK &&
+		      xuiSetFocusWidget(ctx, test->pWidget) == XUI_OK, "focus round trip");
+		if ( scenario == NEW_PRESS ) key_down(test, XUI_KEY_SPACE, 0);
+		if ( scenario == REPEAT_PRESS ) {
+			CHECK(xuiDispatchPendingEvents(ctx) == XUI_OK, "dispatch blur before repeat");
+			CHECK(xuiInternalInputNativeKeyDown(ctx, XUI_KEY_SPACE, 0, 1, NULL) == XUI_OK, "repeat held Space");
+		}
+	}
+	key_up(test, XUI_KEY_SPACE);
+}
+
 static void test_breadcrumb(void)
 {
 	keyboard_test_t t;
@@ -242,6 +265,11 @@ static void test_breadcrumb(void)
 	CHECK(t.iClicks == iClicks + 1 && t.iIndex == 2, "one pointer click");
 	key(&t, XUI_KEY_ENTER);
 	CHECK(t.iClicks == iClicks + 2 && t.iIndex == 2, "keyboard resumes mouse target");
+	for ( int scenario = OLD_PRESS; scenario <= HIDE_CHILD; ++scenario ) {
+		int before = t.iClicks;
+		space_between_focus_events(&t, scenario);
+		CHECK(t.iClicks == before + (scenario == NEW_PRESS || scenario == HIDE_CHILD), "breadcrumb activation belongs to current focus");
+	}
 	iClicks = t.iClicks;
 	key_down(&t, XUI_KEY_SPACE, 0);
 	pointer(&t, tItem, 1);
@@ -391,6 +419,12 @@ static void test_chart(void)
 	focus(&t);
 	key_up(&t, XUI_KEY_SPACE);
 	CHECK(!xuiChartGetSeriesVisible(t.pWidget, iHidden), "chart blur cancels pending space");
+	for ( int scenario = OLD_PRESS; scenario <= HIDE_CHILD; ++scenario ) {
+		int before = xuiChartGetSeriesVisible(t.pWidget, iHidden);
+		space_between_focus_events(&t, scenario);
+		CHECK((xuiChartGetSeriesVisible(t.pWidget, iHidden) != before) == (scenario == NEW_PRESS || scenario == HIDE_CHILD),
+		      "legend activation belongs to current focus");
+	}
 	key_down(&t, XUI_KEY_SPACE, 0);
 	(void)xuiWidgetSetEnabled(t.pWidget, 0);
 	(void)xuiWidgetSetEnabled(t.pWidget, 1);

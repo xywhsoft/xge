@@ -18,6 +18,14 @@ typedef struct xui_pointer_press_t {
 	int iClickPointerType;
 } xui_pointer_press_t;
 
+/* A child's local state changes must not disarm its parent's press. */
+static inline int xuiInternalPressChildNotification(xui_widget widget, const xui_event_t* event)
+{
+	return event->pTarget != widget && (event->iType == XUI_EVENT_BLUR || event->iType == XUI_EVENT_FOCUS ||
+	       event->iType == XUI_EVENT_ENABLED_CHANGED || event->iType == XUI_EVENT_VISIBLE_CHANGED ||
+	       event->iType == XUI_EVENT_POINTER_CAPTURE_LOST);
+}
+
 static int xuiInternalPointerOwnerMatches(const xui_pointer_owner_t* pOwner,
 	const xui_event_t* pEvent)
 {

@@ -74,6 +74,7 @@ typedef struct xui_breadcrumb_data_t {
 	int iFocusIndex;
 	int iCachedFocusIndex;
 	int iActiveKey;
+	uint32_t iFocusGeneration;
 	int iClickCount;
 	xui_pointer_owner_t tPointerOwner;
 	int bMeasureEnvironmentValid;
@@ -817,7 +818,15 @@ static int __xuiBreadcrumbEvent(xui_widget pWidget, const xui_event_t* pEvent, v
 	if ( (pWidget == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = __xuiBreadcrumbGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( xuiInternalPressChildNotification(pWidget, pEvent) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
+	if ( pData->iActiveKey ) {
+		if ( pData->iFocusGeneration != pContext->iFocusGeneration ) {
+			pData->iActiveKey = 0;
+			pData->iActiveIndex = -1;
+			(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		} else if ( pEvent->iType == XUI_EVENT_BLUR ) return XUI_OK;
+	}
 	bLeftButton = (pEvent->iButton == 0) || (pEvent->iButton == XUI_POINTER_BUTTON_LEFT);
 	if ( pEvent->iType == XUI_EVENT_BLUR || pEvent->iType == XUI_EVENT_ENABLED_CHANGED ||
 		pEvent->iType == XUI_EVENT_VISIBLE_CHANGED || !__xuiBreadcrumbCanInteract(pWidget) ) {
@@ -845,10 +854,11 @@ static int __xuiBreadcrumbEvent(xui_widget pWidget, const xui_event_t* pEvent, v
 		tClip = __xuiBreadcrumbVisibleContent(pWidget, xuiWidgetGetWorldRect(pWidget));
 		iFocus = __xuiBreadcrumbVisibleFocus(pData, tClip);
 		if ( pEvent->iKey == XUI_KEY_ENTER || pEvent->iKey == XUI_KEY_SPACE ) {
-			if ( pData->iActiveKey != 0 ) return XUI_EVENT_DISPATCH_STOP;
+			if ( pData->iActiveKey || (pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ) return XUI_EVENT_DISPATCH_STOP;
 			__xuiBreadcrumbSetFocusIndex(pWidget, pData, iFocus);
 			if ( iFocus >= 0 && pData->arrItems[iFocus].bClickable ) {
 				pData->iActiveKey = pEvent->iKey;
+				pData->iFocusGeneration = pContext->iFocusGeneration;
 				pData->iActiveIndex = iFocus;
 				(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 				return XUI_EVENT_DISPATCH_STOP;

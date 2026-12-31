@@ -57,10 +57,7 @@ static inline int xuiInternalChoicePressEvent(xui_widget pWidget, const xui_even
 	bool bCard = iKind == XUI_CHOICE_CARD;
 	int iRet;
 	*pSync = *pActivate = false;
-	/* A child's local state change must not disarm the parent. */
-	if ( pEvent->pTarget != pWidget && (pEvent->iType == XUI_EVENT_BLUR ||
-	     pEvent->iType == XUI_EVENT_ENABLED_CHANGED || pEvent->iType == XUI_EVENT_VISIBLE_CHANGED ||
-	     pEvent->iType == XUI_EVENT_POINTER_CAPTURE_LOST) ) return XUI_OK;
+	if ( xuiInternalPressChildNotification(pWidget, pEvent) ) return XUI_OK;
 	xui_context context = pWidget->pContext;
 	for ( xui_widget p = pWidget; p; p = p->pParent ) {
 		if ( p->bEnabled && p->bVisible ) continue;

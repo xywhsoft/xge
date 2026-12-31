@@ -40,6 +40,7 @@ typedef struct xui_toast_item_view_t {
 	xui_toast pToast;
 	int iSlot;
 	int iPressedKey;
+	uint32_t iFocusGeneration;
 	int iPressedId;
 } xui_toast_item_view_t;
 
@@ -1517,6 +1518,8 @@ static int __xuiToastKeyboardEvent(xui_widget pWidget, const xui_event_t* pEvent
 {
 	xui_toast pOwner = pToast->pOwner;
 	if ( pEvent->iPhase != XUI_EVENT_PHASE_TARGET || pEvent->pTarget != pWidget ) return XUI_OK;
+	if ( pView->iPressedId && pView->iFocusGeneration != pToast->pContext->iFocusGeneration )
+		pView->iPressedId = 0;
 	if ( pEvent->iType == XUI_EVENT_FOCUS ) {
 		if ( xuiGetFocusWidget(pToast->pContext) != pWidget ) return XUI_OK;
 		if ( __xuiToastWidgetSlot(pToast, pEvent->pRelated) < 0 ) {
@@ -1529,7 +1532,6 @@ static int __xuiToastKeyboardEvent(xui_widget pWidget, const xui_event_t* pEvent
 		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	if ( pEvent->iType == XUI_EVENT_BLUR ) {
-		pView->iPressedId = 0;
 		if ( pOwner->pKeyboardWidget == pWidget && __xuiToastWidgetSlot(pToast, pEvent->pRelated) < 0 )
 			__xuiToastForgetKeyboardFocus(pOwner);
 		return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -1543,6 +1545,7 @@ static int __xuiToastKeyboardEvent(xui_widget pWidget, const xui_event_t* pEvent
 		if ( !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) && !pItem->bClosing &&
 		     pOwner->arrLayoutIds[pView->iSlot] == pItem->iId && (iKey == XUI_KEY_ESCAPE || pItem->onClick != NULL) ) {
 			pView->iPressedKey = iKey;
+			pView->iFocusGeneration = pToast->pContext->iFocusGeneration;
 			pView->iPressedId = pItem->iId;
 		}
 		return XUI_EVENT_DISPATCH_STOP;
