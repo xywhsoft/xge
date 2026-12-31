@@ -4458,8 +4458,8 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 	float fMarginWidth;
 	float fColumnWidth;
 	float fLineHeight;
-	float fContentWidth;
-	float fContentHeight;
+	float fContentWidth = 0.0f;
+	float fContentHeight = 0.0f;
 	float fScrollX;
 	float fScrollY;
 	float fMaxX;
@@ -4487,11 +4487,7 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 		pData->fMinimapWidth : 0.0f;
 	if ( fMinimapWidth < 0.0f ) fMinimapWidth = 0.0f;
 	if ( fMinimapWidth > tRect.fW * 0.35f ) fMinimapWidth = tRect.fW * 0.35f;
-	if ( pData->bWordWrap ) {
-		fContentWidth = tRect.fW;
-		fContentHeight = tRect.fH;
-		pData->fScrollX = 0.0f;
-	} else {
+	if ( !pData->bWordWrap ) {
 		__xuiCodeEditSyncWidthFont(pData, __xuiCodeEditResolveFont(pWidget, pData));
 		(void)__xuiCodeEditMaxLineLength(pData);
 		float inlayWidth = __xuiCodeEditObserveVisibleLineLengths(pWidget, pData,
@@ -4502,8 +4498,6 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 		fContentHeight = 8.0f +
 			(float)__xuiCodeEditVisibleLineCount(pData) * fLineHeight;
 	}
-	if ( fContentWidth < tRect.fW ) fContentWidth = tRect.fW;
-	if ( fContentHeight < tRect.fH ) fContentHeight = tRect.fH;
 	bShowH = 0;
 	/* Even without soft breaks, a document taller than the viewport needs V.
 	 * Start there to keep the projected paragraph warm during IME updates. */
@@ -4522,7 +4516,6 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 			fContentWidth = tViewport.fW;
 			fContentHeight = 8.0f +
 				(float)__xuiCodeEditVisibleLineCount(pData) * fLineHeight;
-			if ( fContentHeight < tRect.fH ) fContentHeight = tRect.fH;
 		}
 		bNextH = pData->bWordWrap ? 0 :
 			(fContentWidth > (tViewport.fW + 0.01f));
@@ -4535,6 +4528,9 @@ static int __xuiCodeEditUpdateScrollModel(xui_widget pWidget, xui_code_edit_data
 	/* All editor geometry is widget-local, including the content origin. */
 	tViewport = __xuiCodeEditViewportRect(tRect, fMinimapWidth + (bShowV ? fBarSize : 0.0f),
 		bShowH ? fBarSize : 0.0f);
+	/* Decide overflow from the measured content before filling the remaining viewport. */
+	if ( fContentWidth < tViewport.fW ) fContentWidth = tViewport.fW;
+	if ( fContentHeight < tViewport.fH ) fContentHeight = tViewport.fH;
 	pData->bShowHScrollBar = bShowH;
 	pData->bShowVScrollBar = bShowV;
 	pData->tScrollViewportRect = tViewport;

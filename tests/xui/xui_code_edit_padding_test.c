@@ -236,6 +236,24 @@ int main(void)
 		printf("%s: body, gutter, bars, diagnostic and minimap checked\n", phase);
 		if (i == 0 && failures) return 1;
 	}
+	/* Reserving space for one bar or the minimap must not create overflow on the other axis. */
+	for (int i = 0; i < 3; ++i) {
+		phase = i == 0 ? "only horizontal" : i == 1 ? "only vertical" : "minimap only";
+		const char* rows = i == 0 ? line : "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n";
+		xui_scroll_model_t scroll;
+		float max_x, max_y;
+		REQUIRE(OK(xuiCodeEditSetMinimap(editor, i == 2, MINIMAP_WIDTH)) &&
+			OK(xuiCodeEditSetText(editor, rows)) && OK(xuiLayout(context)) &&
+			OK(xuiCodeEditGetScrollSnapshot(editor, &scroll)) &&
+			OK(xuiScrollModelGetMaxOffset(&scroll, &max_x, &max_y)));
+		xui_rect_t area = xuiWidgetGetContentRect(editor);
+		if (i == 2) area.fW -= MINIMAP_WIDTH;
+		if (i == 1) area.fW -= BAR;
+		if (i == 0) area.fH -= BAR;
+		rect("viewport", xuiScrollModelGetViewport(&scroll), area);
+		CHECK(xuiWidgetGetVisible(hbar) == (i == 0) && xuiWidgetGetVisible(vbar) == (i == 1));
+		CHECK((max_x > 0) == (i == 0) && (max_y > 0) == (i != 0));
+	}
 	xuiDestroy(context);
 	proxy.hooks.fontDestroy(&proxy.hooks, font);
 	printf("CodeEdit padding: %d mismatches\n", failures);
