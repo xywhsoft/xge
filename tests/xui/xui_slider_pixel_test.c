@@ -14,9 +14,17 @@ static int draw_rect(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rec
 	return XUI_OK;
 }
 
+static int focus_strokes;
+static int draw_stroke(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
+{
+	if (color == FOCUS_MARK && width > 0 && rect.fW && rect.fH) ++focus_strokes;
+	return XUI_OK;
+}
+
 static void configure(xui_test_hooks proxy)
 {
 	proxy->drawRectFill = draw_rect;
+	proxy->drawRectStroke = draw_stroke;
 }
 
 static void check_knob(xui_rect_t rect, float w, float h, float length, float origin,
@@ -352,6 +360,22 @@ static void check_value_paint(pixel_fixture_t* f, xui_widget w, int range)
 	PIXEL_CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiUpdate(c, 0) == XUI_OK);
 }
 
+static void check_slider_focus(xui_context c, xui_widget slider)
+{
+	PIXEL_CHECK(xuiSliderSetColors(slider, TRACK_COLOR, XUI_COLOR_WHITE, XUI_COLOR_WHITE,
+		FOCUS_MARK, 0) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerMove(c, 25, 20, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+	PIXEL_CHECK(xuiInputKeyDown(c, XUI_KEY_TAB, 0) == XUI_OK && xuiInputKeyUp(c, XUI_KEY_TAB, 0) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(c) == XUI_OK && xuiGetFocusWidget(c) == slider);
+	PIXEL_CHECK(xuiSliderGetState(slider) == (XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS));
+	focus_strokes = 0;
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK && focus_strokes == 1);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK && focus_strokes == 1);
+	PIXEL_CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetGetStateId(slider) == XUI_WIDGET_STATE_HOVER);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK && focus_strokes == 1);
+}
+
 static void check_range_focus(pixel_fixture_t* f, xui_widget slider, xui_widget range)
 {
 	xui_context c = f->context;
@@ -423,6 +447,7 @@ int main(void)
 	PIXEL_CHECK(xuiRangeSliderGetFillRect(range).fX == 12 && xuiRangeSliderGetFillRect(range).fW == 1);
 	check_value_paint(&f, slider, 0);
 	check_value_paint(&f, range, 1);
+	check_slider_focus(f.context, slider);
 	check_range_focus(&f, slider, range);
 	PIXEL_CHECK(xuiSliderSetColors(slider, TRACK_COLOR, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE) == XUI_OK);
 	for (vertical = 0; vertical <= 1; vertical++) {

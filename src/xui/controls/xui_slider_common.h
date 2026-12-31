@@ -52,7 +52,7 @@ static inline void xuiSliderCommonDefaults(xui_widget_type_desc_t* type)
 static inline uint32_t xuiSliderCommonState(xui_widget widget, bool dragging)
 {
 	uint32_t state = xuiWidgetGetInputState(widget);
-	if ( (state & XUI_WIDGET_STATE_DISABLED) || !xuiWidgetGetEffectiveEnabled(widget) )
+	if ( state & XUI_WIDGET_STATE_DISABLED )
 		return XUI_WIDGET_STATE_DISABLED;
 	return (state & (XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS)) |
 		(dragging ? XUI_WIDGET_STATE_ACTIVE : 0);
@@ -61,9 +61,23 @@ static inline uint32_t xuiSliderCommonState(xui_widget widget, bool dragging)
 static inline int xuiSliderCommonSyncState(xui_widget widget, bool dragging)
 {
 	uint32_t state = xuiSliderCommonState(widget, dragging);
-	if ( state & XUI_WIDGET_STATE_ACTIVE ) state = XUI_WIDGET_STATE_ACTIVE;
-	else if ( state & XUI_WIDGET_STATE_HOVER ) state = XUI_WIDGET_STATE_HOVER;
-	return xuiWidgetSetStateId(widget, state);
+	return xuiWidgetSetStateId(widget, state & XUI_WIDGET_STATE_ACTIVE ? XUI_WIDGET_STATE_ACTIVE : state);
+}
+
+static inline int xuiSliderCommonInitInput(xui_widget widget, xui_widget_event_proc handler)
+{
+	/* Hover changes the fill without suppressing the keyboard focus outline. */
+	static const uint32_t states[] = {
+		0, XUI_WIDGET_STATE_HOVER, XUI_WIDGET_STATE_ACTIVE, XUI_WIDGET_STATE_FOCUS,
+		XUI_WIDGET_STATE_DISABLED, XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS
+	};
+	int status = xuiWidgetSetPadding(widget, (xui_thickness_t){0});
+	if ( status == XUI_OK ) status = xuiWidgetSetOverflow(widget, XUI_OVERFLOW_CLIP);
+	if ( status == XUI_OK ) status = xuiWidgetSetFocusable(widget, 1);
+	if ( status == XUI_OK ) status = xuiWidgetSetTabStop(widget, 1);
+	if ( status == XUI_OK ) status = xuiInternalWidgetInitCacheStates(widget, states, (int)(sizeof(states) / sizeof(states[0])));
+	if ( status == XUI_OK ) status = xuiInternalWidgetInitPressEvents(widget, handler, XUI_EVENT_POINTER_WHEEL);
+	return status;
 }
 
 static inline int xuiSliderCommonMetricValid(float fValue, float fMin)
@@ -146,6 +160,26 @@ static uint32_t xuiSliderCommonLighten(uint32_t iColor, int iAmount)
 	if ( iB < 0 ) iB = 0;
 	if ( iB > 255 ) iB = 255;
 	return XUI_COLOR_RGBA(iR, iG, iB, iA);
+}
+
+static inline int xuiSliderCommonSetColors(xui_widget widget, xui_slider_colors_t* colors,
+	uint32_t track, uint32_t fill, uint32_t knob, uint32_t focus, uint32_t disabled)
+{
+	if ( !colors ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( colors->iTrackColor == track && colors->iFillColor == fill && colors->iKnobColor == knob &&
+	     colors->iFocusColor == focus && colors->iDisabledColor == disabled ) return XUI_OK;
+	int status = xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( status != XUI_OK ) return status;
+	colors->iTrackColor = track;
+	if ( colors->iFillColor != fill ) {
+		colors->iFillColor = fill;
+		colors->iFillHoverColor = xuiSliderCommonLighten(fill, 12);
+		colors->iFillActiveColor = xuiSliderCommonLighten(fill, -18);
+	}
+	colors->iKnobColor = knob;
+	colors->iFocusColor = focus;
+	colors->iDisabledColor = disabled;
+	return XUI_OK;
 }
 
 static inline xui_slider_paint_t xuiSliderCommonPaint(xui_widget w, bool range,
