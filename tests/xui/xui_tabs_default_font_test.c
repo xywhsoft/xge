@@ -38,6 +38,22 @@ static void configure(xui_test_hooks proxy)
 	proxy->fontGetMetrics = track_metrics;
 }
 
+static void close_tab(xui_widget tabs, int index, void* user)
+{
+	(void)tabs; (void)index; (void)user;
+}
+
+static void check_last_glyph(xui_widget tabs)
+{
+	xui_surface cache = xuiWidgetGetCacheSurface(xuiTabsGetButtonWidget(tabs, 0), 0);
+	xui_rect_t last = xuiTestSurfaceGetLastTextRect(cache);
+	xui_rect_t tab = xuiTabsGetTabRect(tabs, 0);
+	xui_rect_t text = xuiTabsGetTextRect(tabs, 0);
+	xui_rect_t close = xuiTabsGetCloseRect(tabs, 0);
+	PIXEL_CHECK(last.fH > 0 && tab.fY + last.fY + last.fH == text.fY + text.fH);
+	PIXEL_CHECK(close.fH > 0 && tab.fY + last.fY + last.fH <= close.fY);
+}
+
 static int prepare(pixel_fixture_t* f)
 {
 	descriptor_font = vertical_font = explicit_font = NULL;
@@ -95,8 +111,10 @@ int main(void)
 		xuiWidgetSetRect(fixed, (xui_rect_t){420, 20, 170, 140}) == XUI_OK);
 	PIXEL_CHECK(xuiStyleSetNamed(f.context, &named) == XUI_OK && xuiWidgetSetStyleName(inherited, named.sName) == XUI_OK);
 	PIXEL_CHECK(xuiTabsSetPlacement(vertical, XUI_TABS_PLACEMENT_LEFT) == XUI_OK &&
-		xuiTabsSetItems(vertical, vertical_items, 1) == XUI_OK && xuiTabsSetTabSize(vertical, 104, 42) == XUI_OK);
+		xuiTabsSetItems(vertical, vertical_items, 1) == XUI_OK && xuiTabsSetClose(vertical, close_tab, 1, NULL) == XUI_OK &&
+		xuiTabsSetTabSize(vertical, 104, 42) == XUI_OK);
 	PIXEL_CHECK(prepare(&f) && descriptor_font == f.font && vertical_font == f.font && explicit_font == f.font);
+	check_last_glyph(vertical);
 	PIXEL_CHECK(xuiTabsSetSelected(inherited, 1) == XUI_OK &&
 		xuiTabsSetScroll(inherited, 87) == XUI_OK && prepare(&f));
 	changes = xuiTabsGetChangeCount(inherited);
@@ -114,6 +132,7 @@ int main(void)
 		descriptor_font == large ? "large" : descriptor_font ? "other" : "none",
 		vertical_font == large ? "large" : vertical_font ? "other" : "none", explicit_font != NULL);
 	PIXEL_CHECK(descriptor_font == large && vertical_font == large && explicit_font == NULL);
+	check_last_glyph(vertical);
 	PIXEL_CHECK(xuiTabsGetFont(inherited) == large && xuiTabsGetFont(vertical) == large && xuiTabsGetFont(fixed) == f.font);
 	PIXEL_CHECK(xuiTabsGetSelected(inherited) == 1 && xuiTabsGetChangeCount(inherited) == changes);
 	pixel_rect(xuiTabsGetScrollBackwardRect(inherited), backward.fX, backward.fY, backward.fW, backward.fH);

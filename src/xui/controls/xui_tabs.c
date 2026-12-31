@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TABS
-#include "xui_internal.h"
+#include "xui_leaf.h"
 #include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 #include "../core/xui_tab_strip_internal.h"
@@ -24,6 +24,13 @@ typedef struct xui_tabs_page_t {
 	int bEnabled;
 	int bDirty;
 } xui_tabs_page_t;
+
+typedef struct xui_tabs_colors_t {
+	uint32_t iBackgroundColor, iTabColor, iHoverColor, iActiveColor, iFocusColor, iDisabledColor;
+	uint32_t iTextColor, iActiveTextColor, iBorderColor, iClientColor, iDisabledTextColor;
+	uint32_t iCloseColor, iCloseDisabledColor, iCloseHoverColor, iCloseActiveColor;
+	uint32_t iCloseHoverBackgroundColor, iCloseActiveBackgroundColor;
+} xui_tabs_colors_t;
 
 typedef struct xui_tabs_data_t {
 	xui_tabs_select_proc onSelect;
@@ -59,8 +66,6 @@ typedef struct xui_tabs_data_t {
 	int iScrollHover;
 	int iScrollActive;
 	int bRevealSelected;
-	int iFirstVisibleTab;
-	int iVisibleTabCount;
 	float fTabWidth;
 	float fTabHeight;
 	float fResolvedTabWidth;
@@ -68,7 +73,6 @@ typedef struct xui_tabs_data_t {
 	float fScrollX;
 	float fPendingScrollX;
 	float fMaxScroll;
-	float fTotalAxis;
 	xui_rect_t tTabBarRect;
 	xui_rect_t tClientRect;
 	xui_rect_t tOverflowRect;
@@ -84,13 +88,6 @@ typedef struct xui_tabs_data_t {
 	uint32_t iActiveTextColor;
 	uint32_t iBorderColor;
 	uint32_t iClientColor;
-	uint32_t iDisabledTextColor;
-	uint32_t iCloseColor;
-	uint32_t iCloseDisabledColor;
-	uint32_t iCloseHoverColor;
-	uint32_t iCloseActiveColor;
-	uint32_t iCloseHoverBackgroundColor;
-	uint32_t iCloseActiveBackgroundColor;
 	uint32_t iChromeStyleVersion;
 	float fTabRadius;
 } xui_tabs_data_t;
@@ -271,6 +268,7 @@ static int __xuiTabsIconRectValid(xui_rect_t tRect)
 
 static int __xuiTabsStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
 {
+	if ( !pWidget->iResolvedStyleCount ) return 0;
 	xui_style_property_t tProperty;
 	int iRet;
 
@@ -307,42 +305,27 @@ static xui_font __xuiTabsResolveFont(xui_widget pWidget, const xui_tabs_data_t* 
 	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
 }
 
-static void __xuiTabsResolveColors(xui_widget pWidget, const xui_tabs_data_t* pData, xui_tabs_data_t* pOut)
+static void __xuiTabsResolveColors(xui_widget pWidget, const xui_tabs_data_t* pData, xui_tabs_colors_t* pOut)
 {
-	pOut->iBackgroundColor = pData->iBackgroundColor;
-	pOut->iTabColor = pData->iTabColor;
-	pOut->iHoverColor = pData->iHoverColor;
-	pOut->iActiveColor = pData->iActiveColor;
-	pOut->iFocusColor = pData->iFocusColor;
-	pOut->iDisabledColor = pData->iDisabledColor;
-	pOut->iTextColor = pData->iTextColor;
-	pOut->iActiveTextColor = pData->iActiveTextColor;
-	pOut->iBorderColor = pData->iBorderColor;
-	pOut->iClientColor = pData->iClientColor;
-	(void)xuiInternalStyleColor(pWidget, "tabs.background.color", &pOut->iBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.tab.color", &pOut->iTabColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.tab.hover_color", &pOut->iHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.tab.active_color", &pOut->iActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.tab.focus_color", &pOut->iFocusColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.tab.disabled_color", &pOut->iDisabledColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.text.color", &pOut->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.text.active_color", &pOut->iActiveTextColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.border.color", &pOut->iBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.client.color", &pOut->iClientColor);
-	pOut->iDisabledTextColor = __xuiTabsAlpha(pOut->iTextColor) ? (pOut->iTextColor & 0xffffff00u) | 120u : pOut->iTextColor;
-	pOut->iCloseColor = pOut->iTextColor;
-	pOut->iCloseDisabledColor = __xuiTabsAlpha(pOut->iTextColor) ? (pOut->iTextColor & 0xffffff00u) | 100u : pOut->iTextColor;
-	pOut->iCloseHoverBackgroundColor = XUI_COLOR_RGBA(220, 232, 246, 255);
-	(void)xuiInternalStyleColor(pWidget, "tabs.text.disabled_color", &pOut->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.close.color", &pOut->iCloseColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.close.disabled_color", &pOut->iCloseDisabledColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.close.hover_background_color", &pOut->iCloseHoverBackgroundColor);
-	pOut->iCloseHoverColor = pOut->iCloseColor;
-	(void)xuiInternalStyleColor(pWidget, "tabs.close.hover_color", &pOut->iCloseHoverColor);
-	pOut->iCloseActiveColor = pOut->iCloseHoverColor;
-	pOut->iCloseActiveBackgroundColor = pOut->iCloseHoverBackgroundColor;
-	(void)xuiInternalStyleColor(pWidget, "tabs.close.active_color", &pOut->iCloseActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "tabs.close.active_background_color", &pOut->iCloseActiveBackgroundColor);
+	pOut->iBackgroundColor = xuiLeafColor(pWidget, "tabs.background.color", pData->iBackgroundColor);
+	pOut->iTabColor = xuiLeafColor(pWidget, "tabs.tab.color", pData->iTabColor);
+	pOut->iHoverColor = xuiLeafColor(pWidget, "tabs.tab.hover_color", pData->iHoverColor);
+	pOut->iActiveColor = xuiLeafColor(pWidget, "tabs.tab.active_color", pData->iActiveColor);
+	pOut->iFocusColor = xuiLeafColor(pWidget, "tabs.tab.focus_color", pData->iFocusColor);
+	pOut->iDisabledColor = xuiLeafColor(pWidget, "tabs.tab.disabled_color", pData->iDisabledColor);
+	pOut->iTextColor = xuiLeafColor(pWidget, "tabs.text.color", pData->iTextColor);
+	pOut->iActiveTextColor = xuiLeafColor(pWidget, "tabs.text.active_color", pData->iActiveTextColor);
+	pOut->iBorderColor = xuiLeafColor(pWidget, "tabs.border.color", pData->iBorderColor);
+	pOut->iClientColor = xuiLeafColor(pWidget, "tabs.client.color", pData->iClientColor);
+	pOut->iDisabledTextColor = xuiLeafColor(pWidget, "tabs.text.disabled_color",
+		__xuiTabsAlpha(pOut->iTextColor) ? (pOut->iTextColor & 0xffffff00u) | 120u : pOut->iTextColor);
+	pOut->iCloseColor = xuiLeafColor(pWidget, "tabs.close.color", pOut->iTextColor);
+	pOut->iCloseDisabledColor = xuiLeafColor(pWidget, "tabs.close.disabled_color",
+		__xuiTabsAlpha(pOut->iTextColor) ? (pOut->iTextColor & 0xffffff00u) | 100u : pOut->iTextColor);
+	pOut->iCloseHoverBackgroundColor = xuiLeafColor(pWidget, "tabs.close.hover_background_color", XUI_COLOR_RGBA(220, 232, 246, 255));
+	pOut->iCloseHoverColor = xuiLeafColor(pWidget, "tabs.close.hover_color", pOut->iCloseColor);
+	pOut->iCloseActiveColor = xuiLeafColor(pWidget, "tabs.close.active_color", pOut->iCloseHoverColor);
+	pOut->iCloseActiveBackgroundColor = xuiLeafColor(pWidget, "tabs.close.active_background_color", pOut->iCloseHoverBackgroundColor);
 }
 
 static int __xuiTabsDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
@@ -419,21 +402,38 @@ static int __xuiTabsDrawCircle(xui_draw_context pDraw, float fX, float fY, float
 	return __xuiTabsDrawFill(pDraw, (xui_rect_t){fX - fRadius, fY - fRadius, fRadius * 2.0f, fRadius * 2.0f}, iColor);
 }
 
-static int __xuiTabsDrawText(xui_draw_context pDraw, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
+static int __xuiTabsDrawTitle(xui_draw_context pDraw, xui_font pFont, const char* sText,
+	xui_rect_t tRect, uint32_t iColor, int bVertical)
 {
-    xui_font pFont = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->pFont : NULL;
-    const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
+	if ( !pFont || !sText || !*sText || tRect.fW <= 0 || tRect.fH <= 0 ||
+	     !__xuiTabsAlpha(iColor) ) return XUI_OK;
+	xui_text_item_t tItem = xuiLeafText(pFont, sText);
+	if ( !bVertical ) return xuiInternalDrawText(pDraw, &tItem, tRect, iColor,
+		XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 
-	if ( (sText == NULL) || (*sText == 0) || (pFont == NULL) ) {
-		return XUI_OK;
+	xui_font_metrics_t tMetrics = {0};
+	float fLine = 14.0f;
+	if ( xuiInternalXgeFontGetMetrics(pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight >= 1.0f )
+		fLine = tMetrics.fLineHeight;
+	int iTextSize = (int)strlen(sText);
+	int iTop = 0;
+	float fBottom = 0;
+	for ( int iAt = 0; iAt < iTextSize && iTop < tRect.fH; ) {
+		int iNext = xuiInternalTextGraphemeNext(sText, iTextSize, iAt);
+		if ( iNext <= iAt || iNext > iTextSize ) iNext = iAt + 1;
+		/* Snap successive edges together. The last glyph must not enter the close button. */
+		fBottom += fLine;
+		int iBottom = fBottom >= tRect.fH ? tRect.fH : xuiInternalSnapSize(fBottom);
+		xui_rect_t tChar = {tRect.fX, tRect.fY + iTop, tRect.fW, iBottom - iTop};
+		tItem.sText = sText + iAt;
+		tItem.iTextSize = iNext - iAt;
+		int iRet = xuiInternalDrawText(pDraw, &tItem, tChar, iColor,
+			XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		if ( iRet != XUI_OK ) return iRet;
+		iTop = iBottom;
+		iAt = iNext;
 	}
-	if ((pDraw == NULL)) {
-		return XUI_ERROR_NOT_INITIALIZED;
-	}
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiTabsAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawText(pDraw, pTextItem, xuiInternalSnapRect(tRect), iColor, iFlags | XUI_TEXT_CLIP);
+	return XUI_OK;
 }
 
 static int __xuiTabsButtonIndex(const xui_tabs_data_t* pData, xui_widget pButton)
@@ -591,15 +591,9 @@ static float __xuiTabsVisibleAxis(const xui_tabs_data_t* pData)
 	return __xuiTabsMaxFloat(0.0f, pData->tTabBarRect.fW - XUI_TABS_TAB_START - XUI_TABS_TAB_END);
 }
 
-static float __xuiTabsOverflowButtonAxis(const xui_tabs_data_t* pData)
-{
-	(void)pData;
-	return XUI_TABS_OVERFLOW_BUTTON;
-}
-
 static int __xuiTabsHasScrollGeometry(xui_widget pTabs, const xui_tabs_data_t* pData)
 {
-	float fReserved = pData->bTabListButtonVisible ? __xuiTabsOverflowButtonAxis(pData) + XUI_TABS_OVERFLOW_GAP : 0.0f;
+	float fReserved = pData->bTabListButtonVisible ? XUI_TABS_OVERFLOW_BUTTON + XUI_TABS_OVERFLOW_GAP : 0.0f;
 	return pData->fResolvedTabWidth > 0.0f && __xuiTabsVisibleAxis(pData) > fReserved &&
 		xuiWidgetGetEffectiveVisible(pTabs);
 }
@@ -629,7 +623,7 @@ static xui_internal_tab_strip_window_t __xuiTabsResolveWindow(
 	for ( i = 0; i < pData->iPageCount; ++i ) arrWidths[i] = pData->fResolvedTabWidth;
 	fVisible = __xuiTabsVisibleAxis(pData);
 	if ( pData->bTabListButtonVisible ) {
-		fVisible -= __xuiTabsOverflowButtonAxis(pData) + XUI_TABS_OVERFLOW_GAP;
+		fVisible -= XUI_TABS_OVERFLOW_BUTTON + XUI_TABS_OVERFLOW_GAP;
 	}
 	if ( fVisible <= 0.0f ) {
 		tWindow.bOverflow = 1;
@@ -639,55 +633,40 @@ static xui_internal_tab_strip_window_t __xuiTabsResolveWindow(
 		iRequestedFirst, fVisible, XUI_TABS_TAB_OVERLAP,
 		pData->bScrollable && pData->bScrollButtonsVisible &&
 			fVisible > 2.0f * (XUI_TABS_OVERFLOW_BUTTON + XUI_TABS_OVERFLOW_GAP),
-		__xuiTabsOverflowButtonAxis(pData), XUI_TABS_OVERFLOW_GAP);
+		XUI_TABS_OVERFLOW_BUTTON, XUI_TABS_OVERFLOW_GAP);
 }
 
-static void __xuiTabsUpdateMaxScroll(xui_tabs_data_t* pData)
+static xui_internal_tab_strip_window_t __xuiTabsUpdateMaxScroll(xui_tabs_data_t* pData)
 {
-	xui_internal_tab_strip_window_t tWindow;
-	int iRequestedFirst;
-
-	if ( pData == NULL ) {
-		return;
-	}
-	iRequestedFirst = (__xuiTabsTabStep(pData) > 0.0f) ?
-		(int)(pData->fScrollX / __xuiTabsTabStep(pData) + 0.5f) : 0;
-	tWindow = __xuiTabsResolveWindow(pData, iRequestedFirst);
-	pData->fTotalAxis = (pData->iPageCount > 0) ? (((float)(pData->iPageCount - 1) * __xuiTabsTabStep(pData)) + pData->fResolvedTabWidth) : 0.0f;
-	pData->fMaxScroll = (float)tWindow.iMaxFirst * __xuiTabsTabStep(pData);
+	float fStep = __xuiTabsTabStep(pData);
+	int iFirst = (int)(pData->fScrollX / fStep + 0.5f);
+	xui_internal_tab_strip_window_t tWindow = __xuiTabsResolveWindow(pData, iFirst);
+	pData->fMaxScroll = tWindow.iMaxFirst * fStep;
 	pData->fScrollX = __xuiTabsClampFloat(pData->fScrollX, 0.0f, pData->fMaxScroll);
+	return tWindow;
 }
 
 static void __xuiTabsEnsureVisibleInternal(xui_tabs_data_t* pData, int iIndex)
 {
-	xui_internal_tab_strip_window_t tWindow;
-	int iFirst;
-
-	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPageCount) ) {
-		return;
-	}
-	__xuiTabsUpdateMaxScroll(pData);
-	iFirst = (__xuiTabsTabStep(pData) > 0.0f) ?
-		(int)(pData->fScrollX / __xuiTabsTabStep(pData) + 0.5f) : 0;
-	tWindow = __xuiTabsResolveWindow(pData, iFirst);
-	if ( !tWindow.bOverflow || tWindow.iVisibleCount <= 0 ) {
-		pData->fScrollX = 0.0f;
-		return;
-	}
-	if ( iIndex < tWindow.iFirst ) {
+	if ( iIndex < 0 || iIndex >= pData->iPageCount ) return;
+	xui_internal_tab_strip_window_t t = __xuiTabsUpdateMaxScroll(pData);
+	int iFirst = t.iFirst;
+	if ( iIndex < iFirst ) {
 		iFirst = iIndex;
-	} else {
-		iFirst = tWindow.iFirst;
-		while ( iFirst < tWindow.iMaxFirst &&
-		        iIndex >= tWindow.iFirst + tWindow.iVisibleCount ) {
-			iFirst++;
-			tWindow = __xuiTabsResolveWindow(pData, iFirst);
-		}
+	} else if ( iFirst < t.iMaxFirst && iIndex >= iFirst + t.iVisibleCount ) {
+		/* Equal-width tabs fit the same number between the two arrows.
+		 * Only the first and last windows can reclaim a missing arrow. */
+		if ( !iFirst && t.bShowForward ) t = __xuiTabsResolveWindow(pData, 1);
+		iFirst = iIndex - t.iVisibleCount + 1;
+		if ( iFirst > t.iMaxFirst ) iFirst = t.iMaxFirst;
 	}
-	tWindow = __xuiTabsResolveWindow(pData, iFirst);
-	iFirst = tWindow.iFirst;
-	pData->fScrollX = (float)iFirst * __xuiTabsTabStep(pData);
-	pData->fScrollX = __xuiTabsClampFloat(pData->fScrollX, 0.0f, pData->fMaxScroll);
+	pData->fScrollX = iFirst * __xuiTabsTabStep(pData);
+}
+
+static int __xuiTabsArrangeStrip(xui_widget pTabs)
+{
+	/* Moving a button preserves its local paint. Layout invalidates resized buttons. */
+	return xuiInternalWidgetInvalidateArrange(pTabs, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
 static int __xuiTabsScrollWindow(xui_widget pTabs, xui_tabs_data_t* pData, int iDirection,
@@ -700,10 +679,7 @@ static int __xuiTabsScrollWindow(xui_widget pTabs, xui_tabs_data_t* pData, int i
 	if ( pTabs == NULL || pData == NULL || !pData->bScrollable || iDirection == 0 ) {
 		return XUI_OK;
 	}
-	__xuiTabsUpdateMaxScroll(pData);
-	iFirst = (__xuiTabsTabStep(pData) > 0.0f) ?
-		(int)(pData->fScrollX / __xuiTabsTabStep(pData) + 0.5f) : 0;
-	tWindow = __xuiTabsResolveWindow(pData, iFirst);
+	tWindow = __xuiTabsUpdateMaxScroll(pData);
 	iFirst = tWindow.iFirst + (iDirection < 0 ? -1 : 1);
 	if ( iFirst < 0 ) iFirst = 0;
 	if ( iFirst > tWindow.iMaxFirst ) iFirst = tWindow.iMaxFirst;
@@ -712,11 +688,10 @@ static int __xuiTabsScrollWindow(xui_widget pTabs, xui_tabs_data_t* pData, int i
 	pData->fPendingScrollX = 0.0f;
 	pData->fScrollX = (float)iFirst * __xuiTabsTabStep(pData);
 	if ( pbMoved != NULL ) *pbMoved = 1;
-	return __xuiTabsInvalidateAll(pTabs, pData,
-		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return __xuiTabsArrangeStrip(pTabs);
 }
 
-static int __xuiTabsSyncPages(xui_widget pTabs, xui_tabs_data_t* pData)
+static int __xuiTabsSync(xui_widget pTabs, xui_tabs_data_t* pData, int iPrevious)
 {
 	xui_context pContext;
 	xui_widget pFocus;
@@ -745,6 +720,7 @@ static int __xuiTabsSyncPages(xui_widget pTabs, xui_tabs_data_t* pData)
 	}
 	iResult = XUI_OK;
 	for ( i = 0; i < XUI_TABS_PAGE_CAPACITY; i++ ) {
+		if ( iPrevious >= 0 && i != iPrevious && i != pData->iSelected ) continue;
 		if ( pData->arrPages[i].pButton != NULL ) {
 			iRet = xuiWidgetSetVisible(pData->arrPages[i].pButton, i < pData->iPageCount);
 			if ( iResult == XUI_OK && iRet != XUI_OK ) iResult = iRet;
@@ -761,7 +737,18 @@ static int __xuiTabsSyncPages(xui_widget pTabs, xui_tabs_data_t* pData)
 		}
 	}
 	if ( iResult != XUI_OK ) return iResult;
+	if ( iPrevious >= 0 ) {
+		__xuiTabsInvalidateButton(pData, iPrevious);
+		__xuiTabsInvalidateButton(pData, pData->iSelected);
+		return __xuiTabsArrangeStrip(pTabs);
+	}
 	return __xuiTabsInvalidateAll(pTabs, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+static int __xuiTabsSyncPages(xui_widget pTabs, xui_tabs_data_t* pData)
+{
+	/* Structural edits can also leave previously allocated buttons to hide. */
+	return __xuiTabsSync(pTabs, pData, -1);
 }
 
 static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int iIndex, int bNotify)
@@ -787,7 +774,7 @@ static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int
 		__xuiTabsEnsureVisibleInternal(pData, iIndex);
 		pData->bRevealSelected = 1;
 		if ( fOldScroll == pData->fScrollX ) return XUI_OK;
-		return __xuiTabsInvalidateAll(pTabs, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		return __xuiTabsArrangeStrip(pTabs);
 	}
 	iRet = __xuiTabsCloseOverflowMenu(pData);
 	if ( iRet != XUI_OK || !__xuiTabsWidgetAlive(pTabs, pData) ) return iRet;
@@ -798,7 +785,7 @@ static int __xuiTabsSelectInternal(xui_widget pTabs, xui_tabs_data_t* pData, int
 	pData->iSelected = iIndex;
 	pData->iChangeCount++;
 	__xuiTabsEnsureVisibleInternal(pData, iIndex);
-	iRet = __xuiTabsSyncPages(pTabs, pData);
+	iRet = __xuiTabsSync(pTabs, pData, iOldSelected);
 	if ( !__xuiTabsWidgetAlive(pTabs, pData) ) return iRet;
 	if ( iRet != XUI_OK ) {
 		pData->iSelected = iOldSelected;
@@ -1586,7 +1573,7 @@ static int __xuiTabsDrawBorderGap(xui_draw_context pDraw, xui_rect_t tRect, int 
 }
 
 static int __xuiTabsDrawOverflowButton(xui_draw_context pDraw,
-	const xui_tabs_data_t* pData, const xui_tabs_data_t* pColors, int bEnabled)
+	const xui_tabs_data_t* pData, const xui_tabs_colors_t* pColors, int bEnabled)
 {
 	xui_rect_t tRect;
 	float fCX;
@@ -1620,7 +1607,7 @@ static int __xuiTabsDrawOverflowButton(xui_draw_context pDraw,
 }
 
 static int __xuiTabsDrawScrollButton(xui_draw_context pDraw,
-	xui_rect_t tRect, const xui_tabs_data_t* pData, const xui_tabs_data_t* pColors,
+	xui_rect_t tRect, const xui_tabs_data_t* pData, const xui_tabs_colors_t* pColors,
 	int iDirection, int bEnabled)
 {
 	float fCX;
@@ -1668,7 +1655,7 @@ static int __xuiTabsDrawScrollButton(xui_draw_context pDraw,
 static int __xuiTabsCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_tabs_data_t* pData;
-	xui_tabs_data_t tColors;
+	xui_tabs_colors_t tColors;
 	xui_rect_t tRect;
 	xui_rect_t tGap;
 	int iRet;
@@ -1701,44 +1688,6 @@ static int __xuiTabsCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	return iRet;
 }
 
-static int __xuiTabsDrawVerticalText(xui_draw_context pDraw, xui_font pFont, const char* sText, xui_rect_t tRect, uint32_t iColor)
-{
-	xui_font_metrics_t tMetrics;
-	xui_text_item_t tItem;
-	xui_rect_t tChar;
-	float fLine;
-	float fY;
-	int iTextSize;
-	int iAt;
-	int iNext;
-	int iRet;
-
-	if ( (sText == NULL) || (*sText == 0) || (pFont == NULL) ) {
-		return XUI_OK;
-	}
-	fLine = 14.0f;
-	memset(&tMetrics, 0, sizeof(tMetrics));
-	if (xuiInternalXgeFontGetMetrics(pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f) fLine = tMetrics.fLineHeight;
-	iTextSize = (int)strlen(sText);
-	fY = tRect.fY;
-	for ( iAt = 0; iAt < iTextSize && fY < tRect.fY + tRect.fH; iAt = iNext ) {
-		iNext = xuiInternalTextGraphemeNext(sText, iTextSize, iAt);
-		if ( iNext <= iAt || iNext > iTextSize ) iNext = iAt + 1;
-		tChar = (xui_rect_t){tRect.fX, fY, tRect.fW, fLine};
-		memset(&tItem, 0, sizeof(tItem));
-		tItem.iSize = sizeof(tItem);
-		tItem.pFont = pFont;
-		tItem.sText = sText + iAt;
-		tItem.iTextSize = iNext - iAt;
-		tItem.iFlags = XUI_TEXT_SHAPE_DEFAULT;
-		iRet = __xuiTabsDrawText(pDraw, &tItem, tChar, iColor,
-			XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-		if ( iRet != XUI_OK ) return iRet;
-		fY += fLine;
-	}
-	return XUI_OK;
-}
-
 static int __xuiTabsDrawTabBorder(xui_draw_context pDraw, xui_rect_t tRect, int iPlacement, uint32_t iColor)
 {
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
@@ -1757,7 +1706,7 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 {
 	xui_widget pTabs;
 	xui_tabs_data_t* pData;
-	xui_tabs_data_t tColors;
+	xui_tabs_colors_t tColors;
 	xui_tabs_page_t* pPage;
 	xui_font pFont;
 	xui_rect_t tRect;
@@ -1846,11 +1795,7 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 	tLocal = pPage->tTextRect;
 	tLocal.fX -= pPage->tTabRect.fX;
 	tLocal.fY -= pPage->tTabRect.fY;
-	if ( __xuiTabsVertical(pData->iPlacement) ) {
-		iRet = __xuiTabsDrawVerticalText(pDraw, pFont, pPage->sTitle, tLocal, iText);
-	} else {
-		iRet = __xuiTabsDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=pPage->sTitle, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tLocal, iText, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-	}
+	iRet = __xuiTabsDrawTitle(pDraw, pFont, pPage->sTitle, tLocal, iText, __xuiTabsVertical(pData->iPlacement));
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pPage->bDirty ) {
 		tDirty = pPage->tDirtyRect;
@@ -1896,24 +1841,9 @@ static int __xuiTabsContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, x
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	__xuiTabsResolve(pWidget, pData);
-	if ( __xuiTabsVertical(pData->iPlacement) ) {
-		pSize->fX = 240.0f + pData->fResolvedTabHeight;
-		pSize->fY = 180.0f;
-	} else {
-		pSize->fX = 320.0f;
-		pSize->fY = 180.0f + pData->fResolvedTabHeight;
-	}
-	if ( (tConstraint.fX >= 0.0f) &&
-		(tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
-		(pSize->fX > tConstraint.fX) ) {
-		pSize->fX = tConstraint.fX;
-	}
-	if ( (tConstraint.fY >= 0.0f) &&
-		(tConstraint.fY < XUI_LAYOUT_UNBOUNDED) &&
-		(pSize->fY > tConstraint.fY) ) {
-		pSize->fY = tConstraint.fY;
-	}
-	return XUI_OK;
+	if ( __xuiTabsVertical(pData->iPlacement) )
+		return xuiLeafMeasure(tConstraint, pSize, 240.0f + pData->fResolvedTabHeight, 180.0f);
+	return xuiLeafMeasure(tConstraint, pSize, 320.0f, 180.0f + pData->fResolvedTabHeight);
 }
 
 static void __xuiTabsComputeRects(xui_tabs_data_t* pData, int iIndex, xui_rect_t tTab)
@@ -2032,150 +1962,82 @@ static int __xuiTabsPrepare(xui_widget pWidget, void* pUser)
 	return __xuiTabsSetCell(pData->pClient, iClientRow, iClientColumn);
 }
 
+/* Along the strip, adjacent tabs share one border pixel. The cross axis faces the page. */
+static xui_rect_t __xuiTabsStripRect(xui_rect_t tBar, int bVertical,
+	int iStart, int iInset, int iLength, int iThickness)
+{
+	return bVertical ? (xui_rect_t){tBar.fX + iInset, tBar.fY + iStart, iThickness, iLength} :
+		(xui_rect_t){tBar.fX + iStart, tBar.fY + iInset, iLength, iThickness};
+}
+
 static int __xuiTabsLayoutButtons(xui_widget pTabBar, xui_rect_t tContentRect, void* pUser)
 {
 	xui_widget pTabs = (xui_widget)pUser;
 	xui_tabs_data_t* pData = __xuiTabsGetData(pTabs);
-	xui_internal_tab_strip_window_t tWindow;
-	xui_rect_t tTab;
-	float fStrip;
-	float fAxis;
-	float fButtonAxis;
-	float fTrailingAxis;
-	float fBarAxis;
-	float fStep;
-	int iRequestedFirst;
-	int iVisible;
-	int iRet;
-	int i;
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	fStrip = pData->fResolvedTabHeight + 2.0f;
-	pData->tTabBarRect = xuiInternalSnapRect(tContentRect);
+	if ( !pData ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_rect_t tBar = xuiInternalSnapRect(tContentRect);
+	pData->tTabBarRect = tBar;
 	/* Scroll or selection can precede the first usable strip geometry. */
-	if ( (pData->fPendingScrollX > 0.0f || pData->bRevealSelected) && __xuiTabsHasScrollGeometry(pTabs, pData) ) {
-		if ( pData->fPendingScrollX > 0.0f ) {
+	if ( (pData->fPendingScrollX > 0 || pData->bRevealSelected) && __xuiTabsHasScrollGeometry(pTabs, pData) ) {
+		if ( pData->fPendingScrollX > 0 ) {
 			pData->fScrollX = pData->fPendingScrollX;
-			pData->fPendingScrollX = 0.0f;
+			pData->fPendingScrollX = 0;
 		} else {
 			__xuiTabsEnsureVisibleInternal(pData, pData->iSelected);
 		}
 		pData->bRevealSelected = 0;
 	}
-	fBarAxis = __xuiTabsVertical(pData->iPlacement) ? pData->tTabBarRect.fH : pData->tTabBarRect.fW;
-	fButtonAxis = __xuiTabsOverflowButtonAxis(pData);
-	pData->tOverflowRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	pData->tScrollBackwardRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	pData->tScrollForwardRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	if ( pData->bTabListButtonVisible && pData->iPageCount > 0 && fBarAxis >= fButtonAxis ) {
-		if ( __xuiTabsVertical(pData->iPlacement) ) {
-			pData->tOverflowRect = xuiInternalSnapRect((xui_rect_t){
-				pData->tTabBarRect.fX + (pData->tTabBarRect.fW - fButtonAxis) * 0.5f,
-				pData->tTabBarRect.fY + __xuiTabsMaxFloat(0.0f,
-					pData->tTabBarRect.fH - fButtonAxis - XUI_TABS_TAB_END),
-				fButtonAxis, fButtonAxis});
-		} else {
-			pData->tOverflowRect = xuiInternalSnapRect((xui_rect_t){
-				pData->tTabBarRect.fX + __xuiTabsMaxFloat(0.0f,
-					pData->tTabBarRect.fW - fButtonAxis - XUI_TABS_TAB_END),
-				pData->tTabBarRect.fY + (pData->tTabBarRect.fH - fButtonAxis) * 0.5f,
-				fButtonAxis, fButtonAxis});
-		}
-	}
-	iRequestedFirst = (__xuiTabsTabStep(pData) > 0.0f) ?
-		(int)(pData->fScrollX / __xuiTabsTabStep(pData) + 0.5f) : 0;
-	tWindow = __xuiTabsResolveWindow(pData, iRequestedFirst);
+	xui_internal_tab_strip_window_t tWindow = __xuiTabsUpdateMaxScroll(pData);
+	float fStep = __xuiTabsTabStep(pData);
 	pData->bOverflow = tWindow.bOverflow;
-	pData->iVisibleTabCount = tWindow.iVisibleCount;
-	pData->iFirstVisibleTab = tWindow.iFirst;
-	pData->fMaxScroll = (float)tWindow.iMaxFirst * __xuiTabsTabStep(pData);
-	pData->fScrollX = (float)tWindow.iFirst * __xuiTabsTabStep(pData);
-	pData->fTotalAxis = (pData->iPageCount > 0) ?
-		((float)(pData->iPageCount - 1) * __xuiTabsTabStep(pData) +
-		 pData->fResolvedTabWidth) : 0.0f;
-	fAxis = XUI_TABS_TAB_START;
-	fTrailingAxis = __xuiTabsVertical(pData->iPlacement) ?
-		pData->tTabBarRect.fH - XUI_TABS_TAB_END :
-		pData->tTabBarRect.fW - XUI_TABS_TAB_END;
+	pData->fScrollX = tWindow.iFirst * fStep;
+
+	int bVertical = __xuiTabsVertical(pData->iPlacement);
+	int iLength = bVertical ? tBar.fH : tBar.fW;
+	int iThickness = bVertical ? tBar.fW : tBar.fH;
+	int iButton = XUI_TABS_OVERFLOW_BUTTON;
+	int iInset = (iThickness - iButton) / 2;
+	int iSlot = iButton + XUI_TABS_OVERFLOW_GAP;
+	int iStart = XUI_TABS_TAB_START;
+	int iEnd = iLength - XUI_TABS_TAB_END;
+	pData->tOverflowRect = pData->tScrollBackwardRect = pData->tScrollForwardRect = (xui_rect_t){0};
 	if ( pData->bTabListButtonVisible && pData->iPageCount > 0 ) {
-		fTrailingAxis -= fButtonAxis + XUI_TABS_OVERFLOW_GAP;
+		if ( iLength >= iButton ) pData->tOverflowRect = __xuiTabsStripRect(tBar, bVertical,
+			iEnd > iButton ? iEnd - iButton : 0, iInset, iButton, iButton);
+		iEnd -= iSlot;
 	}
 	if ( tWindow.bShowBackward ) {
-		if ( __xuiTabsVertical(pData->iPlacement) ) {
-			pData->tScrollBackwardRect = xuiInternalSnapRect((xui_rect_t){
-				pData->tTabBarRect.fX + (pData->tTabBarRect.fW - fButtonAxis) * 0.5f,
-				pData->tTabBarRect.fY + fAxis, fButtonAxis, fButtonAxis});
-		} else {
-			pData->tScrollBackwardRect = xuiInternalSnapRect((xui_rect_t){
-				pData->tTabBarRect.fX + fAxis,
-				pData->tTabBarRect.fY + (pData->tTabBarRect.fH - fButtonAxis) * 0.5f,
-				fButtonAxis, fButtonAxis});
-		}
-		fAxis += fButtonAxis + XUI_TABS_OVERFLOW_GAP;
-	}
+		pData->tScrollBackwardRect = __xuiTabsStripRect(tBar, bVertical, iStart, iInset, iButton, iButton);
+		iStart += iSlot;
+	} else if ( pData->iScrollHover == XUI_TABS_SCROLL_BACKWARD ) pData->iScrollHover = XUI_TABS_SCROLL_NONE;
 	if ( tWindow.bShowForward ) {
-		if ( __xuiTabsVertical(pData->iPlacement) ) {
-			pData->tScrollForwardRect = xuiInternalSnapRect((xui_rect_t){
-				pData->tTabBarRect.fX + (pData->tTabBarRect.fW - fButtonAxis) * 0.5f,
-				pData->tTabBarRect.fY + fTrailingAxis - fButtonAxis,
-				fButtonAxis, fButtonAxis});
+		pData->tScrollForwardRect = __xuiTabsStripRect(tBar, bVertical, iEnd - iButton, iInset, iButton, iButton);
+		iEnd -= iSlot;
+	} else if ( pData->iScrollHover == XUI_TABS_SCROLL_FORWARD ) pData->iScrollHover = XUI_TABS_SCROLL_NONE;
+	if ( !pData->tOverflowRect.fW ) pData->bOverflowHover = 0;
+
+	int bInsetStart = pData->iPlacement == XUI_TABS_PLACEMENT_TOP || pData->iPlacement == XUI_TABS_PLACEMENT_LEFT;
+	int iLeft = iStart;
+	for ( int i = 0; i < pData->iPageCount; ++i ) {
+		xui_tabs_page_t* pPage = &pData->arrPages[i];
+		int iSlotIndex = i - tWindow.iFirst;
+		if ( iSlotIndex >= 0 && iSlotIndex < tWindow.iVisibleCount && iLeft < iEnd && iThickness > 0 ) {
+			/* Snap the next shared edge once, including fractional theme widths. */
+			int iNext = xuiInternalSnapPixel(iStart + (iSlotIndex + 1) * fStep);
+			int iRight = iNext + XUI_TABS_TAB_OVERLAP;
+			int iInsetTab = i == pData->iSelected || iThickness <= 2 ? 0 : 2;
+			if ( iRight > iEnd ) iRight = iEnd;
+			__xuiTabsComputeRects(pData, i, __xuiTabsStripRect(tBar, bVertical, iLeft,
+				bInsetStart ? iInsetTab : 0, iRight - iLeft, iThickness - iInsetTab));
+			iLeft = iNext;
 		} else {
-			pData->tScrollForwardRect = xuiInternalSnapRect((xui_rect_t){
-				pData->tTabBarRect.fX + fTrailingAxis - fButtonAxis,
-				pData->tTabBarRect.fY + (pData->tTabBarRect.fH - fButtonAxis) * 0.5f,
-				fButtonAxis, fButtonAxis});
+			pPage->tTabRect = pPage->tTextRect = pPage->tIconRect =
+				pPage->tDirtyRect = pPage->tCloseRect = (xui_rect_t){0};
 		}
-		fTrailingAxis -= fButtonAxis + XUI_TABS_OVERFLOW_GAP;
-	}
-	if ( !tWindow.bShowBackward && pData->iScrollHover == XUI_TABS_SCROLL_BACKWARD )
-		pData->iScrollHover = XUI_TABS_SCROLL_NONE;
-	if ( !tWindow.bShowForward && pData->iScrollHover == XUI_TABS_SCROLL_FORWARD )
-		pData->iScrollHover = XUI_TABS_SCROLL_NONE;
-	if ( pData->tOverflowRect.fW <= 0.0f ) {
-		pData->bOverflowHover = 0;
-	}
-	fStep = __xuiTabsTabStep(pData);
-	for ( i = 0; i < pData->iPageCount; i++ ) {
-		iVisible = fAxis < fTrailingAxis && (!pData->bOverflow ||
-			((i >= tWindow.iFirst) &&
-			 (i < tWindow.iFirst + tWindow.iVisibleCount))) ? 1 : 0;
-		if ( !iVisible ) {
-			pData->arrPages[i].tTabRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-			pData->arrPages[i].tTextRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-			pData->arrPages[i].tIconRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-			pData->arrPages[i].tDirtyRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-			pData->arrPages[i].tCloseRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-			if ( pData->arrPages[i].pButton != NULL ) {
-				iRet = xuiLayoutArrangeChild(pTabBar, pData->arrPages[i].pButton,
-					(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f});
-				if ( iRet != XUI_OK ) return iRet;
-			}
-			continue;
-		}
-		/* Inactive tabs are shorter on the outside of the strip only. */
-		if ( __xuiTabsVertical(pData->iPlacement) ) {
-			tTab = (xui_rect_t){
-				pData->tTabBarRect.fX + ((i != pData->iSelected && pData->iPlacement == XUI_TABS_PLACEMENT_LEFT) ? 2.0f : 0.0f),
-				pData->tTabBarRect.fY + fAxis,
-				(i == pData->iSelected) ? fStrip : pData->fResolvedTabHeight,
-				__xuiTabsMinFloat(pData->fResolvedTabWidth, fTrailingAxis - fAxis)
-			};
-		} else {
-			tTab = (xui_rect_t){
-				pData->tTabBarRect.fX + fAxis,
-				pData->tTabBarRect.fY + ((i != pData->iSelected && pData->iPlacement == XUI_TABS_PLACEMENT_TOP) ? 2.0f : 0.0f),
-				__xuiTabsMinFloat(pData->fResolvedTabWidth, fTrailingAxis - fAxis),
-				(i == pData->iSelected) ? fStrip : pData->fResolvedTabHeight
-			};
-		}
-		tTab = xuiInternalSnapRect(tTab);
-		__xuiTabsComputeRects(pData, i, tTab);
-		if ( pData->arrPages[i].pButton != NULL ) {
-			iRet = xuiLayoutArrangeChild(pTabBar, pData->arrPages[i].pButton, tTab);
+		if ( pPage->pButton ) {
+			int iRet = xuiLayoutArrangeChild(pTabBar, pPage->pButton, pPage->tTabRect);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		fAxis += fStep;
 	}
 	return XUI_OK;
 }
@@ -2380,7 +2242,6 @@ static void __xuiTabsDefaultData(xui_tabs_data_t* pData)
 	int i;
 
 	memset(pData, 0, sizeof(*pData));
-	pData->iPageCount = 0;
 	pData->iSelected = -1;
 	pData->iLastAccessibleId = 1;
 	pData->iPlacement = XUI_TABS_PLACEMENT_TOP;
@@ -2388,17 +2249,8 @@ static void __xuiTabsDefaultData(xui_tabs_data_t* pData)
 	pData->iActiveIndex = -1;
 	pData->iCloseHoverIndex = -1;
 	pData->iCloseActiveIndex = -1;
-	pData->bScrollable = 0;
-	pData->bCloseButtons = 0;
 	pData->bScrollButtonsVisible = 1;
 	pData->bTabListButtonVisible = 1;
-	pData->bOverflow = 0;
-	pData->bOverflowHover = 0;
-	pData->bOverflowActive = 0;
-	pData->iScrollHover = XUI_TABS_SCROLL_NONE;
-	pData->iScrollActive = XUI_TABS_SCROLL_NONE;
-	pData->iFirstVisibleTab = 0;
-	pData->iVisibleTabCount = 0;
 	pData->fTabWidth = 104.0f;
 	pData->fTabHeight = 30.0f;
 	pData->fResolvedTabWidth = pData->fTabWidth;
@@ -2556,10 +2408,10 @@ static int __xuiTabsPreparePaint(xui_widget pWidget)
 	int i;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	for ( i = 0; i < pData->iPageCount; i++ ) {
-		if ( xuiInternalSurfaceDependencySync(pData->arrPages[i].pIcon,
-		     &pData->arrPages[i].tIconDependency, 0) ) {
-			iRet = xuiWidgetInvalidate(pData->arrPages[i].pButton,
-				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		xui_tabs_page_t* pPage = &pData->arrPages[i];
+		if ( !pPage->pIcon && !pPage->tIconDependency.pSurface ) continue;
+		if ( xuiInternalSurfaceDependencySync(pPage->pIcon, &pPage->tIconDependency, 0) ) {
+			iRet = xuiLeafDirty(pPage->pButton);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
@@ -3134,15 +2986,19 @@ XUI_API int xuiTabsSetEnabledItems(xui_widget pWidget, const int* arrEnabled, in
 
 XUI_API int xuiTabsSetDirtyItems(xui_widget pWidget, const int* arrDirty, int iItemCount)
 {
-	xui_tabs_data_t* pData;
-	int i;
-
-	pData = __xuiTabsGetData(pWidget);
-	if ( (pData == NULL) || (iItemCount < 0) ) return XUI_ERROR_INVALID_ARGUMENT;
-	for ( i = 0; i < pData->iPageCount; i++ ) {
-		pData->arrPages[i].bDirty = (arrDirty != NULL && i < iItemCount && arrDirty[i] != 0);
+	xui_tabs_data_t* pData = __xuiTabsGetData(pWidget);
+	if ( !pData || iItemCount < 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	for ( int i = 0; i < pData->iPageCount; ++i ) {
+		xui_tabs_page_t* pPage = &pData->arrPages[i];
+		int bDirty = arrDirty && i < iItemCount && arrDirty[i] != 0;
+		if ( pPage->bDirty == bDirty ) continue;
+		pPage->bDirty = bDirty;
+		/* The marker changes the title inset but never the outer tab or page size. */
+		if ( pPage->tTabRect.fW && pPage->tTabRect.fH )
+			__xuiTabsComputeRects(pData, i, pPage->tTabRect);
+		__xuiTabsInvalidateButton(pData, i);
 	}
-	return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return XUI_OK;
 }
 
 XUI_API int xuiTabsSetIcons(xui_widget pWidget, xui_surface* arrIcons, const xui_rect_t* arrSrc, int iItemCount)
@@ -3371,14 +3227,14 @@ XUI_API int xuiTabsSetScroll(xui_widget pWidget, float fScrollX)
 	if ( fScrollX > 0.0f && !__xuiTabsHasScrollGeometry(pWidget, pData) ) {
 		if ( pData->fPendingScrollX == fScrollX ) return XUI_OK;
 		pData->fPendingScrollX = fScrollX;
-		return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		return __xuiTabsArrangeStrip(pWidget);
 	}
 	pData->fPendingScrollX = 0.0f;
 	__xuiTabsUpdateMaxScroll(pData);
 	fScrollX = __xuiTabsClampFloat(fScrollX, 0.0f, pData->fMaxScroll);
 	if ( pData->fScrollX == fScrollX ) return XUI_OK;
 	pData->fScrollX = fScrollX;
-	return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return __xuiTabsArrangeStrip(pWidget);
 }
 
 XUI_API float xuiTabsGetScroll(xui_widget pWidget)
@@ -3405,10 +3261,11 @@ XUI_API int xuiTabsEnsureVisible(xui_widget pWidget, int iIndex)
 
 	pData = __xuiTabsGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPageCount) ) return XUI_ERROR_INVALID_ARGUMENT;
+	float fOldScroll = pData->fScrollX;
 	pData->fPendingScrollX = 0.0f;
 	pData->bRevealSelected = 0;
 	__xuiTabsEnsureVisibleInternal(pData, iIndex);
-	return __xuiTabsInvalidateAll(pWidget, pData, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return fOldScroll == pData->fScrollX ? XUI_OK : __xuiTabsArrangeStrip(pWidget);
 }
 
 XUI_API int xuiTabsSetColors(xui_widget pWidget, uint32_t iBackground, uint32_t iTab, uint32_t iHover, uint32_t iActive, uint32_t iFocus, uint32_t iDisabled, uint32_t iText, uint32_t iActiveText)

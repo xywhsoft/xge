@@ -266,6 +266,61 @@ static int __xuiTabsTestPendingScroll(xui_context pContext, xui_widget pRoot)
 		xuiLayout(pContext) == XUI_OK && xuiTabsGetScroll(pInner) == 0,
 		"disabling scroll clears queued scroll");
 
+	XUI_TEST_CHECK(xuiTabsSetScrollable(pInner, 1) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pInner, (xui_vec2_t){600, 100}) == XUI_OK &&
+		xuiTabsSetSelected(pInner, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+		"warm all five buttons");
+	xui_widget pStable = xuiTabsGetButtonWidget(pInner, 2);
+	xui_widget pMarked = xuiTabsGetButtonWidget(pInner, 3);
+	xui_surface pStableCache = xuiWidgetGetCacheSurface(pStable, 0);
+	xui_surface pMarkCache = xuiWidgetGetCacheSurface(pMarked, 0);
+	XUI_TEST_CHECK(pStableCache && pMarkCache, "visible tabs have button caches");
+	xuiTestSurfaceReset(pStableCache);
+	xuiTestSurfaceReset(pMarkCache);
+	XUI_TEST_CHECK(xuiTabsSetSelected(pInner, 1) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiWidgetGetCacheSurface(pStable, 0) == pStableCache && !xuiTestSurfaceGetDrawCount(pStableCache) &&
+		!xuiTestSurfaceGetDrawCount(pMarkCache) && xuiWidgetGetVisible(xuiTabsGetPageWidget(pInner, 1)) &&
+		!xuiWidgetGetVisible(xuiTabsGetPageWidget(pInner, 0)), "selection reuses unrelated buttons");
+	int arrDirty[] = {0, 0, 0, 1};
+	xui_rect_t tLabel = xuiTabsGetTextRect(pInner, 3);
+	XUI_TEST_CHECK(xuiTabsSetDirtyItems(pInner, arrDirty, 4) == XUI_OK &&
+		!(xuiWidgetGetDirtyFlags(pInner) & XUI_WIDGET_DIRTY_LAYOUT) &&
+		xuiTabsGetTextRect(pInner, 3).fW == tLabel.fW - 10 && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetDrawCount(pMarkCache) > 0 && !xuiTestSurfaceGetDrawCount(pStableCache),
+		"unsaved marker updates its own label without rearranging the page");
+	xuiTestSurfaceReset(pMarkCache);
+	XUI_TEST_CHECK(xuiTabsSetDirtyItems(pInner, arrDirty, 4) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		!xuiTestSurfaceGetDrawCount(pMarkCache) && xuiTabsSetDirtyItems(pInner, NULL, 0) == XUI_OK &&
+		xuiTabsGetTextRect(pInner, 3).fW == tLabel.fW, "unchanged markers reuse paint and clearing restores title space");
+	XUI_TEST_CHECK(xuiWidgetSetPreferredSize(pInner, (xui_vec2_t){410, 100}) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK, "narrow the strip");
+	xui_rect_t tOld = xuiTabsGetTabRect(pInner, 2);
+	xuiTestSurfaceReset(pStableCache);
+	XUI_TEST_CHECK(tOld.fW && xuiTabsSetScroll(pInner, 109) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTabsGetTabRect(pInner, 2).fX < tOld.fX && xuiWidgetGetCacheSurface(pStable, 0) == pStableCache &&
+		!xuiTestSurfaceGetDrawCount(pStableCache), "a translated button keeps its local paint");
+
+	XUI_TEST_CHECK(xuiTabsSetItems(pInner, sInnerItems, 3) == XUI_OK &&
+		xuiWidgetSetPreferredSize(pInner, (xui_vec2_t){360, 200}) == XUI_OK &&
+		xuiTabsSetTabSize(pInner, 40.6f, 30.6f) == XUI_OK, "fractional strip");
+	for ( int side = XUI_TABS_PLACEMENT_TOP; side <= XUI_TABS_PLACEMENT_RIGHT; ++side ) {
+		int vertical = side == XUI_TABS_PLACEMENT_LEFT || side == XUI_TABS_PLACEMENT_RIGHT;
+		XUI_TEST_CHECK(xuiTabsSetPlacement(pInner, side) == XUI_OK && xuiLayout(pContext) == XUI_OK &&
+			!xuiTabsIsOverflow(pInner), "lay out fractional tabs");
+		xui_rect_t bar = xuiTabsGetTabBarRect(pInner), world = xuiWidgetGetWorldRect(pInner);
+		int start = vertical ? bar.fY : bar.fX;
+		int edge = start + 3;
+		for ( int j = 0; j < 3; ++j ) {
+			xui_rect_t tab = xuiTabsGetTabRect(pInner, j);
+			xui_rect_t button = xuiWidgetGetWorldRect(xuiTabsGetButtonWidget(pInner, j));
+			XUI_TEST_CHECK((vertical ? tab.fY : tab.fX) == edge && tab.fX + world.fX == button.fX &&
+				tab.fY + world.fY == button.fY && tab.fW == button.fW && tab.fH == button.fH,
+				"adjacent tabs share one border pixel and match their buttons");
+			edge += (vertical ? tab.fH : tab.fW) - 1;
+		}
+		XUI_TEST_CHECK(edge + 1 == start + 123, "three fractional tabs span 120 pixels");
+	}
+
 cleanup:
 	if ( pInner != NULL && xuiWidgetGetParent(pInner) == NULL ) xuiWidgetDestroy(pInner);
 	if ( pOuter != NULL ) xuiWidgetDestroy(pOuter);
