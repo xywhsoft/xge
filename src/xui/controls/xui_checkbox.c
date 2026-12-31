@@ -3,37 +3,13 @@
 #include "xui_internal.h"
 #include "xui_box.h"
 #include "xui_choice_press.h"
-#include "xui_text_internal.h"
+#include "xui_choice_indicator.h"
 
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
-#define XUI_CHECKBOX_VISUAL_NORMAL	0
-#define XUI_CHECKBOX_VISUAL_HOVER	1
-#define XUI_CHECKBOX_VISUAL_ACTIVE	2
-#define XUI_CHECKBOX_VISUAL_FOCUS	3
-#define XUI_CHECKBOX_VISUAL_DISABLED	4
-#define XUI_CHECKBOX_VISUAL_CHECKED	5
-#define XUI_CHECKBOX_VISUAL_CHECKED_HOVER	6
-#define XUI_CHECKBOX_VISUAL_CHECKED_ACTIVE	7
-#define XUI_CHECKBOX_VISUAL_CHECKED_FOCUS	8
-#define XUI_CHECKBOX_VISUAL_CHECKED_DISABLED	9
-#define XUI_CHECKBOX_VISUAL_MIXED	10
-#define XUI_CHECKBOX_VISUAL_MIXED_HOVER	11
-#define XUI_CHECKBOX_VISUAL_MIXED_ACTIVE	12
-#define XUI_CHECKBOX_VISUAL_MIXED_FOCUS	13
-#define XUI_CHECKBOX_VISUAL_MIXED_DISABLED	14
-#define XUI_CHECKBOX_VISUAL_COUNT	15
 #define XUI_CHECKBOX_SURFACE_DEPENDENCY_COUNT	3
-
-typedef struct xui_checkbox_visual_t {
-	uint32_t iFillColor;
-	uint32_t iBorderColor;
-	uint32_t iCheckColor;
-	uint32_t iTextColor;
-	float fBorderWidth;
-} xui_checkbox_visual_t;
 
 typedef struct xui_checkbox_data_t {
 	char* sText;
@@ -41,26 +17,8 @@ typedef struct xui_checkbox_data_t {
 	xui_font pFont;
 	xui_checkbox_change_proc onChange;
 	void* pChangeUser;
-	uint32_t iTextColor;
-	uint32_t iDisabledTextColor;
-	uint32_t iTextFlags;
-	uint32_t iAccentColor;
-	uint32_t iAccentHoverColor;
-	uint32_t iAccentActiveColor;
-	uint32_t iBorderColor;
-	uint32_t iBorderHoverColor;
-	uint32_t iFocusColor;
-	uint32_t iUncheckedFillColor;
-	uint32_t iUncheckedHoverFillColor;
-	uint32_t iUncheckedActiveFillColor;
-	uint32_t iDisabledFillColor;
-	uint32_t iDisabledBorderColor;
-	uint32_t iDisabledCheckColor;
-	uint32_t iCheckColor;
+	xui_choice_indicator_t tIndicator;
 	float fRadius;
-	float fIndicatorSize;
-	float fGap;
-	float fFocusWidth;
 	int iCheckState;
 	int bAutoThreeState;
 	xui_choice_press_t tPress;
@@ -71,8 +29,6 @@ typedef struct xui_checkbox_data_t {
 	xui_rect_t tUncheckedSrc;
 	xui_rect_t tCheckedSrc;
 	xui_rect_t tMixedSrc;
-	xui_rect_t tIndicatorRect;
-	xui_rect_t tTextRect;
 	xui_surface_dependency_t arrSurfaceDependencies[XUI_CHECKBOX_SURFACE_DEPENDENCY_COUNT];
 } xui_checkbox_data_t;
 
@@ -87,11 +43,6 @@ static void __xuiCheckBoxInvokeOwnedChange(xui_widget widget,xui_checkbox_data_t
     (void)xuiInternalCallbackSnapshotEnd(&snapshot,XUI_OK);
 }
 
-
-static uint32_t __xuiCheckBoxColorAlpha(uint32_t iColor)
-{
-	return iColor & 0x000000ffu;
-}
 
 static int __xuiCheckBoxFloatValid(float fValue)
 {
@@ -163,51 +114,16 @@ static int __xuiCheckBoxTextSet(xui_checkbox_data_t* pData, const char* sText)
 	return XUI_OK;
 }
 
+static int __xuiCheckBoxInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser);
+
 static XUI_NOINLINE xui_checkbox_data_t* __xuiCheckBoxGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "checkbox");
+	return xuiInternalIndicatorData(pWidget, __xuiCheckBoxInit, "checkbox");
 }
 
 static int __xuiCheckBoxDataAlive(xui_widget pWidget, const xui_checkbox_data_t* pData)
 {
 	return (pData != NULL) && (__xuiCheckBoxGetData(pWidget) == pData);
-}
-
-static void __xuiCheckBoxResolve(xui_widget pWidget, xui_checkbox_data_t* pData, xui_checkbox_data_t* pResolved)
-{
-	int iTextFlags;
-
-	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pResolved->iTextFlags = pData->iTextFlags | XUI_TEXT_CLIP;
-	pResolved->fIndicatorSize = (pData->fIndicatorSize > 0.0f) ? pData->fIndicatorSize : 18.0f;
-	pResolved->fGap = (pData->fGap >= 0.0f) ? pData->fGap : 8.0f;
-	pResolved->fFocusWidth = (pData->fFocusWidth > 0.0f) ? pData->fFocusWidth : 2.0f;
-	(void)xuiInternalStyleColor(pWidget, "choice.text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.color", &pResolved->iAccentColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.hover_color", &pResolved->iAccentHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.active_color", &pResolved->iAccentActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.border.color", &pResolved->iBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.border.hover_color", &pResolved->iBorderHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.focus.color", &pResolved->iFocusColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.color", &pResolved->iUncheckedFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.hover_color", &pResolved->iUncheckedHoverFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.active_color", &pResolved->iUncheckedActiveFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.disabled_color", &pResolved->iDisabledFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "checkbox.check.color", &pResolved->iCheckColor);
-	(void)xuiInternalStyleColor(pWidget, "checkbox.check.disabled_color", &pResolved->iDisabledCheckColor);
-	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
-	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.gap", &pResolved->fGap);
-	(void)xuiInternalStyleMetric(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
-	iTextFlags = (int)pResolved->iTextFlags;
-	if ( xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags) ) {
-		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
-	}
-	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
 }
 
 static uint32_t __xuiCheckBoxComputeState(xui_widget pWidget, xui_checkbox_data_t* pData)
@@ -232,299 +148,69 @@ static int __xuiCheckBoxSyncState(xui_widget pWidget, xui_checkbox_data_t* pData
 		__xuiCheckBoxStateId(__xuiCheckBoxComputeState(pWidget, pData)));
 }
 
-static int __xuiCheckBoxStateVisual(uint32_t iStateId)
-{
-	int iBase;
-
-	if ( (iStateId & XUI_CHECKBOX_STATE_MIXED) != 0 ) iBase = XUI_CHECKBOX_VISUAL_MIXED;
-	else if ( (iStateId & XUI_CHECKBOX_STATE_CHECKED) != 0 ) iBase = XUI_CHECKBOX_VISUAL_CHECKED;
-	else iBase = XUI_CHECKBOX_VISUAL_NORMAL;
-	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0 ) return iBase + 4;
-	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) return iBase + 2;
-	if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0 ) return iBase + 1;
-	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) return iBase + 3;
-	return iBase;
-}
-
-static xui_vec2_t __xuiCheckBoxMeasureText(xui_widget pWidget, xui_font pFont,
-	const char* sText, uint32_t iTextFlags)
-{
-	xui_vec2_t tSize;
-
-	memset(&tSize, 0, sizeof(tSize));
-	if ( (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
-		return tSize;
-	}
-	(void)xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, &tSize);
-	return tSize;
-}
-
-static void __xuiCheckBoxLayoutContent(xui_widget pWidget, xui_checkbox_data_t* pData, xui_checkbox_data_t* pResolved)
-{
-	xui_rect_t tContent;
-	float fAvailable;
-	float fGap;
-	float fSize;
-
-	tContent = xuiWidgetGetContentRect(pWidget);
-	if ( tContent.fW < 0.0f ) tContent.fW = 0.0f;
-	if ( tContent.fH < 0.0f ) tContent.fH = 0.0f;
-	fSize = pResolved->fIndicatorSize;
-	if ( fSize < 1.0f ) {
-		fSize = 1.0f;
-	}
-	if ( fSize > tContent.fH ) {
-		fSize = tContent.fH;
-	}
-	if ( fSize > tContent.fW ) {
-		fSize = tContent.fW;
-	}
-	fAvailable = tContent.fW - fSize;
-	if ( fAvailable < 0.0f ) fAvailable = 0.0f;
-	fGap = (pResolved->fGap < fAvailable) ? pResolved->fGap : fAvailable;
-	if ( (pResolved->iTextFlags & XUI_TEXT_RTL) != 0 ) {
-		pData->tIndicatorRect = xuiInternalRectFromFloatNearest(
-			tContent.fX + tContent.fW - fSize,
-			tContent.fY + (tContent.fH - fSize) * 0.5f, fSize, fSize);
-		pData->tTextRect = xuiInternalRectFromFloatNearest(tContent.fX,
-			tContent.fY, fAvailable - fGap, tContent.fH);
-	} else {
-		pData->tIndicatorRect = xuiInternalRectFromFloatNearest(tContent.fX,
-			tContent.fY + (tContent.fH - fSize) * 0.5f, fSize, fSize);
-		pData->tTextRect = xuiInternalRectFromFloatNearest(
-			tContent.fX + fSize + fGap,
-			tContent.fY, fAvailable - fGap, tContent.fH);
-	}
-}
-
 static int __xuiCheckBoxContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
-	xui_checkbox_data_t* pData;
-	xui_checkbox_data_t tResolved;
-	xui_vec2_t tTextSize;
-	float fSize;
-	int bHasText;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pSize == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiCheckBoxGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiCheckBoxResolve(pWidget, pData, &tResolved);
-	fSize = tResolved.fIndicatorSize;
-	bHasText = pData->sText != NULL && pData->sText[0] != '\0';
-	pSize->fX = fSize + (bHasText ? tResolved.fGap : 0.0f);
-	pSize->fY = fSize;
-	if ( pSize->fY < 24.0f ) pSize->fY = 24.0f;
-	/* Text can only increase the desired size. */
-	if ( tConstraint.fX >= 0.0f && tConstraint.fX <= pSize->fX &&
-	     tConstraint.fY >= 0.0f && tConstraint.fY <= pSize->fY &&
-	     tConstraint.fX < XUI_LAYOUT_UNBOUNDED && tConstraint.fY < XUI_LAYOUT_UNBOUNDED ) {
-		*pSize = tConstraint;
-		return XUI_OK;
-	}
-	if ( bHasText ) {
-		tTextSize = __xuiCheckBoxMeasureText(pWidget, tResolved.pFont,
-			pData->sText, tResolved.iTextFlags);
-		pSize->fX = fSize + (tResolved.fGap + tTextSize.fX);
-		if ( tTextSize.fY > pSize->fY ) {
-			pSize->fY = tTextSize.fY;
-		}
-	}
-	if ( (tConstraint.fX >= 0.0f) && (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fX > tConstraint.fX) ) pSize->fX = tConstraint.fX;
-	if ( (tConstraint.fY >= 0.0f) && (tConstraint.fY < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fY > tConstraint.fY) ) pSize->fY = tConstraint.fY;
-	return XUI_OK;
+	xui_checkbox_data_t* data = __xuiCheckBoxGetData(pWidget);
+	if ( !data || !pSize ) return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiInternalIndicatorMeasure(pWidget, &data->tIndicator, data->pFont, data->sText, tConstraint, pSize);
 }
 
-static xui_checkbox_visual_t __xuiCheckBoxVisual(xui_checkbox_data_t* pResolved, int iVisual)
+static int __xuiCheckBoxDrawMark(xui_draw_context draw, xui_rect_t box, uint32_t color, bool mixed)
 {
-	xui_checkbox_visual_t tVisual;
-
-	memset(&tVisual, 0, sizeof(tVisual));
-	tVisual.iFillColor = pResolved->iUncheckedFillColor;
-	tVisual.iBorderColor = pResolved->iBorderColor;
-	tVisual.iCheckColor = pResolved->iCheckColor;
-	tVisual.iTextColor = pResolved->iTextColor;
-	tVisual.fBorderWidth = 1.0f;
-	switch ( iVisual ) {
-	case XUI_CHECKBOX_VISUAL_HOVER:
-		tVisual.iFillColor = pResolved->iUncheckedHoverFillColor;
-		tVisual.iBorderColor = pResolved->iBorderHoverColor;
-		break;
-	case XUI_CHECKBOX_VISUAL_ACTIVE:
-		tVisual.iFillColor = pResolved->iUncheckedActiveFillColor;
-		tVisual.iBorderColor = pResolved->iAccentActiveColor;
-		break;
-	case XUI_CHECKBOX_VISUAL_CHECKED:
-	case XUI_CHECKBOX_VISUAL_CHECKED_FOCUS:
-	case XUI_CHECKBOX_VISUAL_MIXED:
-	case XUI_CHECKBOX_VISUAL_MIXED_FOCUS:
-		tVisual.iFillColor = pResolved->iAccentColor;
-		tVisual.iBorderColor = pResolved->iAccentColor;
-		break;
-	case XUI_CHECKBOX_VISUAL_CHECKED_HOVER:
-	case XUI_CHECKBOX_VISUAL_MIXED_HOVER:
-		tVisual.iFillColor = pResolved->iAccentHoverColor;
-		tVisual.iBorderColor = pResolved->iAccentHoverColor;
-		break;
-	case XUI_CHECKBOX_VISUAL_CHECKED_ACTIVE:
-	case XUI_CHECKBOX_VISUAL_MIXED_ACTIVE:
-		tVisual.iFillColor = pResolved->iAccentActiveColor;
-		tVisual.iBorderColor = pResolved->iAccentActiveColor;
-		break;
-	case XUI_CHECKBOX_VISUAL_DISABLED:
-	case XUI_CHECKBOX_VISUAL_CHECKED_DISABLED:
-	case XUI_CHECKBOX_VISUAL_MIXED_DISABLED:
-		tVisual.iFillColor = pResolved->iDisabledFillColor;
-		tVisual.iBorderColor = pResolved->iDisabledBorderColor;
-		tVisual.iCheckColor = pResolved->iDisabledCheckColor;
-		tVisual.iTextColor = pResolved->iDisabledTextColor;
-		break;
-	default:
-		break;
+	if ( mixed ) {
+		float y = box.fY + box.fH * 0.5f;
+		return xuiInternalDrawLine(draw, box.fX + box.fW * 0.25f, y, box.fX + box.fW * 0.75f,
+			y, box.fH >= 18.0f ? 2.4f : 2.0f, color);
 	}
-	return tVisual;
-}
-
-static int __xuiCheckBoxDrawSurfaceIndicator(xui_widget pWidget, xui_draw_context pDraw, xui_checkbox_data_t* pResolved, int iCheckState, xui_rect_t tDst)
-{
-	xui_surface pSurface;
-	xui_rect_t tSrc;
-	int iRet;
-
-	if ( iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED ) {
-		pSurface = pResolved->pMixedSurface;
-		tSrc = pResolved->tMixedSrc;
-	} else if ( iCheckState == XUI_CHECKBOX_CHECK_STATE_CHECKED ) {
-		pSurface = pResolved->pCheckedSurface;
-		tSrc = pResolved->tCheckedSrc;
-	} else {
-		pSurface = pResolved->pUncheckedSurface;
-		tSrc = pResolved->tUncheckedSrc;
-	}
-	if ( pSurface == NULL && pResolved->bUseBuiltinAtlas &&
-	     iCheckState != XUI_CHECKBOX_CHECK_STATE_MIXED ) {
-		iRet = xuiBuiltinAssetGetAtlas(xuiWidgetGetContext(pWidget), &pSurface);
-		if ( iRet == XUI_OK ) {
-			iRet = xuiBuiltinAssetGetRect(iCheckState == XUI_CHECKBOX_CHECK_STATE_CHECKED ?
-				"checkbox_checked" : "checkbox_unchecked", &tSrc);
-		}
-		if ( iRet != XUI_OK ) {
-			pSurface = NULL;
-		}
-	}
-	if ( pSurface == NULL ) {
-		return XUI_ERROR_FILE_NOT_FOUND;
-	}
-	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
-}
-
-static int __xuiCheckBoxDrawDefaultIndicator(xui_draw_context pDraw, xui_rect_t tRect, xui_checkbox_data_t* pResolved, int iVisual, int iCheckState)
-{
-	xui_checkbox_visual_t tVisual;
-	float fStroke;
-	float fX0;
-	float fY0;
-	float fX1;
-	float fY1;
-	float fX2;
-	float fY2;
-	int iRet;
-
-	tVisual = __xuiCheckBoxVisual(pResolved, iVisual);
-	iRet = xuiInternalDrawBox(pDraw, tRect, pResolved->fRadius, tVisual.iFillColor,
-		tVisual.fBorderWidth, tVisual.iBorderColor);
-	if ( (iRet == XUI_OK) && iCheckState == XUI_CHECKBOX_CHECK_STATE_CHECKED &&
-	     (__xuiCheckBoxColorAlpha(tVisual.iCheckColor) != 0) ) {
-		fStroke = (tRect.fW >= 18.0f) ? 2.4f : 2.0f;
-		fX0 = tRect.fX + tRect.fW * 0.26f;
-		fY0 = tRect.fY + tRect.fH * 0.54f;
-		fX1 = tRect.fX + tRect.fW * 0.43f;
-		fY1 = tRect.fY + tRect.fH * 0.70f;
-		fX2 = tRect.fX + tRect.fW * 0.76f;
-		fY2 = tRect.fY + tRect.fH * 0.34f;
-		iRet = xuiInternalDrawLine(pDraw, fX0, fY0, fX1, fY1, fStroke, tVisual.iCheckColor);
-		if ( iRet == XUI_OK ) {
-			iRet = xuiInternalDrawLine(pDraw, fX1, fY1, fX2, fY2, fStroke, tVisual.iCheckColor);
-		}
-	} else if ( (iRet == XUI_OK) && iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED &&
-	            (__xuiCheckBoxColorAlpha(tVisual.iCheckColor) != 0) ) {
-		fStroke = (tRect.fH >= 18.0f) ? 2.4f : 2.0f;
-		iRet = xuiInternalDrawLine(pDraw, tRect.fX + tRect.fW * 0.25f,
-			tRect.fY + tRect.fH * 0.5f, tRect.fX + tRect.fW * 0.75f,
-			tRect.fY + tRect.fH * 0.5f, fStroke, tVisual.iCheckColor);
-	}
-	return iRet;
-}
-
-static int __xuiCheckBoxDrawIndicator(xui_widget pWidget, xui_draw_context pDraw, xui_checkbox_data_t* pData, xui_checkbox_data_t* pResolved, int iVisual, int iCheckState, xui_rect_t tRect)
-{
-	int iRet;
-
-	if ( (pData->pCheckedSurface != NULL) || (pData->pUncheckedSurface != NULL) ||
-	     (pData->pMixedSurface != NULL) || pResolved->bUseBuiltinAtlas ) {
-		iRet = __xuiCheckBoxDrawSurfaceIndicator(pWidget, pDraw, pResolved, iCheckState, tRect);
-		if ( iRet == XUI_OK ) {
-			pResolved->fRadius = 0.0f;
-			return XUI_OK;
-		}
-	}
-	pResolved->fRadius = xuiInternalStyleRadius(pWidget, "checkbox.radius", pResolved->fRadius);
-	return __xuiCheckBoxDrawDefaultIndicator(pDraw, tRect, pResolved, iVisual, iCheckState);
+	float stroke = box.fW >= 18.0f ? 2.4f : 2.0f;
+	float x = box.fX + box.fW * 0.43f;
+	float y = box.fY + box.fH * 0.70f;
+	int result = xuiInternalDrawLine(draw, box.fX + box.fW * 0.26f, box.fY + box.fH * 0.54f,
+		x, y, stroke, color);
+	if ( result != XUI_OK ) return result;
+	return xuiInternalDrawLine(draw, x, y, box.fX + box.fW * 0.76f, box.fY + box.fH * 0.34f, stroke, color);
 }
 
 static int __xuiCheckBoxCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_checkbox_data_t* pData;
-	xui_checkbox_data_t tResolved;
-	xui_checkbox_visual_t tVisual;
-	xui_rect_t tIndicator;
-	uint32_t iRenderState;
-	int iVisual;
-	int iCheckState;
-	int iRet;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiCheckBoxGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiCheckBoxResolve(pWidget, pData, &tResolved);
-	iRenderState = __xuiCheckBoxStateId(iStateId);
-	iVisual = __xuiCheckBoxStateVisual(iRenderState);
-	if ( (iRenderState & XUI_CHECKBOX_STATE_MIXED) != 0 ) iCheckState = XUI_CHECKBOX_CHECK_STATE_MIXED;
-	else if ( (iRenderState & XUI_CHECKBOX_STATE_CHECKED) != 0 ) iCheckState = XUI_CHECKBOX_CHECK_STATE_CHECKED;
-	else iCheckState = XUI_CHECKBOX_CHECK_STATE_UNCHECKED;
-	__xuiCheckBoxLayoutContent(pWidget, pData, &tResolved);
-	tIndicator = pData->tIndicatorRect;
-	iRet = __xuiCheckBoxDrawIndicator(pWidget, pDraw, pData, &tResolved, iVisual, iCheckState, tIndicator);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	if ( ((iRenderState & XUI_WIDGET_STATE_FOCUS) != 0) &&
-	     ((iRenderState & XUI_WIDGET_STATE_DISABLED) == 0) &&
-	     (tResolved.fFocusWidth > 0.0f) &&
-	     (__xuiCheckBoxColorAlpha(tResolved.iFocusColor) != 0) ) {
-		float fRadius = xuiInternalBoxRadius(tIndicator, tResolved.fRadius);
-		iRet = xuiInternalDrawBox(pDraw, xuiInternalInsetRect(tIndicator, -2.0f),
-			fRadius > 0.0f ? fRadius + 2.0f : 0.0f, 0, tResolved.fFocusWidth, tResolved.iFocusColor);
-		if ( iRet != XUI_OK ) {
-			return iRet;
+	xui_checkbox_data_t* data = __xuiCheckBoxGetData(pWidget);
+	if ( !data || !pDraw ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_choice_indicator_t* style = &data->tIndicator;
+	xui_rect_t box = xuiInternalIndicatorGeometry(pWidget, style)->tIndicator;
+	if ( box.fW <= 0 || box.fH <= 0 ) return XUI_OK;
+	uint32_t state = __xuiCheckBoxStateId(iStateId);
+	bool mixed = (state & XUI_CHECKBOX_STATE_MIXED) != 0;
+	bool checked = (state & XUI_CHECKBOX_STATE_CHECKED) != 0;
+	xui_surface surface = mixed ? data->pMixedSurface : checked ? data->pCheckedSurface : data->pUncheckedSurface;
+	const char* asset = data->bUseBuiltinAtlas && !mixed ? (checked ? "checkbox_checked" : "checkbox_unchecked") : NULL;
+	float radius = 0;
+	int result;
+	bool drawn = (surface || asset) && xuiInternalIndicatorSurface(pWidget, pDraw, surface,
+		mixed ? data->tMixedSrc : checked ? data->tCheckedSrc : data->tUncheckedSrc, asset, box);
+	if ( !drawn ) {
+		xui_choice_paint_t paint = xuiInternalIndicatorPaint(pWidget, style, state, checked || mixed,
+			"checkbox.check.color", "checkbox.check.disabled_color");
+		radius = xuiInternalStyleRadius(pWidget, "checkbox.radius", data->fRadius);
+		result = xuiInternalDrawBox(pDraw, box, radius, paint.fill, 1.0f, paint.border);
+		if ( result != XUI_OK ) return result;
+		if ( paint.mark & 0xffu ) {
+			result = __xuiCheckBoxDrawMark(pDraw, box, paint.mark, mixed);
+			if ( result != XUI_OK ) return result;
 		}
 	}
-	tVisual = __xuiCheckBoxVisual(&tResolved, iVisual);
-	if ( (tResolved.pFont != NULL) && (pData->sText != NULL) && (pData->sText[0] != '\0') && (pData->tTextRect.fW > 0.0f) && (__xuiCheckBoxColorAlpha(tVisual.iTextColor) != 0) ) {
-		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( state & XUI_WIDGET_STATE_FOCUS ) {
+		uint32_t color = xuiInternalIndicatorColor(pWidget, "choice.focus.color", style->iFocusColor);
+		float width = xuiInternalStyleMetricOr(pWidget, "choice.focus.width", 2.0f);
+		if ( (color & 0xffu) && width > 0 ) {
+			radius = xuiInternalBoxRadius(box, radius);
+			result = xuiInternalDrawBox(pDraw, xuiInternalInsetRect(box, -2.0f),
+				radius > 0 ? radius + 2.0f : 0, 0, width, color);
+			if ( result != XUI_OK ) return result;
+		}
 	}
-	return iRet;
+	return xuiInternalIndicatorDrawText(pWidget, pDraw, style, data->pFont, data->sText, state);
 }
 
 static void __xuiCheckBoxNotify(xui_widget pWidget, xui_checkbox_data_t* pData)
@@ -642,7 +328,7 @@ static void __xuiCheckBoxDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 
 static int __xuiCheckBoxInitCacheStates(xui_widget pWidget)
 {
-	static const uint32_t arrState[XUI_CHECKBOX_VISUAL_COUNT] = {
+	static const uint32_t arrState[] = {
 		0,
 		XUI_WIDGET_STATE_HOVER,
 		XUI_WIDGET_STATE_ACTIVE,
@@ -685,25 +371,9 @@ static int __xuiCheckBoxInit(xui_widget pWidget, void* pTypeData, const void* pC
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pData->pFont = (pDesc != NULL) ? pDesc->pFont : NULL;
-	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : XUI_COLOR_RGBA(31, 41, 55, 255);
-	pData->iDisabledTextColor = (pDesc != NULL && pDesc->iDisabledTextColor != 0) ? pDesc->iDisabledTextColor : XUI_COLOR_RGBA(156, 163, 175, 255);
-	pData->iTextFlags = ((pDesc != NULL && pDesc->iTextFlags != 0) ? pDesc->iTextFlags : (XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE)) | XUI_TEXT_CLIP;
-	pData->iAccentColor = XUI_COLOR_RGBA(47, 128, 237, 255);
-	pData->iAccentHoverColor = XUI_COLOR_RGBA(64, 146, 255, 255);
-	pData->iAccentActiveColor = XUI_COLOR_RGBA(31, 111, 214, 255);
-	pData->iBorderColor = XUI_COLOR_RGBA(184, 196, 210, 255);
-	pData->iBorderHoverColor = XUI_COLOR_RGBA(127, 181, 243, 255);
-	pData->iFocusColor = XUI_COLOR_RGBA(47, 128, 237, 160);
-	pData->iUncheckedFillColor = XUI_COLOR_RGBA(255, 255, 255, 255);
-	pData->iUncheckedHoverFillColor = XUI_COLOR_RGBA(247, 251, 255, 255);
-	pData->iUncheckedActiveFillColor = XUI_COLOR_RGBA(234, 244, 255, 255);
-	pData->iDisabledFillColor = XUI_COLOR_RGBA(243, 245, 248, 255);
-	pData->iDisabledBorderColor = XUI_COLOR_RGBA(214, 221, 230, 255);
-	pData->iDisabledCheckColor = XUI_COLOR_RGBA(174, 184, 196, 255);
-	pData->iCheckColor = XUI_COLOR_WHITE;
-	pData->fIndicatorSize = (pDesc != NULL && pDesc->fIndicatorSize > 0.0f) ? pDesc->fIndicatorSize : 18.0f;
-	pData->fGap = (pDesc != NULL && pDesc->fGap > 0.0f) ? pDesc->fGap : 8.0f;
-	pData->fFocusWidth = 2.0f;
+	xuiInternalIndicatorInit(&pData->tIndicator, pDesc ? pDesc->iTextColor : 0,
+		pDesc ? pDesc->iDisabledTextColor : 0, pDesc ? pDesc->iTextFlags : 0,
+		pDesc ? pDesc->fIndicatorSize : 0, pDesc ? pDesc->fGap : 0);
 	pData->iCheckState = (pDesc != NULL && pDesc->bChecked) ?
 		XUI_CHECKBOX_CHECK_STATE_CHECKED : XUI_CHECKBOX_CHECK_STATE_UNCHECKED;
 	pData->bUseBuiltinAtlas = (pDesc != NULL) ? (pDesc->bUseBuiltinAtlas != 0) : 0;
@@ -996,14 +666,14 @@ XUI_API int xuiCheckBoxSetTextFlags(xui_widget pWidget, uint32_t iTextFlags)
 	pData = __xuiCheckBoxGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iTextFlags |= XUI_TEXT_CLIP;
-	if ( pData->iTextFlags == iTextFlags ) return XUI_OK;
+	if ( pData->tIndicator.iTextFlags == iTextFlags ) return XUI_OK;
 	iDirtyFlags = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	if ( ((pData->iTextFlags ^ iTextFlags) & XUI_TEXT_RTL) != 0 ) {
+	if ( ((pData->tIndicator.iTextFlags ^ iTextFlags) & XUI_TEXT_RTL) != 0 ) {
 		iDirtyFlags |= XUI_WIDGET_DIRTY_LAYOUT;
 	}
 	iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iTextFlags = iTextFlags;
+	pData->tIndicator.iTextFlags = iTextFlags;
 	return XUI_OK;
 }
 
@@ -1012,7 +682,7 @@ XUI_API uint32_t xuiCheckBoxGetTextFlags(xui_widget pWidget)
 	xui_checkbox_data_t* pData;
 
 	pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->iTextFlags : 0;
+	return (pData != NULL) ? pData->tIndicator.iTextFlags : 0;
 }
 
 XUI_API int xuiCheckBoxSetChecked(xui_widget pWidget, int bChecked)
@@ -1070,17 +740,17 @@ XUI_API int xuiCheckBoxSetTextColor(xui_widget pWidget, uint32_t iColor)
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iTextColor == iColor ) return XUI_OK;
+	if ( pData->tIndicator.iTextColor == iColor ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iTextColor = iColor;
+	pData->tIndicator.iTextColor = iColor;
 	return XUI_OK;
 }
 
 XUI_API uint32_t xuiCheckBoxGetTextColor(xui_widget pWidget)
 {
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->iTextColor : 0;
+	return (pData != NULL) ? pData->tIndicator.iTextColor : 0;
 }
 
 XUI_API int xuiCheckBoxSetDisabledTextColor(xui_widget pWidget, uint32_t iColor)
@@ -1088,17 +758,17 @@ XUI_API int xuiCheckBoxSetDisabledTextColor(xui_widget pWidget, uint32_t iColor)
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iDisabledTextColor == iColor ) return XUI_OK;
+	if ( pData->tIndicator.iDisabledTextColor == iColor ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iDisabledTextColor = iColor;
+	pData->tIndicator.iDisabledTextColor = iColor;
 	return XUI_OK;
 }
 
 XUI_API uint32_t xuiCheckBoxGetDisabledTextColor(xui_widget pWidget)
 {
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->iDisabledTextColor : 0;
+	return (pData != NULL) ? pData->tIndicator.iDisabledTextColor : 0;
 }
 
 XUI_API int xuiCheckBoxSetIndicatorSize(xui_widget pWidget, float fSize)
@@ -1107,17 +777,17 @@ XUI_API int xuiCheckBoxSetIndicatorSize(xui_widget pWidget, float fSize)
 	int iRet;
 	if ( (pData == NULL) || !__xuiCheckBoxNonNegativeFloatValid(fSize) ||
 	     (fSize <= 0.0f) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->fIndicatorSize == fSize ) return XUI_OK;
+	if ( pData->tIndicator.fIndicatorSize == fSize ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->fIndicatorSize = fSize;
+	pData->tIndicator.fIndicatorSize = fSize;
 	return XUI_OK;
 }
 
 XUI_API float xuiCheckBoxGetIndicatorSize(xui_widget pWidget)
 {
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->fIndicatorSize : 0.0f;
+	return (pData != NULL) ? pData->tIndicator.fIndicatorSize : 0.0f;
 }
 
 XUI_API int xuiCheckBoxSetGap(xui_widget pWidget, float fGap)
@@ -1125,17 +795,17 @@ XUI_API int xuiCheckBoxSetGap(xui_widget pWidget, float fGap)
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
 	int iRet;
 	if ( (pData == NULL) || !__xuiCheckBoxNonNegativeFloatValid(fGap) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->fGap == fGap ) return XUI_OK;
+	if ( pData->tIndicator.fGap == fGap ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->fGap = fGap;
+	pData->tIndicator.fGap = fGap;
 	return XUI_OK;
 }
 
 XUI_API float xuiCheckBoxGetGap(xui_widget pWidget)
 {
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->fGap : 0.0f;
+	return (pData != NULL) ? pData->tIndicator.fGap : 0.0f;
 }
 
 XUI_API int xuiCheckBoxSetRadius(xui_widget pWidget, float fRadius)
@@ -1155,17 +825,17 @@ XUI_API int xuiCheckBoxSetColors(xui_widget pWidget, uint32_t iAccent, uint32_t 
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iAccentColor == iAccent && pData->iAccentHoverColor == iAccent &&
-	     pData->iAccentActiveColor == iAccent && pData->iBorderColor == iBorder &&
-	     pData->iBorderHoverColor == iHoverBorder && pData->iFocusColor == iFocus ) return XUI_OK;
+	if ( pData->tIndicator.iAccentColor == iAccent && pData->tIndicator.iAccentHoverColor == iAccent &&
+	     pData->tIndicator.iAccentActiveColor == iAccent && pData->tIndicator.iBorderColor == iBorder &&
+	     pData->tIndicator.iBorderHoverColor == iHoverBorder && pData->tIndicator.iFocusColor == iFocus ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iAccentColor = iAccent;
-	pData->iAccentHoverColor = iAccent;
-	pData->iAccentActiveColor = iAccent;
-	pData->iBorderColor = iBorder;
-	pData->iBorderHoverColor = iHoverBorder;
-	pData->iFocusColor = iFocus;
+	pData->tIndicator.iAccentColor = iAccent;
+	pData->tIndicator.iAccentHoverColor = iAccent;
+	pData->tIndicator.iAccentActiveColor = iAccent;
+	pData->tIndicator.iBorderColor = iBorder;
+	pData->tIndicator.iBorderHoverColor = iHoverBorder;
+	pData->tIndicator.iFocusColor = iFocus;
 	return XUI_OK;
 }
 
@@ -1173,10 +843,10 @@ XUI_API int xuiCheckBoxGetColors(xui_widget pWidget, uint32_t* pAccent, uint32_t
 {
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pAccent != NULL ) *pAccent = pData->iAccentColor;
-	if ( pBorder != NULL ) *pBorder = pData->iBorderColor;
-	if ( pHoverBorder != NULL ) *pHoverBorder = pData->iBorderHoverColor;
-	if ( pFocus != NULL ) *pFocus = pData->iFocusColor;
+	if ( pAccent != NULL ) *pAccent = pData->tIndicator.iAccentColor;
+	if ( pBorder != NULL ) *pBorder = pData->tIndicator.iBorderColor;
+	if ( pHoverBorder != NULL ) *pHoverBorder = pData->tIndicator.iBorderHoverColor;
+	if ( pFocus != NULL ) *pFocus = pData->tIndicator.iFocusColor;
 	return XUI_OK;
 }
 
@@ -1267,13 +937,13 @@ XUI_API int xuiCheckBoxGetUseBuiltinAtlas(xui_widget pWidget)
 XUI_API xui_rect_t xuiCheckBoxGetIndicatorRect(xui_widget pWidget)
 {
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->tIndicatorRect : (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? xuiInternalIndicatorGeometry(pWidget, &pData->tIndicator)->tIndicator : (xui_rect_t){0};
 }
 
 XUI_API xui_rect_t xuiCheckBoxGetTextRect(xui_widget pWidget)
 {
 	xui_checkbox_data_t* pData = __xuiCheckBoxGetData(pWidget);
-	return (pData != NULL) ? pData->tTextRect : (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? xuiInternalIndicatorGeometry(pWidget, &pData->tIndicator)->tText : (xui_rect_t){0};
 }
 
 XUI_API uint32_t xuiCheckBoxGetState(xui_widget pWidget)

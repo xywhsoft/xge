@@ -1,5 +1,42 @@
 #include "xui_style_basic_test.h"
 
+static void indicator_layout(pixel_fixture_t* f, xui_widget w, int radio)
+{
+	xui_rect_t (*indicator)(xui_widget) = radio ? xuiRadioGetIndicatorRect : xuiCheckBoxGetIndicatorRect;
+	xui_rect_t (*text)(xui_widget) = radio ? xuiRadioGetTextRect : xuiCheckBoxGetTextRect;
+	xui_vec2_t size;
+	/* Queries must work before the first paint and after a change without a redraw. */
+	pixel_rect(indicator(w), 4, 11, 18, 18);
+	pixel_rect(text(w), 30, 3, 206, 34);
+	xui_style_property_t props[] = {basic_color("choice.indicator.size", 0),
+		basic_color("choice.indicator.gap", 0), basic_color("text.flags", 0)};
+	props[0].tValue.iType = props[1].tValue.iType = XUI_STYLE_VALUE_FLOAT;
+	props[0].tValue.fFloat = 20;
+	props[1].tValue.fFloat = 3;
+	props[2].tValue.iType = XUI_STYLE_VALUE_INT;
+	props[2].tValue.iInt = XUI_TEXT_RTL;
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, props, 3) == XUI_OK);
+	pixel_rect(text(w), 4, 3, 209, 34);
+	pixel_rect(indicator(w), 216, 10, 20, 20);
+	basic_paint(f, w, XUI_WIDGET_STATE_FOCUS);
+	pixel_rect(xuiTestSurfaceGetLastTextRect(f->target), 4, 3, 209, 34);
+	PIXEL_CHECK(xuiWidgetSetRect(w, (xui_rect_t){10, 10, 22, 24}) == XUI_OK);
+	pixel_rect(indicator(w), 4, 5, 14, 14);
+	pixel_rect(text(w), 4, 3, 0, 18);
+	xuiTestRecorderResetTextCounters(&f->proxy);
+	PIXEL_CHECK(xuiWidgetMeasureContent(w, (xui_vec2_t){23, 24}, &size) == XUI_OK &&
+		size.fX == 23 && size.fY == 24 && xuiTestRecorderGetTextMeasureCount(&f->proxy) == 0);
+	PIXEL_CHECK(xuiWidgetMeasureContent(w, (xui_vec2_t){240, 24}, &size) == XUI_OK &&
+		size.fX > 23 && size.fY == 24 && xuiTestRecorderGetTextMeasureCount(&f->proxy) > 0);
+	/* Padding consumes the entire control. Even the focus outline has no anchor. */
+	PIXEL_CHECK(xuiWidgetSetRect(w, (xui_rect_t){10, 10, 8, 6}) == XUI_OK);
+	basic_paint(f, w, XUI_WIDGET_STATE_FOCUS | (radio ? XUI_RADIO_STATE_CHECKED : XUI_CHECKBOX_STATE_MIXED));
+	PIXEL_CHECK(basic_count == 0);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, NULL, 0) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(w, (xui_rect_t){10, 10, 240, 40}) == XUI_OK);
+	pixel_rect(text(w), 30, 3, 206, 34);
+}
+
 static void choice_cases(pixel_fixture_t* f, xui_widget w, int radio)
 {
 	const uint32_t checked = XUI_CHECKBOX_STATE_CHECKED;
@@ -105,6 +142,7 @@ int main(void)
 	PIXEL_CHECK(xuiRadioCreate(f.context, &radio, &rd) == XUI_OK);
 	PIXEL_CHECK(xuiToggleCreate(f.context, &toggle, &td) == XUI_OK);
 	basic_attach(&f, checkbox); basic_attach(&f, radio); basic_attach(&f, toggle);
+	indicator_layout(&f, checkbox, 0); indicator_layout(&f, radio, 1);
 	choice_cases(&f, checkbox, 0); choice_cases(&f, radio, 1);
 	radio_state_cases(&f, radio);
 	toggle_state_cases(&f, toggle);

@@ -3,32 +3,13 @@
 #include "xui_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_choice_press.h"
-#include "xui_text_internal.h"
+#include "xui_choice_indicator.h"
 
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
-#define XUI_RADIO_VISUAL_NORMAL	0
-#define XUI_RADIO_VISUAL_HOVER		1
-#define XUI_RADIO_VISUAL_ACTIVE	2
-#define XUI_RADIO_VISUAL_FOCUS		3
-#define XUI_RADIO_VISUAL_DISABLED	4
-#define XUI_RADIO_VISUAL_CHECKED	5
-#define XUI_RADIO_VISUAL_CHECKED_HOVER	6
-#define XUI_RADIO_VISUAL_CHECKED_ACTIVE	7
-#define XUI_RADIO_VISUAL_CHECKED_FOCUS	8
-#define XUI_RADIO_VISUAL_CHECKED_DISABLED	9
-#define XUI_RADIO_VISUAL_COUNT		10
 #define XUI_RADIO_SURFACE_DEPENDENCY_COUNT	2
-
-typedef struct xui_radio_visual_t {
-	uint32_t iFillColor;
-	uint32_t iBorderColor;
-	uint32_t iDotColor;
-	uint32_t iTextColor;
-	float fBorderWidth;
-} xui_radio_visual_t;
 
 typedef struct xui_radio_data_t {
 	char* sText;
@@ -36,26 +17,7 @@ typedef struct xui_radio_data_t {
 	xui_font pFont;
 	xui_radio_change_proc onChange;
 	void* pChangeUser;
-	uint32_t iTextColor;
-	uint32_t iDisabledTextColor;
-	uint32_t iTextFlags;
-	uint32_t iAccentColor;
-	uint32_t iAccentHoverColor;
-	uint32_t iAccentActiveColor;
-	uint32_t iBorderColor;
-	uint32_t iBorderHoverColor;
-	uint32_t iFocusColor;
-	uint32_t iUncheckedFillColor;
-	uint32_t iUncheckedHoverFillColor;
-	uint32_t iUncheckedActiveFillColor;
-	uint32_t iDisabledFillColor;
-	uint32_t iDisabledBorderColor;
-	uint32_t iDisabledDotColor;
-	uint32_t iDotColor;
-	float fIndicatorSize;
-	float fGap;
-	float fFocusWidth;
-	float fDotScale;
+	xui_choice_indicator_t tIndicator;
 	int bChecked;
 	xui_choice_press_t tPress;
 	int iChangeCount;
@@ -64,8 +26,6 @@ typedef struct xui_radio_data_t {
 	xui_surface pCheckedSurface;
 	xui_rect_t tUncheckedSrc;
 	xui_rect_t tCheckedSrc;
-	xui_rect_t tIndicatorRect;
-	xui_rect_t tTextRect;
 	xui_surface_dependency_t arrSurfaceDependencies[XUI_RADIO_SURFACE_DEPENDENCY_COUNT];
 } xui_radio_data_t;
 
@@ -98,11 +58,6 @@ static int __xuiRadioGroupIsOption(xui_widget pWidget);
 static int __xuiRadioGroupIndexOf(xui_widget pGroup, xui_widget pRadio);
 static xui_widget __xuiRadioGroupRadioAt(xui_widget pGroup, int iIndex);
 static int __xuiRadioGroupReconcileIndex(xui_widget pGroup, xui_radio_group_data_t* pData);
-
-static uint32_t __xuiRadioColorAlpha(uint32_t iColor)
-{
-	return iColor & 0xffu;
-}
 
 static int __xuiRadioFloatValid(float fValue)
 {
@@ -183,9 +138,11 @@ static int __xuiRadioTextSet(xui_radio_data_t* pData, const char* sText)
 	return XUI_OK;
 }
 
+static int __xuiRadioInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser);
+
 static XUI_NOINLINE xui_radio_data_t* __xuiRadioGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "radio");
+	return xuiInternalIndicatorData(pWidget, __xuiRadioInit, "radio");
 }
 
 static int __xuiRadioDataAlive(xui_widget pWidget, const xui_radio_data_t* pData)
@@ -206,47 +163,6 @@ static int __xuiRadioGroupDataAlive(xui_widget pWidget, const xui_radio_group_da
 
 
 #endif
-static void __xuiRadioResolve(xui_widget pWidget, xui_radio_data_t* pData, xui_radio_data_t* pResolved)
-{
-	int iTextFlags;
-
-	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pResolved->iTextFlags = pData->iTextFlags | XUI_TEXT_CLIP;
-	pResolved->fIndicatorSize = (pData->fIndicatorSize > 0.0f) ? pData->fIndicatorSize : 18.0f;
-	pResolved->fGap = (pData->fGap >= 0.0f) ? pData->fGap : 8.0f;
-	pResolved->fFocusWidth = (pData->fFocusWidth > 0.0f) ? pData->fFocusWidth : 2.0f;
-	pResolved->fDotScale = (pData->fDotScale > 0.0f) ? pData->fDotScale : 0.42f;
-	(void)xuiInternalStyleColor(pWidget, "choice.text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.color", &pResolved->iAccentColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.hover_color", &pResolved->iAccentHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.active_color", &pResolved->iAccentActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.border.color", &pResolved->iBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.border.hover_color", &pResolved->iBorderHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.focus.color", &pResolved->iFocusColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.color", &pResolved->iUncheckedFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.hover_color", &pResolved->iUncheckedHoverFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.active_color", &pResolved->iUncheckedActiveFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.background.disabled_color", &pResolved->iDisabledFillColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "radio.dot.color", &pResolved->iDotColor);
-	(void)xuiInternalStyleColor(pWidget, "radio.dot.disabled_color", &pResolved->iDisabledDotColor);
-	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.size", &pResolved->fIndicatorSize);
-	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.gap", &pResolved->fGap);
-	(void)xuiInternalStyleMetric(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
-	(void)xuiInternalStyleMetric(pWidget, "radio.dot.scale", &pResolved->fDotScale);
-	if ( pResolved->fDotScale < 0.0f ) pResolved->fDotScale = 0.0f;
-	if ( pResolved->fDotScale > 1.0f ) pResolved->fDotScale = 1.0f;
-	iTextFlags = (int)pResolved->iTextFlags;
-	if ( xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags) ) {
-		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
-	}
-	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
-}
-
 static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pData)
 {
 	return xuiInternalChoiceInputState(pWidget, &pData->tPress) |
@@ -267,268 +183,62 @@ static int __xuiRadioSyncState(xui_widget pWidget, xui_radio_data_t* pData)
 		__xuiRadioStateId(__xuiRadioComputeState(pWidget, pData)));
 }
 
-static int __xuiRadioStateVisual(uint32_t iStateId)
-{
-	if ( ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) && ((iStateId & XUI_RADIO_STATE_CHECKED) != 0) ) return XUI_RADIO_VISUAL_CHECKED_DISABLED;
-	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0 ) return XUI_RADIO_VISUAL_DISABLED;
-	if ( ((iStateId & XUI_RADIO_STATE_CHECKED) != 0) && ((iStateId & XUI_WIDGET_STATE_ACTIVE) != 0) ) return XUI_RADIO_VISUAL_CHECKED_ACTIVE;
-	if ( ((iStateId & XUI_RADIO_STATE_CHECKED) != 0) && ((iStateId & XUI_WIDGET_STATE_HOVER) != 0) ) return XUI_RADIO_VISUAL_CHECKED_HOVER;
-	if ( ((iStateId & XUI_RADIO_STATE_CHECKED) != 0) && ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) ) return XUI_RADIO_VISUAL_CHECKED_FOCUS;
-	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) return XUI_RADIO_VISUAL_ACTIVE;
-	if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0 ) return XUI_RADIO_VISUAL_HOVER;
-	if ( (iStateId & XUI_RADIO_STATE_CHECKED) != 0 ) return XUI_RADIO_VISUAL_CHECKED;
-	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) return XUI_RADIO_VISUAL_FOCUS;
-	return XUI_RADIO_VISUAL_NORMAL;
-}
-
-static xui_vec2_t __xuiRadioMeasureText(xui_widget pWidget, xui_font pFont,
-	const char* sText, uint32_t iTextFlags)
-{
-	xui_vec2_t tSize;
-
-	memset(&tSize, 0, sizeof(tSize));
-	if ( (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
-		return tSize;
-	}
-	(void)xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, &tSize);
-	return tSize;
-}
-
-static void __xuiRadioLayoutContent(xui_widget pWidget, xui_radio_data_t* pData, xui_radio_data_t* pResolved)
-{
-	xui_rect_t tContent;
-	float fAvailable;
-	float fGap;
-	float fSize;
-
-	tContent = xuiWidgetGetContentRect(pWidget);
-	if ( tContent.fW < 0.0f ) tContent.fW = 0.0f;
-	if ( tContent.fH < 0.0f ) tContent.fH = 0.0f;
-	fSize = pResolved->fIndicatorSize;
-	if ( fSize < 1.0f ) fSize = 1.0f;
-	if ( fSize > tContent.fH ) fSize = tContent.fH;
-	if ( fSize > tContent.fW ) fSize = tContent.fW;
-	fAvailable = tContent.fW - fSize;
-	if ( fAvailable < 0.0f ) fAvailable = 0.0f;
-	fGap = (pResolved->fGap < fAvailable) ? pResolved->fGap : fAvailable;
-	if ( (pResolved->iTextFlags & XUI_TEXT_RTL) != 0 ) {
-		pData->tIndicatorRect = xuiInternalRectFromFloatNearest(
-			tContent.fX + tContent.fW - fSize,
-			tContent.fY + (tContent.fH - fSize) * 0.5f, fSize, fSize);
-		pData->tTextRect = xuiInternalRectFromFloatNearest(tContent.fX,
-			tContent.fY, fAvailable - fGap, tContent.fH);
-	} else {
-		pData->tIndicatorRect = xuiInternalRectFromFloatNearest(tContent.fX,
-			tContent.fY + (tContent.fH - fSize) * 0.5f, fSize, fSize);
-		pData->tTextRect = xuiInternalRectFromFloatNearest(
-			tContent.fX + fSize + fGap, tContent.fY,
-			fAvailable - fGap, tContent.fH);
-	}
-}
-
 static int __xuiRadioContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
-	xui_radio_data_t* pData;
-	xui_radio_data_t tResolved;
-	xui_vec2_t tTextSize;
-	float fSize;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pSize == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiRadioGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiRadioResolve(pWidget, pData, &tResolved);
-	fSize = tResolved.fIndicatorSize;
-	tTextSize = __xuiRadioMeasureText(pWidget, tResolved.pFont,
-		pData->sText, tResolved.iTextFlags);
-	pSize->fX = fSize;
-	pSize->fY = fSize;
-	if ( (pData->sText != NULL) && (pData->sText[0] != '\0') ) {
-		pSize->fX += tResolved.fGap + tTextSize.fX;
-		if ( tTextSize.fY > pSize->fY ) pSize->fY = tTextSize.fY;
-	}
-	if ( pSize->fY < 24.0f ) pSize->fY = 24.0f;
-	if ( (tConstraint.fX >= 0.0f) && (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fX > tConstraint.fX) ) pSize->fX = tConstraint.fX;
-	if ( (tConstraint.fY >= 0.0f) && (tConstraint.fY < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fY > tConstraint.fY) ) pSize->fY = tConstraint.fY;
-	return XUI_OK;
-}
-
-static xui_radio_visual_t __xuiRadioVisual(xui_radio_data_t* pResolved, int iVisual)
-{
-	xui_radio_visual_t tVisual;
-
-	memset(&tVisual, 0, sizeof(tVisual));
-	tVisual.iFillColor = pResolved->iUncheckedFillColor;
-	tVisual.iBorderColor = pResolved->iBorderColor;
-	tVisual.iDotColor = pResolved->iDotColor;
-	tVisual.iTextColor = pResolved->iTextColor;
-	tVisual.fBorderWidth = 1.0f;
-	switch ( iVisual ) {
-	case XUI_RADIO_VISUAL_HOVER:
-		tVisual.iFillColor = pResolved->iUncheckedHoverFillColor;
-		tVisual.iBorderColor = pResolved->iBorderHoverColor;
-		break;
-	case XUI_RADIO_VISUAL_ACTIVE:
-		tVisual.iFillColor = pResolved->iUncheckedActiveFillColor;
-		tVisual.iBorderColor = pResolved->iAccentActiveColor;
-		break;
-	case XUI_RADIO_VISUAL_CHECKED:
-	case XUI_RADIO_VISUAL_CHECKED_FOCUS:
-		tVisual.iFillColor = pResolved->iAccentColor;
-		tVisual.iBorderColor = pResolved->iAccentColor;
-		break;
-	case XUI_RADIO_VISUAL_CHECKED_HOVER:
-		tVisual.iFillColor = pResolved->iAccentHoverColor;
-		tVisual.iBorderColor = pResolved->iAccentHoverColor;
-		break;
-	case XUI_RADIO_VISUAL_CHECKED_ACTIVE:
-		tVisual.iFillColor = pResolved->iAccentActiveColor;
-		tVisual.iBorderColor = pResolved->iAccentActiveColor;
-		break;
-	case XUI_RADIO_VISUAL_DISABLED:
-	case XUI_RADIO_VISUAL_CHECKED_DISABLED:
-		tVisual.iFillColor = pResolved->iDisabledFillColor;
-		tVisual.iBorderColor = pResolved->iDisabledBorderColor;
-		tVisual.iDotColor = pResolved->iDisabledDotColor;
-		tVisual.iTextColor = pResolved->iDisabledTextColor;
-		break;
-	default:
-		break;
-	}
-	return tVisual;
-}
-
-static int __xuiRadioDrawSurfaceIndicator(xui_widget pWidget, xui_draw_context pDraw, xui_radio_data_t* pData, xui_radio_data_t* pResolved, int bChecked, xui_rect_t tDst)
-{
-	xui_surface pSurface;
-	xui_rect_t tSrc;
-	int iRet;
-
-	pSurface = bChecked ? pResolved->pCheckedSurface : pResolved->pUncheckedSurface;
-	tSrc = bChecked ? pResolved->tCheckedSrc : pResolved->tUncheckedSrc;
-	if ( pSurface == NULL && pResolved->bUseBuiltinAtlas ) {
-		iRet = xuiBuiltinAssetGetAtlas(xuiWidgetGetContext(pWidget), &pSurface);
-		if ( iRet == XUI_OK ) {
-			iRet = xuiBuiltinAssetGetRect(bChecked ? "radio_checked" : "radio_unchecked", &tSrc);
-		}
-		if ( iRet != XUI_OK ) {
-			pSurface = NULL;
-		}
-	}
-	if ( pSurface == NULL ) {
-		return XUI_ERROR_FILE_NOT_FOUND;
-	}
-	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
-}
-
-static int __xuiRadioDrawDefaultIndicator(xui_draw_context pDraw, xui_rect_t tRect, xui_radio_data_t* pResolved, int iVisual, int bChecked)
-{
-	xui_radio_visual_t tVisual;
-	float fCX;
-	float fCY;
-	float fRadius;
-	float fDotRadius;
-	int iRet;
-
-	tVisual = __xuiRadioVisual(pResolved, iVisual);
-	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return XUI_OK;
-	fCX = tRect.fX + tRect.fW * 0.5f;
-	fCY = tRect.fY + tRect.fH * 0.5f;
-	fRadius = ((tRect.fW < tRect.fH) ? tRect.fW : tRect.fH) * 0.5f - 0.5f;
-	if ( fRadius <= 0.0f ) return XUI_OK;
-	iRet = XUI_OK;
-	if ( __xuiRadioColorAlpha(tVisual.iFillColor) != 0 ) {
-		iRet = xuiInternalDrawCircleFill(pDraw, fCX, fCY, fRadius, tVisual.iFillColor);
-	}
-	if ( (iRet == XUI_OK) && (tVisual.fBorderWidth > 0.0f) && (__xuiRadioColorAlpha(tVisual.iBorderColor) != 0) ) {
-		iRet = xuiInternalDrawCircleStroke(pDraw, fCX, fCY, fRadius, tVisual.fBorderWidth, tVisual.iBorderColor);
-	}
-	if ( (iRet == XUI_OK) && bChecked && pResolved->fDotScale > 0.0f &&
-	     (__xuiRadioColorAlpha(tVisual.iDotColor) != 0) ) {
-		fDotRadius = fRadius * pResolved->fDotScale;
-		if ( fDotRadius > 0.0f ) {
-			iRet = xuiInternalDrawCircleFill(pDraw, fCX, fCY, fDotRadius, tVisual.iDotColor);
-		}
-	}
-	return iRet;
-}
-
-static int __xuiRadioDrawIndicator(xui_widget pWidget, xui_draw_context pDraw, xui_radio_data_t* pData, xui_radio_data_t* pResolved, int iVisual, int bChecked, xui_rect_t tRect)
-{
-	int iRet;
-
-	if ( (pData->pCheckedSurface != NULL) || (pData->pUncheckedSurface != NULL) || pResolved->bUseBuiltinAtlas ) {
-		iRet = __xuiRadioDrawSurfaceIndicator(pWidget, pDraw, pData, pResolved, bChecked, tRect);
-		if ( iRet == XUI_OK ) {
-			return XUI_OK;
-		}
-	}
-	return __xuiRadioDrawDefaultIndicator(pDraw, tRect, pResolved, iVisual, bChecked);
+	xui_radio_data_t* data = __xuiRadioGetData(pWidget);
+	if ( !data || !pSize ) return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiInternalIndicatorMeasure(pWidget, &data->tIndicator, data->pFont, data->sText, tConstraint, pSize);
 }
 
 static int __xuiRadioCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_radio_data_t* pData;
-	xui_radio_data_t tResolved;
-	xui_radio_visual_t tVisual;
-	xui_rect_t tIndicator;
-	uint32_t iRenderState;
-	int iVisual;
-	int bChecked;
-	int iRet;
-
 	(void)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiRadioGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiRadioResolve(pWidget, pData, &tResolved);
-	iRenderState = __xuiRadioStateId(iStateId);
-	iVisual = __xuiRadioStateVisual(iRenderState);
-	bChecked = ((iRenderState & XUI_RADIO_STATE_CHECKED) != 0);
-	__xuiRadioLayoutContent(pWidget, pData, &tResolved);
-	tIndicator = pData->tIndicatorRect;
-	iRet = __xuiRadioDrawIndicator(pWidget, pDraw, pData, &tResolved, iVisual, bChecked, tIndicator);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	if ( ((iRenderState & XUI_WIDGET_STATE_FOCUS) != 0) &&
-	     ((iRenderState & XUI_WIDGET_STATE_DISABLED) == 0) &&
-	     (tResolved.fFocusWidth > 0.0f) &&
-	     (tIndicator.fW > 0.0f) && (tIndicator.fH > 0.0f) &&
-	     (__xuiRadioColorAlpha(tResolved.iFocusColor) != 0) ) {
-		float fFocusRadius;
-		float fFocusWidth;
-
-		fFocusRadius = (tIndicator.fW < tIndicator.fH ?
-			tIndicator.fW : tIndicator.fH) * 0.5f + 2.0f;
-		fFocusWidth = tResolved.fFocusWidth;
-		if ( fFocusWidth > fFocusRadius ) fFocusWidth = fFocusRadius;
-		iRet = xuiInternalDrawCircleStroke(
-			pDraw,
-			tIndicator.fX + tIndicator.fW * 0.5f,
-			tIndicator.fY + tIndicator.fH * 0.5f,
-			fFocusRadius,
-			fFocusWidth,
-			tResolved.iFocusColor);
-		if ( iRet != XUI_OK ) {
-			return iRet;
+	xui_radio_data_t* data = __xuiRadioGetData(pWidget);
+	if ( !data || !pDraw ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_choice_indicator_t* style = &data->tIndicator;
+	xui_rect_t box = xuiInternalIndicatorGeometry(pWidget, style)->tIndicator;
+	if ( box.fW <= 0 || box.fH <= 0 ) return XUI_OK;
+	uint32_t state = __xuiRadioStateId(iStateId);
+	bool checked = (state & XUI_RADIO_STATE_CHECKED) != 0;
+	xui_surface surface = checked ? data->pCheckedSurface : data->pUncheckedSurface;
+	const char* asset = data->bUseBuiltinAtlas ? (checked ? "radio_checked" : "radio_unchecked") : NULL;
+	float x = box.fX + box.fW * 0.5f;
+	float y = box.fY + box.fH * 0.5f;
+	float radius = (box.fW < box.fH ? box.fW : box.fH) * 0.5f;
+	int result;
+	bool drawn = (surface || asset) && xuiInternalIndicatorSurface(pWidget, pDraw, surface,
+		checked ? data->tCheckedSrc : data->tUncheckedSrc, asset, box);
+	if ( !drawn && radius > 0.5f ) {
+		xui_choice_paint_t paint = xuiInternalIndicatorPaint(pWidget, style, state, checked,
+			"radio.dot.color", "radio.dot.disabled_color");
+		float r = radius - 0.5f;
+		if ( paint.fill & 0xffu ) {
+			result = xuiInternalDrawCircleFill(pDraw, x, y, r, paint.fill);
+			if ( result != XUI_OK ) return result;
+		}
+		if ( paint.border & 0xffu ) {
+			result = xuiInternalDrawCircleStroke(pDraw, x, y, r, 1.0f, paint.border);
+			if ( result != XUI_OK ) return result;
+		}
+		if ( paint.mark & 0xffu ) {
+			float scale = xuiInternalStyleMetricOr(pWidget, "radio.dot.scale", 0.42f);
+			if ( scale > 0 ) {
+				result = xuiInternalDrawCircleFill(pDraw, x, y, scale < 1 ? r * scale : r, paint.mark);
+				if ( result != XUI_OK ) return result;
+			}
 		}
 	}
-	tVisual = __xuiRadioVisual(&tResolved, iVisual);
-	if ( (tResolved.pFont != NULL) && (pData->sText != NULL) && (pData->sText[0] != '\0') && (pData->tTextRect.fW > 0.0f) && (__xuiRadioColorAlpha(tVisual.iTextColor) != 0) ) {
-		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, pData->tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+	if ( state & XUI_WIDGET_STATE_FOCUS ) {
+		uint32_t color = xuiInternalIndicatorColor(pWidget, "choice.focus.color", style->iFocusColor);
+		float width = xuiInternalStyleMetricOr(pWidget, "choice.focus.width", 2.0f);
+		if ( (color & 0xffu) && width > 0 ) {
+			if ( width > radius + 2 ) width = radius + 2;
+			result = xuiInternalDrawCircleStroke(pDraw, x, y, radius + 2, width, color);
+			if ( result != XUI_OK ) return result;
+		}
 	}
-	return iRet;
+	return xuiInternalIndicatorDrawText(pWidget, pDraw, style, data->pFont, data->sText, state);
 }
 
 static void __xuiRadioNotify(xui_widget pWidget, xui_radio_data_t* pData)
@@ -724,7 +434,7 @@ static void __xuiRadioDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 
 static int __xuiRadioInitCacheStates(xui_widget pWidget)
 {
-	static const uint32_t arrState[XUI_RADIO_VISUAL_COUNT] = {
+	static const uint32_t arrState[] = {
 		0,
 		XUI_WIDGET_STATE_HOVER,
 		XUI_WIDGET_STATE_ACTIVE,
@@ -764,26 +474,9 @@ static int __xuiRadioInit(xui_widget pWidget, void* pTypeData, const void* pCrea
 	}
 	pContext = xuiWidgetGetContext(pWidget);
 	pData->pFont = (pDesc != NULL && pDesc->pFont != NULL) ? pDesc->pFont : xuiGetDefaultFont(pContext);
-	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : XUI_COLOR_RGBA(31, 41, 55, 255);
-	pData->iDisabledTextColor = (pDesc != NULL && pDesc->iDisabledTextColor != 0) ? pDesc->iDisabledTextColor : XUI_COLOR_RGBA(156, 163, 175, 255);
-	pData->iTextFlags = ((pDesc != NULL && pDesc->iTextFlags != 0) ? pDesc->iTextFlags : (XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE)) | XUI_TEXT_CLIP;
-	pData->iAccentColor = XUI_COLOR_RGBA(47, 128, 237, 255);
-	pData->iAccentHoverColor = XUI_COLOR_RGBA(64, 146, 255, 255);
-	pData->iAccentActiveColor = XUI_COLOR_RGBA(31, 111, 214, 255);
-	pData->iBorderColor = XUI_COLOR_RGBA(184, 196, 210, 255);
-	pData->iBorderHoverColor = XUI_COLOR_RGBA(127, 181, 243, 255);
-	pData->iFocusColor = XUI_COLOR_RGBA(47, 128, 237, 160);
-	pData->iUncheckedFillColor = XUI_COLOR_WHITE;
-	pData->iUncheckedHoverFillColor = XUI_COLOR_RGBA(247, 251, 255, 255);
-	pData->iUncheckedActiveFillColor = XUI_COLOR_RGBA(234, 244, 255, 255);
-	pData->iDisabledFillColor = XUI_COLOR_RGBA(243, 245, 248, 255);
-	pData->iDisabledBorderColor = XUI_COLOR_RGBA(214, 221, 230, 255);
-	pData->iDisabledDotColor = XUI_COLOR_RGBA(174, 184, 196, 255);
-	pData->iDotColor = XUI_COLOR_WHITE;
-	pData->fIndicatorSize = (pDesc != NULL && pDesc->fIndicatorSize > 0.0f) ? pDesc->fIndicatorSize : 18.0f;
-	pData->fGap = (pDesc != NULL && pDesc->fGap > 0.0f) ? pDesc->fGap : 8.0f;
-	pData->fFocusWidth = 2.0f;
-	pData->fDotScale = 0.42f;
+	xuiInternalIndicatorInit(&pData->tIndicator, pDesc ? pDesc->iTextColor : 0,
+		pDesc ? pDesc->iDisabledTextColor : 0, pDesc ? pDesc->iTextFlags : 0,
+		pDesc ? pDesc->fIndicatorSize : 0, pDesc ? pDesc->fGap : 0);
 	pData->bChecked = (pDesc != NULL) ? (pDesc->bChecked != 0) : 0;
 	pData->bUseBuiltinAtlas = (pDesc != NULL) ? (pDesc->bUseBuiltinAtlas != 0) : 0;
 	iRet = __xuiRadioTextSet(pData, (pDesc != NULL) ? pDesc->sText : "");
@@ -1045,21 +738,21 @@ XUI_API int xuiRadioSetTextFlags(xui_widget pWidget, uint32_t iTextFlags)
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	iTextFlags |= XUI_TEXT_CLIP;
-	if ( pData->iTextFlags == iTextFlags ) return XUI_OK;
+	if ( pData->tIndicator.iTextFlags == iTextFlags ) return XUI_OK;
 	iDirtyFlags = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	if ( ((pData->iTextFlags ^ iTextFlags) & XUI_TEXT_RTL) != 0 ) {
+	if ( ((pData->tIndicator.iTextFlags ^ iTextFlags) & XUI_TEXT_RTL) != 0 ) {
 		iDirtyFlags |= XUI_WIDGET_DIRTY_LAYOUT;
 	}
 	iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iTextFlags = iTextFlags;
+	pData->tIndicator.iTextFlags = iTextFlags;
 	return XUI_OK;
 }
 
 XUI_API uint32_t xuiRadioGetTextFlags(xui_widget pWidget)
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
-	return (pData != NULL) ? pData->iTextFlags : 0;
+	return (pData != NULL) ? pData->tIndicator.iTextFlags : 0;
 }
 
 XUI_API int xuiRadioSetChecked(xui_widget pWidget, int bChecked)
@@ -1080,17 +773,17 @@ XUI_API int xuiRadioSetTextColor(xui_widget pWidget, uint32_t iColor)
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iTextColor == iColor ) return XUI_OK;
+	if ( pData->tIndicator.iTextColor == iColor ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iTextColor = iColor;
+	pData->tIndicator.iTextColor = iColor;
 	return XUI_OK;
 }
 
 XUI_API uint32_t xuiRadioGetTextColor(xui_widget pWidget)
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
-	return (pData != NULL) ? pData->iTextColor : 0;
+	return (pData != NULL) ? pData->tIndicator.iTextColor : 0;
 }
 
 XUI_API int xuiRadioSetDisabledTextColor(xui_widget pWidget, uint32_t iColor)
@@ -1098,17 +791,17 @@ XUI_API int xuiRadioSetDisabledTextColor(xui_widget pWidget, uint32_t iColor)
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iDisabledTextColor == iColor ) return XUI_OK;
+	if ( pData->tIndicator.iDisabledTextColor == iColor ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iDisabledTextColor = iColor;
+	pData->tIndicator.iDisabledTextColor = iColor;
 	return XUI_OK;
 }
 
 XUI_API uint32_t xuiRadioGetDisabledTextColor(xui_widget pWidget)
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
-	return (pData != NULL) ? pData->iDisabledTextColor : 0;
+	return (pData != NULL) ? pData->tIndicator.iDisabledTextColor : 0;
 }
 
 XUI_API int xuiRadioSetIndicatorSize(xui_widget pWidget, float fSize)
@@ -1117,17 +810,17 @@ XUI_API int xuiRadioSetIndicatorSize(xui_widget pWidget, float fSize)
 	int iRet;
 	if ( (pData == NULL) || !__xuiRadioNonNegativeFloatValid(fSize) ||
 	     (fSize <= 0.0f) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->fIndicatorSize == fSize ) return XUI_OK;
+	if ( pData->tIndicator.fIndicatorSize == fSize ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->fIndicatorSize = fSize;
+	pData->tIndicator.fIndicatorSize = fSize;
 	return XUI_OK;
 }
 
 XUI_API float xuiRadioGetIndicatorSize(xui_widget pWidget)
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
-	return (pData != NULL) ? pData->fIndicatorSize : 0.0f;
+	return (pData != NULL) ? pData->tIndicator.fIndicatorSize : 0.0f;
 }
 
 XUI_API int xuiRadioSetGap(xui_widget pWidget, float fGap)
@@ -1135,17 +828,17 @@ XUI_API int xuiRadioSetGap(xui_widget pWidget, float fGap)
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
 	int iRet;
 	if ( (pData == NULL) || !__xuiRadioNonNegativeFloatValid(fGap) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->fGap == fGap ) return XUI_OK;
+	if ( pData->tIndicator.fGap == fGap ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->fGap = fGap;
+	pData->tIndicator.fGap = fGap;
 	return XUI_OK;
 }
 
 XUI_API float xuiRadioGetGap(xui_widget pWidget)
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
-	return (pData != NULL) ? pData->fGap : 0.0f;
+	return (pData != NULL) ? pData->tIndicator.fGap : 0.0f;
 }
 
 XUI_API int xuiRadioSetColors(xui_widget pWidget, uint32_t iAccent, uint32_t iBorder, uint32_t iHoverBorder, uint32_t iFocus)
@@ -1153,17 +846,17 @@ XUI_API int xuiRadioSetColors(xui_widget pWidget, uint32_t iAccent, uint32_t iBo
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iAccentColor == iAccent && pData->iAccentHoverColor == iAccent &&
-	     pData->iAccentActiveColor == iAccent && pData->iBorderColor == iBorder &&
-	     pData->iBorderHoverColor == iHoverBorder && pData->iFocusColor == iFocus ) return XUI_OK;
+	if ( pData->tIndicator.iAccentColor == iAccent && pData->tIndicator.iAccentHoverColor == iAccent &&
+	     pData->tIndicator.iAccentActiveColor == iAccent && pData->tIndicator.iBorderColor == iBorder &&
+	     pData->tIndicator.iBorderHoverColor == iHoverBorder && pData->tIndicator.iFocusColor == iFocus ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iAccentColor = iAccent;
-	pData->iAccentHoverColor = iAccent;
-	pData->iAccentActiveColor = iAccent;
-	pData->iBorderColor = iBorder;
-	pData->iBorderHoverColor = iHoverBorder;
-	pData->iFocusColor = iFocus;
+	pData->tIndicator.iAccentColor = iAccent;
+	pData->tIndicator.iAccentHoverColor = iAccent;
+	pData->tIndicator.iAccentActiveColor = iAccent;
+	pData->tIndicator.iBorderColor = iBorder;
+	pData->tIndicator.iBorderHoverColor = iHoverBorder;
+	pData->tIndicator.iFocusColor = iFocus;
 	return XUI_OK;
 }
 
@@ -1171,10 +864,10 @@ XUI_API int xuiRadioGetColors(xui_widget pWidget, uint32_t* pAccent, uint32_t* p
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pAccent != NULL ) *pAccent = pData->iAccentColor;
-	if ( pBorder != NULL ) *pBorder = pData->iBorderColor;
-	if ( pHoverBorder != NULL ) *pHoverBorder = pData->iBorderHoverColor;
-	if ( pFocus != NULL ) *pFocus = pData->iFocusColor;
+	if ( pAccent != NULL ) *pAccent = pData->tIndicator.iAccentColor;
+	if ( pBorder != NULL ) *pBorder = pData->tIndicator.iBorderColor;
+	if ( pHoverBorder != NULL ) *pHoverBorder = pData->tIndicator.iBorderHoverColor;
+	if ( pFocus != NULL ) *pFocus = pData->tIndicator.iFocusColor;
 	return XUI_OK;
 }
 
@@ -1236,13 +929,13 @@ XUI_API int xuiRadioGetUseBuiltinAtlas(xui_widget pWidget)
 XUI_API xui_rect_t xuiRadioGetIndicatorRect(xui_widget pWidget)
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
-	return (pData != NULL) ? pData->tIndicatorRect : (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? xuiInternalIndicatorGeometry(pWidget, &pData->tIndicator)->tIndicator : (xui_rect_t){0};
 }
 
 XUI_API xui_rect_t xuiRadioGetTextRect(xui_widget pWidget)
 {
 	xui_radio_data_t* pData = __xuiRadioGetData(pWidget);
-	return (pData != NULL) ? pData->tTextRect : (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? xuiInternalIndicatorGeometry(pWidget, &pData->tIndicator)->tText : (xui_rect_t){0};
 }
 
 XUI_API uint32_t xuiRadioGetState(xui_widget pWidget)
