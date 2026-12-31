@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_CODE_EDIT
-#include "xui_internal.h"
+#include "xui_code_document_internal.h"
 #include "xui_code_geometry_internal.h"
 
 #include <float.h>
@@ -65,95 +65,15 @@ static int __xuiCodeLayoutNextVisualColumn(int iVisualColumn, char c, int iTabCo
 	return (iVisualColumn > INT_MAX - iStep) ? INT_MAX : iVisualColumn + iStep;
 }
 
-static int __xuiCodeLayoutUnicodeRead(void* pUser, int iOffset, unsigned char* pByte)
+static int __xuiCodeLayoutMeasure(xui_code_document pDocument, int iStart, int iEnd,
+	int iVisual, int iColumns, int iTabColumns)
 {
-	char c;
-
-	if ( pUser == NULL || pByte == NULL ) return 0;
-	c = '\0';
-	if ( xuiCodeDocumentGetByte((xui_code_document)pUser, iOffset, &c) != XUI_OK ) return 0;
-	*pByte = (unsigned char)c;
-	return 1;
-}
-
-static int __xuiCodeLayoutNextOffset(xui_code_document pDocument, int iOffset, int iEnd)
-{
-	int iNext;
-
-	iNext = xuiInternalTextGraphemeNextRead(__xuiCodeLayoutUnicodeRead,
-		pDocument, xuiCodeDocumentGetLength(pDocument), iOffset);
-	if ( iNext <= iOffset ) iNext = iOffset + 1;
-	if ( iNext > iEnd ) iNext = iEnd;
-	return iNext;
-}
-
-static int __xuiCodeLayoutLineVisualColumns(xui_code_document pDocument, int iLine, int iTabColumns)
-{
-	int iStart;
-	int iEnd;
-	int i;
-	int iColumn;
-	char ch;
-
-	if ( xuiCodeDocumentGetLineRange(pDocument, iLine, &iStart, &iEnd) != XUI_OK ) return 0;
-	iColumn = 0;
-	for ( i = iStart; i < iEnd; i = __xuiCodeLayoutNextOffset(pDocument, i, iEnd) ) {
-		if ( xuiCodeDocumentGetByte(pDocument, i, &ch) != XUI_OK ) break;
-		iColumn = __xuiCodeLayoutNextVisualColumn(iColumn, ch, iTabColumns);
-	}
-	return iColumn;
-}
-
-static double __xuiCodeLayoutLineWidth(xui_code_document pDocument, int iLine,
-	float fCharWidth, int iTabColumns)
-{
-	return (double)__xuiCodeLayoutLineVisualColumns(pDocument, iLine, iTabColumns) *
-		(double)fCharWidth;
-}
-
-static int __xuiCodeLayoutColumnToVisual(xui_code_document pDocument, int iLine, int iColumn, int iTabColumns)
-{
-	int iStart;
-	int iEnd;
-	int i;
-	int iLogicalColumn;
-	int iVisual;
-	char ch;
-
-	if ( xuiCodeDocumentGetLineRange(pDocument, iLine, &iStart, &iEnd) != XUI_OK ) return 0;
-	if ( iColumn < 0 ) iColumn = 0;
-	iVisual = 0;
-	iLogicalColumn = 0;
-	for ( i = iStart; i < iEnd && iLogicalColumn < iColumn;
-	      i = __xuiCodeLayoutNextOffset(pDocument, i, iEnd), iLogicalColumn++ ) {
-		if ( xuiCodeDocumentGetByte(pDocument, i, &ch) != XUI_OK ) break;
+	while ( iStart < iEnd && iColumns-- > 0 ) {
+		char ch;
+		iStart = xuiInternalCodeDocumentNextGrapheme(pDocument, iStart, &ch);
 		iVisual = __xuiCodeLayoutNextVisualColumn(iVisual, ch, iTabColumns);
 	}
 	return iVisual;
-}
-
-static int __xuiCodeLayoutVisualToColumn(xui_code_document pDocument, int iLine, int iVisualColumn, int iTabColumns)
-{
-	int iStart;
-	int iEnd;
-	int i;
-	int iColumn;
-	int iVisual;
-	int iNext;
-	char ch;
-
-	if ( xuiCodeDocumentGetLineRange(pDocument, iLine, &iStart, &iEnd) != XUI_OK ) return 0;
-	if ( iVisualColumn <= 0 ) return 0;
-	iVisual = 0;
-	iColumn = 0;
-	for ( i = iStart; i < iEnd; i = __xuiCodeLayoutNextOffset(pDocument, i, iEnd) ) {
-		if ( xuiCodeDocumentGetByte(pDocument, i, &ch) != XUI_OK ) break;
-		iNext = __xuiCodeLayoutNextVisualColumn(iVisual, ch, iTabColumns);
-		if ( iVisualColumn <= iNext ) return iColumn + ((iVisualColumn - iVisual > iNext - iVisualColumn) ? 1 : 0);
-		iVisual = iNext;
-		iColumn++;
-	}
-	return iColumn;
 }
 
 static int __xuiCodeLayoutVisibleLines(const xui_code_layout_desc_t* pDesc, int** ppVisible, int* pCount)
@@ -244,228 +164,88 @@ static int __xuiCodeLayoutBreakAfter(char ch)
 		ch == ',' || ch == ';' || ch == ':' || ch == '.';
 }
 
-static int __xuiCodeLayoutNextSegment(xui_code_document pDocument,
-	int iLineEnd, int iTabColumns, int iWrapColumns, int iStart,
-	int iStartColumn, int iStartVisual, __xui_code_layout_segment_t* pSegment)
+/* The end of the previous segment is the start of the next. Unwrapped
+ * queries only need byte bounds, so leave the rest of the line unmeasured. */
+static void __xuiCodeLayoutNextSegment(xui_code_document pDocument, int iLineEnd,
+	int iTabColumns, int iWrapColumns, __xui_code_layout_segment_t* pSegment)
 {
-	int i;
-	int iNextOffset;
-	int iVisual;
-	int iNextVisual;
-	int iLastBreak;
-	int iColumn;
-	int iLastBreakColumn;
-	int iLastBreakVisual;
-	int bHasContent;
-	char ch;
-
-	if ( pDocument == NULL || pSegment == NULL || iStart < 0 ||
-	     iLineEnd < iStart || iWrapColumns <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	i = iStart;
-	iVisual = iStartVisual;
-	iColumn = iStartColumn;
-	iLastBreak = -1;
-	iLastBreakColumn = iStartColumn;
-	iLastBreakVisual = iStartVisual;
-	bHasContent = 0;
+	int iStart = pSegment->iStartOffset = pSegment->iEndOffset;
+	int iColumn = pSegment->iStartColumn = pSegment->iEndColumn;
+	int iVisual = pSegment->iStartVisual = pSegment->iEndVisual;
+	if ( !iWrapColumns ) {
+		pSegment->iEndOffset = iLineEnd;
+		return;
+	}
+	int iBreak = -1, iBreakColumn = 0, iBreakVisual = 0;
+	int i = iStart;
+	bool bContent = false;
 	while ( i < iLineEnd ) {
-		if ( xuiCodeDocumentGetByte(pDocument, i, &ch) != XUI_OK ) break;
-		iNextOffset = __xuiCodeLayoutNextOffset(pDocument, i, iLineEnd);
-		iNextVisual = __xuiCodeLayoutNextVisualColumn(iVisual, ch, iTabColumns);
-		if ( iNextVisual - iStartVisual > iWrapColumns ) break;
+		char ch;
+		int iNext = xuiInternalCodeDocumentNextGrapheme(pDocument, i, &ch);
+		int iNextVisual = __xuiCodeLayoutNextVisualColumn(iVisual, ch, iTabColumns);
+		if ( iNextVisual - pSegment->iStartVisual > iWrapColumns && i > iStart ) {
+			if ( iBreak >= 0 ) {
+				i = iBreak;
+				iColumn = iBreakColumn;
+				iVisual = iBreakVisual;
+			}
+			break;
+		}
+		i = iNext;
+		iColumn++;
 		iVisual = iNextVisual;
-		i = iNextOffset;
-		iColumn++;
-		if ( __xuiCodeLayoutBreakAfter(ch) && bHasContent ) {
-			iLastBreak = i;
-			iLastBreakColumn = iColumn;
-			iLastBreakVisual = iVisual;
+		if ( bContent && __xuiCodeLayoutBreakAfter(ch) ) {
+			iBreak = i;
+			iBreakColumn = iColumn;
+			iBreakVisual = iVisual;
 		}
-		if ( ch != ' ' && ch != '\t' ) bHasContent = 1;
+		if ( ch != ' ' && ch != '\t' ) bContent = true;
 	}
-	if ( i < iLineEnd && iLastBreak > iStart ) {
-		i = iLastBreak;
-		iColumn = iLastBreakColumn;
-		iVisual = iLastBreakVisual;
-	} else if ( i == iStart && i < iLineEnd ) {
-		if ( xuiCodeDocumentGetByte(pDocument, i, &ch) == XUI_OK ) {
-			iVisual = __xuiCodeLayoutNextVisualColumn(iStartVisual, ch, iTabColumns);
-		}
-		i = __xuiCodeLayoutNextOffset(pDocument, i, iLineEnd);
-		iColumn++;
-	}
-	pSegment->iStartOffset = iStart;
 	pSegment->iEndOffset = i;
-	pSegment->iStartColumn = iStartColumn;
 	pSegment->iEndColumn = iColumn;
-	pSegment->iStartVisual = iStartVisual;
 	pSegment->iEndVisual = iVisual;
-	return (i > iStart) ? XUI_OK : XUI_ERROR_RESOURCE_FAILED;
 }
 
 static int __xuiCodeLayoutFirstSegment(xui_code_document pDocument, int iLine,
-	int iTabColumns, int iWrapColumns, __xui_code_layout_segment_t* pSegment,
-	int* pLineEnd)
+	int iTabColumns, int iWrapColumns, __xui_code_layout_segment_t* pSegment, int* pLineEnd)
 {
-	int iLineStart;
-	int iLineEnd;
-	int iOffset;
-	int iColumn;
-	int iVisual;
-	char ch;
-
-	if ( pDocument == NULL || pSegment == NULL ||
-	     xuiCodeDocumentGetLineRange(pDocument, iLine, &iLineStart, &iLineEnd) != XUI_OK ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pLineEnd != NULL ) *pLineEnd = iLineEnd;
-	if ( iWrapColumns > 0 && iLineStart < iLineEnd ) {
-		return __xuiCodeLayoutNextSegment(pDocument, iLineEnd, iTabColumns,
-			iWrapColumns, iLineStart, 0, 0, pSegment);
-	}
-	iOffset = iLineStart;
-	iColumn = 0;
-	iVisual = 0;
-	while ( iOffset < iLineEnd ) {
-		if ( xuiCodeDocumentGetByte(pDocument, iOffset, &ch) != XUI_OK ) {
-			return XUI_ERROR_RESOURCE_FAILED;
-		}
-		iVisual = __xuiCodeLayoutNextVisualColumn(iVisual, ch, iTabColumns);
-		iOffset = __xuiCodeLayoutNextOffset(pDocument, iOffset, iLineEnd);
-		iColumn++;
-	}
-	pSegment->iStartOffset = iLineStart;
-	pSegment->iEndOffset = iLineEnd;
-	pSegment->iStartColumn = 0;
-	pSegment->iEndColumn = iColumn;
-	pSegment->iStartVisual = 0;
-	pSegment->iEndVisual = iVisual;
-	return XUI_OK;
+	*pSegment = (__xui_code_layout_segment_t){0};
+	int iRet = xuiCodeDocumentGetLineRange(pDocument, iLine, &pSegment->iEndOffset, pLineEnd);
+	if ( iRet == XUI_OK ) __xuiCodeLayoutNextSegment(pDocument, *pLineEnd, iTabColumns, iWrapColumns, pSegment);
+	return iRet;
 }
 
-static int __xuiCodeLayoutAdvanceSegment(xui_code_document pDocument,
-	int iLineEnd, int iTabColumns, int iWrapColumns,
-	const __xui_code_layout_segment_t* pCurrent,
-	__xui_code_layout_segment_t* pNext)
+/* Hit tests seek a visual row. Carets seek a visible logical line and column.
+ * At an internal wrap boundary the insertion point belongs to the next row. */
+static int __xuiCodeLayoutLocate(const xui_code_layout_desc_t* pDesc,
+	const int* pVisible, int iCount, int iWrap, int iIndex, int iColumn,
+	int* pRow, int* pLine, __xui_code_layout_segment_t* pSegment)
 {
-	if ( pDocument == NULL || pCurrent == NULL || pNext == NULL ||
-	     iWrapColumns <= 0 || pCurrent->iEndOffset >= iLineEnd ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	return __xuiCodeLayoutNextSegment(pDocument, iLineEnd, iTabColumns,
-		iWrapColumns, pCurrent->iEndOffset, pCurrent->iEndColumn,
-		pCurrent->iEndVisual, pNext);
-}
-
-static int __xuiCodeLayoutGetSegment(xui_code_document pDocument, int iLine,
-	int iTabColumns, int iWrapColumns, int iWanted,
-	__xui_code_layout_segment_t* pSegment, int* pSegmentCount)
-{
-	int iLineEnd;
-	int iSegment;
-	__xui_code_layout_segment_t tCurrent;
-	__xui_code_layout_segment_t tNext;
-
-	if ( __xuiCodeLayoutFirstSegment(pDocument, iLine, iTabColumns,
-	     iWrapColumns, &tCurrent, &iLineEnd) != XUI_OK ) return XUI_ERROR_INVALID_ARGUMENT;
-	iSegment = 0;
-	for ( ;; ) {
-		if ( pSegment != NULL && iSegment == iWanted ) *pSegment = tCurrent;
-		iSegment++;
-		if ( iWrapColumns <= 0 || tCurrent.iEndOffset >= iLineEnd ) break;
-		if ( __xuiCodeLayoutAdvanceSegment(pDocument, iLineEnd, iTabColumns,
-		     iWrapColumns, &tCurrent, &tNext) != XUI_OK ) {
-			return XUI_ERROR_RESOURCE_FAILED;
-		}
-		tCurrent = tNext;
-	}
-	if ( pSegmentCount != NULL ) *pSegmentCount = iSegment;
-	return (iWanted < 0 || iWanted < iSegment) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
-}
-
-static int __xuiCodeLayoutVisualRow(const xui_code_layout_desc_t* pDesc,
-	const int* pVisible, int iVisibleCount, int iWrapColumns,
-	int iWantedRow, int* pLine, int* pSegmentIndex,
-	__xui_code_layout_segment_t* pSegment, int* pResolvedRow, int* pTotalRows)
-{
-	int i;
-	int iRows;
-	int iLineEnd;
-	int iSegment;
-	int iLastLine;
-	int iLastSegment;
-	int bFound;
-	__xui_code_layout_segment_t tCurrent;
-	__xui_code_layout_segment_t tNext;
-	__xui_code_layout_segment_t tLast;
-
-	if ( pDesc == NULL || iVisibleCount <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( iWrapColumns <= 0 ) {
-		int iResolved;
-		int iResolvedLine;
-
-		if ( pTotalRows != NULL ) *pTotalRows = iVisibleCount;
-		if ( iWantedRow < 0 ) return XUI_OK;
-		iResolved = (iWantedRow < iVisibleCount) ? iWantedRow : iVisibleCount - 1;
-		iResolvedLine = __xuiCodeLayoutVisibleLineAt(pVisible, iVisibleCount, iResolved);
-		if ( iResolvedLine < 0 ||
-		     __xuiCodeLayoutFirstSegment(pDesc->pDocument, iResolvedLine,
-		     __xuiCodeLayoutTabColumns(pDesc), 0, &tCurrent, NULL) != XUI_OK ) {
-			return XUI_ERROR_INVALID_ARGUMENT;
-		}
-		if ( pLine != NULL ) *pLine = iResolvedLine;
-		if ( pSegmentIndex != NULL ) *pSegmentIndex = 0;
-		if ( pSegment != NULL ) *pSegment = tCurrent;
-		if ( pResolvedRow != NULL ) *pResolvedRow = iResolved;
-		return XUI_OK;
-	}
-	iRows = 0;
-	iLastLine = -1;
-	iLastSegment = -1;
-	bFound = 0;
-	memset(&tLast, 0, sizeof(tLast));
-	for ( i = 0; i < iVisibleCount; i++ ) {
-		int iVisibleLine = __xuiCodeLayoutVisibleLineAt(pVisible, iVisibleCount, i);
-		if ( iVisibleLine < 0 ||
-		     __xuiCodeLayoutFirstSegment(pDesc->pDocument, iVisibleLine,
-		     __xuiCodeLayoutTabColumns(pDesc), iWrapColumns,
-		     &tCurrent, &iLineEnd) != XUI_OK ) {
-			return XUI_ERROR_INVALID_ARGUMENT;
-		}
-		iSegment = 0;
+	if ( iCount <= 0 ) return XUI_ERROR_INVALID_ARGUMENT;
+	bool bHit = iIndex < 0;
+	int iLast = bHit ? iCount - 1 : iIndex;
+	if ( bHit && !iWrap && *pRow < iLast ) iLast = *pRow;
+	int iTabs = __xuiCodeLayoutTabColumns(pDesc);
+	int iRow = iWrap ? 0 : iLast;
+	for ( int i = iWrap ? 0 : iLast; i <= iLast; ++i ) {
+		int iEnd;
+		*pLine = __xuiCodeLayoutVisibleLineAt(pVisible, iCount, i);
+		int iRet = __xuiCodeLayoutFirstSegment(pDesc->pDocument, *pLine, iTabs, iWrap, pSegment, &iEnd);
+		if ( iRet != XUI_OK ) return iRet;
 		for ( ;; ) {
-			iLastLine = iVisibleLine;
-			iLastSegment = iSegment;
-			tLast = tCurrent;
-			if ( iWantedRow == iRows ) {
-				if ( pLine != NULL ) *pLine = iVisibleLine;
-				if ( pSegmentIndex != NULL ) *pSegmentIndex = iSegment;
-				if ( pSegment != NULL ) *pSegment = tCurrent;
-				if ( pResolvedRow != NULL ) *pResolvedRow = iRows;
-				bFound = 1;
-				if ( pTotalRows == NULL ) return XUI_OK;
+			bool bLast = pSegment->iEndOffset == iEnd;
+			if ( (bHit && iRow == *pRow) || (i == iLast &&
+			     (bLast || (!bHit && iColumn < pSegment->iEndColumn))) ) {
+				*pRow = iRow;
+				return XUI_OK;
 			}
-			if ( iRows == INT_MAX ) return XUI_ERROR_RESOURCE_FAILED;
-			iRows++;
-			iSegment++;
-			if ( iWrapColumns <= 0 || tCurrent.iEndOffset >= iLineEnd ) break;
-			if ( __xuiCodeLayoutAdvanceSegment(pDesc->pDocument, iLineEnd,
-			     __xuiCodeLayoutTabColumns(pDesc), iWrapColumns,
-			     &tCurrent, &tNext) != XUI_OK ) {
-				return XUI_ERROR_RESOURCE_FAILED;
-			}
-			tCurrent = tNext;
+			if ( iRow == INT_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
+			iRow++;
+			if ( bLast ) break;
+			__xuiCodeLayoutNextSegment(pDesc->pDocument, iEnd, iTabs, iWrap, pSegment);
 		}
 	}
-	if ( iWantedRow >= 0 && !bFound && iRows > 0 ) {
-		if ( pLine != NULL ) *pLine = iLastLine;
-		if ( pSegmentIndex != NULL ) *pSegmentIndex = iLastSegment;
-		if ( pSegment != NULL ) *pSegment = tLast;
-		if ( pResolvedRow != NULL ) *pResolvedRow = iRows - 1;
-		bFound = 1;
-	}
-	if ( pTotalRows != NULL ) *pTotalRows = iRows;
-	return (iWantedRow < 0 || bFound) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
+	return XUI_ERROR_INVALID_ARGUMENT;
 }
 
 static int __xuiCodeLayoutGrowLines(xui_code_layout_snapshot pSnapshot, int* pCapacity)
@@ -504,7 +284,6 @@ static int __xuiCodeLayoutBuildVisibleLines(const xui_code_layout_desc_t* pDesc,
 	int iLineEnd;
 	int iVisibleLine;
 	__xui_code_layout_segment_t tSegment;
-	__xui_code_layout_segment_t tNextSegment;
 	xui_rect_t tTextRect;
 
 	if ( pLineCount != NULL ) *pLineCount = 0;
@@ -524,14 +303,14 @@ static int __xuiCodeLayoutBuildVisibleLines(const xui_code_layout_desc_t* pDesc,
 	fContentWidth = 0.0;
 	if ( !pDesc->bWordWrap ) {
 		for ( i = 0; i < iVisibleCount; i++ ) {
-			double fWidth;
+			int iStart;
 			iVisibleLine = __xuiCodeLayoutVisibleLineAt(pVisible, iVisibleCount, i);
-			if ( iVisibleLine < 0 ) {
+			if ( xuiCodeDocumentGetLineRange(pDesc->pDocument, iVisibleLine, &iStart, &iLineEnd) != XUI_OK ) {
 				xrtFree(pVisible);
 				return XUI_ERROR_RESOURCE_FAILED;
 			}
-			fWidth = __xuiCodeLayoutLineWidth(pDesc->pDocument, iVisibleLine,
-				fCharWidth, iTabColumns);
+			double fWidth = (double)__xuiCodeLayoutMeasure(pDesc->pDocument,
+				iStart, iLineEnd, 0, INT_MAX, iTabColumns) * fCharWidth;
 			if ( !isfinite(fWidth) || fWidth > FLT_MAX ) {
 				xrtFree(pVisible);
 				return XUI_ERROR_LIMIT_EXCEEDED;
@@ -558,8 +337,11 @@ static int __xuiCodeLayoutBuildVisibleLines(const xui_code_layout_desc_t* pDesc,
 		for ( ;; ) {
 			fY = (double)pDesc->tViewportRect.fY +
 				(double)iVisualRow * fLineHeight - pDesc->fScrollY;
-			if ( fY + fLineHeight > pDesc->tViewportRect.fY &&
-			     fY < pDesc->tViewportRect.fY + pDesc->tViewportRect.fH ) {
+			double fTop = floor(fY + 0.5);
+			double fBottom = floor(fY + fLineHeight + 0.5);
+			if ( pDesc->tViewportRect.fH && fBottom > fTop &&
+			     fBottom > pDesc->tViewportRect.fY &&
+			     fTop < pDesc->tViewportRect.fY + pDesc->tViewportRect.fH ) {
 				if ( iOut == INT_MAX ) {
 					xrtFree(pVisible);
 					return XUI_ERROR_LIMIT_EXCEEDED;
@@ -596,13 +378,8 @@ static int __xuiCodeLayoutBuildVisibleLines(const xui_code_layout_desc_t* pDesc,
 			}
 			iVisualRow++;
 			if ( iWrapColumns <= 0 || tSegment.iEndOffset >= iLineEnd ) break;
-			iRet = __xuiCodeLayoutAdvanceSegment(pDesc->pDocument, iLineEnd,
-				iTabColumns, iWrapColumns, &tSegment, &tNextSegment);
-			if ( iRet != XUI_OK ) {
-				xrtFree(pVisible);
-				return iRet;
-			}
-			tSegment = tNextSegment;
+			__xuiCodeLayoutNextSegment(pDesc->pDocument, iLineEnd,
+				iTabColumns, iWrapColumns, &tSegment);
 		}
 	}
 	iTotalRows = iVisualRow;
@@ -691,189 +468,91 @@ XUI_API int xuiCodeLayoutSnapshotGetLines(const struct xui_code_layout_snapshot_
 
 XUI_API int xuiCodeLayoutHitTest(const xui_code_layout_desc_t* pDesc, float fX, float fY, xui_code_hit_t* pHit)
 {
-	int* pVisible;
-	int iVisibleCount;
-	int iIndex;
-	int iLine = 0;
-	int iColumn;
-	int iOffset;
-	int iRet;
-	float fLineHeight;
-	float fCharWidth;
-	int iTabColumns;
-	int iWrapColumns;
-	int iSegmentVisual;
-	double fSegmentVisual;
-	double fRow;
-	__xui_code_layout_segment_t tSegment;
-	xui_rect_t tTextRect;
-	xui_rect_t tLineRect;
+	if ( pHit == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	memset(pHit, 0, sizeof(*pHit));
+	pHit->iSize = sizeof(*pHit);
+	if ( !__xuiCodeLayoutGeometryValid(pDesc) || !pDesc->pDocument ||
+	     !isfinite((double)fX) || !isfinite((double)fY) ) return XUI_ERROR_INVALID_ARGUMENT;
 
-	if ( pHit != NULL ) {
-		memset(pHit, 0, sizeof(*pHit));
-		pHit->iSize = sizeof(*pHit);
-	}
-	if ( (pDesc == NULL) || (pDesc->pDocument == NULL) || (pHit == NULL) ||
-	     !__xuiCodeLayoutGeometryValid(pDesc) ||
-	     !isfinite((double)fX) || !isfinite((double)fY) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	memset(&tSegment, 0, sizeof(tSegment));
-	fLineHeight = __xuiCodeLayoutMetric(pDesc->fLineHeight, 18.0f);
-	fCharWidth = __xuiCodeLayoutMetric(pDesc->fCharWidth, 8.0f);
-	iTabColumns = __xuiCodeLayoutTabColumns(pDesc);
-	iRet = __xuiCodeLayoutVisibleLines(pDesc, &pVisible, &iVisibleCount);
+	xui_rect_t tTextRect, tLineRect;
+	int iRet = __xuiCodeLayoutTextRect(pDesc, &tTextRect);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiCodeLayoutTextRect(pDesc, &tTextRect);
-	if ( iRet != XUI_OK ) {
-		xrtFree(pVisible);
-		return iRet;
-	}
-	iWrapColumns = __xuiCodeLayoutWrapColumns(pDesc, &tTextRect);
-	fRow = ((double)fY - pDesc->tViewportRect.fY + pDesc->fScrollY) / fLineHeight;
-	if ( fRow <= 0.0 ) iIndex = 0;
-	else if ( fRow >= (double)INT_MAX ) iIndex = INT_MAX;
-	else iIndex = (int)fRow;
-	iRet = __xuiCodeLayoutVisualRow(pDesc, pVisible, iVisibleCount, iWrapColumns,
-		iIndex, &iLine, NULL, &tSegment, &iIndex, NULL);
-	if ( iRet != XUI_OK ) {
-		xrtFree(pVisible);
-		return iRet;
-	}
-	fSegmentVisual = ((double)fX - (double)tTextRect.fX +
-		(pDesc->bWordWrap ? 0.0 : (double)pDesc->fScrollX)) /
-		(double)fCharWidth + 0.5;
-	if ( fSegmentVisual <= 0.0 ) iSegmentVisual = 0;
-	else if ( fSegmentVisual >= (double)(INT_MAX - tSegment.iStartVisual) ) {
-		iSegmentVisual = INT_MAX - tSegment.iStartVisual;
-	} else {
-		iSegmentVisual = (int)fSegmentVisual;
-	}
-	iColumn = __xuiCodeLayoutVisualToColumn(pDesc->pDocument, iLine,
-		tSegment.iStartVisual + iSegmentVisual, iTabColumns);
-	if ( iColumn < tSegment.iStartColumn ) iColumn = tSegment.iStartColumn;
-	if ( iColumn > tSegment.iEndColumn ) iColumn = tSegment.iEndColumn;
-	iRet = xuiCodeDocumentLineColumnToOffset(pDesc->pDocument, iLine, iColumn, &iOffset);
-	if ( iRet != XUI_OK ) {
-		xrtFree(pVisible);
-		return iRet;
-	}
-	iRet = xuiCodeInternalRectFromDouble(
-		(double)tTextRect.fX - (pDesc->bWordWrap ? 0.0 : (double)pDesc->fScrollX),
-		(double)pDesc->tViewportRect.fY + (double)iIndex * fLineHeight -
-			pDesc->fScrollY,
-		tTextRect.fW, fLineHeight, &tLineRect);
-	if ( iRet != XUI_OK ) {
-		xrtFree(pVisible);
-		return iRet;
+	int* pVisible;
+	int iCount, iLine;
+	iRet = __xuiCodeLayoutVisibleLines(pDesc, &pVisible, &iCount);
+	if ( iRet != XUI_OK ) return iRet;
+
+	/* Invert the same half-up pixel rounding used for the row rectangles.
+	 * A point on a shared edge belongs to the row below it. */
+	double fHeight = __xuiCodeLayoutMetric(pDesc->fLineHeight, 18.0f);
+	double fRow = ceil((floor((double)fY) - pDesc->tViewportRect.fY +
+		0.5 + pDesc->fScrollY) / fHeight) - 1.0;
+	int iRow = fRow <= 0.0 ? 0 : (fRow >= INT_MAX ? INT_MAX : (int)fRow);
+	__xui_code_layout_segment_t tSegment;
+	iRet = __xuiCodeLayoutLocate(pDesc, pVisible, iCount,
+		__xuiCodeLayoutWrapColumns(pDesc, &tTextRect), -1, 0, &iRow, &iLine, &tSegment);
+	xrtFree(pVisible);
+	if ( iRet != XUI_OK ) return iRet;
+
+	double fLeft = (double)tTextRect.fX - (pDesc->bWordWrap ? 0.0 : (double)pDesc->fScrollX);
+	iRet = xuiCodeInternalRectFromDouble(fLeft, (double)pDesc->tViewportRect.fY +
+		iRow * fHeight - pDesc->fScrollY, tTextRect.fW, fHeight, &tLineRect);
+	if ( iRet != XUI_OK ) return iRet;
+
+	int iTabs = __xuiCodeLayoutTabColumns(pDesc);
+	int iOffset = tSegment.iStartOffset;
+	int iColumn = tSegment.iStartColumn;
+	int iVisual = tSegment.iStartVisual;
+	double fVisual = iVisual + ((double)fX - fLeft) / __xuiCodeLayoutMetric(pDesc->fCharWidth, 8.0f);
+	while ( iOffset < tSegment.iEndOffset ) {
+		char ch;
+		int iNext = xuiInternalCodeDocumentNextGrapheme(pDesc->pDocument, iOffset, &ch);
+		int iNextVisual = __xuiCodeLayoutNextVisualColumn(iVisual, ch, iTabs);
+		if ( fVisual < ((double)iVisual + iNextVisual) * 0.5 ) break;
+		iOffset = iNext;
+		iVisual = iNextVisual;
+		iColumn++;
 	}
 	pHit->iPart = (fX < tTextRect.fX) ? 1 : 2;
 	pHit->iLine = iLine;
 	pHit->iColumn = iColumn;
 	pHit->iOffset = iOffset;
 	pHit->tLineRect = tLineRect;
-	xrtFree(pVisible);
 	return XUI_OK;
 }
 
 XUI_API int xuiCodeLayoutGetCaretRect(const xui_code_layout_desc_t* pDesc, int iLine, int iColumn, xui_rect_t* pRect)
 {
-	int* pVisible;
-	int iVisibleCount;
-	int iIndex;
-	int iRet;
-	float fLineHeight;
-	float fCharWidth;
-	int iVisualColumn;
-	int iTabColumns;
-	int iWrapColumns;
-	int iSegmentCount;
-	int iLineEnd;
-	int iTargetOffset;
-	int iVisualRow;
-	int iVisibleLine;
-	int i;
-	__xui_code_layout_segment_t tSegment;
-	__xui_code_layout_segment_t tNextSegment;
-	xui_rect_t tTextRect;
-
-	if ( (pDesc == NULL) || (pDesc->pDocument == NULL) || (pRect == NULL) ||
-	     !__xuiCodeLayoutGeometryValid(pDesc) ) {
+	if ( !pRect || !__xuiCodeLayoutGeometryValid(pDesc) || !pDesc->pDocument )
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
 	memset(pRect, 0, sizeof(*pRect));
-	iRet = __xuiCodeLayoutVisibleLines(pDesc, &pVisible, &iVisibleCount);
+	xui_rect_t tTextRect;
+	int iRet = __xuiCodeLayoutTextRect(pDesc, &tTextRect);
 	if ( iRet != XUI_OK ) return iRet;
-	iIndex = __xuiCodeLayoutFindVisibleIndex(pVisible, iVisibleCount, iLine);
-	if ( iIndex < 0 ) {
-		xrtFree(pVisible);
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
+	int* pVisible;
+	int iCount, iRow;
+	iRet = __xuiCodeLayoutVisibleLines(pDesc, &pVisible, &iCount);
+	if ( iRet != XUI_OK ) return iRet;
+
+	int iIndex = __xuiCodeLayoutFindVisibleIndex(pVisible, iCount, iLine);
 	if ( iColumn < 0 ) iColumn = 0;
-	fLineHeight = __xuiCodeLayoutMetric(pDesc->fLineHeight, 18.0f);
-	fCharWidth = __xuiCodeLayoutMetric(pDesc->fCharWidth, 8.0f);
-	iTabColumns = __xuiCodeLayoutTabColumns(pDesc);
-	iVisualColumn = __xuiCodeLayoutColumnToVisual(pDesc->pDocument, iLine, iColumn, iTabColumns);
-	iRet = __xuiCodeLayoutTextRect(pDesc, &tTextRect);
-	if ( iRet != XUI_OK ) {
-		xrtFree(pVisible);
-		return iRet;
-	}
-	iWrapColumns = __xuiCodeLayoutWrapColumns(pDesc, &tTextRect);
-	iRet = xuiCodeDocumentLineColumnToOffset(pDesc->pDocument, iLine, iColumn,
-		&iTargetOffset);
-	if ( iRet != XUI_OK ) {
-		xrtFree(pVisible);
-		return iRet;
-	}
-	if ( iWrapColumns <= 0 ) {
-		iVisualRow = iIndex;
-	} else {
-		iVisualRow = 0;
-		for ( i = 0; i < iIndex; i++ ) {
-			iVisibleLine = __xuiCodeLayoutVisibleLineAt(pVisible, iVisibleCount, i);
-			if ( iVisibleLine < 0 ) {
-				xrtFree(pVisible);
-				return XUI_ERROR_RESOURCE_FAILED;
-			}
-			iRet = __xuiCodeLayoutGetSegment(pDesc->pDocument, iVisibleLine,
-				iTabColumns, iWrapColumns, -1, NULL, &iSegmentCount);
-			if ( iRet != XUI_OK || iVisualRow > INT_MAX - iSegmentCount ) {
-				xrtFree(pVisible);
-				return (iRet != XUI_OK) ? iRet : XUI_ERROR_RESOURCE_FAILED;
-			}
-			iVisualRow += iSegmentCount;
-		}
-	}
-	iRet = __xuiCodeLayoutFirstSegment(pDesc->pDocument, iLine, iTabColumns,
-		iWrapColumns, &tSegment, &iLineEnd);
-	if ( iRet != XUI_OK ) {
-		xrtFree(pVisible);
-		return iRet;
-	}
-	while ( iTargetOffset >= tSegment.iEndOffset &&
-	        tSegment.iEndOffset < iLineEnd && iWrapColumns > 0 ) {
-		iRet = __xuiCodeLayoutAdvanceSegment(pDesc->pDocument, iLineEnd,
-			iTabColumns, iWrapColumns, &tSegment, &tNextSegment);
-		if ( iRet != XUI_OK ) {
-			xrtFree(pVisible);
-			return iRet;
-		}
-		tSegment = tNextSegment;
-		if ( iVisualRow == INT_MAX ) {
-			xrtFree(pVisible);
-			return XUI_ERROR_LIMIT_EXCEEDED;
-		}
-		iVisualRow++;
-	}
+	__xui_code_layout_segment_t tSegment;
+	iRet = iIndex < 0 ? XUI_ERROR_INVALID_ARGUMENT :
+		__xuiCodeLayoutLocate(pDesc, pVisible, iCount,
+			__xuiCodeLayoutWrapColumns(pDesc, &tTextRect), iIndex, iColumn, &iRow, &iLine, &tSegment);
 	xrtFree(pVisible);
+	if ( iRet != XUI_OK ) return iRet;
+
+	int iVisual = __xuiCodeLayoutMeasure(pDesc->pDocument, tSegment.iStartOffset,
+		tSegment.iEndOffset, tSegment.iStartVisual, iColumn - tSegment.iStartColumn,
+		__xuiCodeLayoutTabColumns(pDesc));
+	double fHeight = __xuiCodeLayoutMetric(pDesc->fLineHeight, 18.0f);
+	double fWidth = __xuiCodeLayoutMetric(pDesc->fCharWidth, 8.0f);
 	return xuiCodeInternalRectFromDouble(
-		(double)tTextRect.fX +
-			(double)(iVisualColumn - tSegment.iStartVisual) * fCharWidth -
+		(double)tTextRect.fX + (iVisual - tSegment.iStartVisual) * fWidth -
 			(pDesc->bWordWrap ? 0.0 : (double)pDesc->fScrollX),
-		(double)pDesc->tViewportRect.fY + (double)iVisualRow * fLineHeight -
-			pDesc->fScrollY,
-		1.0, fLineHeight, pRect);
+		(double)pDesc->tViewportRect.fY + iRow * fHeight - pDesc->fScrollY,
+		1.0, fHeight, pRect);
 }
 
 #endif

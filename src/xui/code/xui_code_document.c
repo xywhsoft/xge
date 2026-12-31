@@ -314,9 +314,15 @@ static void __xuiCodeDocumentUpdateDirty(xui_code_document pDocument)
 		(pDocument->iState != pDocument->iSavedState);
 }
 
-static int __xuiCodeDocumentUtf8Next(xui_code_document pDocument, int iOffset)
+int xuiInternalCodeDocumentNextGrapheme(xui_code_document pDocument, int iOffset, char* pFirst)
 {
-	if ( pDocument == NULL ) return 0;
+	unsigned char c = __xuiCodeDocumentByteAt(pDocument, iOffset);
+	if ( pFirst ) *pFirst = (char)c;
+	if ( iOffset >= pDocument->iLength ) return pDocument->iLength;
+	/* An ASCII pair always breaks except CRLF. Read across the gap, since a
+	 * non-ASCII combining mark can belong to the preceding ASCII base. */
+	if ( c < 0x80 && c != '\r' && __xuiCodeDocumentByteAt(pDocument, iOffset + 1) < 0x80 )
+		return iOffset + 1;
 	return xuiInternalTextGraphemeNextRead(__xuiCodeDocumentUnicodeRead,
 		pDocument, pDocument->iLength, iOffset);
 }
@@ -1458,7 +1464,7 @@ int xuiInternalCodeDocumentClampOffset(xui_code_document pDocument,
 	if ( iOffset > pDocument->iLength ) iOffset = pDocument->iLength;
 	iValue = __xuiCodeDocumentClampOffset(pDocument, iOffset);
 	if ( bForward && iValue < iOffset ) {
-		iValue = __xuiCodeDocumentUtf8Next(pDocument, iValue);
+		iValue = xuiInternalCodeDocumentNextGrapheme(pDocument, iValue, NULL);
 	}
 	if ( iValue < 0 || iValue > pDocument->iLength ) {
 		return XUI_ERROR_INVALID_STATE;
@@ -1508,9 +1514,9 @@ XUI_API int xuiCodeDocumentOffsetToLineColumn(xui_code_document pDocument, int i
 	if ( pColumn != NULL ) {
 		iColumn = 0;
 		iPos = __xuiCodeDocumentLineField(pDocument, iLine, 0);
-		while ( iPos < iOffset &&
-		        iPos < __xuiCodeDocumentLineField(pDocument, iLine, 2) ) {
-			iPos = __xuiCodeDocumentUtf8Next(pDocument, iPos);
+		int iEnd = __xuiCodeDocumentLineField(pDocument, iLine, 2);
+		while ( iPos < iOffset && iPos < iEnd ) {
+			iPos = xuiInternalCodeDocumentNextGrapheme(pDocument, iPos, NULL);
 			iColumn++;
 		}
 		*pColumn = iColumn;
@@ -1528,9 +1534,9 @@ XUI_API int xuiCodeDocumentLineColumnToOffset(xui_code_document pDocument, int i
 	}
 	if ( iColumn < 0 ) iColumn = 0;
 	iOffset = __xuiCodeDocumentLineField(pDocument, iLine, 0);
-	for ( i = 0; i < iColumn &&
-	     iOffset < __xuiCodeDocumentLineField(pDocument, iLine, 2); i++ ) {
-		iOffset = __xuiCodeDocumentUtf8Next(pDocument, iOffset);
+	int iEnd = __xuiCodeDocumentLineField(pDocument, iLine, 2);
+	for ( i = 0; i < iColumn && iOffset < iEnd; i++ ) {
+		iOffset = xuiInternalCodeDocumentNextGrapheme(pDocument, iOffset, NULL);
 	}
 	iOffset = __xuiCodeDocumentClampOffset(pDocument, iOffset);
 	if ( pOffset != NULL ) *pOffset = iOffset;

@@ -224,6 +224,50 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_ERROR_LIMIT_EXCEEDED,
 		"overflowing content metric rejected");
 
+	/* Fractional metrics must use the same half-open pixel rows for paint and hits. */
+	tDesc.fMarginWidth = 0;
+	tDesc.fLineHeight = 10.25f;
+	tDesc.fCharWidth = 8;
+	tDesc.tViewportRect = (xui_rect_t){-7, -3, 64, 31};
+	tDesc.iTabColumns = 4;
+	for ( int wrap = 0; wrap <= 1; ++wrap ) {
+		tDesc.bWordWrap = wrap;
+		XUI_TEST_CHECK(xuiCodeDocumentSetText(pDocument, wrap ?
+			"0123456789abcdefghijklmnopqrstuv" : "01234567\n89abcdef\nghijklmn\nopqrstuv") == XUI_OK,
+			"four visual rows");
+		for ( int step = 0; step <= 42; ++step ) {
+			tDesc.fScrollY = step * .25f;
+			iRet = xuiCodeLayoutBuildVisibleLines(&tDesc, arrLines, 8, &iCount, &tContent, NULL);
+			XUI_TEST_CHECK(iRet == XUI_OK && iCount >= 3 && iCount <= 4, "fractional row count");
+			for ( int j = 0; j < iCount; ++j ) {
+				xui_rect_t row = arrLines[j].tRect;
+				XUI_TEST_CHECK(row.fY < 28 && row.fY + row.fH > -3 &&
+					(!j || arrLines[j - 1].tRect.fY + arrLines[j - 1].tRect.fH == row.fY),
+					"only intersecting pixels are reported");
+				for ( int edge = 0; edge <= 1; ++edge ) {
+					float y = edge ? row.fY + row.fH - .25f : row.fY;
+					XUI_TEST_CHECK(xuiCodeLayoutHitTest(&tDesc, -7, y, &tHit) == XUI_OK &&
+						tHit.iOffset == arrLines[j].iStartOffset && tHit.tLineRect.fY == row.fY &&
+						xuiCodeLayoutGetCaretRect(&tDesc, tHit.iLine, tHit.iColumn, &tCaret) == XUI_OK &&
+						tCaret.fY == row.fY && tCaret.fH == row.fH, "hit and caret share both row edges");
+				}
+			}
+		}
+	}
+	tDesc.bWordWrap = 0;
+	tDesc.fScrollY = 0;
+	tDesc.fScrollX = .25f;
+	XUI_TEST_CHECK(xuiCodeDocumentSetText(pDocument, "\tx") == XUI_OK &&
+		xuiCodeLayoutHitTest(&tDesc, 8.5f, 0, &tHit) == XUI_OK && tHit.iColumn == 0 &&
+		xuiCodeLayoutHitTest(&tDesc, 9.0f, 0, &tHit) == XUI_OK && tHit.iColumn == 1,
+		"tab uses its actual midpoint without rounding to a cell first");
+	/* Insert the base separately so the document gap splits a grapheme. */
+	XUI_TEST_CHECK(xuiCodeDocumentSetText(pDocument, "\xCC\x81\tz") == XUI_OK &&
+		xuiCodeDocumentReplace(pDocument, 0, 0, "a") == XUI_OK &&
+		xuiCodeLayoutHitTest(&tDesc, 1, 0, &tHit) == XUI_OK && tHit.iColumn == 1 && tHit.iOffset == 3 &&
+		xuiCodeLayoutGetCaretRect(&tDesc, 0, 1, &tCaret) == XUI_OK && tCaret.fX == 1,
+		"edited grapheme spans the gap");
+
 cleanup:
 	xuiCodeDocumentDestroy(pDocument);
 	if ( iFailed ) return 1;
