@@ -29,9 +29,8 @@ typedef struct xui_scroll_frame_data_t {
 	int iWheelAxis;
 	int iCornerMode;
 	int bContentDragEnabled;
-	int bDraggingContent;
-	uint64_t iDragPointerId;
-	int iDragPointerType;
+	uint32_t iDragFocusGeneration;
+	xui_pointer_owner_t tDrag;
 	int bShowH;
 	int bShowV;
 	int bShowCorner;
@@ -205,38 +204,16 @@ static void __xuiScrollFramePublishModel(xui_widget pWidget, xui_scroll_frame_da
 	pData->iModelRevision++;
 }
 
-static int __xuiScrollFramePointerMatches(const xui_scroll_frame_data_t* pData,
-	const xui_event_t* pEvent)
+static void __xuiScrollFrameCancelContentDrag(xui_widget pWidget, xui_scroll_frame_data_t* pData)
 {
-	return pData != NULL && pEvent != NULL && pData->bDraggingContent &&
-	       pData->iDragPointerId == pEvent->iPointerId &&
-	       pData->iDragPointerType == pEvent->iPointerType;
-}
-
-static void __xuiScrollFrameCancelContentDrag(xui_widget pWidget,
-	xui_scroll_frame_data_t* pData, int bReleaseCapture)
-{
-	xui_context pContext;
-	uint64_t iPointerId;
-	int iPointerType;
-
-	if ( pWidget == NULL || pData == NULL || !pData->bDraggingContent ) return;
-	pContext = xuiWidgetGetContext(pWidget);
-	iPointerId = pData->iDragPointerId;
-	iPointerType = pData->iDragPointerType;
-	pData->bDraggingContent = 0;
-	pData->iDragPointerId = 0;
-	pData->iDragPointerType = XUI_POINTER_TYPE_MOUSE;
-	if ( bReleaseCapture && xuiInternalContextIsValid(pContext) &&
-	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pWidget ) {
-		(void)xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pWidget);
-	}
+	if ( pData && pData->tDrag.bActive )
+		(void)xuiInternalPointerOwnerCancel(xuiWidgetGetContext(pWidget), pWidget, &pData->tDrag);
 }
 
 static void __xuiScrollFrameCancelAction(xui_widget pWidget, void* pUser)
 {
 	(void)pUser;
-	__xuiScrollFrameCancelContentDrag(pWidget, __xuiScrollFrameGetData(pWidget), 1);
+	__xuiScrollFrameCancelContentDrag(pWidget, __xuiScrollFrameGetData(pWidget));
 }
 
 static int __xuiScrollFramePointInRect(xui_rect_t tRect, float fX, float fY)
@@ -574,7 +551,7 @@ static int __xuiScrollFrameApplyOffset(xui_widget pWidget, xui_scroll_frame_data
 		__xuiScrollFramePublishModel(pWidget, pData, pModel);
 		__xuiScrollFrameSetPendingOffset(pData, tPendingOffset);
 		if ( iAction == XUI_SCROLL_FRAME_OFFSET_NOTIFY ) __xuiScrollFrameNotify(pWidget, pData);
-		if ( iAction == XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG ) __xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+		if ( iAction == XUI_SCROLL_FRAME_OFFSET_CANCEL_DRAG ) __xuiScrollFrameCancelContentDrag(pWidget, pData);
 	}
 	xuiInternalOperationLeave(pContext);
 	return iRet;
@@ -807,7 +784,6 @@ static int __xuiScrollFrameLayoutComplete(xui_widget pWidget, xui_rect_t tConten
 static int __xuiScrollFrameEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	xui_scroll_frame_data_t* pData;
-	xui_rect_t tViewportWorld;
 	float fDX;
 	float fDY;
 	float fOldX;
@@ -828,17 +804,15 @@ static int __xuiScrollFrameEvent(xui_widget pWidget, const xui_event_t* pEvent, 
 	     (pEvent->iType != XUI_EVENT_POINTER_CAPTURE_LOST) ) {
 		return XUI_OK;
 	}
-	tViewportWorld = xuiWidgetGetWorldRect(pData->pViewport);
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_WHEEL:
-		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-		     !xuiWidgetGetEffectiveVisible(pWidget) ) {
+		if ( !xuiSliderCommonCanInteract(pWidget) ) {
 			return XUI_OK;
 		}
 		if ( pEvent->pTarget == pData->pHBar || pEvent->pTarget == pData->pVBar ) {
 			if ( !xuiWidgetGetEffectiveEnabled(pEvent->pTarget) ||
 			     !xuiWidgetGetEffectiveVisible(pEvent->pTarget) ) return XUI_OK;
-		} else if ( !__xuiScrollFramePointInRect(tViewportWorld, pEvent->fX, pEvent->fY) ) {
+		} else if ( !__xuiScrollFramePointInRect(xuiWidgetGetWorldRect(pData->pViewport), pEvent->fX, pEvent->fY) ) {
 			return XUI_OK;
 		}
 		fDX = 0.0f;
@@ -875,96 +849,64 @@ static int __xuiScrollFrameEvent(xui_widget pWidget, const xui_event_t* pEvent, 
 		}
 		return XUI_OK;
 	case XUI_EVENT_POINTER_DOWN:
-		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-		     !xuiWidgetGetEffectiveVisible(pWidget) ||
+		if ( !xuiSliderCommonCanInteract(pWidget) ||
 		     !pData->bContentDragEnabled || (pEvent->iButton != XUI_POINTER_BUTTON_LEFT) ||
-		     !__xuiScrollFramePointInRect(tViewportWorld, pEvent->fX, pEvent->fY) ) {
+		     !__xuiScrollFramePointInRect(xuiWidgetGetWorldRect(pData->pViewport), pEvent->fX, pEvent->fY) ) {
 			return XUI_OK;
 		}
-		if ( pData->bDraggingContent ) {
-			return __xuiScrollFramePointerMatches(pData, pEvent) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
-		}
-		iRet = xuiSetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,
-			pEvent->iPointerType, pWidget);
+		if ( pData->tDrag.bActive )
+			return xuiInternalPointerOwnerMatches(&pData->tDrag, pEvent) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+		iRet = xuiInternalPointerOwnerBegin(pWidget->pContext, pWidget, pEvent, &pData->tDrag);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiScrollFrameDataAlive(pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-		     !xuiWidgetGetEffectiveVisible(pWidget) ||
-		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,
-		      pEvent->iPointerType) != pWidget ) {
-			if ( xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,
-			     pEvent->iPointerType) == pWidget ) {
-				(void)xuiReleasePointerCaptureEx(xuiWidgetGetContext(pWidget),
-					pEvent->iPointerId, pEvent->iPointerType, pWidget);
-			}
+		if ( !pData->bContentDragEnabled || !xuiSliderCommonCanInteract(pWidget) ||
+		     xuiGetPointerCaptureEx(pWidget->pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
+			__xuiScrollFrameCancelContentDrag(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		pData->bDraggingContent = 1;
-		pData->iDragPointerId = pEvent->iPointerId;
-		pData->iDragPointerType = pEvent->iPointerType;
+		pData->iDragFocusGeneration = pWidget->pContext->iFocusGeneration;
 		pData->fDragX = pEvent->fX;
 		pData->fDragY = pEvent->fY;
 		pData->fDragOffsetX = pData->tModel.fScrollX;
 		pData->fDragOffsetY = pData->tModel.fScrollY;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_MOVE:
-		if ( !__xuiScrollFramePointerMatches(pData, pEvent) ) {
-			return XUI_OK;
+	case XUI_EVENT_POINTER_UP: {
+		bool bUp = pEvent->iType == XUI_EVENT_POINTER_UP;
+		if ( (bUp && pEvent->iButton != XUI_POINTER_BUTTON_LEFT) ||
+		     !xuiInternalPointerOwnerMatches(&pData->tDrag, pEvent) ) return XUI_OK;
+		if ( xuiGetPointerCaptureEx(pWidget->pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget ) {
+			pData->tDrag.bActive = 0;
+			return bUp ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 		}
-		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-		     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-			__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,
-		     pEvent->iPointerType) != pWidget ) {
-			__xuiScrollFrameCancelContentDrag(pWidget, pData, 0);
-			return XUI_OK;
-		}
-		fDX = pData->fDragX - pEvent->fX;
-		fDY = pData->fDragY - pEvent->fY;
-		iRet = __xuiScrollFrameSetOffsetDelta(pWidget, pData,
-			pData->fDragOffsetX, pData->fDragOffsetY,
-			(double)fDX, (double)fDY, XUI_SCROLL_FRAME_OFFSET_NOTIFY);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_EVENT_POINTER_UP:
-		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ||
-		     !__xuiScrollFramePointerMatches(pData, pEvent) ) {
-			return XUI_OK;
-		}
-		if ( xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,
-		     pEvent->iPointerType) == pWidget &&
-		     xuiWidgetGetEffectiveEnabled(pWidget) &&
-		     xuiWidgetGetEffectiveVisible(pWidget) ) {
+		if ( xuiSliderCommonCanInteract(pWidget) && !xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			fDX = pData->fDragX - pEvent->fX;
 			fDY = pData->fDragY - pEvent->fY;
 			iRet = __xuiScrollFrameSetOffsetDelta(pWidget, pData,
 				pData->fDragOffsetX, pData->fDragOffsetY,
 				(double)fDX, (double)fDY, XUI_SCROLL_FRAME_OFFSET_NOTIFY);
-			if ( iRet != XUI_OK ) {
-				__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
-				return iRet;
-			}
-			if ( !__xuiScrollFrameDataAlive(pWidget, pData) ) {
-				return XUI_EVENT_DISPATCH_STOP;
-			}
+			if ( bUp && __xuiScrollFrameDataAlive(pWidget, pData) &&
+			     xuiInternalPointerOwnerMatches(&pData->tDrag, pEvent) )
+				__xuiScrollFrameCancelContentDrag(pWidget, pData);
+			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
-		__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+		__xuiScrollFrameCancelContentDrag(pWidget, pData);
 		return XUI_EVENT_DISPATCH_STOP;
+	}
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( __xuiScrollFramePointerMatches(pData, pEvent) ) {
-			__xuiScrollFrameCancelContentDrag(pWidget, pData, 0);
-		}
+		/* A previous loss may be queued behind a new capture of the same pointer. */
+		if ( xuiInternalPointerOwnerMatches(&pData->tDrag, pEvent) &&
+		     xuiGetPointerCaptureEx(pWidget->pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget )
+			pData->tDrag.bActive = 0;
 		return XUI_OK;
 	case XUI_EVENT_BLUR:
-		__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+		if ( pEvent->pTarget == pWidget && pData->iDragFocusGeneration != pWidget->pContext->iFocusGeneration )
+			__xuiScrollFrameCancelContentDrag(pWidget, pData);
 		return XUI_OK;
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
-		if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
-		     !xuiWidgetGetEffectiveVisible(pWidget) ) {
-			__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+		if ( !xuiSliderCommonCanInteract(pWidget) ) {
+			__xuiScrollFrameCancelContentDrag(pWidget, pData);
 		}
 		return XUI_OK;
 	default:
@@ -1004,17 +946,13 @@ static void __xuiScrollFrameDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 
 static int __xuiScrollFrameInitEvents(xui_widget pWidget)
 {
-	int iRet;
-
-	iRet = xuiWidgetSetCancelAction(pWidget, __xuiScrollFrameCancelAction, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_WHEEL, __xuiScrollFrameEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiScrollFrameEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiScrollFrameEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_UP, __xuiScrollFrameEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiScrollFrameEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiScrollFrameEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_ENABLED_CHANGED, __xuiScrollFrameEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_VISIBLE_CHANGED, __xuiScrollFrameEvent, NULL);
+	static const int arrEvents[] = {
+		XUI_EVENT_POINTER_WHEEL, XUI_EVENT_POINTER_DOWN, XUI_EVENT_POINTER_MOVE, XUI_EVENT_POINTER_UP,
+		XUI_EVENT_POINTER_CAPTURE_LOST, XUI_EVENT_BLUR, XUI_EVENT_ENABLED_CHANGED, XUI_EVENT_VISIBLE_CHANGED
+	};
+	int iRet = xuiWidgetSetCancelAction(pWidget, __xuiScrollFrameCancelAction, NULL);
+	for ( size_t i = 0; iRet == XUI_OK && i < sizeof(arrEvents) / sizeof(*arrEvents); ++i )
+		iRet = xuiWidgetSetEventHandler(pWidget, arrEvents[i], __xuiScrollFrameEvent, NULL);
 	return iRet;
 }
 
@@ -1159,7 +1097,7 @@ static void __xuiScrollFrameDestroy(xui_widget pWidget, void* pTypeData, void* p
 	(void)pUser;
 	pData = (xui_scroll_frame_data_t*)pTypeData;
 	if ( pData != NULL ) {
-		__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+		__xuiScrollFrameCancelContentDrag(pWidget, pData);
 		memset(pData, 0, sizeof(*pData));
 	}
 }
@@ -1310,7 +1248,7 @@ XUI_API int xuiScrollFrameSetContentSize(xui_widget pWidget, float fWidth, float
 	if ( iRet == XUI_OK ) {
 		if ( __xuiScrollFrameDataAlive(pWidget, pData) ) {
 			__xuiScrollFramePublishModel(pWidget, pData, &tModel);
-			__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+			__xuiScrollFrameCancelContentDrag(pWidget, pData);
 		} else {
 			iRet = XUI_ERROR_INVALID_STATE;
 		}
@@ -1338,7 +1276,7 @@ XUI_API int xuiScrollFrameSetViewportHint(xui_widget pWidget, float fWidth, floa
 	if ( pData->fViewportWidth == fWidth && pData->fViewportHeight == fHeight ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+	__xuiScrollFrameCancelContentDrag(pWidget, pData);
 	pData->fViewportWidth = fWidth;
 	pData->fViewportHeight = fHeight;
 	return XUI_OK;
@@ -1400,7 +1338,7 @@ XUI_API int xuiScrollFrameSetScrollbarPolicy(xui_widget pWidget, int iPolicyX, i
 	if ( pData->iPolicyX == iPolicyX && pData->iPolicyY == iPolicyY ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+	__xuiScrollFrameCancelContentDrag(pWidget, pData);
 	pData->iPolicyX = iPolicyX;
 	pData->iPolicyY = iPolicyY;
 	return XUI_OK;
@@ -1440,7 +1378,7 @@ XUI_API int xuiScrollFrameSetScrollbarMode(xui_widget pWidget, int iMode)
 		(void)__xuiScrollFrameApplyBarStyle(pData);
 		return iRet;
 	}
-	__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+	__xuiScrollFrameCancelContentDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -1505,7 +1443,7 @@ XUI_API int xuiScrollFrameSetContentDragEnabled(xui_widget pWidget, int bEnabled
 	bValue = bEnabled ? 1 : 0;
 	if ( pData->bContentDragEnabled == bValue ) return XUI_OK;
 	pData->bContentDragEnabled = bValue;
-	if ( !bValue ) __xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+	if ( !bValue ) __xuiScrollFrameCancelContentDrag(pWidget, pData);
 	return XUI_OK;
 }
 
@@ -1523,7 +1461,7 @@ XUI_API int xuiScrollFrameSetCornerMode(xui_widget pWidget, int iMode)
 	if ( pData->iCornerMode == iMode ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+	__xuiScrollFrameCancelContentDrag(pWidget, pData);
 	pData->iCornerMode = iMode;
 	return XUI_OK;
 }
@@ -1567,7 +1505,7 @@ XUI_API int xuiScrollFrameSetMetrics(xui_widget pWidget, float fScrollbarSize, f
 		(void)__xuiScrollFrameApplyBarStyle(pData);
 		return iRet;
 	}
-	__xuiScrollFrameCancelContentDrag(pWidget, pData, 1);
+	__xuiScrollFrameCancelContentDrag(pWidget, pData);
 	return XUI_OK;
 }
 

@@ -325,6 +325,64 @@ static void bar_paint(void)
     xuiDestroy(c);
 }
 
+static void scroll_gestures(void)
+{
+    const int touch = XUI_POINTER_TYPE_TOUCH, left = XUI_POINTER_BUTTON_LEFT;
+    xui_test_recorder_t p;
+    xui_context c = NULL;
+    xui_widget root = NULL, frame = NULL;
+    xui_scroll_frame_desc_t desc = {.iSize = sizeof(desc), .fContentWidth = 600, .fContentHeight = 600,
+        .bContentDragEnabled = 1};
+    test_context(&p, &c, &root);
+    CHECK(xuiScrollFrameCreate(c, &frame, &desc) == XUI_OK && xuiWidgetAddChild(root, frame) == XUI_OK);
+    CHECK(xuiWidgetSetRect(frame, (xui_rect_t){0, 0, 200, 200}) == XUI_OK && xuiLayout(c) == XUI_OK);
+    xui_widget h = xuiScrollFrameGetHScrollBarWidget(frame), v = xuiScrollFrameGetVScrollBarWidget(frame);
+    int x = xuiWidgetGetWorldRect(v).fX + 3, y = xuiWidgetGetWorldRect(h).fY + 3;
+    CHECK(xuiInputPointerDownEx(c, 1, touch, 15, y, left, left) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiInputPointerDownEx(c, 2, touch, x, 15, left, left) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiGetFocusWidget(c) == h && xuiGetPointerCaptureEx(c, 1, touch) == h && xuiGetPointerCaptureEx(c, 2, touch) == v);
+    CHECK(xuiInputPointerMoveEx(c, 1, touch, 35, y, 0) == XUI_OK && xuiInputPointerMoveEx(c, 2, touch, x, 55, 0) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiScrollBarGetValue(h) > 0 && xuiScrollBarGetValue(v) > xuiScrollBarGetValue(h));
+    CHECK(xuiScrollFrameGetChangeCount(frame) == 2);
+    CHECK(xuiInputPointerCancelEx(c, 2, touch) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiGetPointerCaptureEx(c, 1, touch) == h && !xuiGetPointerCaptureEx(c, 2, touch));
+    CHECK(xuiInputPointerUpEx(c, 1, touch, 35, y, left, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiScrollFrameSetOffset(frame, 0, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+
+    /* A queued capture loss from a canceled drag precedes the move of its replacement. */
+    xui_event_t e = {.iSize = sizeof(e), .iType = XUI_EVENT_POINTER_DOWN, .pTarget = frame,
+        .iPointerType = XUI_POINTER_TYPE_MOUSE, .iButton = left, .iButtons = left, .fX = 90, .fY = 90};
+    CHECK(xuiDispatchEvent(c, &e) == XUI_OK && xuiGetPointerCapture(c) == frame);
+    CHECK(xuiScrollFrameSetContentDragEnabled(frame, 0) == XUI_OK && !xuiGetPointerCapture(c));
+    CHECK(xuiScrollFrameSetContentDragEnabled(frame, 1) == XUI_OK && xuiDispatchEvent(c, &e) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK && xuiGetPointerCapture(c) == frame);
+    e.iType = XUI_EVENT_POINTER_MOVE;
+    e.fY = 70;
+    CHECK(xuiDispatchEvent(c, &e) == XUI_OK && xuiScrollBarGetValue(v) == 20);
+    e.iButtons = 0;
+    e.fY = 60;
+    CHECK(xuiDispatchEvent(c, &e) == XUI_OK && !xuiGetPointerCapture(c) && xuiScrollBarGetValue(v) == 20);
+
+    /* Ignore an older blur on a new grab, but honor a later focus round trip. */
+    CHECK(xuiSetFocusWidget(c, h) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    e.pTarget = h;
+    e.iType = XUI_EVENT_POINTER_DOWN;
+    e.iButtons = left;
+    e.fX = 15;
+    e.fY = y;
+    CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiSetFocusWidget(c, h) == XUI_OK);
+    CHECK(xuiDispatchEvent(c, &e) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK && xuiGetPointerCapture(c) == h);
+    CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiSetFocusWidget(c, h) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK && !xuiGetPointerCapture(c));
+    CHECK(xuiDispatchEvent(c, &e) == XUI_OK && xuiGetPointerCapture(c) == h);
+    e.iType = XUI_EVENT_POINTER_MOVE;
+    e.iButtons = 0;
+    e.fX = 85;
+    CHECK(xuiDispatchEvent(c, &e) == XUI_OK && !xuiGetPointerCapture(c) && xuiScrollBarGetValue(h) == 0);
+    xuiDestroy(c);
+}
+
 static void bar_interaction(void)
 {
     xui_test_recorder_t p;
@@ -595,6 +653,7 @@ int main(void)
     int odd, offset, metric;
     bar_paint();
     bar_interaction();
+    scroll_gestures();
     view_contract();
     for (odd = 0; odd <= 1; ++odd)
     for (offset = -17; offset <= 17; offset += 34) translation_keeps_layout(odd, offset);
