@@ -166,7 +166,8 @@ static int __xuiRangeSliderCacheRender(xui_widget, xui_draw_context, uint32_t, v
 
 static int __xuiRangeSliderSyncState(xui_widget pWidget, xui_range_slider_data_t* pData)
 {
-	return xuiSliderCommonSyncState(pWidget, pData->bPointerActive);
+	uint32_t state = xuiSliderCommonState(pWidget, pData->bPointerActive);
+	return xuiWidgetSetStateId(pWidget, state & XUI_WIDGET_STATE_ACTIVE ? XUI_WIDGET_STATE_ACTIVE : state);
 }
 
 typedef struct xui_range_slider_geometry_t {
@@ -260,6 +261,12 @@ static int __xuiRangeSliderSetActiveThumb(xui_widget pWidget,
 	if ( xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget )
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
 	return XUI_OK;
+}
+
+static int __xuiRangeSliderTabEntry(xui_widget widget, bool forward)
+{
+	return __xuiRangeSliderSetActiveThumb(widget, __xuiRangeSliderGetData(widget),
+		forward ? XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END);
 }
 
 static void __xuiRangeSliderNormalizeValues(float* pStart, float* pEnd, float fMin, float fMax, float fMinInterval, float fMaxInterval)
@@ -752,6 +759,18 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
+		/* Mark the outer edge so even coincident thumbs remain distinguishable. */
+		bool start = pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START;
+		xui_rect_t mark = xuiInternalInsetRect(start ? tStartKnob : tEndKnob, 2);
+		if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL && mark.fW > 2 ) {
+			if ( !start ) mark.fX += mark.fW - 2;
+			mark.fW = 2;
+		} else if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL && mark.fH > 2 ) {
+			if ( start ) mark.fY += mark.fH - 2;
+			mark.fH = 2;
+		}
+		iRet = __xuiRangeSliderDrawRectFill(pDraw, mark, paint.iFocus);
+		if ( iRet != XUI_OK ) return iRet;
 		tFocus = xuiInternalInsetRect(tContent, 1.0f);
 		iRet = xuiSliderCommonDrawRectStroke(pDraw, tFocus, 1.5f, paint.iFocus);
 		if ( iRet != XUI_OK ) return iRet;
@@ -989,7 +1008,12 @@ static int __xuiRangeSliderInit(xui_widget pWidget, void* pTypeData, const void*
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetSetTabStop(pWidget, 1);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalWidgetInitInputStates(pWidget);
+	/* Keep the keyboard marker visible when the pointer rests over the track. */
+	static const uint32_t states[] = {
+		0, XUI_WIDGET_STATE_HOVER, XUI_WIDGET_STATE_ACTIVE, XUI_WIDGET_STATE_FOCUS,
+		XUI_WIDGET_STATE_DISABLED, XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS
+	};
+	iRet = xuiInternalWidgetInitCacheStates(pWidget, states, (int)(sizeof(states) / sizeof(states[0])));
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiRangeSliderInitEvents(pWidget);
 	if ( iRet != XUI_OK ) return iRet;
@@ -1075,6 +1099,7 @@ XUI_API xui_widget_type xuiRangeSliderGetType(xui_context pContext)
 	if ( iRet != XUI_OK ) {
 		return NULL;
 	}
+	pType->onTabEntry = __xuiRangeSliderTabEntry;
 	__xuiRangeSliderRegisterStyleProperties(pContext, pType);
 	return pType;
 }

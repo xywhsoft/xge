@@ -3,10 +3,13 @@
 
 static xui_rect_t g_body;
 static int g_body_count;
+static xui_rect_t g_marker;
+#define FOCUS_MARK XUI_COLOR_RGBA(54, 17, 92, 255)
 #define TRACK_COLOR XUI_COLOR_RGBA(11, 22, 33, 255)
 
 static int draw_rect(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
 {
+	if (color == FOCUS_MARK) g_marker = rect;
 	if (color == TRACK_COLOR) { g_body = rect; g_body_count++; }
 	return XUI_OK;
 }
@@ -349,6 +352,50 @@ static void check_value_paint(pixel_fixture_t* f, xui_widget w, int range)
 	PIXEL_CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiUpdate(c, 0) == XUI_OK);
 }
 
+static void check_range_focus(pixel_fixture_t* f, xui_widget slider, xui_widget range)
+{
+	xui_context c = f->context;
+	PIXEL_CHECK(xuiRangeSliderSetColors(range, 0, 0, XUI_COLOR_WHITE, FOCUS_MARK, 0) == XUI_OK);
+	PIXEL_CHECK(xuiRangeSliderSetValues(range, .5f, .5f) == XUI_OK);
+	int changes = xuiRangeSliderGetChangeCount(range);
+	for (int vertical = 0; vertical <= 1; ++vertical) {
+		PIXEL_CHECK(xuiRangeSliderSetOrientation(range, vertical ?
+			XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL) == XUI_OK);
+		PIXEL_CHECK(xuiWidgetSetRect(range, (xui_rect_t){300, 10, 80, 80}) == XUI_OK);
+		PIXEL_CHECK(xuiLayout(c) == XUI_OK);
+		PIXEL_CHECK(xuiInputPointerMove(c, vertical ? 340 : 500, 50, 0) == XUI_OK);
+		for (int reverse = 1; reverse >= 0; --reverse) {
+			uint32_t mods = reverse ? XUI_MOD_SHIFT : 0;
+			int first = reverse ? XUI_RANGE_SLIDER_THUMB_END : XUI_RANGE_SLIDER_THUMB_START;
+			/* Seed the opposite end. Tab entry must work before queued focus delivery. */
+			PIXEL_CHECK(xuiWidgetPerformAccessibleAction(range, reverse ? 2u : 3u,
+				XUI_ACCESSIBLE_ACTION_FOCUS, NULL) == XUI_OK);
+			PIXEL_CHECK(xuiSetFocusWidget(c, slider) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+			PIXEL_CHECK(xuiInputKeyDown(c, XUI_KEY_TAB, mods) == XUI_OK);
+			PIXEL_CHECK(xuiGetFocusWidget(c) == range && xuiRangeSliderGetActiveThumb(range) == first);
+			for (int i = 0; i < 2; ++i) {
+				xui_accessible_node_t node = {.iSize=sizeof(node)};
+				int start = i == reverse;
+				PIXEL_CHECK(xuiInputKeyUp(c, XUI_KEY_TAB, mods) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+				PIXEL_CHECK(xuiWidgetGetAccessibleNode(range, start ? 1 : 2, &node) == XUI_OK &&
+					(node.iState & XUI_ACCESSIBLE_STATE_FOCUSED));
+				g_marker = (xui_rect_t){0};
+				PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+				PIXEL_CHECK(xuiWidgetGetStateId(range) == (XUI_WIDGET_STATE_FOCUS |
+					(vertical ? XUI_WIDGET_STATE_HOVER : 0)));
+				xui_rect_t knob = xuiRangeSliderGetStartKnobRect(range);
+				PIXEL_CHECK(g_marker.fW && g_marker.fH && g_marker.fX >= knob.fX && g_marker.fY >= knob.fY &&
+					g_marker.fX + g_marker.fW <= knob.fX + knob.fW && g_marker.fY + g_marker.fH <= knob.fY + knob.fH);
+				PIXEL_CHECK(vertical ? (g_marker.fY > knob.fY + knob.fH / 2) == start :
+					(g_marker.fX < knob.fX + knob.fW / 2) == start);
+				PIXEL_CHECK(xuiInputKeyDown(c, XUI_KEY_TAB, mods) == XUI_OK);
+			}
+			PIXEL_CHECK(xuiInputKeyUp(c, XUI_KEY_TAB, mods) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+			PIXEL_CHECK(xuiGetFocusWidget(c) == slider && xuiRangeSliderGetChangeCount(range) == changes);
+		}
+	}
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -376,6 +423,7 @@ int main(void)
 	PIXEL_CHECK(xuiRangeSliderGetFillRect(range).fX == 12 && xuiRangeSliderGetFillRect(range).fW == 1);
 	check_value_paint(&f, slider, 0);
 	check_value_paint(&f, range, 1);
+	check_range_focus(&f, slider, range);
 	PIXEL_CHECK(xuiSliderSetColors(slider, TRACK_COLOR, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE) == XUI_OK);
 	for (vertical = 0; vertical <= 1; vertical++) {
 		check_compact_drag(&f, slider, 0, vertical);

@@ -771,6 +771,8 @@ struct xui_widget_type_t {
 	xui_widget_cursor_proc onQueryCursor;
 	/* Internal structural hook. Implementations must not mutate the widget tree. */
 	xui_internal_parent_changed_proc onParentChanged;
+	/* Select the first/last internal stop synchronously, before another key can arrive. */
+	int (*onTabEntry)(xui_widget, bool forward);
 	const xui_internal_accessibility_adapter_t* pAccessibleAdapter;
 	xui_layout_t tLayout;
 	xui_cache_policy_t tCachePolicy;

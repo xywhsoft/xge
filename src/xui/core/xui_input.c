@@ -2979,7 +2979,13 @@ static int __xuiFocusNextOperation(xui_context pContext, int iForward)
 	if ( pNext == NULL ) {
 		return XUI_OK;
 	}
-	return xuiSetFocusWidget(pContext, pNext);
+	int result = xuiSetFocusWidget(pContext, pNext);
+	if ( result != XUI_OK || xuiInternalContextDestroyPending(pContext) ||
+	     pContext->pFocusWidget != pNext || !xuiInternalWidgetIsValid(pNext) ) return result;
+	for ( xui_widget_type type = pNext->pType; type; type = type->pParent ) {
+		if ( type->onTabEntry ) return type->onTabEntry(pNext, iForward != 0);
+	}
+	return XUI_OK;
 }
 
 XUI_API int xuiFocusNext(xui_context pContext, int iForward)
