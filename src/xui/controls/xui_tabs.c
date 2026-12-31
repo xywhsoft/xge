@@ -555,51 +555,29 @@ static int __xuiTabsInvalidateAll(xui_widget pWidget, xui_tabs_data_t* pData, ui
 	return xuiWidgetInvalidate(pWidget, iFlags);
 }
 
-static int __xuiTabsSetHover(xui_widget pTabs, xui_tabs_data_t* pData, int iHover)
+static void __xuiTabsSetHover(xui_tabs_data_t* pData, int iHover, int bClose)
 {
-	int iOld;
-
-	if ( (pTabs == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( iHover >= pData->iPageCount ) {
-		iHover = -1;
-	}
-	iOld = pData->iHoverIndex;
-	if ( iOld == iHover ) {
-		return XUI_OK;
-	}
+	int iOld = pData->iHoverIndex;
+	int iClose = bClose ? iHover : -1;
+	if ( iOld == iHover && pData->iCloseHoverIndex == iClose ) return;
 	pData->iHoverIndex = iHover;
+	pData->iCloseHoverIndex = iClose;
 	__xuiTabsInvalidateButton(pData, iOld);
-	__xuiTabsInvalidateButton(pData, iHover);
-	return xuiWidgetInvalidate(pTabs, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iOld != iHover ) __xuiTabsInvalidateButton(pData, iHover);
 }
 
-static int __xuiTabsSetCloseHover(xui_widget pTabs, xui_tabs_data_t* pData, int iHover)
+/* An up can be queued before a transfer. Release can also dispatch drag-leave callbacks. */
+static int __xuiTabsEndPress(xui_widget pTabs, xui_tabs_data_t* pData, xui_widget pCapture,
+	const xui_event_t* pEvent, int* pActivate)
 {
-	int iOld;
-
-	if ( (pTabs == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( iHover >= pData->iPageCount ) {
-		iHover = -1;
-	}
-	iOld = pData->iCloseHoverIndex;
-	if ( iOld == iHover ) {
-		return XUI_OK;
-	}
-	pData->iCloseHoverIndex = iHover;
-	__xuiTabsInvalidateButton(pData, iOld);
-	__xuiTabsInvalidateButton(pData, iHover);
-	return xuiWidgetInvalidate(pTabs, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-}
-
-static int __xuiTabsLocalRectContains(xui_tabs_page_t* pPage, xui_rect_t tRootRect, float fX, float fY)
-{
-	tRootRect.fX -= pPage->tTabRect.fX;
-	tRootRect.fY -= pPage->tTabRect.fY;
-	return __xuiTabsRectContains(tRootRect, fX, fY);
+	xui_context pContext = xuiWidgetGetContext(pTabs);
+	int bOwned = xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pCapture;
+	int iRet = xuiInternalPointerOwnerEnd(pContext, pCapture, pEvent, &pData->tPointerOwner);
+	*pActivate = iRet == XUI_OK && bOwned && __xuiTabsWidgetAlive(pTabs, pData) &&
+		!pData->tPointerOwner.bActive && xuiWidgetGetEffectiveEnabled(pTabs) &&
+		xuiWidgetGetEffectiveVisible(pTabs) &&
+		xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == NULL;
+	return iRet;
 }
 
 static float __xuiTabsVisibleAxis(const xui_tabs_data_t* pData)
@@ -845,8 +823,7 @@ static int __xuiTabsButtonEvent(xui_widget pButton, const xui_event_t* pEvent, v
 	xui_tabs_data_t* pData;
 	xui_tabs_page_t* pPage;
 	xui_rect_t tWorld;
-	float fX;
-	float fY;
+	int bInside;
 	int iIndex;
 	int bClose;
 	int iRet;
@@ -862,11 +839,12 @@ static int __xuiTabsButtonEvent(xui_widget pButton, const xui_event_t* pEvent, v
 	}
 	pPage = &pData->arrPages[iIndex];
 	tWorld = xuiWidgetGetWorldRect(pButton);
-	fX = pEvent->fX - tWorld.fX;
-	fY = pEvent->fY - tWorld.fY;
-	bClose = pData->bCloseButtons &&
-	         pData->onClose != NULL &&
-	         __xuiTabsLocalRectContains(pPage, pPage->tCloseRect, fX, fY);
+	bInside = __xuiTabsRectContains(tWorld, pEvent->fX, pEvent->fY);
+	if ( bInside && pData->tPointerOwner.bActive )
+		bInside = __xuiTabsRectContains(xuiInternalWidgetVisibleWorldRect(pButton, tWorld), pEvent->fX, pEvent->fY);
+	bClose = bInside && pData->bCloseButtons && pData->onClose &&
+		__xuiTabsRectContains(pPage->tCloseRect, pEvent->fX - tWorld.fX + pPage->tTabRect.fX,
+			pEvent->fY - tWorld.fY + pPage->tTabRect.fY);
 
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
@@ -875,30 +853,20 @@ static int __xuiTabsButtonEvent(xui_widget pButton, const xui_event_t* pEvent, v
 		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
+		__xuiTabsSetHover(pData, bInside && pPage->bEnabled ? iIndex : -1, bClose);
 		if ( pData->tPointerOwner.bActive && pData->iActiveIndex == iIndex &&
 		     xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			iRet = __xuiTabsClearInteraction(pTabs, pData);
 			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( __xuiTabsItemEnabled(pData, iIndex) ) {
-			iRet = __xuiTabsSetHover(pTabs, pData, iIndex);
-			if ( iRet == XUI_OK ) iRet = __xuiTabsSetCloseHover(pTabs, pData, bClose ? iIndex : -1);
-			if ( iRet != XUI_OK ) return iRet;
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_LEAVE:
-		if ( pData->iHoverIndex == iIndex ) {
-			iRet = __xuiTabsSetHover(pTabs, pData, -1);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		if ( pData->iCloseHoverIndex == iIndex ) {
-			iRet = __xuiTabsSetCloseHover(pTabs, pData, -1);
-			if ( iRet != XUI_OK ) return iRet;
-		}
+		if ( pData->iHoverIndex == iIndex && (!pData->tPointerOwner.bActive ||
+		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent)) )
+			__xuiTabsSetHover(pData, -1, 0);
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_DOWN:
-		if ( (pEvent->iButton == XUI_POINTER_BUTTON_LEFT) && __xuiTabsItemEnabled(pData, iIndex) ) {
+		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT && bInside && pPage->bEnabled ) {
 			if ( pData->tPointerOwner.bActive ) {
 				return xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ?
 					XUI_EVENT_DISPATCH_STOP : XUI_OK;
@@ -910,12 +878,12 @@ static int __xuiTabsButtonEvent(xui_widget pButton, const xui_event_t* pEvent, v
 			     pData->arrPages[iIndex].pButton != pButton || pData->tPointerOwner.bActive ) {
 				return XUI_EVENT_DISPATCH_STOP;
 			}
+			__xuiTabsSetHover(pData, iIndex, bClose);
 			pData->iActiveIndex = iIndex;
 			pData->iCloseActiveIndex = bClose ? iIndex : -1;
 			iRet = xuiInternalPointerOwnerBegin(
 				xuiWidgetGetContext(pTabs), pButton, pEvent, &pData->tPointerOwner);
-			if ( iRet == XUI_OK ) iRet = __xuiTabsInvalidateAll(pTabs, pData,
-				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			if ( iRet == XUI_OK ) __xuiTabsInvalidateButton(pData, iIndex);
 			if ( iRet != XUI_OK ) {
 				(void)__xuiTabsClearInteraction(pTabs, pData);
 				return iRet;
@@ -936,18 +904,18 @@ static int __xuiTabsButtonEvent(xui_widget pButton, const xui_event_t* pEvent, v
 	case XUI_EVENT_POINTER_UP:
 		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT && pData->iActiveIndex == iIndex &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-			if ( pData->iCloseActiveIndex == iIndex && bClose ) {
-				pData->iCloseCount++;
-				pData->iActiveIndex = -1;
-				pData->iCloseActiveIndex = -1;
-				iRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pTabs),
-					pButton, pEvent, &pData->tPointerOwner);
-				if ( iRet == XUI_OK ) iRet = __xuiTabsInvalidateAll(pTabs, pData,
-					XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-				if ( iRet != XUI_OK ) return iRet;
-				if ( !__xuiTabsWidgetAlive(pTabs, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			uint64_t iId = pPage->iAccessibleId;
+			int bActivate, bRequestClose = pData->iCloseActiveIndex == iIndex && bClose;
+			pData->iActiveIndex = pData->iCloseActiveIndex = -1;
+			__xuiTabsSetHover(pData, bInside ? iIndex : -1, bClose);
+			__xuiTabsInvalidateButton(pData, iIndex);
+			iRet = __xuiTabsEndPress(pTabs, pData, pButton, pEvent, &bActivate);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( bRequestClose && bActivate && __xuiTabsItemEnabled(pData, iIndex) &&
+			     pPage->iAccessibleId == iId && pData->bCloseButtons ) {
 				xui_tabs_close_proc callback = pData->onClose;
 				if ( callback != NULL ) {
+					pData->iCloseCount++;
 					void* user = pData->pCloseUser;
 					if ( !pTabs->pEventOwners || !pTabs->pEventOwners->pBindings ) {
 						callback(pTabs, iIndex, user);
@@ -960,27 +928,16 @@ static int __xuiTabsButtonEvent(xui_widget pButton, const xui_event_t* pEvent, v
 						if ( iRet != XUI_OK ) return iRet;
 					}
 				}
-				return XUI_EVENT_DISPATCH_STOP;
 			}
-			pData->iActiveIndex = -1;
-			pData->iCloseActiveIndex = -1;
-			iRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pTabs), pButton,
-				pEvent, &pData->tPointerOwner);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = __xuiTabsInvalidateAll(pTabs, pData,
-				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			if ( iRet != XUI_OK ) return iRet;
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		if ( pData->iActiveIndex == iIndex &&
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pTabs), pEvent->iPointerId, pEvent->iPointerType) != pButton &&
 		     xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
-			pData->iActiveIndex = -1;
-			pData->iCloseActiveIndex = -1;
-			iRet = __xuiTabsInvalidateAll(pTabs, pData,
-				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-			if ( iRet != XUI_OK ) return iRet;
+			pData->iActiveIndex = pData->iCloseActiveIndex = -1;
+			__xuiTabsInvalidateButton(pData, iIndex);
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	default:
@@ -1095,6 +1052,8 @@ static int __xuiTabsChromeHit(xui_widget pTabs, xui_tabs_data_t* pData,
 
 	if ( pTabs == NULL || pData == NULL || pEvent == NULL ) return XUI_TABS_SCROLL_NONE;
 	tWorld = xuiWidgetGetWorldRect(pTabs);
+	if ( pData->tPointerOwner.bActive && !__xuiTabsRectContains(
+	     xuiInternalWidgetVisibleWorldRect(pTabs, tWorld), pEvent->fX, pEvent->fY) ) return XUI_TABS_SCROLL_NONE;
 	fX = pEvent->fX - tWorld.fX;
 	fY = pEvent->fY - tWorld.fY;
 	if ( pData->bScrollable && pData->bScrollButtonsVisible &&
@@ -1216,12 +1175,14 @@ static int __xuiTabsTabBarEvent(xui_widget pTabBar, const xui_event_t* pEvent, v
 			int iActive = pData->bOverflowActive ? XUI_TABS_TAB_LIST : pData->iScrollActive;
 			pData->bOverflowActive = 0;
 			pData->iScrollActive = XUI_TABS_SCROLL_NONE;
-			iRet = xuiInternalPointerOwnerEnd(xuiWidgetGetContext(pTabs), pTabBar,
-				pEvent, &pData->tPointerOwner);
-			if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pTabs,
-				XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			int bActivate;
+			pData->bOverflowHover = iHit == XUI_TABS_TAB_LIST;
+			pData->iScrollHover = pData->bOverflowHover ? XUI_TABS_SCROLL_NONE : iHit;
+			iRet = xuiWidgetInvalidate(pTabs, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+			int iRelease = __xuiTabsEndPress(pTabs, pData, pTabBar, pEvent, &bActivate);
+			if ( iRelease != XUI_OK ) return iRelease;
 			if ( iRet != XUI_OK ) return iRet;
-			if ( iHit == iActive ) {
+			if ( bActivate && iHit == iActive ) {
 				if ( iActive == XUI_TABS_TAB_LIST ) {
 					iRet = __xuiTabsOpenOverflowMenu(pTabs, pData);
 				} else {
@@ -1235,6 +1196,7 @@ static int __xuiTabsTabBarEvent(xui_widget pTabBar, const xui_event_t* pEvent, v
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		if ( (pData->bOverflowActive || pData->iScrollActive != XUI_TABS_SCROLL_NONE) &&
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pTabs), pEvent->iPointerId, pEvent->iPointerType) != pTabBar &&
 		     xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
 			pData->bOverflowActive = 0;
 			pData->iScrollActive = XUI_TABS_SCROLL_NONE;
@@ -1832,8 +1794,6 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 	} else if ( bSelected ) {
 		iFill = tColors.iClientColor;
 		iText = tColors.iActiveTextColor;
-	} else if ( pData->iActiveIndex == iIndex ) {
-		iFill = tColors.iHoverColor;
 	} else if ( pData->iHoverIndex == iIndex ) {
 		iFill = tColors.iHoverColor;
 	}
@@ -1906,14 +1866,14 @@ static int __xuiTabsButtonRender(xui_widget pButton, xui_draw_context pDraw, uin
 		tClose.fX -= pPage->tTabRect.fX;
 		tClose.fY -= pPage->tTabRect.fY;
 		iCloseColor = bEnabled ? tColors.iCloseColor : tColors.iCloseDisabledColor;
-		if ( bEnabled && pData->iCloseActiveIndex == iIndex ) {
+		if ( bEnabled && pData->iCloseActiveIndex == iIndex && pData->iCloseHoverIndex == iIndex ) {
 			iRet = __xuiTabsDrawFill(pDraw, tClose, tColors.iCloseActiveBackgroundColor);
 			if ( iRet != XUI_OK ) return iRet;
 			iCloseColor = tColors.iCloseActiveColor;
-		} else if ( pData->iCloseHoverIndex == iIndex ) {
+		} else if ( bEnabled && pData->iCloseHoverIndex == iIndex ) {
 			iRet = __xuiTabsDrawFill(pDraw, tClose, tColors.iCloseHoverBackgroundColor);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( bEnabled ) iCloseColor = tColors.iCloseHoverColor;
+			iCloseColor = tColors.iCloseHoverColor;
 		}
 		iRet = __xuiTabsDrawLine(pDraw, tClose.fX + 5.0f, tClose.fY + 5.0f, tClose.fX + tClose.fW - 5.0f, tClose.fY + tClose.fH - 5.0f, iCloseColor);
 		if ( iRet == XUI_OK ) iRet = __xuiTabsDrawLine(pDraw, tClose.fX + tClose.fW - 5.0f, tClose.fY + 5.0f, tClose.fX + 5.0f, tClose.fY + tClose.fH - 5.0f, iCloseColor);

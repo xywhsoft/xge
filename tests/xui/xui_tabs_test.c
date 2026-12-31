@@ -765,6 +765,38 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "release pointer after tab cancellation");
 	tClose = xuiTabsGetCloseRect(pTabs, 0);
 	iBefore = tEvents.iCloseCount;
+	/* A captured move can be outside the tab. Keep the press, never the old hover. */
+	int iX = tWorld.fX + tClose.fX + tClose.fW / 2;
+	int iY = tWorld.fY + tClose.fY + tClose.fH / 2;
+	int iOutside = tWorld.fX + tWorld.fW - 10;
+	int iCloses = xuiTabsGetCloseCount(pTabs);
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, iX, iY, 0) == XUI_OK &&
+		xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiTabsGetCloseHoverIndex(pTabs) == 0 &&
+		xuiInputPointerMove(pContext, iOutside, iY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiTabsGetCloseActiveIndex(pTabs) == 0 &&
+		xuiTabsGetHoverIndex(pTabs) == -1 && xuiTabsGetCloseHoverIndex(pTabs) == -1,
+		"dragging off the close button removes hover while retaining capture");
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiTabsGetCloseHoverIndex(pTabs) == 0 &&
+		xuiInputPointerUp(pContext, iOutside, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiGetPointerCapture(pContext) == NULL &&
+		xuiTabsGetHoverIndex(pTabs) == -1 && xuiTabsGetCloseCount(pTabs) == iCloses,
+		"release off the tab without an intermediate move cancels close and hover");
+	for ( int i = 0; i < 2; ++i ) {
+		xui_rect_t tHit = i ? xuiTabsGetOverflowRect(pTabs) : tClose;
+		iX = tWorld.fX + tHit.fX + tHit.fW / 2;
+		iY = tWorld.fY + tHit.fY + tHit.fH / 2;
+		XUI_TEST_CHECK(xuiInputPointerDown(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == (i ? xuiTabsGetTabBarWidget(pTabs) : xuiTabsGetButtonWidget(pTabs, 0)) &&
+			xuiInputPointerUp(pContext, iX, iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK &&
+			xuiSetPointerCapture(pContext, pRoot) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+			xuiGetPointerCapture(pContext) == pRoot && xuiTabsGetCloseCount(pTabs) == iCloses &&
+			tEvents.iCloseCount == iBefore && !xuiMenuIsOpen(xuiTabsGetOverflowMenu(pTabs)) &&
+			xuiReleasePointerCapture(pContext, pRoot) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
+			"queued release after capture transfer cannot close a tab or open the menu");
+	}
 	iRet = xuiInputPointerDownEx(pContext, 501u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tWorld.fX + tClose.fX + tClose.fW * 0.5f),
 		(int)(tWorld.fY + tClose.fY + tClose.fH * 0.5f),
