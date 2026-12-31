@@ -94,7 +94,23 @@ static void runCase(int path,const char* text,float width)
         CHECK(xuiLayout(context)==XUI_OK);CHECK(xuiUpdate(context,.016f)==XUI_OK);
         paintedSize=0;painted[0]=0;CHECK(xuiRender(context,target,NULL,0)==XUI_OK);CHECK(!strcmp(painted,expected));
     }
+    /* Only hard line endings (including the final line) get a marker. */
+    CHECK(xuiCodeEditSetDisplayOptions(editor,XUI_CODE_EDIT_SHOW_EOL)==XUI_OK);
+    CHECK(xuiLayout(context)==XUI_OK);CHECK(xuiUpdate(context,.016f)==XUI_OK);
+    paintedSize=0;painted[0]=0;CHECK(xuiRender(context,target,NULL,0)==XUI_OK);
+    n=0;
+    for(const char* p=text;*p;++p)if(*p!='\t')expected[n++]=*p=='\n'?'$':*p;
+    expected[n++]='$';expected[n]=0;
+    CHECK(!strcmp(painted,expected));
     CHECK(!strcmp(xuiCodeEditGetText(editor),text));
+    if(strlen(text)>1000){
+        CHECK(xuiCodeEditSetWordWrap(editor,0)==XUI_OK);
+        CHECK(xuiCodeEditSetText(editor,"012345678901234567890123456789012345678901234567890123456789"
+            "012345678901234567890123456789012345678901234567890123456789")==XUI_OK);
+        CHECK(xuiLayout(context)==XUI_OK);CHECK(xuiUpdate(context,.016f)==XUI_OK);
+        paintedSize=0;painted[0]=0;CHECK(xuiRender(context,target,NULL,0)==XUI_OK);
+        CHECK(paintedSize && !strchr(painted,'$'));
+    }
     state.hooks.surfaceDestroy(&state.hooks,target);xuiDestroy(context);state.hooks.fontDestroy(&state.hooks,font);
     for(int i=0;i<shapeCount;++i)free(shapes[i].text);
     shapeCount=0;

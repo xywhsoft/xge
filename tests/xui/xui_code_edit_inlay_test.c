@@ -9,8 +9,8 @@
 } while (0)
 #define OK(test) ((test) == XUI_OK)
 
-enum { FIRST, SECOND, UNICODE, HIDDEN, END, GHOST, SUFFIX, PROBE_COUNT };
-static const char* const labels[] = {": int", ": u8", ": type", ": hidden", ": end", "ghost", "xyz"};
+enum { FIRST, SECOND, UNICODE, HIDDEN, END, GHOST, SUFFIX, TAB_MARK, PROBE_COUNT };
+static const char* const labels[] = {": int", ": u8", ": type", ": hidden", ": end", "ghost", "xyz", ">"};
 static xui_draw_text_proc baseDraw;
 static xui_draw_text_spans_proc baseSpans;
 static xui_text_measure_proc baseMeasure;
@@ -173,6 +173,17 @@ int main(void)
 	CHECK(OK(xuiCodeEditGetScroll(editor, &scroll, NULL)) && scroll == 0.0f);
 	CHECK(OK(xuiEditUndo(editor)) && !strcmp(xuiCodeEditGetText(editor), text));
 	CHECK(OK(paint(context, editor)) && !painted[FIRST]);
+
+	/* A hint before a tab shifts its start but the right edge stays on a tab stop. */
+	CHECK(OK(xuiWidgetSetRect(editor, (xui_rect_t){0, 0, 290, 142})));
+	CHECK(OK(xuiCodeEditSetText(editor, "a\txyz")));
+	xui_code_inlay_hint_t hint = {sizeof(hint), 0, ": int"};
+	CHECK(OK(xuiCodeEditApplyInlayHints(editor, xuiCodeDocumentGetVersion(document), &hint, 1)));
+	CHECK(OK(xuiCodeEditSetDisplayOptions(editor, XUI_CODE_EDIT_SHOW_WHITESPACE)));
+	CHECK(OK(xuiLayout(context)) && OK(paint(context, editor)) && painted[TAB_MARK] == 1);
+	CHECK(OK(xuiCodeEditGetTextOffsetRect(editor, 1, &anchor)));
+	CHECK(OK(xuiCodeEditGetTextOffsetRect(editor, 2, &shifted)));
+	CHECK(boxes[TAB_MARK].fX == anchor.fX && boxes[TAB_MARK].fX + boxes[TAB_MARK].fW == shifted.fX);
 
 	xuiDestroy(context);
 	state.hooks.fontDestroy(&state.hooks, font);

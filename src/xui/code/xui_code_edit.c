@@ -1136,41 +1136,16 @@ static int __xuiCodeEditTabAdvance(const xui_code_edit_data_t* pData, int iVisua
 
 static int __xuiCodeEditUtf8Next(const char* sText, int iLength, int iOffset, uint32_t* pCodepoint)
 {
-	unsigned char c0;
-	unsigned char c1;
-	unsigned char c2;
-	unsigned char c3;
-	uint32_t iCodepoint;
-	int iStep;
-
-	if ( pCodepoint != NULL ) *pCodepoint = 0u;
-	if ( sText == NULL ) return 0;
-	if ( iOffset < 0 ) return 0;
+	if ( pCodepoint ) *pCodepoint = 0;
+	if ( !sText || iOffset < 0 ) return 0;
 	if ( iOffset >= iLength ) return iLength;
-	c0 = (unsigned char)sText[iOffset];
-	iCodepoint = c0;
-	iStep = 1;
-	if ( c0 < 0x80u ) {
-		iCodepoint = c0;
-		iStep = 1;
-	} else if ( (c0 & 0xE0u) == 0xC0u && iOffset + 1 < iLength ) {
-		c1 = (unsigned char)sText[iOffset + 1];
-		iCodepoint = ((uint32_t)(c0 & 0x1Fu) << 6) | (uint32_t)(c1 & 0x3Fu);
-		iStep = 2;
-	} else if ( (c0 & 0xF0u) == 0xE0u && iOffset + 2 < iLength ) {
-		c1 = (unsigned char)sText[iOffset + 1];
-		c2 = (unsigned char)sText[iOffset + 2];
-		iCodepoint = ((uint32_t)(c0 & 0x0Fu) << 12) | ((uint32_t)(c1 & 0x3Fu) << 6) | (uint32_t)(c2 & 0x3Fu);
-		iStep = 3;
-	} else if ( (c0 & 0xF8u) == 0xF0u && iOffset + 3 < iLength ) {
-		c1 = (unsigned char)sText[iOffset + 1];
-		c2 = (unsigned char)sText[iOffset + 2];
-		c3 = (unsigned char)sText[iOffset + 3];
-		iCodepoint = ((uint32_t)(c0 & 0x07u) << 18) | ((uint32_t)(c1 & 0x3Fu) << 12) | ((uint32_t)(c2 & 0x3Fu) << 6) | (uint32_t)(c3 & 0x3Fu);
-		iStep = 4;
+	unsigned char c = (unsigned char)sText[iOffset];
+	if ( pCodepoint ) {
+		size_t at = (size_t)iOffset;
+		*pCodepoint = c < 0x80 ? c : xuiInternalUtf8NextScalar(sText, (size_t)iLength, &at);
 	}
-	if ( pCodepoint != NULL ) *pCodepoint = iCodepoint;
-	if ( iOffset + iStep > iLength ) return iLength;
+	if ( c < 0x80 && c != '\r' && (iOffset + 1 == iLength || (unsigned char)sText[iOffset + 1] < 0x80) )
+		return iOffset + 1;
 	return xuiInternalTextGraphemeNext(sText, iLength, iOffset);
 }
 
@@ -1209,64 +1184,6 @@ static int __xuiCodeEditLineVisualColumn(const xui_code_edit_data_t* pData, cons
 		}
 	}
 	return iColumn;
-}
-
-static int __xuiCodeEditLineColumnFromVisual(const xui_code_edit_data_t* pData, const char* sText, int iLineStart, int iLineEnd, int iVisualColumn)
-{
-	int i;
-	int iColumn;
-	int iNextColumn;
-	int iTextColumn;
-	uint32_t iCodepoint;
-
-	if ( sText == NULL || iVisualColumn <= 0 ) return 0;
-	iColumn = 0;
-	iTextColumn = 0;
-	for ( i = iLineStart; i < iLineEnd; ) {
-		if ( sText[i] == '\t' ) {
-			iNextColumn = iColumn + __xuiCodeEditTabAdvance(pData, iColumn);
-			i++;
-		} else {
-			i = __xuiCodeEditUtf8Next(sText, iLineEnd, i, &iCodepoint);
-			iNextColumn = iColumn + __xuiCodeEditCodepointColumns(iCodepoint);
-		}
-		if ( iVisualColumn < iNextColumn ) {
-			return iTextColumn;
-		}
-		iColumn = iNextColumn;
-		iTextColumn++;
-	}
-	return iTextColumn;
-}
-
-static int __xuiCodeEditLineColumnFromVisualFloat(const xui_code_edit_data_t* pData, const char* sText, int iLineStart, int iLineEnd, float fVisualColumn)
-{
-	int i;
-	int iColumn;
-	int iNextColumn;
-	int iTextColumn;
-	float fMidColumn;
-	uint32_t iCodepoint;
-
-	if ( sText == NULL || fVisualColumn <= 0.0f ) return 0;
-	iColumn = 0;
-	iTextColumn = 0;
-	for ( i = iLineStart; i < iLineEnd; ) {
-		if ( sText[i] == '\t' ) {
-			iNextColumn = iColumn + __xuiCodeEditTabAdvance(pData, iColumn);
-			i++;
-		} else {
-			i = __xuiCodeEditUtf8Next(sText, iLineEnd, i, &iCodepoint);
-			iNextColumn = iColumn + __xuiCodeEditCodepointColumns(iCodepoint);
-		}
-		if ( fVisualColumn < (float)iNextColumn ) {
-			fMidColumn = ((float)iColumn + (float)iNextColumn) * 0.5f;
-			return (fVisualColumn >= fMidColumn) ? (iTextColumn + 1) : iTextColumn;
-		}
-		iColumn = iNextColumn;
-		iTextColumn++;
-	}
-	return iTextColumn;
 }
 
 static int __xuiCodeEditLineOffsetFromVisualColumn(const xui_code_edit_data_t* pData, const char* sText, int iLineStart, int iLineEnd, int iVisualColumn)
@@ -1312,7 +1229,7 @@ static void __xuiCodeEditVisibleByteRange(xui_font pFont,
 	if (pFont != NULL && iLineStart == 0) {
 		pLayout = __xuiCodeEditLineLayoutEnsure(pFont, pData,
 			sText, iLineEnd, fColumnWidth);
-		if ( pLayout != NULL && (pLayout->bChunked || pLayout->iInlayCount > 0) ) {
+		if ( pLayout != NULL && !pLayout->bBidi ) {
 			fStartX = pData->fScrollX - 8.0f * fColumnWidth;
 			fEndX = pData->fScrollX + fViewportWidth + 24.0f * fColumnWidth;
 			if ( fStartX < 0.0f ) fStartX = 0.0f;
@@ -7820,12 +7737,9 @@ static int __xuiCodeEditRenderLineTextVisual(xui_draw_context pDraw, xui_font pF
 	float fSpanW;
 
 	if ( iEnd <= iStart ) return XUI_OK;
-	xui_code_edit_line_layout_t* layout = NULL;
-	int nextInlay = 0;
-	if ( pData->iInlayCount > 0 ) {
-		layout = __xuiCodeEditLineLayoutEnsure(pFont, pData, sText, -1, fColumnWidth);
-		if ( layout != NULL ) nextInlay = __xuiCodeEditLineInlayIndex(layout, iStart);
-	}
+	const xui_code_edit_line_layout_t* layout =
+		__xuiCodeEditLineLayoutEnsure(pFont, pData, sText, -1, fColumnWidth);
+	int nextInlay = layout ? __xuiCodeEditLineInlayIndex(layout, iStart) : 0;
 	i = iStart;
 	while ( i < iEnd ) {
 		if ( sText[i] == '\t' ) {
@@ -7850,10 +7764,8 @@ static int __xuiCodeEditRenderLineTextVisual(xui_draw_context pDraw, xui_font pF
 			if ( __xuiCodeEditCodepointColumns(iCodepoint) != iSpanColumns ) break;
 			i = iNext;
 		}
-		fSpanX = layout != NULL ? __xuiCodeEditLineLayoutSourceX(layout, iSpanStart) :
-			__xuiCodeEditLineOffsetX(pFont, pData, sText, iLineStart, iSpanStart, fColumnWidth);
-		fSpanW = (layout != NULL ? __xuiCodeEditLineLayoutOffsetX(layout, i) :
-			__xuiCodeEditLineOffsetX(pFont, pData, sText, iLineStart, i, fColumnWidth)) - fSpanX;
+		fSpanX = __xuiCodeEditLineLayoutSourceX(layout, iSpanStart);
+		fSpanW = __xuiCodeEditLineLayoutOffsetX(layout, i) - fSpanX;
 		if ( fSpanW <= 0.0f ) {
 			iVisualStart = __xuiCodeEditLineVisualColumn(pData, sText, iLineStart, iSpanStart);
 			iVisualEnd = __xuiCodeEditLineVisualColumn(pData, sText, iLineStart, i);
@@ -8311,75 +8223,62 @@ fallback:
 	return XUI_OK;
 }
 
-static int __xuiCodeEditRenderWhitespace(xui_widget pWidget, xui_draw_context pDraw, xui_font pFont, xui_code_edit_data_t* pData, const char* sText, int iLineStart, int iLineEnd, float fTextX, float fY, float fColumnWidth, float fLineHeight,
+static int __xuiCodeEditRenderWhitespace(xui_widget pWidget, xui_draw_context pDraw,
+	xui_font pFont, xui_code_edit_data_t* pData, const char* sText, int iSize,
+	int iStart, int iEnd, float fTextX, float fY, float fColumnWidth, float fLineHeight,
 	const xui_visual_bidi_line* wrap, float fWrapStartX)
 {
-	uint32_t iMarkerColor;
-	xui_rect_t tRect;
-	const char* sMark;
-	int i;
-	int iIndentColumns;
-	int iRet;
-
-	if ( pData == NULL || pData->iDisplayOptions == 0u ) return XUI_OK;
-	if ( sText == NULL ) return XUI_OK;
-	xui_code_edit_line_layout_t* layout = pData->iInlayCount > 0 ?
-		__xuiCodeEditLineLayoutEnsure(pFont, pData, sText, -1, fColumnWidth) : NULL;
-	iMarkerColor = __xuiCodeEditColor(pWidget, "codeedit.whitespace.color", XUI_COLOR_RGBA(148, 163, 184, 255));
-	if ( (pData->iDisplayOptions & XUI_CODE_EDIT_SHOW_INDENT_GUIDES) != 0u ) {
-		iIndentColumns = 0;
-		for ( i = iLineStart; i < iLineEnd; i++ ) {
-			if ( sText[i] == ' ' ) iIndentColumns++;
-			else if ( sText[i] == '\t' ) iIndentColumns += __xuiCodeEditTabAdvance(pData, iIndentColumns);
+	uint32_t options = pData->iDisplayOptions;
+	bool eol = (options & XUI_CODE_EDIT_SHOW_EOL) && iEnd == iSize;
+	bool markers = (options & XUI_CODE_EDIT_SHOW_WHITESPACE) && iStart < iEnd;
+	bool guides = (options & XUI_CODE_EDIT_SHOW_INDENT_GUIDES) && iStart < iEnd &&
+		(sText[iStart] == ' ' || sText[iStart] == '\t');
+	if ( !eol && !markers && !guides ) return XUI_OK;
+	const xui_code_edit_line_layout_t* layout = wrap ? NULL :
+		__xuiCodeEditLineLayoutEnsure(pFont, pData, sText, iSize, fColumnWidth);
+	uint32_t color = __xuiCodeEditColor(pWidget, "codeedit.whitespace.color", XUI_COLOR_RGBA(148, 163, 184, 255));
+	float x = fTextX + 4.0f - pData->fScrollX;
+	if ( guides ) {
+		/* A clipped range or continuation row need not start at indent zero. */
+		int64_t indent = 0;
+		int step = __xuiCodeEditIndentColumns(pData), tabs = __xuiCodeEditTabColumns(pData);
+		for ( int i = 0; i < iEnd; ++i ) {
+			if ( sText[i] == ' ' ) ++indent;
+			else if ( sText[i] == '\t' ) indent += tabs - indent % tabs;
 			else break;
-			if ( iIndentColumns > 0 && (iIndentColumns % __xuiCodeEditIndentColumns(pData)) == 0 ) {
-				float offset = wrap ? fWrapStartX + (float)xuiVisualBidiCaretX(wrap, i + 1 - iLineStart, true) :
-					(float)iIndentColumns * fColumnWidth;
-				tRect = xuiInternalRectFromFloatNearest(
-					fTextX + 4.0f + offset - pData->fScrollX,
-					fY + 2.0f,
-					1.0f,
-					fLineHeight - 4.0f);
-				iRet = __xuiCodeEditDrawRectFill(pDraw, tRect, iMarkerColor);
-				if ( iRet != XUI_OK ) return iRet;
-			}
+			if ( i < iStart || indent % step ) continue;
+			float offset = wrap ? fWrapStartX + (float)xuiVisualBidiCaretX(wrap, i + 1 - iStart, true) :
+				layout ? __xuiCodeEditLineCaretX(layout, i + 1, true) : indent * fColumnWidth;
+			xui_rect_t rect = xuiInternalRectFromFloatNearest(x + offset, fY + 2.0f, 1.0f, fLineHeight - 4.0f);
+			int ret = __xuiCodeEditDrawRectFill(pDraw, rect, color);
+			if ( ret != XUI_OK ) return ret;
 		}
 	}
-	for ( i = iLineStart; i < iLineEnd; i++ ) {
-		sMark = NULL;
-		if ( (pData->iDisplayOptions & XUI_CODE_EDIT_SHOW_WHITESPACE) != 0u ) {
-			if ( sText[i] == ' ' ) sMark = ".";
-			else if ( sText[i] == '\t' ) sMark = ">";
-		}
-		if ( sMark != NULL ) {
-			float offset;
+	if ( markers ) {
+		for ( int i = iStart; i < iEnd; ++i ) {
+			bool tab = sText[i] == '\t';
+			if ( !tab && sText[i] != ' ' ) continue;
+			float offset, width = fColumnWidth;
 			if ( wrap ) {
 				int run = 0;
 				double left, right;
-				if ( !xuiVisualBidiNextSpan(wrap, i - iLineStart, i + 1 - iLineStart, &run, &left, &right) ) continue;
+				if ( !xuiVisualBidiNextSpan(wrap, i - iStart, i + 1 - iStart, &run, &left, &right) ) continue;
 				offset = fWrapStartX + (float)left;
-			} else offset = layout != NULL ? __xuiCodeEditLineLayoutSourceX(layout, i) :
-				__xuiCodeEditLineOffsetX(pFont, pData, sText, iLineStart, i, fColumnWidth);
-			tRect = xuiInternalRectFromFloatNearest(
-				fTextX + 4.0f + offset - pData->fScrollX,
-				fY,
-				(sText[i] == '\t') ? (float)__xuiCodeEditTabAdvance(pData, __xuiCodeEditLineVisualColumn(pData, sText, iLineStart, i)) * fColumnWidth : fColumnWidth,
-				fLineHeight);
-			iRet = __xuiCodeEditRenderLineText(pDraw, pFont, sMark, 0, (int)strlen(sMark), tRect, iMarkerColor);
-			if ( iRet != XUI_OK ) return iRet;
+				if ( tab ) width = (float)(right - left);
+			} else {
+				offset = __xuiCodeEditLineLayoutSourceX(layout, i);
+				if ( tab && layout ) width = __xuiCodeEditLineLayoutOffsetX(layout, i + 1) - offset;
+			}
+			xui_rect_t rect = xuiInternalRectFromFloatNearest(x + offset, fY, width, fLineHeight);
+			int ret = __xuiCodeEditRenderLineText(pDraw, pFont, tab ? ">" : ".", 0, 1, rect, color);
+			if ( ret != XUI_OK ) return ret;
 		}
 	}
-	if ( (pData->iDisplayOptions & XUI_CODE_EDIT_SHOW_EOL) != 0u ) {
-		float offset = wrap ? fWrapStartX + (float)xuiVisualBidiCaretX(wrap, iLineEnd - iLineStart, true) :
-			layout != NULL && iLineEnd == layout->iTextSize ? layout->fWidth :
-			__xuiCodeEditLineOffsetX(pFont, pData, sText, iLineStart, iLineEnd, fColumnWidth);
-		tRect = xuiInternalRectFromFloatNearest(
-			fTextX + 4.0f + offset - pData->fScrollX,
-			fY,
-			fColumnWidth,
-			fLineHeight);
-		iRet = __xuiCodeEditRenderLineText(pDraw, pFont, "$", 0, 1, tRect, iMarkerColor);
-		if ( iRet != XUI_OK ) return iRet;
+	if ( eol ) {
+		float offset = wrap ? fWrapStartX + (float)xuiVisualBidiCaretX(wrap, iEnd - iStart, true) :
+			layout ? layout->fWidth : 0.0f;
+		xui_rect_t rect = xuiInternalRectFromFloatNearest(x + offset, fY, fColumnWidth, fLineHeight);
+		return __xuiCodeEditRenderLineText(pDraw, pFont, "$", 0, 1, rect, color);
 	}
 	return XUI_OK;
 }
@@ -9509,7 +9408,7 @@ static int __xuiCodeEditCacheRenderImpl(xui_widget pWidget, xui_draw_context pDr
 			}
 			if ( iRet == XUI_OK ) {
 				iRet = __xuiCodeEditRenderWhitespace(pWidget, pDraw, pFont,
-					pData, sText, iRenderStart - iStart, iRenderEnd - iStart,
+					pData, sText, iEnd - iStart, iRenderStart - iStart, iRenderEnd - iStart,
 					fTextBaseX, fTextY, fColumnWidth, fLineHeight, wrap, fWrapStartX);
 			}
 			if ( iRet == XUI_OK && pData->iInlayCount > 0 ) {
