@@ -156,6 +156,18 @@ int main(void)
 	REQUIRE(click(context, world.fX + spinner.fX, world.fY + down.fY - 1) == XUI_OK);
 	CHECK(xuiNumericInputGetValue(numeric) == value);
 
+	phase = "styled width matches hit testing and child layout";
+	const xui_style_property_t width = {.iSize = sizeof(width), .sName = "numeric_input.spinner.width",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 25.6f}};
+	REQUIRE(xuiWidgetSetInlineStyle(numeric, &width, 1) == XUI_OK && xuiRender(context, target, &frame, 1) == XUI_OK);
+	spinner = xuiNumericInputGetSpinnerRect(numeric);
+	child = xuiWidgetGetRect(input);
+	CHECK(spinner.fW == 26 && child.fX + child.fW == spinner.fX);
+	REQUIRE(click(context, world.fX + spinner.fX, world.fY + down.fY) == XUI_OK);
+	CHECK(xuiNumericInputGetValue(numeric) == value - 1);
+	REQUIRE(xuiWidgetSetInlineStyle(numeric, NULL, 0) == XUI_OK && xuiLayout(context) == XUI_OK);
+	CHECK(xuiNumericInputGetSpinnerRect(numeric).fW == 11);
+
 	phase = "compact spinner arrow bounds";
 	REQUIRE(xuiNumericInputSetSpinnerWidth(numeric, 4) == XUI_OK &&
 		xuiWidgetSetRect(numeric, (xui_rect_t){20, 20, 70, 13}) == XUI_OK &&
@@ -166,6 +178,16 @@ int main(void)
 	CHECK(arrow_count == 2);
 	for (int i = 0; i < arrow_count; ++i)
 		for (int j = 0; j < 3; ++j) CHECK(contains(i == 0 ? up : down, arrows[i][j]));
+
+	phase = "only button state changes repaint the built-in frame";
+	arrow_count = 0;
+	REQUIRE(xuiNumericInputStep(numeric, 1) == XUI_OK && xuiRender(context, target, &frame, 1) == XUI_OK);
+	CHECK(arrow_count == 0);
+	REQUIRE(xuiNumericInputSetValue(numeric, 100) == XUI_OK && xuiRender(context, target, &frame, 1) == XUI_OK);
+	CHECK(arrow_count == 2 && !xuiNumericInputIsButtonEnabled(numeric, XUI_NUMERIC_INPUT_BUTTON_UP));
+	arrow_count = 0;
+	REQUIRE(xuiNumericInputSetRange(numeric, 0, 101) == XUI_OK && xuiRender(context, target, &frame, 1) == XUI_OK);
+	CHECK(arrow_count == 2 && xuiNumericInputIsButtonEnabled(numeric, XUI_NUMERIC_INPUT_BUTTON_UP));
 
 	phase = "oversized and hidden spinner";
 	REQUIRE(xuiNumericInputSetSpinnerWidth(numeric, 100) == XUI_OK && xuiLayout(context) == XUI_OK);
