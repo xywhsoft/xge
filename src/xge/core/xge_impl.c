@@ -2092,6 +2092,14 @@ static void __xgeSokolEvent(const sapp_event* pEvent)
 			g_xge.fMouseDY += pEvent->mouse_dy;
 			g_xge.fMouseX = pEvent->mouse_x;
 			g_xge.fMouseY = pEvent->mouse_y;
+#if defined(_WIN32)
+			/* A move can retire a missed release, but never starts a new press. */
+			if ( g_xge.iMouseButtons && !sapp_mouse_locked() ) {
+				if ( !(pEvent->modifiers & SAPP_MODIFIER_LMB) ) g_xge.iMouseButtons &= ~XGE_MOUSE_LEFT;
+				if ( !(pEvent->modifiers & SAPP_MODIFIER_RMB) ) g_xge.iMouseButtons &= ~XGE_MOUSE_RIGHT;
+				if ( !(pEvent->modifiers & SAPP_MODIFIER_MMB) ) g_xge.iMouseButtons &= ~XGE_MOUSE_MIDDLE;
+			}
+#endif
 			__xgeInputQueuePointerEvent(XGE_EVENT_MOUSE_MOVE, 0u, 0,
 				g_xge.iMouseButtons, __xgeModifiersFromSokol(pEvent->modifiers),
 				g_xge.fMouseX, g_xge.fMouseY,

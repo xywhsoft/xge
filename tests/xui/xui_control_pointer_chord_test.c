@@ -100,6 +100,13 @@ static const struct {
 		{"move beyond threshold", MOVE, DRAG, 0, L | R, 1, 1, 0},
 		{"move back", MOVE, START, 0, L | R, 1, 1, 0},
 		DROP_RIGHT, NO_ACTIVATE, RECOVERY}},
+	{"missed left up", {LEFT_DOWN,
+		{"move without buttons", MOVE, START, 0, 0, 0, 0, 0}, NO_ACTIVATE, RECOVERY}},
+	{"missed left up while right held", {LEFT_DOWN, ADD_RIGHT,
+		{"right only move", MOVE, START, 0, R, 0, VISUAL_ONLY_RELEASED, 0},
+		{"late left up", UP, START, L, R, 0, VISUAL_ONLY_RELEASED, 0}, RIGHT_UP, RECOVERY}},
+	{"missed right up while left held", {LEFT_DOWN, ADD_RIGHT,
+		{"left only move", MOVE, START, 0, L, 1, 1, 0}, LEFT_UP}},
 	{"pointer canceled after right release", {LEFT_DOWN, ADD_RIGHT, DROP_RIGHT,
 		{"cancel", CANCEL, START, 0, 0, 0, 0, 0}, NO_ACTIVATE, RECOVERY}},
 };

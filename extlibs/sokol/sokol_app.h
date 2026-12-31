@@ -10,7 +10,8 @@
     can hand keyboard messages to TSF before TranslateMessage generates
     WM_CHAR. Win32 keyboard events also retain their message scan code.
     Win32 wheel events use the cursor coordinates and Shift/Ctrl state
-    attached to each wheel message.
+    attached to each wheel message. Win32 mouse moves reconcile captured
+    buttons with the message when a button-up was missed.
     SOKOL_WIN32_DEFER_SHOW lets XGE attach its UIA provider on frame one.
     Keep these extensions when synchronizing with upstream sokol_app.h.
 
@@ -9425,7 +9426,7 @@ _SOKOL_PRIVATE bool _sapp_win32_update_monitor(void) {
     }
 }
 
-_SOKOL_PRIVATE uint32_t _sapp_win32_mods(void) {
+_SOKOL_PRIVATE uint32_t _sapp_win32_key_mods(void) {
     uint32_t mods = 0;
     if (GetKeyState(VK_SHIFT) & (1<<15)) {
         mods |= SAPP_MODIFIER_SHIFT;
@@ -9439,6 +9440,11 @@ _SOKOL_PRIVATE uint32_t _sapp_win32_mods(void) {
     if ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & (1<<15)) {
         mods |= SAPP_MODIFIER_SUPER;
     }
+    return mods;
+}
+
+_SOKOL_PRIVATE uint32_t _sapp_win32_mods(void) {
+    uint32_t mods = _sapp_win32_key_mods();
     const bool swapped = (TRUE == GetSystemMetrics(SM_SWAPBUTTON));
     if (GetAsyncKeyState(VK_LBUTTON)) {
         mods |= swapped ? SAPP_MODIFIER_RMB : SAPP_MODIFIER_LMB;
@@ -9476,6 +9482,22 @@ _SOKOL_PRIVATE void _sapp_win32_mouse_event(sapp_event_type type, sapp_mousebutt
         _sapp_init_event(type);
         _sapp.event.modifiers = _sapp_win32_mods();
         _sapp.event.mouse_button = btn;
+        _sapp_call_event(&_sapp.event);
+    }
+}
+
+_SOKOL_PRIVATE void _sapp_win32_mouse_move(WPARAM keys) {
+    // Use the button state at the time of this message, even for queued moves.
+    uint8_t held = 0;
+    if (keys & MK_LBUTTON) held |= 1<<SAPP_MOUSEBUTTON_LEFT;
+    if (keys & MK_RBUTTON) held |= 1<<SAPP_MOUSEBUTTON_RIGHT;
+    if (keys & MK_MBUTTON) held |= 1<<SAPP_MOUSEBUTTON_MIDDLE;
+    _sapp_win32_release_mouse((uint8_t)~held);
+    if (_sapp_events_enabled()) {
+        _sapp_init_event(SAPP_EVENTTYPE_MOUSE_MOVE);
+        // LMB, RMB and MMB modifiers use the same bit order as capture_mask.
+        _sapp.event.modifiers = _sapp_win32_key_mods() | (held * SAPP_MODIFIER_LMB);
+        _sapp.event.mouse_button = SAPP_MOUSEBUTTON_INVALID;
         _sapp_call_event(&_sapp.event);
     }
 }
@@ -9772,7 +9794,7 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
                         _sapp.mouse.dy = 0.0f;
                         _sapp_win32_mouse_event(SAPP_EVENTTYPE_MOUSE_ENTER, SAPP_MOUSEBUTTON_INVALID);
                     }
-                    _sapp_win32_mouse_event(SAPP_EVENTTYPE_MOUSE_MOVE, SAPP_MOUSEBUTTON_INVALID);
+                    _sapp_win32_mouse_move(wParam);
                 }
                 break;
             case WM_INPUT:

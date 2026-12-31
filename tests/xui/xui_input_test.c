@@ -330,6 +330,7 @@ typedef struct xui_input_chord_log_t {
 	int arrClick[5];
 	int arrDown[5];
 	int arrClickCount[5];
+	int iMiddleMoves;
 	xui_widget arrUpTarget[5];
 	int iContextMenu;
 	int iDragBegin;
@@ -343,6 +344,8 @@ static void __xuiTestReadChord(xui_context pContext, xui_input_chord_log_t* pLog
 	xui_event_t tEvent;
 	while ( xuiPollEvent(pContext, &tEvent) == 1 ) {
 		int iButton = tEvent.iButton;
+		if ( tEvent.iType == XUI_EVENT_POINTER_MOVE && (tEvent.iButtons & XUI_POINTER_BUTTON_MIDDLE) )
+			pLog->iMiddleMoves++;
 		if ( iButton < 1 || iButton > 4 ) continue;
 		switch ( tEvent.iType ) {
 		case XUI_EVENT_POINTER_DOWN: pLog->arrDown[iButton]++; break;
@@ -460,6 +463,30 @@ static int __xuiTestMouseChords(void)
 	memset(&tLog, 0, sizeof(tLog));
 	__xuiTestReadChord(pContext, &tLog);
 	XUI_TEST_CHECK(tLog.arrDown[left] == 0 && tLog.arrDown[right] == 0, "unread chord presses do not survive cancellation");
+	memset(&tLog, 0, sizeof(tLog));
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 30, 50, left, left) == XUI_OK &&
+		xuiInputPointerUp(pContext, 30, 50, left, 0) == XUI_OK &&
+		xuiInputPointerDown(pContext, 30, 50, left, left) == XUI_OK &&
+		xuiInputPointerDown(pContext, 30, 50, middle, left | middle) == XUI_OK &&
+		xuiInputPointerMove(pContext, 31, 50, left | middle) == XUI_OK &&
+		xuiInputPointerMove(pContext, 30, 50, middle) == XUI_OK &&
+		xuiInputPointerUp(pContext, 30, 50, left, middle) == XUI_OK &&
+		xuiInputPointerUp(pContext, 30, 50, middle, 0) == XUI_OK, "missed release before polling");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.arrDown[left] == 1 && tLog.arrClick[left] == 1 &&
+		tLog.arrDown[middle] == 1 && tLog.arrClick[middle] == 1 && !xuiGetActiveWidget(pContext),
+		"only the unfinished press is discarded, even if the release arrives late");
+	XUI_TEST_CHECK(tLog.iMiddleMoves == 2, "held button retains both moves across a missed release");
+
+	memset(&tLog, 0, sizeof(tLog));
+	XUI_TEST_CHECK(xuiInputPointerDown(pContext, 25, 70, left, left) == XUI_OK &&
+		xuiInputPointerMove(pContext, 47, 70, left) == XUI_OK, "begin drag before missed release");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, 48, 70, 0) == XUI_OK &&
+		xuiInputPointerUp(pContext, 48, 70, left, 0) == XUI_OK, "late drag release");
+	__xuiTestReadChord(pContext, &tLog);
+	XUI_TEST_CHECK(tLog.iDragBegin == 1 && tLog.iDragCancel == 1 && !tLog.iDragEnd &&
+		!tLog.arrClick[left] && !xuiGetActiveWidget(pContext), "lost drag cancels once without commit");
 	puts("mixed mouse button regression passed");
 cleanup:
 	if ( pContext != NULL ) xuiDestroy(pContext);

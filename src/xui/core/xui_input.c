@@ -13,6 +13,9 @@
 
 static int __xuiInputDispatchEventWithFlags(xui_context pContext, const xui_event_t* pEvent, int* pFlags);
 static int __xuiInputSetFocusWidget(xui_context pContext, xui_widget pWidget, uint32_t iFlags);
+static int __xuiInputSetPointerCaptureCurrent(xui_context pContext, xui_widget pWidget);
+static int __xuiInputCancelButtons(xui_context pContext, xui_pointer_state_t* pState,
+	uint32_t iButtons, bool bAll);
 
 static int __xuiInputFloatValid(float fValue)
 {
@@ -1409,9 +1412,17 @@ static int __xuiInputPointerMoveCurrent(xui_context pContext, int fX, int fY, ui
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	if ( pContext->pInputPointerState->iPrimaryButton != 0 ) {
+	uint32_t iMissing = 0;
+	xui_pointer_state_t* pState = pContext->pInputPointerState;
+	if ( pState->iPrimaryButton != 0 ) {
 		for ( int i = 0; i < XUI_INPUT_BUTTON_COUNT; i++ ) {
-			__xuiInputClickMoveUpdate(pContext, &pContext->pInputPointerState->arrPresses[i]);
+			xui_pointer_press_state_t* pPress = &pState->arrPresses[i];
+			if ( !pPress->pWidget ) continue;
+			/* Touch and pen moves can omit the button mask while still in contact. */
+			uint32_t iButton = (uint32_t)__xuiInputIndexButton(i);
+			if ( pState->iPointerType == XUI_POINTER_TYPE_MOUSE && !(iButtons & iButton) )
+				iMissing |= iButton;
+			else __xuiInputClickMoveUpdate(pContext, pPress);
 		}
 	}
 	if ( pContext->bContextPressActive != 0 ) {
@@ -1425,6 +1436,15 @@ static int __xuiInputPointerMoveCurrent(xui_context pContext, int fX, int fY, ui
 	iRet = xuiInternalTooltipPointerMove(pContext, pHitWidget);
 	if ( iRet != XUI_OK ) {
 		return iRet;
+	}
+	if ( iMissing ) {
+		/* Let the capture owner finish at these coordinates (e.g. terminal
+		 * mouse reporting) before capture loss. Never also send it to the hit widget. */
+		bool bCaptured = (iMissing & (uint32_t)pState->iCaptureButton) != 0;
+		if ( bCaptured ) iRet = __xuiInputPushPointerEvent(pContext, XUI_EVENT_POINTER_MOVE,
+			pContext->pPointerCaptureWidget, pHitWidget, 0, 0.0f, 0.0f);
+		__xuiInputCancelRememberError(&iRet, __xuiInputCancelButtons(pContext, pState, iMissing, false));
+		if ( bCaptured || iRet != XUI_OK || xuiInternalContextDestroyPending(pContext) ) return iRet;
 	}
 	if ( pContext->pPointerCaptureWidget != NULL ) {
 		pTargetWidget = pContext->pPointerCaptureWidget;
@@ -1765,16 +1785,11 @@ XUI_API int xuiInputPointerWheelEx(xui_context pContext, uint64_t iPointerId, in
 	return iRet;
 }
 
-static void __xuiInputDiscardPendingPress(xui_context pContext, const xui_pointer_state_t* pState)
+static void __xuiInputDiscardPendingPress(xui_context pContext, const xui_pointer_state_t* pState,
+	uint32_t iButtons)
 {
-	uint32_t iButtons = pState->iPointerButtons;
-	int i;
-	for ( i = 0; i < XUI_INPUT_BUTTON_COUNT; i++ ) {
-		if ( pState->arrPresses[i].pWidget != NULL ) iButtons |= (uint32_t)__xuiInputIndexButton(i);
-	}
-
 	/* An earlier release ends the search for that button, preserving completed presses. */
-	for ( i = pContext->iEventCount; i > pContext->iEventRead && iButtons != 0; ) {
+	for ( int i = pContext->iEventCount; i > pContext->iEventRead && iButtons != 0; ) {
 		xui_event_t* pEvent = &pContext->pEvents[--i];
 		if ( pEvent->iPointerId != pState->iPointerId || pEvent->iPointerType != pState->iPointerType ) {
 			continue;
@@ -1790,7 +1805,8 @@ static void __xuiInputDiscardPendingPress(xui_context pContext, const xui_pointe
 			if ( (iButtons & (uint32_t)pEvent->iButton) != 0 ) pEvent->iType = XUI_EVENT_NONE;
 			break;
 		case XUI_EVENT_POINTER_MOVE:
-			if ( (iButtons & pEvent->iButtons) != 0 ) pEvent->iType = XUI_EVENT_NONE;
+			/* A shared move still belongs to the other button. */
+			if ( pEvent->iButtons && !(pEvent->iButtons & ~iButtons) ) pEvent->iType = XUI_EVENT_NONE;
 			break;
 		default:
 			break;
@@ -1798,41 +1814,47 @@ static void __xuiInputDiscardPendingPress(xui_context pContext, const xui_pointe
 	}
 }
 
+/* A missing mouse up cancels only that button. A full pointer cancellation
+ * also retires buttonless capture, drag and hover. Neither synthesizes a click. */
+static int __xuiInputCancelButtons(xui_context pContext, xui_pointer_state_t* pState,
+	uint32_t iButtons, bool bAll)
+{
+	int iResult = XUI_OK;
+	__xuiInputDiscardPendingPress(pContext, pState, iButtons);
+	if ( bAll || (iButtons & (uint32_t)pState->iCaptureButton) ) {
+		iResult = __xuiInputSetPointerCaptureCurrent(pContext, NULL);
+		if ( xuiInternalContextDestroyPending(pContext) ) return iResult;
+	}
+	if ( bAll || (iButtons & (uint32_t)pContext->iDragButton) ) {
+		__xuiInputCancelRememberError(&iResult, __xuiInputDragCancel(pContext));
+		if ( xuiInternalContextDestroyPending(pContext) ) return iResult;
+	}
+	for ( int i = 0; i < XUI_INPUT_BUTTON_COUNT; i++ ) {
+		if ( !(iButtons & (uint32_t)__xuiInputIndexButton(i)) ) continue;
+		xui_pointer_press_state_t* pPress = &pState->arrPresses[i];
+		pPress->pLastClickWidget = NULL;
+		pPress->iClickCount = 0;
+		__xuiInputCancelRememberError(&iResult, __xuiInputSetPressWidget(pContext, pState, pPress, NULL));
+	}
+	if ( bAll || (iButtons & XUI_POINTER_BUTTON_LEFT) ) xuiInternalContextPressCancel(pContext);
+	return iResult;
+}
+
 static int __xuiInputPointerCancelExOperation(xui_context pContext, uint64_t iPointerId, int iPointerType)
 {
-	xui_pointer_state_t* pState;
-	int iRet;
-	int iResult;
-
-	if ( !xuiInternalContextIsValid(pContext) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pState = __xuiInputPointerStateFind(pContext, iPointerId, iPointerType, 0);
-	if ( pState == NULL ) {
-		return XUI_OK;
-	}
-	__xuiInputDiscardPendingPress(pContext, pState);
-	__xuiInputPointerStateLoad(pContext, pState);
-	iResult = xuiSetPointerCaptureEx(pContext, pContext->iInputPointerId, pContext->iInputPointerType, NULL);
-	if ( xuiInternalContextDestroyPending(pContext) ) return iResult;
-	iRet = __xuiInputDragCancel(pContext);
-	__xuiInputCancelRememberError(&iResult, iRet);
-	if ( xuiInternalContextDestroyPending(pContext) ) return iResult;
+	if ( !xuiInternalContextIsValid(pContext) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_pointer_state_t* pState = __xuiInputPointerStateFind(pContext, iPointerId, iPointerType, 0);
+	if ( !pState ) return XUI_OK;
+	uint32_t iButtons = pState->iPointerButtons;
 	for ( int i = 0; i < XUI_INPUT_BUTTON_COUNT; i++ ) {
-		xui_pointer_press_state_t* pPress = &pState->arrPresses[i];
-		if ( pPress->pWidget != NULL || (pContext->iPointerButtons & (uint32_t)__xuiInputIndexButton(i)) != 0 ) {
-			pPress->pLastClickWidget = NULL;
-			pPress->iClickCount = 0;
-		}
-		iRet = __xuiInputSetPressWidget(pContext, pState, pPress, NULL);
-		__xuiInputCancelRememberError(&iResult, iRet);
+		if ( pState->arrPresses[i].pWidget ) iButtons |= (uint32_t)__xuiInputIndexButton(i);
 	}
-	iRet = __xuiInputSetHoverWidget(pContext, NULL);
-	__xuiInputCancelRememberError(&iResult, iRet);
-	xuiInternalContextPressCancel(pContext);
+	__xuiInputPointerStateLoad(pContext, pState);
+	int iResult = __xuiInputCancelButtons(pContext, pState, iButtons, true);
+	if ( xuiInternalContextDestroyPending(pContext) ) return iResult;
+	__xuiInputCancelRememberError(&iResult, __xuiInputSetHoverWidget(pContext, NULL));
 	pContext->iPointerButtons = 0;
 	__xuiInputPointerStateStore(pContext, pState);
-	pState->bDown = 0;
 	return iResult;
 }
 
