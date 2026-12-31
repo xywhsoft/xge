@@ -175,6 +175,11 @@ static void check_order(void)
 	for (int i = 0; i < count; ++i) key_tab(context, 1, order[i]);
 	key_tab(context, 1, order[0]);
 	for (int i = count - 1; i >= 0; --i) key_tab(context, 0, order[i]);
+	/* Unrelated resolved properties must not be rebuilt on focus changes. */
+	xui_style_property_t prop = {.iSize = sizeof(prop), .sName = "tab.color",
+		.tValue = {.iSize = sizeof(prop.tValue), .iType = XUI_STYLE_VALUE_COLOR, .iColor = 0x123456ff}};
+	CHECK(xuiWidgetSetInlineStyle(low, &prop, 1) == XUI_OK);
+	CHECK(xuiWidgetSetInlineStyle(tie_a, &prop, 1) == XUI_OK);
 	check_warm_allocation(context, low, tie_a);
 	CHECK(xuiSetFocusWidget(context, tabless) == XUI_OK);
 	key_tab(context, 1, low);

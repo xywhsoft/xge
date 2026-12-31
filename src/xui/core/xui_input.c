@@ -480,28 +480,17 @@ static int __xuiInputPushPointerEvent(xui_context pContext, int iType, xui_widge
 
 static int __xuiInputSetWidgetFlag(xui_widget pWidget, uint32_t iFlag, int bEnabled)
 {
-	uint32_t iOldState;
-	int iRet;
+	if ( !pWidget ) return XUI_OK;
+	if ( !xuiInternalWidgetIsValid(pWidget) ) return XUI_ERROR_INVALID_ARGUMENT;
+	uint32_t old = pWidget->iInputState;
+	pWidget->iInputState = bEnabled ? old | iFlag : old & ~iFlag;
+	if ( pWidget->iInputState == old ) return XUI_OK;
 
-	if ( pWidget == NULL ) {
-		return XUI_OK;
-	}
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	iOldState = pWidget->iInputState;
-	if ( bEnabled ) {
-		pWidget->iInputState |= iFlag;
-	} else {
-		pWidget->iInputState &= ~iFlag;
-	}
-	if ( pWidget->iInputState == iOldState ) {
-		return XUI_OK;
-	}
 	uint32_t iStyleVersion = pWidget->iStyleVersion;
-	iRet = xuiWidgetResolveStyle(pWidget);
-	if ( iRet != XUI_OK ) {
-		return iRet;
+	if ( (pWidget->iStyleStateMask & iFlag) ||
+	     pWidget->iResolvedStyleGeneration != pWidget->pContext->iStyleGeneration ) {
+		int result = xuiWidgetResolveStyle(pWidget);
+		if ( result != XUI_OK ) return result;
 	}
 	/* A state change can select an existing surface. Rebuild only when the
 	 * resolved style changed or painting depends on the current live state. */

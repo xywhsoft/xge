@@ -915,6 +915,7 @@ struct xui_widget_t {
 	uint8_t iEditEventMode;
 	uint8_t bLayoutParentLocalRect;
 	uint8_t bRequestedRectParentLocal;
+	uint8_t iStyleStateMask; /* Input flags referenced by matching state classes. */
 	xui_style_prop_t* pResolvedStyle;
 	int iResolvedStyleCount;
 	uint32_t iResolvedStyleHash;

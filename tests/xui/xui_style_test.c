@@ -252,6 +252,14 @@ int main(void)
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tProp.tValue.iColor == XUI_COLOR_RGBA(0, 180, 80, 255)), "class should override named color");
 	XUI_TEST_CHECK(xuiWidgetGetResolvedStyleProperty(pChild, "inline.note", &tProp) == XUI_ERROR_FILE_NOT_FOUND, "cleared inline property should be missing");
 
+	/* Local changes must reach already resolved descendants without a global refresh. */
+	arrInlineProps[0] = __xuiTestProp("theme.accent", XUI_STYLE_DIRTY_DEFAULT, __xuiTestColor(0xaabbccff));
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pRoot, arrInlineProps, 1) == XUI_OK &&
+		xuiWidgetGetResolvedStyleProperty(pChild, "theme.accent", &tProp) == XUI_OK &&
+		tProp.tValue.iColor == 0xaabbccff, "live inherited override");
+	XUI_TEST_CHECK(xuiWidgetSetInlineStyle(pRoot, NULL, 0) == XUI_OK &&
+		xuiWidgetGetResolvedStyleProperty(pChild, "theme.accent", &tProp) == XUI_OK &&
+		tProp.tValue.iColor == XUI_COLOR_RGBA(8, 120, 220, 255), "live inherited restore");
 	xuiWidgetClearDirty(pChild, 0);
 	iGenerationBefore = xuiStyleGetGeneration(pContext);
 	iHashBefore = xuiWidgetGetStyleHash(pChild);
@@ -291,6 +299,15 @@ int main(void)
 	XUI_TEST_CHECK((iRet == XUI_OK) && (tProp.tValue.iColor == XUI_COLOR_RGBA(240, 220, 40, 255)), "state class remove should restore normal class");
 	iRet = xuiWidgetSetEnabled(pChild, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK, "child reenable failed");
+
+	tStateStyle.iStateMask = XUI_WIDGET_STATE_FOCUS;
+	XUI_TEST_CHECK(xuiStyleSetStateClass(pContext, &tStateStyle) == XUI_OK &&
+		xuiWidgetSetFocusable(pChild, 1) == XUI_OK && xuiSetFocusWidget(pContext, pChild) == XUI_OK &&
+		xuiWidgetGetResolvedStyleProperty(pChild, "text.color", &tProp) == XUI_OK &&
+		tProp.tValue.iColor == arrStateProps[0].tValue.iColor, "activate previously inactive focus rule");
+	XUI_TEST_CHECK(xuiSetFocusWidget(pContext, NULL) == XUI_OK &&
+		xuiWidgetGetResolvedStyleProperty(pChild, "text.color", &tProp) == XUI_OK &&
+		tProp.tValue.iColor == arrClassProps[0].tValue.iColor, "restore class after focus loss");
 
 	iRet = xuiWidgetRemoveStyleClass(pChild, "primary");
 	XUI_TEST_CHECK(iRet == XUI_OK, "class remove failed");

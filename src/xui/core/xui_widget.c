@@ -1592,16 +1592,22 @@ void xuiInternalWidgetMarkDirtyFlags(xui_widget pWidget, uint32_t iFlags)
 	__xuiWidgetMarkDirtyOnly(pWidget, iFlags);
 }
 
-static void __xuiWidgetMarkDescendantPaintDirty(xui_widget pWidget, uint32_t iFlags)
+static void __xuiWidgetMarkPaintDirty(xui_widget widget)
 {
-	xui_widget pChild;
+	widget->iDirtyFlags |= XUI_STYLE_DIRTY_DEFAULT;
+	widget->iSubtreeDirtyFlags |= XUI_STYLE_DIRTY_DEFAULT;
+	__xuiWidgetBumpGeneration(widget);
+}
 
-	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
-		pChild->iDirtyFlags |= iFlags;
-		pChild->iSubtreeDirtyFlags |= iFlags;
-		__xuiWidgetBumpGeneration(pChild);
-		__xuiWidgetMarkDescendantPaintDirty(pChild, iFlags);
-	}
+/* Resolved descendants always have a resolved parent. Invalidate only that
+ * part of a moved branch, without allocating during the structural change. */
+static void __xuiWidgetInvalidateStyleTree(xui_widget widget)
+{
+	if ( !widget->iResolvedStyleGeneration ) return;
+	widget->iResolvedStyleGeneration = 0;
+	__xuiWidgetMarkPaintDirty(widget);
+	for ( xui_widget child = widget->pFirstChild; child; child = child->pNextSibling )
+		__xuiWidgetInvalidateStyleTree(child);
 }
 
 void xuiInternalWidgetSyncDpi(xui_widget pWidget)
@@ -2878,6 +2884,8 @@ static int __xuiStyleApplyTypeChain(xui_context pContext, xui_widget_type pType,
 	return __xuiStyleApplyRuleWithParent(pContext, pRule, ppProps, pCount, 0);
 }
 
+static int __xuiWidgetResolveOne(xui_widget widget, bool* inherited);
+
 static int __xuiWidgetBuildResolvedStyle(xui_widget pWidget, xui_style_prop_t** ppProps, int* pCount, uint32_t* pHash)
 {
 	xui_context pContext;
@@ -2912,7 +2920,7 @@ static int __xuiWidgetBuildResolvedStyle(xui_widget pWidget, xui_style_prop_t** 
 	}
 	if ( pWidget->pParent != NULL ) {
 		if ( pWidget->pParent->iResolvedStyleGeneration != pContext->iStyleGeneration ) {
-			iRet = xuiWidgetResolveStyle(pWidget->pParent);
+			iRet = __xuiWidgetResolveOne(pWidget->pParent, NULL);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 		for ( i = 0; i < pWidget->pParent->iResolvedStyleCount; i++ ) {
@@ -2931,77 +2939,73 @@ static int __xuiWidgetBuildResolvedStyle(xui_widget pWidget, xui_style_prop_t** 
 		iRet = __xuiStyleApplyRuleWithParent(pContext, pRule, ppProps, pCount, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	for ( pRule = pContext->pStyleRules; pRule != NULL; pRule = pRule->pNext ) {
-		if ( (pRule->iMagic != XUI_STYLE_RULE_MAGIC) ||
-		     (pRule->iKind != XUI_STYLE_RULE_STATE_CLASS) ||
-		     ((xuiWidgetGetInputState(pWidget) & pRule->iStateMask) != pRule->iStateMask) ||
-		     !xuiWidgetHasStyleClass(pWidget, pRule->sName) ) {
-			continue;
+	/* Keep inactive matches too: their next input transition may activate them. */
+	uint32_t mask = 0;
+	if ( pWidget->iStyleClassCount && pContext->pStyleRules ) {
+		uint32_t state = xuiWidgetGetInputState(pWidget);
+		for ( pRule = pContext->pStyleRules; pRule; pRule = pRule->pNext ) {
+			if ( pRule->iKind != XUI_STYLE_RULE_STATE_CLASS || pRule->iMagic != XUI_STYLE_RULE_MAGIC ||
+			     !xuiWidgetHasStyleClass(pWidget, pRule->sName) ) continue;
+			mask |= pRule->iStateMask;
+			if ( (state & pRule->iStateMask) != pRule->iStateMask ) continue;
+			iRet = __xuiStyleApplyRuleWithParent(pContext, pRule, ppProps, pCount, 0);
+			if ( iRet != XUI_OK ) return iRet;
 		}
-		iRet = __xuiStyleApplyRuleWithParent(pContext, pRule, ppProps, pCount, 0);
-		if ( iRet != XUI_OK ) return iRet;
 	}
 	for ( i = 0; i < pWidget->iInlineStyleCount; i++ ) {
 		iRet = __xuiStyleBuilderUpsert(pWidget->pContext, ppProps, pCount, &pWidget->pInlineStyle[i]);
 		if ( iRet != XUI_OK ) return iRet;
 	}
+	pWidget->iStyleStateMask = (uint8_t)mask;
 	*pHash = __xuiStyleHashProps(*ppProps, *pCount);
 	return XUI_OK;
 }
 
-static uint32_t __xuiWidgetStyleDiffDirty(const xui_style_prop_t* pOldProps, int iOldCount, const xui_style_prop_t* pNewProps, int iNewCount, uint32_t iOldHash, uint32_t iNewHash)
+static uint32_t __xuiWidgetStyleDiffDirty(xui_widget widget, const xui_style_prop_t* props,
+	int count, uint32_t hash, bool* inherited)
 {
-	const xui_style_prop_t* pOld;
-	const xui_style_prop_t* pNew;
-	uint32_t iFlags;
-	int i;
-
-	if ( (iOldHash == iNewHash) && (iOldCount == iNewCount) ) {
-		return 0;
+	const xui_style_prop_t* old = widget->pResolvedStyle;
+	int oldCount = widget->iResolvedStyleCount;
+	if ( widget->iResolvedStyleHash == hash && oldCount == count ) return 0;
+	uint32_t flags = 0;
+	for ( int i = 0; i < count; ++i ) {
+		const xui_style_prop_t* prev = __xuiStyleFindPropConst(old, oldCount, props[i].sName);
+		if ( prev && __xuiStylePropEqualExceptName(prev, &props[i]) ) continue;
+		flags |= props[i].iDirtyFlags | (prev ? prev->iDirtyFlags : 0);
+		if ( inherited && !*inherited ) *inherited = __xuiStylePropIsInherited(widget->pContext, &props[i]);
 	}
-	iFlags = 0;
-	for ( i = 0; i < iNewCount; i++ ) {
-		pNew = &pNewProps[i];
-		pOld = __xuiStyleFindPropConst(pOldProps, iOldCount, pNew->sName);
-		if ( (pOld == NULL) || !__xuiStylePropEqualExceptName(pOld, pNew) ) {
-			iFlags |= pNew->iDirtyFlags;
-			if ( pOld != NULL ) {
-				iFlags |= pOld->iDirtyFlags;
-			}
-		}
+	for ( int i = 0; i < oldCount; ++i ) {
+		if ( __xuiStyleFindPropConst(props, count, old[i].sName) ) continue;
+		flags |= old[i].iDirtyFlags;
+		if ( inherited && !*inherited ) *inherited = __xuiStylePropIsInherited(widget->pContext, &old[i]);
 	}
-	for ( i = 0; i < iOldCount; i++ ) {
-		pOld = &pOldProps[i];
-		pNew = __xuiStyleFindPropConst(pNewProps, iNewCount, pOld->sName);
-		if ( pNew == NULL ) {
-			iFlags |= pOld->iDirtyFlags;
-		}
-	}
-	if ( (iFlags == 0) && (iOldHash != iNewHash) ) {
-		iFlags = XUI_STYLE_DIRTY_DEFAULT;
-	}
-	return iFlags;
+	return flags || widget->iResolvedStyleHash == hash ? flags : XUI_STYLE_DIRTY_DEFAULT;
 }
 
-static int __xuiStyleResolveWidgetTree(xui_widget pWidget)
-{
-	xui_widget pChild;
-	int iRet;
+enum { XUI_RESOLVE_SELF = 1, XUI_RESOLVE_ALL = 2, XUI_RESOLVE_ENABLED = 4 };
 
-	if ( !__xuiWidgetValid(pWidget) ) {
-		return XUI_OK;
+static int __xuiStyleResolveWidgetTree(xui_widget widget, unsigned mode)
+{
+	if ( !__xuiWidgetValid(widget) ) return XUI_OK;
+	bool inherited = false;
+	int result = XUI_OK;
+	if ( (mode & (XUI_RESOLVE_SELF | XUI_RESOLVE_ALL)) ||
+	     (widget->iStyleStateMask & XUI_WIDGET_STATE_DISABLED) ||
+	     (widget->iStyleClassCount && widget->iResolvedStyleGeneration != widget->pContext->iStyleGeneration) ) {
+		result = __xuiWidgetResolveOne(widget, widget->pFirstChild && !(mode & XUI_RESOLVE_ALL) ? &inherited : NULL);
+		if ( result != XUI_OK ) return result;
 	}
-	iRet = xuiWidgetResolveStyle(pWidget);
-	if ( iRet != XUI_OK ) {
-		return iRet;
+	/* A local override stops inheritance once the resolved value stays unchanged.
+	 * Effective enablement independently reaches every descendant. */
+	if ( !inherited ) mode &= ~XUI_RESOLVE_SELF;
+	else mode |= XUI_RESOLVE_SELF;
+	if ( !mode ) return result;
+	for ( xui_widget child = widget->pFirstChild; child; child = child->pNextSibling ) {
+		if ( mode & XUI_RESOLVE_ENABLED ) __xuiWidgetMarkPaintDirty(child);
+		int status = __xuiStyleResolveWidgetTree(child, mode);
+		if ( result == XUI_OK ) result = status;
 	}
-	for ( pChild = pWidget->pFirstChild; pChild != NULL; pChild = pChild->pNextSibling ) {
-		iRet = __xuiStyleResolveWidgetTree(pChild);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	return XUI_OK;
+	return result;
 }
 
 static void __xuiStyleBumpGeneration(xui_context pContext)
@@ -3912,11 +3916,11 @@ XUI_API int xuiStyleRefresh(xui_context pContext)
 	if ( !xuiInternalContextIsValid(pContext) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	iRet = __xuiStyleResolveWidgetTree(pContext->pRoot);
+	iRet = __xuiStyleResolveWidgetTree(pContext->pRoot, XUI_RESOLVE_ALL);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	return __xuiStyleResolveWidgetTree(pContext->pOverlayRoot);
+	return __xuiStyleResolveWidgetTree(pContext->pOverlayRoot, XUI_RESOLVE_ALL);
 }
 
 XUI_API int xuiStyleSetNamed(xui_context pContext, const xui_style_desc_t* pStyle)
@@ -5240,6 +5244,7 @@ static int __xuiWidgetInsertBeforeOperation(xui_widget pParent, xui_widget pChil
 		pParent->pLastChild = pChild;
 	}
 	pChild->pParent = pParent;
+	__xuiWidgetInvalidateStyleTree(pChild);
 	pParent->iChildCount++;
 	if ( pChild->iSubtreePrepareFlags != 0 ) {
 		for ( xui_widget pScan = pParent; pScan != NULL; pScan = pScan->pParent ) {
@@ -5354,6 +5359,7 @@ static int __xuiWidgetRemoveFromParentOperation(xui_widget pWidget,const void* p
 		pParent->pLastChild = pWidget->pPrevSibling;
 	}
 	pWidget->pParent = NULL;
+	if ( !bDestroy ) __xuiWidgetInvalidateStyleTree(pWidget);
 	pWidget->pPrevSibling = NULL;
 	pWidget->pNextSibling = NULL;
 	if ( pParent->iChildCount > 0 ) {
@@ -6391,17 +6397,15 @@ static int __xuiWidgetSetEnabledOperation(xui_widget pWidget, int bEnabled)
 	}
 	xuiInternalStateRecordEnabled(pWidget);
 	pWidget->bEnabled = bEnabled;
-	__xuiWidgetMarkDescendantPaintDirty(pWidget,
-		XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = __xuiStyleResolveWidgetTree(pWidget, XUI_RESOLVE_SELF | XUI_RESOLVE_ENABLED);
 	if ( !bEnabled ) {
 		xuiInternalContextDeactivateWidget(pWidget->pContext, pWidget, XUI_WIDGET_INACTIVE);
 		if ( !__xuiWidgetValid(pWidget) ) return XUI_OK;
 	}
-	iRet = xuiWidgetResolveStyle(pWidget);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
-	return __xuiWidgetInvalidateWorldRect(pWidget, xuiWidgetGetWorldRect(pWidget), XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	return __xuiWidgetInvalidateWorldRect(pWidget, xuiWidgetGetWorldRect(pWidget), XUI_STYLE_DIRTY_DEFAULT);
 }
 
 XUI_API int xuiWidgetSetEnabled(xui_widget pWidget, int bEnabled)
@@ -8877,32 +8881,19 @@ XUI_API int xuiWidgetGetInlineStyleProperty(xui_widget pWidget, const char* sNam
 	return XUI_OK;
 }
 
-XUI_API int xuiWidgetResolveStyle(xui_widget pWidget)
+static int __xuiWidgetResolveOne(xui_widget pWidget, bool* inherited)
 {
 	xui_style_prop_t* pResolved;
 	uint32_t iHash;
-	uint32_t iDirtyFlags;
 	int iResolvedCount;
-	int iRet;
-
-	if ( !__xuiWidgetValid(pWidget) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pResolved = NULL;
-	iResolvedCount = 0;
-	iHash = 0;
-	iRet = __xuiWidgetBuildResolvedStyle(pWidget, &pResolved, &iResolvedCount, &iHash);
+	int iRet = __xuiWidgetBuildResolvedStyle(pWidget, &pResolved, &iResolvedCount, &iHash);
 	if ( iRet != XUI_OK ) {
+		__xuiWidgetMarkDirtyOnly(pWidget, XUI_STYLE_DIRTY_DEFAULT);
+		__xuiWidgetInvalidateStyleTree(pWidget);
 		__xuiStylePropArrayClear(pResolved, iResolvedCount);
 		return iRet;
 	}
-	iDirtyFlags = __xuiWidgetStyleDiffDirty(
-		pWidget->pResolvedStyle,
-		pWidget->iResolvedStyleCount,
-		pResolved,
-		iResolvedCount,
-		pWidget->iResolvedStyleHash,
-		iHash);
+	uint32_t iDirtyFlags = __xuiWidgetStyleDiffDirty(pWidget, pResolved, iResolvedCount, iHash, inherited);
 	__xuiStylePropArrayClear(pWidget->pResolvedStyle, pWidget->iResolvedStyleCount);
 	pWidget->pResolvedStyle = pResolved;
 	pWidget->iResolvedStyleCount = iResolvedCount;
@@ -8916,6 +8907,13 @@ XUI_API int xuiWidgetResolveStyle(xui_widget pWidget)
 		return xuiWidgetInvalidate(pWidget, iDirtyFlags);
 	}
 	return XUI_OK;
+}
+
+XUI_API int xuiWidgetResolveStyle(xui_widget pWidget)
+{
+	if ( !__xuiWidgetValid(pWidget) ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !pWidget->pFirstChild ) return __xuiWidgetResolveOne(pWidget, NULL);
+	return __xuiStyleResolveWidgetTree(pWidget, XUI_RESOLVE_SELF);
 }
 
 XUI_API uint32_t xuiWidgetGetStyleGeneration(xui_widget pWidget)
