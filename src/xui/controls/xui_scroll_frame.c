@@ -28,12 +28,10 @@ typedef struct xui_scroll_frame_data_t {
 	int iScrollbarMode;
 	int iWheelAxis;
 	int iCornerMode;
-	int bContentDragEnabled;
-	uint32_t iDragFocusGeneration;
+	bool bContentDragEnabled;
+	bool bShowH, bShowV, bShowCorner;
 	xui_pointer_owner_t tDrag;
-	int bShowH;
-	int bShowV;
-	int bShowCorner;
+	uint32_t iDragFocusGeneration;
 	int iChangeCount;
 	float fScrollbarSize;
 	float fMinThumbSize;
@@ -148,16 +146,6 @@ static float __xuiScrollFrameReserveSize(const xui_scroll_frame_data_t* pData)
 	return fSize;
 }
 
-static float __xuiScrollFrameLayoutReserveSize(const xui_scroll_frame_data_t* pData,
-	float fWidth, float fHeight)
-{
-	float fLimit;
-
-	fLimit = __xuiScrollFrameMinFloat(__xuiScrollFrameMaxFloat(0.0f, fWidth),
-		__xuiScrollFrameMaxFloat(0.0f, fHeight));
-	return __xuiScrollFrameMinFloat(__xuiScrollFrameReserveSize(pData), fLimit);
-}
-
 static int __xuiScrollFrameNeedBar(int iPolicy, float fContent, float fViewport)
 {
 	if ( iPolicy == XUI_SCROLLBAR_POLICY_ALWAYS ) {
@@ -169,9 +157,11 @@ static int __xuiScrollFrameNeedBar(int iPolicy, float fContent, float fViewport)
 	return fContent > (fViewport + 0.01f);
 }
 
+static int __xuiScrollFrameInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser);
+
 static XUI_NOINLINE xui_scroll_frame_data_t* __xuiScrollFrameGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "scrollframe");
+	return xuiLeafNamedData(pWidget, __xuiScrollFrameInit, "scrollframe");
 }
 
 static int __xuiScrollFrameDataAlive(xui_widget pWidget,
@@ -258,76 +248,30 @@ static void __xuiScrollFrameRegisterStyleProperties(xui_context pContext, xui_wi
 	}
 }
 
-static void __xuiScrollFrameComputeShow(const xui_scroll_frame_data_t* pData, float fWidth, float fHeight, int* pShowH, int* pShowV)
+static void __xuiScrollFrameComputeRects(xui_scroll_frame_data_t* pData, xui_rect_t tContent)
 {
-	float fReserve;
-	float fViewportW;
-	float fViewportH;
-	int bShowH;
-	int bShowV;
-	int bNextH;
-	int bNextV;
-	int i;
+	float fWidth = __xuiScrollFrameMaxFloat(0, tContent.fW);
+	float fHeight = __xuiScrollFrameMaxFloat(0, tContent.fH);
+	float fReserve = __xuiScrollFrameMinFloat(__xuiScrollFrameReserveSize(pData), __xuiScrollFrameMinFloat(fWidth, fHeight));
+	float fContentW = pData->tModel.fContentWidth, fContentH = pData->tModel.fContentHeight;
+	bool bH = __xuiScrollFrameNeedBar(pData->iPolicyX, fContentW, fWidth);
+	bool bV = __xuiScrollFrameNeedBar(pData->iPolicyY, fContentH, fHeight);
+	/* Reserving one bar can only add its peer. An already needed bar stays visible. */
+	if ( bH && !bV ) bV = __xuiScrollFrameNeedBar(pData->iPolicyY, fContentH, fHeight - fReserve);
+	else if ( bV && !bH ) bH = __xuiScrollFrameNeedBar(pData->iPolicyX, fContentW, fWidth - fReserve);
+	if ( bV ) fWidth -= fReserve;
+	if ( bH ) fHeight -= fReserve;
 
-	fReserve = __xuiScrollFrameLayoutReserveSize(pData, fWidth, fHeight);
-	bShowH = (pData->iPolicyX == XUI_SCROLLBAR_POLICY_ALWAYS);
-	bShowV = (pData->iPolicyY == XUI_SCROLLBAR_POLICY_ALWAYS);
-	for ( i = 0; i < 4; i++ ) {
-		fViewportW = __xuiScrollFrameMaxFloat(0.0f, fWidth - (bShowV ? fReserve : 0.0f));
-		fViewportH = __xuiScrollFrameMaxFloat(0.0f, fHeight - (bShowH ? fReserve : 0.0f));
-		bNextH = __xuiScrollFrameNeedBar(pData->iPolicyX, pData->tModel.fContentWidth, fViewportW);
-		bNextV = __xuiScrollFrameNeedBar(pData->iPolicyY, pData->tModel.fContentHeight, fViewportH);
-		if ( (bNextH == bShowH) && (bNextV == bShowV) ) {
-			break;
-		}
-		bShowH = bNextH;
-		bShowV = bNextV;
-	}
-	if ( pShowH != NULL ) *pShowH = bShowH;
-	if ( pShowV != NULL ) *pShowV = bShowV;
-}
-
-static void __xuiScrollFrameComputeRects(const xui_scroll_frame_data_t* pData, xui_rect_t tContent, xui_rect_t* pViewport, xui_rect_t* pHBar, xui_rect_t* pVBar, xui_rect_t* pCorner, int* pShowH, int* pShowV, int* pShowCorner)
-{
-	float fReserve;
-	float fViewportW;
-	float fViewportH;
-	int bShowH;
-	int bShowV;
-	int bShowCorner;
-	xui_rect_t tViewport;
-	xui_rect_t tHBar;
-	xui_rect_t tVBar;
-	xui_rect_t tCorner;
-
-	memset(&tHBar, 0, sizeof(tHBar));
-	memset(&tVBar, 0, sizeof(tVBar));
-	memset(&tCorner, 0, sizeof(tCorner));
-	fReserve = __xuiScrollFrameLayoutReserveSize(pData, tContent.fW, tContent.fH);
-	__xuiScrollFrameComputeShow(pData, tContent.fW, tContent.fH, &bShowH, &bShowV);
-	fViewportW = __xuiScrollFrameMaxFloat(0.0f, tContent.fW - (bShowV ? fReserve : 0.0f));
-	fViewportH = __xuiScrollFrameMaxFloat(0.0f, tContent.fH - (bShowH ? fReserve : 0.0f));
-	tViewport = xuiInternalRectFromFloatNearest(tContent.fX, tContent.fY, fViewportW, fViewportH);
-	if ( bShowH ) {
-		tHBar = xuiInternalRectFromFloatNearest(tContent.fX, tContent.fY + fViewportH,
-			fViewportW, fReserve);
-	}
-	if ( bShowV ) {
-		tVBar = xuiInternalRectFromFloatNearest(tContent.fX + fViewportW, tContent.fY,
-			fReserve, fViewportH);
-	}
-	bShowCorner = bShowH && bShowV && (pData->iCornerMode != XUI_SCROLL_FRAME_CORNER_NONE);
-	if ( bShowCorner ) {
-		tCorner = xuiInternalRectFromFloatNearest(tContent.fX + fViewportW,
-			tContent.fY + fViewportH, fReserve, fReserve);
-	}
-	if ( pViewport != NULL ) *pViewport = tViewport;
-	if ( pHBar != NULL ) *pHBar = tHBar;
-	if ( pVBar != NULL ) *pVBar = tVBar;
-	if ( pCorner != NULL ) *pCorner = tCorner;
-	if ( pShowH != NULL ) *pShowH = bShowH;
-	if ( pShowV != NULL ) *pShowV = bShowV;
-	if ( pShowCorner != NULL ) *pShowCorner = bShowCorner;
+	pData->bShowH = bH;
+	pData->bShowV = bV;
+	pData->bShowCorner = bH && bV && pData->iCornerMode != XUI_SCROLL_FRAME_CORNER_NONE;
+	pData->tViewportRect = xuiInternalRectFromFloatNearest(tContent.fX, tContent.fY, fWidth, fHeight);
+	pData->tHBarRect = bH ? xuiInternalRectFromFloatNearest(tContent.fX, tContent.fY + fHeight,
+		fWidth, fReserve) : (xui_rect_t){0};
+	pData->tVBarRect = bV ? xuiInternalRectFromFloatNearest(tContent.fX + fWidth, tContent.fY,
+		fReserve, fHeight) : (xui_rect_t){0};
+	pData->tCornerRect = pData->bShowCorner ? xuiInternalRectFromFloatNearest(tContent.fX + fWidth,
+		tContent.fY + fHeight, fReserve, fReserve) : (xui_rect_t){0};
 }
 
 static int __xuiScrollFrameApplyBarStyle(xui_scroll_frame_data_t* pData)
@@ -494,7 +438,7 @@ static int __xuiScrollFrameLayoutChildren(xui_widget pWidget, xui_rect_t tConten
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiScrollFrameComputeRects(pData, tContent, &pData->tViewportRect, &pData->tHBarRect, &pData->tVBarRect, &pData->tCornerRect, &pData->bShowH, &pData->bShowV, &pData->bShowCorner);
+	__xuiScrollFrameComputeRects(pData, tContent);
 	iRet = xuiLayoutArrangeChild(pWidget, pData->pViewport, pData->tViewportRect);
 	if ( iRet == XUI_OK ) iRet = xuiLayoutArrangeChild(pWidget, pData->pHBar, pData->tHBarRect);
 	if ( iRet == XUI_OK ) iRet = xuiLayoutArrangeChild(pWidget, pData->pVBar, pData->tVBarRect);
@@ -640,32 +584,14 @@ static int __xuiScrollFrameSetOffsetDelta(xui_widget pWidget,
 		iAction);
 }
 
-static void __xuiScrollFrameHBarChanged(xui_widget pBar, float fValue, void* pUser)
+static void __xuiScrollFrameBarChanged(xui_widget pBar, float fValue, void* pUser)
 {
-	xui_widget pWidget;
-	xui_scroll_frame_data_t* pData;
-
-	(void)pBar;
-	pWidget = (xui_widget)pUser;
-	pData = __xuiScrollFrameGetData(pWidget);
-	if ( pData == NULL ) {
-		return;
-	}
-	(void)__xuiScrollFrameSetOffsetInternal(pWidget, pData, fValue, pData->tModel.fScrollY, XUI_SCROLL_FRAME_OFFSET_NOTIFY);
-}
-
-static void __xuiScrollFrameVBarChanged(xui_widget pBar, float fValue, void* pUser)
-{
-	xui_widget pWidget;
-	xui_scroll_frame_data_t* pData;
-
-	(void)pBar;
-	pWidget = (xui_widget)pUser;
-	pData = __xuiScrollFrameGetData(pWidget);
-	if ( pData == NULL ) {
-		return;
-	}
-	(void)__xuiScrollFrameSetOffsetInternal(pWidget, pData, pData->tModel.fScrollX, fValue, XUI_SCROLL_FRAME_OFFSET_NOTIFY);
+	xui_widget pWidget = pUser;
+	xui_scroll_frame_data_t* pData = __xuiScrollFrameGetData(pWidget);
+	if ( !pData ) return;
+	(void)__xuiScrollFrameSetOffsetInternal(pWidget, pData,
+		pBar == pData->pHBar ? fValue : pData->tModel.fScrollX,
+		pBar == pData->pVBar ? fValue : pData->tModel.fScrollY, XUI_SCROLL_FRAME_OFFSET_NOTIFY);
 }
 
 static int __xuiScrollFrameCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
@@ -1053,8 +979,8 @@ static int __xuiScrollFrameCreateChildren(xui_widget pWidget, xui_scroll_frame_d
 	/* Wheel input on either owned bar uses the frame's two-axis policy and chaining. */
 	iRet = xuiWidgetSetEventHandler(pData->pHBar, XUI_EVENT_POINTER_WHEEL, NULL, NULL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pData->pVBar, XUI_EVENT_POINTER_WHEEL, NULL, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiScrollBarSetChange(pData->pHBar, __xuiScrollFrameHBarChanged, pWidget);
-	if ( iRet == XUI_OK ) iRet = xuiScrollBarSetChange(pData->pVBar, __xuiScrollFrameVBarChanged, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiScrollBarSetChange(pData->pHBar, __xuiScrollFrameBarChanged, pWidget);
+	if ( iRet == XUI_OK ) iRet = xuiScrollBarSetChange(pData->pVBar, __xuiScrollFrameBarChanged, pWidget);
 	return iRet;
 }
 

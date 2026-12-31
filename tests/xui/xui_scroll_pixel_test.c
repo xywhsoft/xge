@@ -311,6 +311,14 @@ static void bar_paint(void)
     CHECK(xuiScrollBarSetMetrics(bar, 0, .1f, 0) == XUI_OK && xuiScrollBarSetRange(bar, 0, 100000, 0) == XUI_OK);
     CHECK(xuiScrollBarGetThumbRect(bar).fH == 1);
     CHECK(xuiScrollBarSetValue(bar, 100000) == XUI_OK && xuiScrollBarGetThumbRect(bar).fY == 124);
+    /* An 8px compact bar has no gutter for a focus stroke outside the track. */
+    CHECK(xuiScrollBarSetMode(bar, XUI_SCROLLBAR_MODE_COMPACT) == XUI_OK);
+    CHECK(xuiWidgetSetRect(bar, (xui_rect_t){10, 10, 8, 125}) == XUI_OK);
+    CHECK(xuiSetFocusWidget(c, bar) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
+    CHECK(xuiWidgetGetStateId(bar) & XUI_WIDGET_STATE_FOCUS);
+    cache = xuiWidgetGetCacheSurface(bar, xuiWidgetGetStateId(bar));
+    CHECK(same(xuiTestSurfaceGetLastRectFillColorRect(cache, XUI_COLOR_RGBA(47, 128, 237, 130)), pixels(0, 0, 8, 125)));
+    CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
     CHECK(xuiWidgetSetCacheRenderCallback(bar, bar_custom_paint, &painted) == XUI_OK &&
         xuiRenderPrepare(c) == XUI_OK && painted == 100000);
     CHECK(xuiScrollBarSetValue(bar, 99999) == XUI_OK && xuiRenderPrepare(c) == XUI_OK && painted == 99999);
@@ -380,6 +388,14 @@ static void scroll_gestures(void)
     e.iButtons = 0;
     e.fX = 85;
     CHECK(xuiDispatchEvent(c, &e) == XUI_OK && !xuiGetPointerCapture(c) && xuiScrollBarGetValue(h) == 0);
+
+    /* An automatic bar can make the other axis overflow, in either order. */
+    for (int axis = 0; axis < 2; ++axis) {
+        CHECK(xuiScrollFrameSetContentSize(frame, 200 + axis, 201 - axis) == XUI_OK && xuiLayout(c) == XUI_OK);
+        CHECK(xuiWidgetGetVisible(h) && xuiWidgetGetVisible(v));
+        CHECK(xuiScrollFrameSetContentSize(frame, 200, 200) == XUI_OK && xuiLayout(c) == XUI_OK);
+        CHECK(!xuiWidgetGetVisible(h) && !xuiWidgetGetVisible(v));
+    }
     xuiDestroy(c);
 }
 
