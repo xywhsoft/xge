@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_CAROUSEL
-#include "xui_internal.h"
+#include "xui_leaf.h"
 #include "xui_box.h"
 #include "xui_pointer_press_internal.h"
 
@@ -40,11 +40,6 @@ typedef struct xui_carousel_data_t {
 	float fIndicatorSize;
 	float fIndicatorGap;
 	float fIndicatorBottom;
-	xui_rect_t tContentRect;
-	xui_rect_t tPrevArrowRect;
-	xui_rect_t tNextArrowRect;
-	xui_rect_t tIndicatorGroupRect;
-	xui_rect_t arrIndicatorRects[XUI_CAROUSEL_MAX_PAGES];
 	uint32_t iBackgroundColor;
 	uint32_t iArrowColor;
 	uint32_t iArrowHoverColor;
@@ -70,23 +65,11 @@ static void __xuiCarouselInvokeOwnedChange(xui_widget widget,xui_carousel_data_t
 }
 
 
-typedef struct xui_carousel_style_t {
-	int bShowIndicators;
-	int bShowArrowsOnHover;
-	float fArrowSize;
-	float fIndicatorSize;
-	float fIndicatorGap;
-	float fIndicatorBottom;
-	uint32_t iBackgroundColor;
-	uint32_t iArrowColor;
-	uint32_t iArrowHoverColor;
-	uint32_t iArrowTextColor;
-	uint32_t iIndicatorColor;
-	uint32_t iIndicatorBackgroundColor;
-	uint32_t iIndicatorActiveColor;
-	uint32_t iIndicatorHoverColor;
-	uint32_t iFocusColor;
-} xui_carousel_style_t;
+typedef struct xui_carousel_layout_t {
+	xui_rect_t tContent, tPrev, tNext, tGroup;
+	float fStep;
+	int bArrowsOnHover;
+} xui_carousel_layout_t;
 
 static int __xuiCarouselArrowAvailable(const xui_carousel_data_t* pData, int iArrow);
 static int __xuiCarouselCancelPress(xui_widget pWidget, xui_carousel_data_t* pData, int bClearHover);
@@ -121,16 +104,6 @@ static int __xuiCarouselDescValid(const xui_carousel_desc_t* pDesc)
 	return 1;
 }
 
-static int __xuiCarouselAlpha(uint32_t iColor)
-{
-	return (int)(iColor & 0xffu);
-}
-
-static float __xuiCarouselMaxFloat(float fA, float fB)
-{
-	return (fA > fB) ? fA : fB;
-}
-
 static int __xuiCarouselClampInt(int iValue, int iMin, int iMax)
 {
 	if ( iValue < iMin ) return iMin;
@@ -146,23 +119,6 @@ static int __xuiCarouselRectContains(xui_rect_t tRect, float fX, float fY)
 	       (fY >= tRect.fY) &&
 	       (fX < (tRect.fX + tRect.fW)) &&
 	       (fY < (tRect.fY + tRect.fH));
-}
-
-static xui_rect_t __xuiCarouselMinHitRect(xui_rect_t tRect, float fMinSize)
-{
-	float fExtra;
-
-	if ( tRect.fW < fMinSize ) {
-		fExtra = (fMinSize - tRect.fW) * 0.5f;
-		tRect.fX -= fExtra;
-		tRect.fW = fMinSize;
-	}
-	if ( tRect.fH < fMinSize ) {
-		fExtra = (fMinSize - tRect.fH) * 0.5f;
-		tRect.fY -= fExtra;
-		tRect.fH = fMinSize;
-	}
-	return tRect;
 }
 
 static int __xuiCarouselContainsWidget(xui_widget pCarousel, xui_widget pWidget)
@@ -221,53 +177,6 @@ static int __xuiCarouselStyleInt(xui_widget pWidget, const char* sName, int* pVa
 	return 0;
 }
 
-static void __xuiCarouselResolve(xui_widget pWidget, const xui_carousel_data_t* pData, xui_carousel_style_t* pResolved)
-{
-	int iValue;
-
-	memset(pResolved, 0, sizeof(*pResolved));
-	pResolved->bShowIndicators = pData->bShowIndicators;
-	pResolved->bShowArrowsOnHover = pData->bShowArrowsOnHover;
-	pResolved->fArrowSize = pData->fArrowSize;
-	pResolved->fIndicatorSize = pData->fIndicatorSize;
-	pResolved->fIndicatorGap = pData->fIndicatorGap;
-	pResolved->fIndicatorBottom = pData->fIndicatorBottom;
-	pResolved->iBackgroundColor = pData->iBackgroundColor;
-	pResolved->iArrowColor = pData->iArrowColor;
-	pResolved->iArrowHoverColor = pData->iArrowHoverColor;
-	pResolved->iArrowTextColor = pData->iArrowTextColor;
-	pResolved->iIndicatorColor = pData->iIndicatorColor;
-	pResolved->iIndicatorActiveColor = pData->iIndicatorActiveColor;
-	pResolved->iIndicatorHoverColor = pData->iIndicatorHoverColor;
-	pResolved->iFocusColor = pData->iFocusColor;
-	(void)xuiInternalStyleColor(pWidget, "carousel.background.color", &pResolved->iBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "carousel.arrow.color", &pResolved->iArrowColor);
-	(void)xuiInternalStyleColor(pWidget, "carousel.arrow.hover_color", &pResolved->iArrowHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "carousel.arrow.text_color", &pResolved->iArrowTextColor);
-	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.color", &pResolved->iIndicatorColor);
-	pResolved->iIndicatorBackgroundColor = XUI_COLOR_RGBA(0, 0, 0, 62);
-	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.background_color", &pResolved->iIndicatorBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.active_color", &pResolved->iIndicatorActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "carousel.indicator.hover_color", &pResolved->iIndicatorHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "carousel.focus.color", &pResolved->iFocusColor);
-	(void)__xuiCarouselStyleFloat(pWidget, "carousel.arrow.size",
-		XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &pResolved->fArrowSize);
-	(void)__xuiCarouselStyleFloat(pWidget, "carousel.indicator.size",
-		XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &pResolved->fIndicatorSize);
-	(void)__xuiCarouselStyleFloat(pWidget, "carousel.indicator.gap",
-		XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &pResolved->fIndicatorGap);
-	(void)__xuiCarouselStyleFloat(pWidget, "carousel.indicator.bottom",
-		XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &pResolved->fIndicatorBottom);
-	iValue = pResolved->bShowIndicators;
-	if ( __xuiCarouselStyleInt(pWidget, "carousel.indicator.visible", &iValue) ) pResolved->bShowIndicators = iValue ? 1 : 0;
-	iValue = pResolved->bShowArrowsOnHover;
-	if ( __xuiCarouselStyleInt(pWidget, "carousel.arrow.hover_only", &iValue) ) pResolved->bShowArrowsOnHover = iValue ? 1 : 0;
-	if ( pResolved->fArrowSize < 16.0f ) pResolved->fArrowSize = 16.0f;
-	if ( pResolved->fIndicatorSize < 4.0f ) pResolved->fIndicatorSize = 4.0f;
-	if ( pResolved->fIndicatorGap < 0.0f ) pResolved->fIndicatorGap = 0.0f;
-	if ( pResolved->fIndicatorBottom < 0.0f ) pResolved->fIndicatorBottom = 0.0f;
-}
-
 static int __xuiCarouselInvalidate(xui_widget pWidget, xui_carousel_data_t* pData, uint32_t iFlags)
 {
 	int iRet;
@@ -279,150 +188,74 @@ static int __xuiCarouselInvalidate(xui_widget pWidget, xui_carousel_data_t* pDat
 	return iRet;
 }
 
-static void __xuiCarouselClearRects(xui_carousel_data_t* pData)
+static xui_carousel_layout_t __xuiCarouselLayout(xui_widget pWidget, const xui_carousel_data_t* pData)
 {
-	int i;
+	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
+	xui_carousel_layout_t t = {.tContent = tContent};
+	if ( pData->iPageCount <= 1 || tContent.fW <= 0 || tContent.fH <= 0 ) return t;
 
-	if ( pData == NULL ) return;
-	pData->tPrevArrowRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	pData->tNextArrowRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	pData->tIndicatorGroupRect = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	for ( i = 0; i < XUI_CAROUSEL_MAX_PAGES; i++ ) {
-		pData->arrIndicatorRects[i] = (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	float fArrow = pData->fArrowSize, fSize = pData->fIndicatorSize;
+	float fGap = pData->fIndicatorGap, fBottom = pData->fIndicatorBottom;
+	int bIndicators = pData->bShowIndicators;
+	t.bArrowsOnHover = pData->bShowArrowsOnHover;
+	if ( pWidget->iResolvedStyleCount ) {
+		__xuiCarouselStyleFloat(pWidget, "carousel.arrow.size", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fArrow);
+		__xuiCarouselStyleFloat(pWidget, "carousel.indicator.size", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fSize);
+		__xuiCarouselStyleFloat(pWidget, "carousel.indicator.gap", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fGap);
+		__xuiCarouselStyleFloat(pWidget, "carousel.indicator.bottom", XUI_CAROUSEL_MAX_GEOMETRY_METRIC, &fBottom);
+		__xuiCarouselStyleInt(pWidget, "carousel.indicator.visible", &bIndicators);
+		__xuiCarouselStyleInt(pWidget, "carousel.arrow.hover_only", &t.bArrowsOnHover);
 	}
+	int iArrow = xuiInternalSnapPixel(fArrow < 16 ? 16 : fArrow);
+	t.tPrev = (xui_rect_t){tContent.fX + 18, tContent.fY + (tContent.fH - iArrow) / 2, iArrow, iArrow};
+	t.tNext = t.tPrev;
+	t.tNext.fX = tContent.fX + tContent.fW - 18 - iArrow;
+	if ( bIndicators ) {
+		/* Round the absolute offset of each dot, never accumulate rounded gaps. */
+		if ( fSize < 4 ) fSize = 4;
+		int iSize = xuiInternalSnapPixel(fSize);
+		t.fStep = fSize + fGap < iSize ? (float)iSize : fSize + fGap;
+		int iWidth = 16 + iSize + xuiInternalSnapPixel((pData->iPageCount - 1) * t.fStep);
+		int iHeight = 10 + iSize;
+		t.tGroup = (xui_rect_t){tContent.fX + (tContent.fW - iWidth) / 2,
+			tContent.fY + tContent.fH - iHeight - xuiInternalSnapPixel(fBottom), iWidth, iHeight};
+	}
+	return t;
 }
 
-static void __xuiCarouselComputeRects(xui_carousel_data_t* pData,
-	const xui_carousel_style_t* pResolved, xui_rect_t tContent)
+static xui_rect_t __xuiCarouselIndicator(const xui_carousel_layout_t* pLayout, int iPage)
 {
-	float fArrow;
-	float fIndicator;
-	float fGap;
-	float fGroupW;
-	float fGroupH;
-	float fX;
-	float fY;
-	int i;
-
-	if ( (pData == NULL) || (pResolved == NULL) ) return;
-	pData->tContentRect = tContent;
-	__xuiCarouselClearRects(pData);
-	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) return;
-
-	fArrow = __xuiCarouselMaxFloat(16.0f, pResolved->fArrowSize);
-	pData->tPrevArrowRect = xuiInternalSnapRect((xui_rect_t){
-		tContent.fX + 18.0f,
-		tContent.fY + (tContent.fH - fArrow) * 0.5f,
-		fArrow,
-		fArrow
-	});
-	pData->tNextArrowRect = xuiInternalSnapRect((xui_rect_t){
-		tContent.fX + tContent.fW - fArrow - 18.0f,
-		tContent.fY + (tContent.fH - fArrow) * 0.5f,
-		fArrow,
-		fArrow
-	});
-	if ( pResolved->bShowIndicators && (pData->iPageCount > 1) ) {
-		fIndicator = __xuiCarouselMaxFloat(4.0f, pResolved->fIndicatorSize);
-		fGap = __xuiCarouselMaxFloat(0.0f, pResolved->fIndicatorGap);
-		fGroupW = ((float)pData->iPageCount * fIndicator) + ((float)(pData->iPageCount - 1) * fGap) + 16.0f;
-		fGroupH = fIndicator + 10.0f;
-		fX = tContent.fX + (tContent.fW - fGroupW) * 0.5f;
-		fY = tContent.fY + tContent.fH - fGroupH - pResolved->fIndicatorBottom;
-		pData->tIndicatorGroupRect = xuiInternalSnapRect((xui_rect_t){fX, fY, fGroupW, fGroupH});
-		fX += 8.0f;
-		fY += (fGroupH - fIndicator) * 0.5f;
-		for ( i = 0; i < pData->iPageCount; i++ ) {
-			pData->arrIndicatorRects[i] = xuiInternalSnapRect((xui_rect_t){fX, fY, fIndicator, fIndicator});
-			fX += fIndicator + fGap;
-		}
-	}
-}
-
-static int __xuiCarouselDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	if ((pDraw != NULL)) {
-		return xuiInternalDrawRectFill(pDraw, xuiInternalSnapRect(tRect), iColor);
-	}
-	return XUI_ERROR_NOT_INITIALIZED;
-}
-
-static int __xuiCarouselDrawStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	if ((pDraw != NULL)) {
-		return xuiInternalDrawRectStroke(pDraw, xuiInternalSnapRect(tRect), fWidth, iColor);
-	}
-	return XUI_ERROR_NOT_INITIALIZED;
-}
-
-static int __xuiCarouselDrawCircle(xui_draw_context pDraw, float fX, float fY, float fRadius, uint32_t iColor)
-{
-	if ( (fRadius <= 0.0f) || (__xuiCarouselAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	if ((pDraw != NULL)) {
-		return xuiInternalDrawCircleFill(pDraw, xuiInternalSnapPixel(fX), xuiInternalSnapPixel(fY), fRadius, iColor);
-	}
-	return __xuiCarouselDrawFill(pDraw,
-		(xui_rect_t){fX - fRadius, fY - fRadius, fRadius * 2.0f, fRadius * 2.0f},
-		iColor);
-}
-
-static int __xuiCarouselDrawLine(xui_draw_context pDraw, float fX0, float fY0, float fX1, float fY1, float fWidth, uint32_t iColor)
-{
-	if ( __xuiCarouselAlpha(iColor) == 0 ) {
-		return XUI_OK;
-	}
-	if ((pDraw != NULL)) {
-		return xuiInternalDrawLine(pDraw,
-			xuiInternalSnapPixel(fX0), xuiInternalSnapPixel(fY0),
-			xuiInternalSnapPixel(fX1), xuiInternalSnapPixel(fY1),
-			fWidth, iColor);
-	}
-	return XUI_ERROR_NOT_INITIALIZED;
+	xui_rect_t tGroup = pLayout->tGroup;
+	if ( !tGroup.fH ) return (xui_rect_t){0};
+	int iSize = tGroup.fH - 10;
+	return (xui_rect_t){tGroup.fX + 8 + xuiInternalSnapPixel(iPage * pLayout->fStep),
+		tGroup.fY + 5, iSize, iSize};
 }
 
 static int __xuiCarouselDrawArrow(xui_draw_context pDraw, xui_rect_t tRect, int iArrow, uint32_t iFill, uint32_t iLine)
 {
-	float fCX;
-	float fCY;
-	float fS;
-	int iRet;
-
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) return XUI_OK;
-	fCX = tRect.fX + tRect.fW * 0.5f;
-	fCY = tRect.fY + tRect.fH * 0.5f;
-	fS = tRect.fW * 0.22f;
-	iRet = __xuiCarouselDrawCircle(pDraw, fCX, fCY, tRect.fW * 0.5f, iFill);
+	float fCX = tRect.fX + tRect.fW * 0.5f;
+	float fCY = tRect.fY + tRect.fH * 0.5f;
+	float fS = tRect.fW * 0.22f;
+	float fTip = iArrow == XUI_CAROUSEL_ARROW_PREV ? -fS * 0.45f : fS * 0.45f;
+	int iRet = xuiInternalDrawCircleFill(pDraw, fCX, fCY, tRect.fW * 0.5f, iFill);
+	if ( iRet != XUI_OK || !(iLine & 255u) ) return iRet;
+	iRet = xuiInternalDrawLine(pDraw, fCX - fTip, fCY - fS, fCX + fTip, fCY, 2, iLine);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( iArrow == XUI_CAROUSEL_ARROW_PREV ) {
-		iRet = __xuiCarouselDrawLine(pDraw, fCX + fS * 0.45f, fCY - fS, fCX - fS * 0.45f, fCY, 2.0f, iLine);
-		if ( iRet == XUI_OK ) iRet = __xuiCarouselDrawLine(pDraw, fCX - fS * 0.45f, fCY, fCX + fS * 0.45f, fCY + fS, 2.0f, iLine);
-	} else {
-		iRet = __xuiCarouselDrawLine(pDraw, fCX - fS * 0.45f, fCY - fS, fCX + fS * 0.45f, fCY, 2.0f, iLine);
-		if ( iRet == XUI_OK ) iRet = __xuiCarouselDrawLine(pDraw, fCX + fS * 0.45f, fCY, fCX - fS * 0.45f, fCY + fS, 2.0f, iLine);
-	}
-	return iRet;
+	return xuiInternalDrawLine(pDraw, fCX + fTip, fCY, fCX - fTip, fCY + fS, 2, iLine);
 }
 
 static int __xuiCarouselBaseRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_carousel_data_t* pData;
-	xui_carousel_style_t tResolved;
 
 	(void)iStateId;
 	(void)pUser;
 	pData = __xuiCarouselGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiCarouselResolve(pWidget, pData, &tResolved);
+	uint32_t iBack = xuiLeafColor(pWidget, "carousel.background.color", pData->iBackgroundColor);
 	float fRadius = xuiInternalStyleRadius(pWidget, "carousel.radius", pData->fRadius);
-	return xuiInternalDrawBox(pDraw, xuiWidgetGetContentRect(pWidget), fRadius, tResolved.iBackgroundColor, 0, 0);
+	return xuiInternalDrawBox(pDraw, xuiWidgetGetContentRect(pWidget), fRadius, iBack, 0, 0);
 }
 
 static xui_rect_t __xuiCarouselOverlayRect(xui_rect_t tRect, xui_rect_t tOverlay)
@@ -434,78 +267,53 @@ static xui_rect_t __xuiCarouselOverlayRect(xui_rect_t tRect, xui_rect_t tOverlay
 
 static int __xuiCarouselOverlayRender(xui_widget pOverlay, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_widget pCarousel;
-	xui_carousel_data_t* pData;
-	xui_carousel_style_t tResolved;
-	xui_rect_t tOverlay;
-	uint32_t iFill;
-	float fCX;
-	float fCY;
-	float fRadius;
-	xui_rect_t tFocusRect;
-	int i;
-	int iRet;
-	int bShowArrows;
-
 	(void)iStateId;
-	pCarousel = (xui_widget)pUser;
-	pData = __xuiCarouselGetData(pCarousel);
-	if ( (pOverlay == NULL) || (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiCarouselResolve(pCarousel, pData, &tResolved);
-	__xuiCarouselComputeRects(pData, &tResolved, xuiWidgetGetContentRect(pCarousel));
+	xui_widget pCarousel = (xui_widget)pUser;
+	xui_carousel_data_t* pData = __xuiCarouselGetData(pCarousel);
+	if ( !pOverlay || !pData || !pDraw ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_carousel_layout_t t = __xuiCarouselLayout(pCarousel, pData);
 	/* The overlay cache has its own origin inside the Carousel's padding. */
-	tOverlay = xuiWidgetGetRect(pOverlay);
-
-	iRet = XUI_OK;
-	bShowArrows = !tResolved.bShowArrowsOnHover || pData->bHover || (pData->iActiveArrow != XUI_CAROUSEL_ARROW_NONE);
-	if ( bShowArrows && (pData->iPageCount > 1) ) {
-		if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_PREV) ) {
-			iFill = pData->iHoverArrow == XUI_CAROUSEL_ARROW_PREV ?
-				tResolved.iArrowHoverColor : tResolved.iArrowColor;
-			iRet = __xuiCarouselDrawArrow(pDraw, __xuiCarouselOverlayRect(pData->tPrevArrowRect, tOverlay),
-				XUI_CAROUSEL_ARROW_PREV, iFill, tResolved.iArrowTextColor);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_NEXT) ) {
-			iFill = pData->iHoverArrow == XUI_CAROUSEL_ARROW_NEXT ?
-				tResolved.iArrowHoverColor : tResolved.iArrowColor;
-			iRet = __xuiCarouselDrawArrow(pDraw, __xuiCarouselOverlayRect(pData->tNextArrowRect, tOverlay),
-				XUI_CAROUSEL_ARROW_NEXT, iFill, tResolved.iArrowTextColor);
+	xui_rect_t tOverlay = xuiWidgetGetRect(pOverlay);
+	int iRet;
+	if ( t.tPrev.fW && (!t.bArrowsOnHover || pData->bHover || pData->iActiveArrow) ) {
+		uint32_t iArrowColor = xuiLeafColor(pCarousel, "carousel.arrow.color", pData->iArrowColor);
+		uint32_t iHover = xuiLeafColor(pCarousel, "carousel.arrow.hover_color", pData->iArrowHoverColor);
+		uint32_t iLine = xuiLeafColor(pCarousel, "carousel.arrow.text_color", pData->iArrowTextColor);
+		for ( int i = XUI_CAROUSEL_ARROW_PREV; i <= XUI_CAROUSEL_ARROW_NEXT; ++i ) {
+			if ( !__xuiCarouselArrowAvailable(pData, i) ) continue;
+			xui_rect_t tArrow = i == XUI_CAROUSEL_ARROW_PREV ? t.tPrev : t.tNext;
+			iRet = __xuiCarouselDrawArrow(pDraw, __xuiCarouselOverlayRect(tArrow, tOverlay),
+				i, i == pData->iHoverArrow ? iHover : iArrowColor, iLine);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	if ( tResolved.bShowIndicators && (pData->iPageCount > 1) ) {
-		float fGroup = xuiInternalStyleRadius(pCarousel, "carousel.radius", pData->fRadius);
-		iRet = xuiInternalDrawBox(pDraw, __xuiCarouselOverlayRect(pData->tIndicatorGroupRect, tOverlay),
-			fGroup, tResolved.iIndicatorBackgroundColor, 0, 0);
+	float fOuter = xuiInternalStyleRadius(pCarousel, "carousel.radius", pData->fRadius);
+	if ( t.tGroup.fH ) {
+		uint32_t iBack = xuiLeafColor(pCarousel, "carousel.indicator.background_color", XUI_COLOR_RGBA(0, 0, 0, 62));
+		uint32_t iColor = xuiLeafColor(pCarousel, "carousel.indicator.color", pData->iIndicatorColor);
+		uint32_t iActive = xuiLeafColor(pCarousel, "carousel.indicator.active_color", pData->iIndicatorActiveColor);
+		uint32_t iHover = xuiLeafColor(pCarousel, "carousel.indicator.hover_color", pData->iIndicatorHoverColor);
+		iRet = xuiInternalDrawBox(pDraw, __xuiCarouselOverlayRect(t.tGroup, tOverlay), fOuter, iBack, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
-		for ( i = 0; i < pData->iPageCount; i++ ) {
-			xui_rect_t tIndicator = __xuiCarouselOverlayRect(pData->arrIndicatorRects[i], tOverlay);
-			fCX = tIndicator.fX + tIndicator.fW * 0.5f;
-			fCY = tIndicator.fY + tIndicator.fH * 0.5f;
-			fRadius = tIndicator.fW * 0.5f;
-			if ( i == pData->iCurrent ) {
-				iFill = tResolved.iIndicatorActiveColor;
-			} else if ( i == pData->iHoverIndicator ) {
-				iFill = tResolved.iIndicatorHoverColor;
-			} else {
-				iFill = tResolved.iIndicatorColor;
-			}
-			iRet = __xuiCarouselDrawCircle(pDraw, fCX, fCY, fRadius, iFill);
+		for ( int i = 0; i < pData->iPageCount; ++i ) {
+			xui_rect_t tDot = __xuiCarouselOverlayRect(__xuiCarouselIndicator(&t, i), tOverlay);
+			if ( tDot.fX + tDot.fW <= 0 || tDot.fY + tDot.fH <= 0 ) continue;
+			if ( tDot.fX >= tOverlay.fW || tDot.fY >= tOverlay.fH ) break;
+			uint32_t iFill = i == pData->iCurrent ? iActive : i == pData->iHoverIndicator ? iHover : iColor;
+			float fRadius = tDot.fW * 0.5f;
+			iRet = xuiInternalDrawCircleFill(pDraw, tDot.fX + fRadius, tDot.fY + fRadius, fRadius, iFill);
 			if ( iRet != XUI_OK ) return iRet;
 		}
 	}
-	if ( (xuiGetFocusWidget(xuiWidgetGetContext(pCarousel)) == pCarousel) && (tResolved.iFocusColor & 0xffu) != 0u ) {
-		tFocusRect = xuiWidgetGetContentRect(pOverlay);
-		tFocusRect.fX += 0.5f;
-		tFocusRect.fY += 0.5f;
-		tFocusRect.fW -= 1.0f;
-		tFocusRect.fH -= 1.0f;
-		float fOuter = xuiInternalStyleRadius(pCarousel, "carousel.radius", pData->fRadius);
-		iRet = fOuter == 0 ? __xuiCarouselDrawStroke(pDraw, tFocusRect, 1.0f, tResolved.iFocusColor) :
-			xuiInternalDrawBox(pDraw, tFocusRect, fOuter, 0, 1, tResolved.iFocusColor);
-	}
-	return iRet;
+	if ( xuiGetFocusWidget(pCarousel->pContext) != pCarousel ) return XUI_OK;
+	uint32_t iFocus = xuiLeafColor(pCarousel, "carousel.focus.color", pData->iFocusColor);
+	if ( !(iFocus & 255u) ) return XUI_OK;
+	xui_rect_t tFocus = xuiWidgetGetContentRect(pOverlay);
+	if ( tFocus.fW <= 1 || tFocus.fH <= 1 ) return XUI_OK;
+	tFocus.fW--;
+	tFocus.fH--;
+	return fOuter == 0 ? xuiInternalDrawRectStroke(pDraw, tFocus, 1, iFocus) :
+		xuiInternalDrawBox(pDraw, tFocus, fOuter, 0, 1, iFocus);
 }
 
 static int __xuiCarouselConfigurePage(xui_widget pPage)
@@ -776,31 +584,31 @@ static int __xuiCarouselMove(xui_widget pCarousel, xui_carousel_data_t* pData, i
 	return __xuiCarouselSetCurrentInternal(pCarousel, pData, iNext, bNotify);
 }
 
-static int __xuiCarouselHitIndicator(const xui_carousel_data_t* pData, xui_rect_t tClip, float fX, float fY)
+static int __xuiCarouselHitIndicator(const xui_carousel_layout_t* pLayout,
+	int iCount, xui_rect_t tClip, float fX, float fY)
 {
-	float fDX;
-	float fDY;
-	float fDistance;
-	float fBestDistance;
-	int iBest;
-	int i;
+	if ( !pLayout->tGroup.fH ) return -1;
+	xui_rect_t tFirst = __xuiCarouselIndicator(pLayout, 0);
+	float fRadius = tFirst.fW * 0.5f;
+	float fReach = fRadius < 8 ? 8 : fRadius;
+	float fDY = fY - (tFirst.fY + fRadius);
+	if ( fDY < -fReach || fDY >= fReach ) return -1;
 
-	if ( pData == NULL ) return -1;
-	iBest = -1;
-	fBestDistance = 0.0f;
-	for ( i = 0; i < pData->iPageCount; i++ ) {
-		if ( __xuiCarouselRectContains(
-			__xuiCarouselMinHitRect(pData->arrIndicatorRects[i], 16.0f), fX, fY) ) {
-			xui_rect_t tVisible = xuiInternalRectIntersect(tClip, pData->arrIndicatorRects[i]);
-			if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) continue;
-			fDX = fX - (pData->arrIndicatorRects[i].fX + pData->arrIndicatorRects[i].fW * 0.5f);
-			fDY = fY - (pData->arrIndicatorRects[i].fY + pData->arrIndicatorRects[i].fH * 0.5f);
-			fDistance = fDX * fDX + fDY * fDY;
-			if ( iBest < 0 || fDistance < fBestDistance ) {
-				iBest = i;
-				fBestDistance = fDistance;
-			}
-		}
+	/* Nearby 16px targets can overlap. Prefer the closest visible centre,
+	 * breaking ties by page order. Account for half a pixel of rounding. */
+	float fOffset = fX - (tFirst.fX + fRadius);
+	int iFirst = (int)((fOffset - fReach - 0.5f) / pLayout->fStep);
+	int iBest = -1;
+	float fBest = 0;
+	for ( int i = iFirst < 0 ? 0 : iFirst; i < iCount; ++i ) {
+		xui_rect_t tRect = __xuiCarouselIndicator(pLayout, i);
+		float fDX = fX - (tRect.fX + fRadius);
+		if ( fDX < -fReach ) break;
+		if ( fDX >= fReach || (iBest >= 0 && fabsf(fDX) >= fBest) ) continue;
+		xui_rect_t tVisible = xuiInternalRectIntersect(tClip, tRect);
+		if ( tVisible.fW <= 0 || tVisible.fH <= 0 ) continue;
+		iBest = i;
+		fBest = fabsf(fDX);
 	}
 	return iBest;
 }
@@ -814,42 +622,30 @@ static int __xuiCarouselArrowAvailable(const xui_carousel_data_t* pData, int iAr
 	return 0;
 }
 
-static int __xuiCarouselHitArrow(const xui_carousel_data_t* pData, const xui_carousel_style_t* pResolved,
-	float fX, float fY, int bPressedArrow)
-{
-	int bShowArrows;
-
-	if ( (pData == NULL) || (pResolved == NULL) || (pData->iPageCount <= 1) ) return XUI_CAROUSEL_ARROW_NONE;
-	bShowArrows = !pResolved->bShowArrowsOnHover || pData->bHover || bPressedArrow;
-	if ( !bShowArrows ) return XUI_CAROUSEL_ARROW_NONE;
-	if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_PREV) &&
-	     __xuiCarouselRectContains(pData->tPrevArrowRect, fX, fY) ) return XUI_CAROUSEL_ARROW_PREV;
-	if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_NEXT) &&
-	     __xuiCarouselRectContains(pData->tNextArrowRect, fX, fY) ) return XUI_CAROUSEL_ARROW_NEXT;
-	return XUI_CAROUSEL_ARROW_NONE;
-}
-
 static int __xuiCarouselChromeAt(xui_widget pWidget, xui_carousel_data_t* pData,
 	const xui_event_t* pEvent, int bPressedArrow, int* pIndicator, int* pArrow)
 {
 	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
 	xui_rect_t tClip = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
-	xui_carousel_style_t tResolved;
-	float fX, fY;
-
 	*pIndicator = -1;
 	*pArrow = XUI_CAROUSEL_ARROW_NONE;
 	if ( !__xuiCarouselRectContains(tClip, pEvent->fX, pEvent->fY) ) return 0;
-	fX = pEvent->fX - tWorld.fX;
-	fY = pEvent->fY - tWorld.fY;
+	if ( pData->iPageCount <= 1 ) return 1;
+	float fX = pEvent->fX - tWorld.fX;
+	float fY = pEvent->fY - tWorld.fY;
 	tClip.fX -= tWorld.fX;
 	tClip.fY -= tWorld.fY;
-	__xuiCarouselResolve(pWidget, pData, &tResolved);
-	__xuiCarouselComputeRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
-	if ( tResolved.bShowIndicators && pData->iPageCount > 1 ) {
-		*pIndicator = __xuiCarouselHitIndicator(pData, tClip, fX, fY);
+	xui_carousel_layout_t t = __xuiCarouselLayout(pWidget, pData);
+	tClip = xuiInternalRectIntersect(tClip, t.tContent);
+	if ( !__xuiCarouselRectContains(tClip, fX, fY) ) return 1;
+	*pIndicator = __xuiCarouselHitIndicator(&t, pData->iPageCount, tClip, fX, fY);
+	if ( !t.bArrowsOnHover || pData->bHover || bPressedArrow ||
+	     pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_ENTER ) {
+		if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_PREV) &&
+		     __xuiCarouselRectContains(t.tPrev, fX, fY) ) *pArrow = XUI_CAROUSEL_ARROW_PREV;
+		else if ( __xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_NEXT) &&
+		          __xuiCarouselRectContains(t.tNext, fX, fY) ) *pArrow = XUI_CAROUSEL_ARROW_NEXT;
 	}
-	*pArrow = __xuiCarouselHitArrow(pData, &tResolved, fX, fY, bPressedArrow);
 	return 1;
 }
 
@@ -864,6 +660,9 @@ static int __xuiCarouselUpdateHover(xui_widget pCarousel,
 	pData->iHoverIndicator = iIndicator;
 	pData->iHoverArrow = iArrow;
 	if ( bChanged ) {
+		/* The default background is independent of the hovered page and arrows. */
+		if ( pData->pOverlay && pCarousel->onCacheRender == __xuiCarouselBaseRender )
+			return xuiLeafDirty(pData->pOverlay);
 		return __xuiCarouselInvalidate(pCarousel, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	return XUI_OK;
@@ -1167,7 +966,6 @@ static int __xuiCarouselAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
 	xui_carousel_data_t* pData = (xui_carousel_data_t*)pUser;
-	xui_carousel_style_t tResolved;
 	xui_rect_t tWorld;
 	xui_rect_t tClip;
 	xui_rect_t tIndicator;
@@ -1202,12 +1000,11 @@ static int __xuiCarouselAccessibleGet(xui_widget pWidget, int iIndex,
 		if ( bDisabled ) pNode->iActions = 0;
 		return XUI_OK;
 	}
-	__xuiCarouselResolve(pWidget, pData, &tResolved);
-	__xuiCarouselComputeRects(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
+	xui_carousel_layout_t t = __xuiCarouselLayout(pWidget, pData);
 	iPage = iIndex - 1;
 	(void)snprintf(pData->arrAccessiblePageNames[iPage],
 		sizeof(pData->arrAccessiblePageNames[iPage]), "Page %d", iPage + 1);
-	tIndicator = pData->arrIndicatorRects[iPage];
+	tIndicator = xuiInternalRectIntersect(t.tContent, __xuiCarouselIndicator(&t, iPage));
 	pNode->iId = (uint64_t)iPage + 2u;
 	pNode->iParentId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_TAB;

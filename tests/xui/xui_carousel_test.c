@@ -348,6 +348,8 @@ static void __xuiContainerRecapture(xui_widget pWidget, int iOld, int iNew, void
 typedef struct xui_carousel_resource_test_t {
 	xui_test_recorder_t tState;
 	xui_surface_create_proc onCreate;
+	xui_draw_circle_fill_proc onCircle;
+	float fX, fY, fRadius;
 	int iCreated;
 } xui_carousel_resource_test_t;
 
@@ -357,6 +359,16 @@ static int __xuiCarouselCountSurfaceCreate(xui_test_hooks hooks, xui_surface* pp
 	int iRet = pTest->onCreate(hooks, ppSurface, pDesc);
 	if ( iRet == XUI_OK && *ppSurface != NULL ) pTest->iCreated++;
 	return iRet;
+}
+
+static int __xuiCarouselRecordCircle(xui_test_hooks hooks, xui_draw_context pDraw,
+	float fX, float fY, float fRadius, uint32_t iColor)
+{
+	xui_carousel_resource_test_t* pTest = (xui_carousel_resource_test_t*)hooks->pUser;
+	pTest->fX = fX;
+	pTest->fY = fY;
+	pTest->fRadius = fRadius;
+	return pTest->onCircle(hooks, pDraw, fX, fY, fRadius, iColor);
 }
 
 static int __xuiCarouselResourceTest(void)
@@ -376,6 +388,9 @@ static int __xuiCarouselResourceTest(void)
 	xuiTestRecorderInit(&tTest.tState);
 	xui_test_hooks hooks = &tTest.tState.hooks;
 	tTest.iCreated = 0;
+	tTest.fX = tTest.fY = tTest.fRadius = 0;
+	tTest.onCircle = hooks->drawCircleFill;
+	hooks->drawCircleFill = __xuiCarouselRecordCircle;
 	tTest.onCreate = hooks->surfaceCreate;
 	hooks->surfaceCreate = __xuiCarouselCountSurfaceCreate;
 	XUI_TEST_CHECK(hooks->fontLoadMemory(hooks, &pFont, "carousel", 8, 14.0f, XUI_FONT_FORMAT_TTF) == XUI_OK,
@@ -390,6 +405,24 @@ static int __xuiCarouselResourceTest(void)
 		hooks->surfaceCreate(hooks, &pTarget, &tTarget) == XUI_OK && xuiRender(pContext, pTarget, &tFull, 1) == XUI_OK,
 		"warm carousel resource fixture");
 	XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pCarousel, 0) != NULL, "carousel cache exists");
+	xui_accessible_node_t tNode = {.iSize = sizeof(tNode)};
+	XUI_TEST_CHECK(xuiCarouselSetMetrics(pCarousel, 32.6f, 8.6f, 6.4f, 18.6f) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && xuiWidgetGetAccessibleNode(pCarousel, 3, &tNode) == XUI_OK,
+		"fractional indicator metrics");
+	xui_rect_t tDot = tNode.tBounds;
+	XUI_TEST_CHECK(tDot.fW == 9 && tDot.fH == 9 && tTest.fRadius == 4.5f &&
+		tTest.fX + 20 == tDot.fX + 4.5f && tTest.fY + 20 == tDot.fY + 4.5f,
+		"odd dot centre matches the accessible rectangle");
+	int iMid = tDot.fX - 3, iY = tDot.fY + 4;
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, iMid, iY, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiCarouselGetHoverIndicator(pCarousel) == 1 &&
+		xuiRenderPrepare(pContext) == XUI_OK, "overlapping targets break a tie by page order");
+	xui_surface pBase = xuiWidgetGetCacheSurface(pCarousel, xuiWidgetGetStateId(pCarousel));
+	int iFills = xuiTestSurfaceGetRectFillCount(pBase);
+	XUI_TEST_CHECK(pBase && iFills > 0 && xuiInputPointerMove(pContext, iMid + 1, iY, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiCarouselGetHoverIndicator(pCarousel) == 2 &&
+		xuiRenderPrepare(pContext) == XUI_OK && xuiTestSurfaceGetRectFillCount(pBase) == iFills,
+		"moving to the closer dot repaints the overlay alone");
 	iCreated = tTest.iCreated;
 	iDestroyed = tTest.tState.iSurfaceDestroyCount;
 	for ( int i = 0; i < STEADY; i++ ) {
