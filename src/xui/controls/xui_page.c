@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_PAGE
-#include "xui_internal.h"
+#include "xui_leaf.h"
 #include "xui_pointer_press_internal.h"
 
 #include <limits.h>
@@ -23,13 +23,16 @@ typedef struct xui_page_item_t {
 	char sText[16];
 } xui_page_item_t;
 
+typedef struct xui_page_labels_t {
+	char sFirst[16], sLast[16], sPrev[16], sNext[16];
+} xui_page_labels_t;
+
+typedef struct xui_page_metrics_t {
+	float fItemHeight, fPageWidth, fTextWidth, fNavWidth, fEllipsisWidth;
+} xui_page_metrics_t;
+
 typedef struct xui_page_style_t {
 	xui_font pFont;
-	float fItemHeight;
-	float fPageWidth;
-	float fTextWidth;
-	float fNavWidth;
-	float fEllipsisWidth;
 	uint32_t iBackgroundColor;
 	uint32_t iBorderColor;
 	uint32_t iTextColor;
@@ -57,16 +60,13 @@ typedef struct xui_page_data_t {
 	int iChangeCount;
 	uint32_t iPressRevision;
 	xui_pointer_owner_t tPointerOwner;
-	char sFirstText[16];
-	char sLastText[16];
-	char sPrevText[16];
-	char sNextText[16];
 	char sAccessibleValue[64];
-	float fItemHeight;
-	float fPageWidth;
-	float fTextWidth;
-	float fNavWidth;
-	float fEllipsisWidth;
+	xui_page_labels_t tLabels;
+	xui_page_metrics_t tMetrics;
+	xui_rect_t tContent;
+	uint32_t iItemStyleVersion;
+	int iMeasuredWidth;
+	float fMeasuredHeight;
 	uint32_t iBackgroundColor;
 	uint32_t iBorderColor;
 	uint32_t iTextColor;
@@ -118,20 +118,9 @@ static int __xuiPageClampInt(int iValue, int iMin, int iMax)
 
 static int __xuiPageNormalizeWindowSize(int iWindowSize)
 {
-	int iMax;
-
-	iMax = XUI_PAGE_ITEM_CAPACITY - 6;
-	if ( iMax < 1 ) iMax = 1;
-	if ( iWindowSize < 1 ) iWindowSize = 1;
-	if ( iWindowSize > iMax ) iWindowSize = iMax;
-	if ( (iWindowSize % 2) == 0 ) {
-		iWindowSize++;
-		if ( iWindowSize > iMax ) {
-			iWindowSize -= 2;
-		}
-	}
-	if ( iWindowSize < 1 ) iWindowSize = 1;
-	return iWindowSize;
+	/* Keep the window odd and reserve four navigation buttons and two ellipses. */
+	int iMax = (XUI_PAGE_ITEM_CAPACITY - 7) | 1;
+	return __xuiPageClampInt(iWindowSize, 1, iMax) | 1;
 }
 
 static int __xuiPageClampPage(const xui_page_data_t* pData, int iPage)
@@ -180,16 +169,24 @@ static int __xuiPageColorAlpha(uint32_t iColor)
 	return (int)(iColor & 0xffu);
 }
 
-static void __xuiPageCopyText(char* sDst, int iCapacity, const char* sText, const char* sFallback)
+static xui_page_labels_t __xuiPageLabels(const char* sFirst, const char* sLast,
+	const char* sPrev, const char* sNext)
 {
-	const char* sValue;
+	xui_page_labels_t t = {0};
+	xuiInternalUtf8CopyGraphemes(t.sFirst, sizeof(t.sFirst), sFirst ? sFirst : "First");
+	xuiInternalUtf8CopyGraphemes(t.sLast, sizeof(t.sLast), sLast ? sLast : "Last");
+	xuiInternalUtf8CopyGraphemes(t.sPrev, sizeof(t.sPrev), sPrev ? sPrev : "<");
+	xuiInternalUtf8CopyGraphemes(t.sNext, sizeof(t.sNext), sNext ? sNext : ">");
+	return t;
+}
 
-	if ( (sDst == NULL) || (iCapacity <= 0) ) {
-		return;
-	}
-	sValue = (sText != NULL) ? sText : sFallback;
-	(void)xuiInternalUtf8CopyGraphemes(sDst, (size_t)iCapacity,
-		(sValue != NULL) ? sValue : "");
+static void __xuiPageDefaultMetrics(xui_page_metrics_t* pMetrics)
+{
+	if ( pMetrics->fItemHeight <= 0 ) pMetrics->fItemHeight = 28;
+	if ( pMetrics->fPageWidth <= 0 ) pMetrics->fPageWidth = 38;
+	if ( pMetrics->fTextWidth <= 0 ) pMetrics->fTextWidth = 56;
+	if ( pMetrics->fNavWidth <= 0 ) pMetrics->fNavWidth = 46;
+	if ( pMetrics->fEllipsisWidth <= 0 ) pMetrics->fEllipsisWidth = 32;
 }
 
 static XUI_NOINLINE xui_page_data_t* __xuiPageGetData(xui_widget pWidget)
@@ -227,12 +224,7 @@ static int __xuiPageStyleFloat(xui_widget pWidget, const char* sName,
 static void __xuiPageResolve(xui_widget pWidget, const xui_page_data_t* pData, xui_page_style_t* pResolved)
 {
 	memset(pResolved, 0, sizeof(*pResolved));
-	pResolved->pFont = xuiInternalStyleFont(pWidget, (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget)));
-	pResolved->fItemHeight = pData->fItemHeight;
-	pResolved->fPageWidth = pData->fPageWidth;
-	pResolved->fTextWidth = pData->fTextWidth;
-	pResolved->fNavWidth = pData->fNavWidth;
-	pResolved->fEllipsisWidth = pData->fEllipsisWidth;
+	pResolved->pFont = xuiLeafFont(pWidget, pData->pFont);
 	pResolved->iBackgroundColor = pData->iBackgroundColor;
 	pResolved->iBorderColor = pData->iBorderColor;
 	pResolved->iTextColor = pData->iTextColor;
@@ -242,6 +234,7 @@ static void __xuiPageResolve(xui_widget pWidget, const xui_page_data_t* pData, x
 	pResolved->iCurrentTextColor = pData->iCurrentTextColor;
 	pResolved->iDisabledTextColor = pData->iDisabledTextColor;
 	pResolved->iFocusColor = pData->iFocusColor;
+	if ( !pWidget->iResolvedStyleCount ) return;
 	(void)xuiInternalStyleColor(pWidget, "page.background.color", &pResolved->iBackgroundColor);
 	(void)xuiInternalStyleColor(pWidget, "page.border.color", &pResolved->iBorderColor);
 	(void)xuiInternalStyleColor(pWidget, "page.text.color", &pResolved->iTextColor);
@@ -251,21 +244,6 @@ static void __xuiPageResolve(xui_widget pWidget, const xui_page_data_t* pData, x
 	(void)xuiInternalStyleColor(pWidget, "page.current_text.color", &pResolved->iCurrentTextColor);
 	(void)xuiInternalStyleColor(pWidget, "page.disabled_text.color", &pResolved->iDisabledTextColor);
 	(void)xuiInternalStyleColor(pWidget, "page.focus.color", &pResolved->iFocusColor);
-	(void)__xuiPageStyleFloat(pWidget, "page.item.height", XUI_LAYOUT_UNBOUNDED,
-		&pResolved->fItemHeight);
-	(void)__xuiPageStyleFloat(pWidget, "page.width.page", XUI_PAGE_MAX_ITEM_WIDTH,
-		&pResolved->fPageWidth);
-	(void)__xuiPageStyleFloat(pWidget, "page.width.text", XUI_PAGE_MAX_ITEM_WIDTH,
-		&pResolved->fTextWidth);
-	(void)__xuiPageStyleFloat(pWidget, "page.width.nav", XUI_PAGE_MAX_ITEM_WIDTH,
-		&pResolved->fNavWidth);
-	(void)__xuiPageStyleFloat(pWidget, "page.width.ellipsis", XUI_PAGE_MAX_ITEM_WIDTH,
-		&pResolved->fEllipsisWidth);
-	if ( pResolved->fItemHeight <= 0.0f ) pResolved->fItemHeight = 28.0f;
-	if ( pResolved->fPageWidth <= 0.0f ) pResolved->fPageWidth = 38.0f;
-	if ( pResolved->fTextWidth <= 0.0f ) pResolved->fTextWidth = 56.0f;
-	if ( pResolved->fNavWidth <= 0.0f ) pResolved->fNavWidth = 46.0f;
-	if ( pResolved->fEllipsisWidth <= 0.0f ) pResolved->fEllipsisWidth = 32.0f;
 }
 
 static uint32_t __xuiPageBaseState(xui_widget pWidget, const xui_page_data_t* pData)
@@ -324,124 +302,71 @@ static xui_rect_t __xuiPageContentClip(xui_widget pWidget, xui_rect_t tWorld, xu
 	return xuiInternalRectIntersect(tContent, tClip);
 }
 
-static float __xuiPageWidthForType(const xui_page_style_t* pStyle, int iType)
+static void __xuiPageAddItem(xui_page_data_t* pData, double* pWidth, float fWidth,
+	int iType, int iPage, const char* sText, int bEnabled)
 {
-	if ( pStyle == NULL ) {
-		return 0.0f;
-	}
-	if ( iType == XUI_PAGE_ITEM_PAGE ) return pStyle->fPageWidth;
-	if ( iType == XUI_PAGE_ITEM_ELLIPSIS ) return pStyle->fEllipsisWidth;
-	if ( (iType == XUI_PAGE_ITEM_PREV) || (iType == XUI_PAGE_ITEM_NEXT) ) return pStyle->fNavWidth;
-	return pStyle->fTextWidth;
-}
-
-static void __xuiPageAddItem(xui_page_data_t* pData, const xui_page_style_t* pStyle,
-	int iType, int iPage, const char* sText, int bEnabled, xui_rect_t tBase, float* pX)
-{
-	xui_page_item_t* pItem;
-	float fW;
-
-	if ( (pData == NULL) || (pStyle == NULL) || (pX == NULL) || (pData->iItemCount >= XUI_PAGE_ITEM_CAPACITY) ) {
-		return;
-	}
-	fW = __xuiPageWidthForType(pStyle, iType);
-	if ( fW < 1.0f ) fW = 1.0f;
-	pItem = &pData->arrItems[pData->iItemCount++];
-	memset(pItem, 0, sizeof(*pItem));
+	/* Adjacent cells share a snapped edge, including fractional style widths. */
+	int iLeft = pData->iMeasuredWidth;
+	*pWidth += fWidth < 1.0f ? 1.0 : fWidth;
+	pData->iMeasuredWidth = (int)(*pWidth + 0.5);
+	xui_page_item_t* pItem = &pData->arrItems[pData->iItemCount++];
+	pItem->tRect = (xui_rect_t){pData->tContent.fX + iLeft, pData->tContent.fY,
+		pData->iMeasuredWidth - iLeft, pData->tContent.fH > 0 ? pData->tContent.fH :
+		xuiInternalSnapSize(pData->fMeasuredHeight)};
 	pItem->iType = iType;
 	pItem->iPage = iPage;
-	pItem->bEnabled = (bEnabled != 0);
-	pItem->tRect = xuiInternalSnapRect((xui_rect_t){*pX, tBase.fY, fW, tBase.fH});
-	__xuiPageCopyText(pItem->sText, (int)sizeof(pItem->sText), sText, "");
-	*pX += fW;
+	pItem->bEnabled = bEnabled;
+	/* Navigation labels were already truncated on grapheme boundaries at input. */
+	if ( sText ) memcpy(pItem->sText, sText, strlen(sText) + 1);
+	else (void)snprintf(pItem->sText, sizeof(pItem->sText), "%d", iPage);
 }
 
-static void __xuiPageAddPageItem(xui_page_data_t* pData, const xui_page_style_t* pStyle,
-	int iPage, xui_rect_t tBase, float* pX)
+static void __xuiPageRefreshItems(xui_widget pWidget, xui_page_data_t* pData)
 {
-	char sText[16];
+	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
+	if ( pData->iItemCount && pData->iItemStyleVersion == pWidget->iStyleVersion &&
+	     pData->tContent.fX == tContent.fX && pData->tContent.fY == tContent.fY &&
+	     pData->tContent.fH == tContent.fH ) return;
 
-	snprintf(sText, sizeof(sText), "%d", iPage);
-	sText[sizeof(sText) - 1] = 0;
-	__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_PAGE, iPage, sText,
-		iPage != pData->iCurrentPage, tBase, pX);
-}
-
-static float __xuiPageBuildItems(xui_page_data_t* pData, const xui_page_style_t* pStyle,
-	xui_rect_t tContent)
-{
-	float fX;
-	int iWindowSize;
-	int iHalf;
-	int iStart;
-	int iMaxStart;
-	int iEnd;
-	int iPage;
-
-	if ( (pData == NULL) || (pStyle == NULL) ) {
-		return 0.0f;
+	xui_page_metrics_t m = pData->tMetrics;
+	if ( pWidget->iResolvedStyleCount ) {
+		__xuiPageStyleFloat(pWidget, "page.item.height", XUI_LAYOUT_UNBOUNDED, &m.fItemHeight);
+		__xuiPageStyleFloat(pWidget, "page.width.page", XUI_PAGE_MAX_ITEM_WIDTH, &m.fPageWidth);
+		__xuiPageStyleFloat(pWidget, "page.width.text", XUI_PAGE_MAX_ITEM_WIDTH, &m.fTextWidth);
+		__xuiPageStyleFloat(pWidget, "page.width.nav", XUI_PAGE_MAX_ITEM_WIDTH, &m.fNavWidth);
+		__xuiPageStyleFloat(pWidget, "page.width.ellipsis", XUI_PAGE_MAX_ITEM_WIDTH, &m.fEllipsisWidth);
+		__xuiPageDefaultMetrics(&m);
 	}
+	pData->tContent = tContent;
+	pData->fMeasuredHeight = m.fItemHeight;
+	pData->iMeasuredWidth = 0;
 	pData->iItemCount = 0;
-	if ( tContent.fH <= 0.0f ) {
-		tContent.fH = pStyle->fItemHeight;
+	pData->iItemStyleVersion = pWidget->iStyleVersion;
+	int iCount = pData->iPageCount;
+	int iCurrent = pData->iCurrentPage;
+	int iWindow = pData->iWindowSize < iCount ? pData->iWindowSize : iCount;
+	int iStart = __xuiPageClampInt(iCurrent - iWindow / 2, 1, iCount - iWindow + 1);
+	int iEnd = iStart + (iWindow - 1);
+	double fWidth = 0;
+	/* The normalized window leaves room for four buttons and two ellipses. */
+	__xuiPageAddItem(pData, &fWidth, m.fNavWidth, XUI_PAGE_ITEM_PREV,
+		__xuiPagePreviousPage(pData), pData->tLabels.sPrev, iCurrent > 1);
+	__xuiPageAddItem(pData, &fWidth, m.fTextWidth, XUI_PAGE_ITEM_FIRST, 1, pData->tLabels.sFirst, iCurrent > 1);
+	if ( iStart > 1 ) __xuiPageAddItem(pData, &fWidth, m.fEllipsisWidth, XUI_PAGE_ITEM_ELLIPSIS, 0, "...", 0);
+	for ( int i = 0; i < iWindow; ++i ) {
+		__xuiPageAddItem(pData, &fWidth, m.fPageWidth, XUI_PAGE_ITEM_PAGE, iStart + i, NULL, iStart + i != iCurrent);
 	}
-	fX = tContent.fX;
-	__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_PREV, __xuiPagePreviousPage(pData),
-		pData->sPrevText, pData->iCurrentPage > 1, tContent, &fX);
-	__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_FIRST, 1,
-		pData->sFirstText, pData->iCurrentPage > 1, tContent, &fX);
-	iWindowSize = __xuiPageNormalizeWindowSize(pData->iWindowSize);
-	if ( iWindowSize > pData->iPageCount ) {
-		iWindowSize = pData->iPageCount;
-	}
-	iHalf = iWindowSize / 2;
-	iStart = pData->iCurrentPage - iHalf;
-	if ( iStart < 1 ) iStart = 1;
-	iMaxStart = pData->iPageCount - iWindowSize + 1;
-	if ( iStart > iMaxStart ) iStart = iMaxStart;
-	iEnd = iStart + (iWindowSize - 1);
-	if ( iStart > 1 ) {
-		__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_ELLIPSIS, 0, "...", 0, tContent, &fX);
-	}
-	for ( iPage = iStart; ; iPage++ ) {
-		__xuiPageAddPageItem(pData, pStyle, iPage, tContent, &fX);
-		if ( iPage == iEnd ) break;
-	}
-	if ( iEnd < pData->iPageCount ) {
-		__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_ELLIPSIS, 0, "...", 0, tContent, &fX);
-	}
-	__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_LAST, pData->iPageCount,
-		pData->sLastText, pData->iCurrentPage < pData->iPageCount, tContent, &fX);
-	__xuiPageAddItem(pData, pStyle, XUI_PAGE_ITEM_NEXT, __xuiPageNextPage(pData),
-		pData->sNextText, pData->iCurrentPage < pData->iPageCount, tContent, &fX);
-	return fX - tContent.fX;
-}
-
-static float __xuiPageRefreshItems(xui_widget pWidget, xui_page_data_t* pData)
-{
-	xui_page_style_t tResolved;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) return 0.0f;
-	__xuiPageResolve(pWidget, pData, &tResolved);
-	return __xuiPageBuildItems(pData, &tResolved, xuiWidgetGetContentRect(pWidget));
+	if ( iEnd < iCount ) __xuiPageAddItem(pData, &fWidth, m.fEllipsisWidth, XUI_PAGE_ITEM_ELLIPSIS, 0, "...", 0);
+	__xuiPageAddItem(pData, &fWidth, m.fTextWidth, XUI_PAGE_ITEM_LAST, iCount, pData->tLabels.sLast, iCurrent < iCount);
+	__xuiPageAddItem(pData, &fWidth, m.fNavWidth, XUI_PAGE_ITEM_NEXT,
+		__xuiPageNextPage(pData), pData->tLabels.sNext, iCurrent < iCount);
 }
 
 static int __xuiPageHitTest(xui_widget pWidget, xui_page_data_t* pData, float fLocalX, float fLocalY)
 {
-	xui_page_style_t tResolved;
-	xui_rect_t tContent;
-	int i;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return -1;
-	}
-	__xuiPageResolve(pWidget, pData, &tResolved);
-	tContent = xuiWidgetGetContentRect(pWidget);
-	(void)__xuiPageBuildItems(pData, &tResolved, tContent);
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( __xuiPageRectContains(pData->arrItems[i].tRect, fLocalX, fLocalY) ) {
-			return i;
-		}
+	__xuiPageRefreshItems(pWidget, pData);
+	for ( int i = 0; i < pData->iItemCount; i++ ) {
+		if ( __xuiPageRectContains(pData->arrItems[i].tRect, fLocalX, fLocalY) ) return i;
 	}
 	return -1;
 }
@@ -494,6 +419,7 @@ static int __xuiPageSetCurrentInternal(xui_widget pWidget, xui_page_data_t* pDat
 	iOldHover = pData->iHover;
 	pData->iCurrentPage = iPage;
 	pData->iHover = -1;
+	pData->iItemCount = 0;
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
@@ -805,20 +731,25 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 {
 	xui_page_data_t* pData;
 	xui_page_style_t tResolved;
-	xui_rect_t tContent;
 	xui_rect_t tGroup;
-	float fRight;
 	int i;
 	int iRet;
 
 	(void)pUser;
 	pData = __xuiPageGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
+	/* A previously drawn slot can become current again via xuiWidgetSetStateId. */
+	if ( !(pWidget->tCachePolicy.iFlags & XUI_CACHE_UPDATE_ALL_STATES) ) {
+		for ( i = 0; i < pWidget->iCacheCount; ++i ) {
+			if ( pWidget->pCacheSlots[i].iStateId != iStateId )
+				pWidget->pCacheSlots[i].iFlags |= XUI_WIDGET_DIRTY_CACHE;
+		}
+	}
 	__xuiPageResolve(pWidget, pData, &tResolved);
-	tContent = xuiWidgetGetContentRect(pWidget);
-	(void)__xuiPageBuildItems(pData, &tResolved, tContent);
+	__xuiPageRefreshItems(pWidget, pData);
 	if ( pData->iItemCount <= 0 ) return XUI_OK;
 	for ( i = 0; i < pData->iItemCount; i++ ) {
+		if ( pData->arrItems[i].tRect.fX >= pWidget->tRect.fW ) break;
 		iRet = __xuiPageDrawRectFill(pDraw, pData->arrItems[i].tRect,
 			__xuiPageItemBackground(pData, &tResolved, i, iStateId));
 		if ( iRet != XUI_OK ) return iRet;
@@ -826,17 +757,19 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 			uint32_t iTextColor;
 			iTextColor = __xuiPageItemTextColor(pData, &tResolved, i, iStateId);
 			if ( __xuiPageColorAlpha(iTextColor) != 0 ) {
-				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->arrItems[i].sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, pData->arrItems[i].tRect, iTextColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+				xui_text_item_t tText = xuiLeafText(tResolved.pFont, pData->arrItems[i].sText);
+				iRet = xuiInternalDrawText(pDraw, &tText, pData->arrItems[i].tRect, iTextColor,
+					XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 				if ( iRet != XUI_OK ) return iRet;
 			}
 		}
 	}
 	tGroup = pData->arrItems[0].tRect;
-	fRight = pData->arrItems[pData->iItemCount - 1].tRect.fX + pData->arrItems[pData->iItemCount - 1].tRect.fW;
-	tGroup.fW = fRight - tGroup.fX;
+	tGroup.fW = pData->iMeasuredWidth;
 	iRet = __xuiPageDrawRectStroke(pDraw, tGroup, 1.0f, tResolved.iBorderColor);
 	if ( iRet != XUI_OK ) return iRet;
-	for ( i = 1; i < pData->iItemCount; i++ ) {
+	int iVisible = i;
+	for ( i = 1; i < iVisible; i++ ) {
 		if ( ((pData->arrItems[i - 1].iType == XUI_PAGE_ITEM_PAGE) && (pData->arrItems[i - 1].iPage == pData->iCurrentPage)) ||
 		     ((pData->arrItems[i].iType == XUI_PAGE_ITEM_PAGE) && (pData->arrItems[i].iPage == pData->iCurrentPage)) ) {
 			continue;
@@ -856,22 +789,13 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 static int __xuiPageContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
 	xui_page_data_t* pData;
-	xui_page_style_t tResolved;
-	xui_rect_t tMeasure;
 
 	(void)pUser;
 	if ( pSize == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = __xuiPageGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiPageResolve(pWidget, pData, &tResolved);
-	tMeasure = (xui_rect_t){0.0f, 0.0f, 0.0f, tResolved.fItemHeight};
-	pSize->fX = __xuiPageBuildItems(pData, &tResolved, tMeasure);
-	pSize->fY = tResolved.fItemHeight;
-	if ( (tConstraint.fX >= 0.0f) && (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fX > tConstraint.fX) ) pSize->fX = tConstraint.fX;
-	if ( (tConstraint.fY >= 0.0f) && (tConstraint.fY < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fY > tConstraint.fY) ) pSize->fY = tConstraint.fY;
-	return XUI_OK;
+	__xuiPageRefreshItems(pWidget, pData);
+	return xuiLeafMeasure(tConstraint, pSize, pData->iMeasuredWidth, pData->fMeasuredHeight);
 }
 
 static uint64_t __xuiPageAccessibleItemId(const xui_page_item_t* pItem, int iIndex)
@@ -891,7 +815,7 @@ static int __xuiPageAccessibleCount(xui_widget pWidget, void* pUser)
 	xui_page_data_t* pData = (xui_page_data_t*)pUser;
 
 	if ( pData == NULL || !__xuiPageWidgetAlive(pWidget, pData) ) return 0;
-	(void)__xuiPageRefreshItems(pWidget, pData);
+	__xuiPageRefreshItems(pWidget, pData);
 	return pData->iItemCount + 1;
 }
 
@@ -908,7 +832,7 @@ static int __xuiPageAccessibleGet(xui_widget pWidget, int iIndex,
 
 	if ( pData == NULL || pNode == NULL || iIndex < 0 ||
 	     !__xuiPageWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_ARGUMENT;
-	(void)__xuiPageRefreshItems(pWidget, pData);
+	__xuiPageRefreshItems(pWidget, pData);
 	if ( iIndex > pData->iItemCount ) return XUI_ERROR_INVALID_ARGUMENT;
 	tWorld = xuiWidgetGetWorldRect(pWidget);
 	tClip = xuiInternalWidgetVisibleWorldRect(pWidget, tWorld);
@@ -999,7 +923,7 @@ static int __xuiPageAccessibleAction(xui_widget pWidget, uint64_t iNodeId,
 			iAction == XUI_ACCESSIBLE_ACTION_INCREMENT ?
 				__xuiPageNextPage(pData) : __xuiPagePreviousPage(pData), 1);
 	}
-	(void)__xuiPageRefreshItems(pWidget, pData);
+	__xuiPageRefreshItems(pWidget, pData);
 	for ( i = 0; i < pData->iItemCount; i++ ) {
 		if ( __xuiPageAccessibleItemId(&pData->arrItems[i], i) == iNodeId ) break;
 	}
@@ -1050,7 +974,8 @@ static void __xuiPageDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	memset(pPolicy, 0, sizeof(*pPolicy));
 	pPolicy->iSize = sizeof(*pPolicy);
 	pPolicy->iPolicy = XUI_CACHE_POLICY_SELF;
-	pPolicy->iFlags = XUI_CACHE_CLEAR_ON_UPDATE | XUI_CACHE_UPDATE_ALL_STATES;
+	/* Hover, press and focus are live per-item state. Paint the current state on demand. */
+	pPolicy->iFlags = XUI_CACHE_CLEAR_ON_UPDATE;
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
@@ -1110,15 +1035,11 @@ static int __xuiPageInit(xui_widget pWidget, void* pTypeData, const void* pCreat
 	pData->iWindowSize = __xuiPageNormalizeWindowSize((pDesc != NULL && pDesc->iWindowSize > 0) ? pDesc->iWindowSize : 5);
 	pData->iHover = -1;
 	pData->iActive = -1;
-	__xuiPageCopyText(pData->sFirstText, sizeof(pData->sFirstText), (pDesc != NULL) ? pDesc->sFirstText : NULL, "First");
-	__xuiPageCopyText(pData->sLastText, sizeof(pData->sLastText), (pDesc != NULL) ? pDesc->sLastText : NULL, "Last");
-	__xuiPageCopyText(pData->sPrevText, sizeof(pData->sPrevText), (pDesc != NULL) ? pDesc->sPrevText : NULL, "<");
-	__xuiPageCopyText(pData->sNextText, sizeof(pData->sNextText), (pDesc != NULL) ? pDesc->sNextText : NULL, ">");
-	pData->fItemHeight = (pDesc != NULL && pDesc->fItemHeight > 0.0f) ? pDesc->fItemHeight : 28.0f;
-	pData->fPageWidth = (pDesc != NULL && pDesc->fPageWidth > 0.0f) ? pDesc->fPageWidth : 38.0f;
-	pData->fTextWidth = (pDesc != NULL && pDesc->fTextWidth > 0.0f) ? pDesc->fTextWidth : 56.0f;
-	pData->fNavWidth = (pDesc != NULL && pDesc->fNavWidth > 0.0f) ? pDesc->fNavWidth : 46.0f;
-	pData->fEllipsisWidth = (pDesc != NULL && pDesc->fEllipsisWidth > 0.0f) ? pDesc->fEllipsisWidth : 32.0f;
+	pData->tLabels = pDesc ? __xuiPageLabels(pDesc->sFirstText, pDesc->sLastText, pDesc->sPrevText, pDesc->sNextText) :
+		__xuiPageLabels(NULL, NULL, NULL, NULL);
+	if ( pDesc ) pData->tMetrics = (xui_page_metrics_t){pDesc->fItemHeight, pDesc->fPageWidth,
+		pDesc->fTextWidth, pDesc->fNavWidth, pDesc->fEllipsisWidth};
+	__xuiPageDefaultMetrics(&pData->tMetrics);
 	pData->iBackgroundColor = (pDesc != NULL && pDesc->iBackgroundColor != 0) ? pDesc->iBackgroundColor : XUI_COLOR_RGBA(255, 255, 255, 255);
 	pData->iBorderColor = (pDesc != NULL && pDesc->iBorderColor != 0) ? pDesc->iBorderColor : XUI_COLOR_RGBA(214, 226, 236, 255);
 	pData->iTextColor = (pDesc != NULL && pDesc->iTextColor != 0) ? pDesc->iTextColor : XUI_COLOR_RGBA(36, 54, 72, 255);
@@ -1278,6 +1199,7 @@ XUI_API int xuiPageSetPageCount(xui_widget pWidget, int iPageCount)
 	pData->iPageCount = iPageCount;
 	pData->iCurrentPage = iNewCurrent;
 	pData->iHover = -1;
+	pData->iItemCount = 0;
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
@@ -1350,6 +1272,7 @@ XUI_API int xuiPageSetWindowSize(xui_widget pWidget, int iWindowSize)
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
 	iOldWindowSize = pData->iWindowSize;
 	pData->iWindowSize = iNewWindowSize;
+	pData->iItemCount = 0;
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
@@ -1370,42 +1293,15 @@ XUI_API int xuiPageGetWindowSize(xui_widget pWidget)
 XUI_API int xuiPageSetText(xui_widget pWidget, const char* sFirst, const char* sLast, const char* sPrev, const char* sNext)
 {
 	xui_page_data_t* pData = __xuiPageGetData(pWidget);
-	char sNewFirst[16];
-	char sNewLast[16];
-	char sNewPrev[16];
-	char sNewNext[16];
-	char sOldFirst[16];
-	char sOldLast[16];
-	char sOldPrev[16];
-	char sOldNext[16];
-	int iRet;
-
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiPageCopyText(sNewFirst, sizeof(sNewFirst), sFirst, "First");
-	__xuiPageCopyText(sNewLast, sizeof(sNewLast), sLast, "Last");
-	__xuiPageCopyText(sNewPrev, sizeof(sNewPrev), sPrev, "<");
-	__xuiPageCopyText(sNewNext, sizeof(sNewNext), sNext, ">");
-	if ( strcmp(pData->sFirstText, sNewFirst) == 0 && strcmp(pData->sLastText, sNewLast) == 0 &&
-	     strcmp(pData->sPrevText, sNewPrev) == 0 && strcmp(pData->sNextText, sNewNext) == 0 ) return XUI_OK;
-	iRet = __xuiPageCancelCapture(pWidget, pData);
+	if ( !pData ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_page_labels_t t = __xuiPageLabels(sFirst, sLast, sPrev, sNext);
+	if ( memcmp(&t, &pData->tLabels, sizeof(t)) == 0 ) return XUI_OK;
+	int iRet = __xuiPageCancelCapture(pWidget, pData);
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
-	memcpy(sOldFirst, pData->sFirstText, sizeof(sOldFirst));
-	memcpy(sOldLast, pData->sLastText, sizeof(sOldLast));
-	memcpy(sOldPrev, pData->sPrevText, sizeof(sOldPrev));
-	memcpy(sOldNext, pData->sNextText, sizeof(sOldNext));
-	memcpy(pData->sFirstText, sNewFirst, sizeof(sNewFirst));
-	memcpy(pData->sLastText, sNewLast, sizeof(sNewLast));
-	memcpy(pData->sPrevText, sNewPrev, sizeof(sNewPrev));
-	memcpy(pData->sNextText, sNewNext, sizeof(sNewNext));
-	iRet = xuiWidgetInvalidate(pWidget,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) {
-		memcpy(pData->sFirstText, sOldFirst, sizeof(sOldFirst));
-		memcpy(pData->sLastText, sOldLast, sizeof(sOldLast));
-		memcpy(pData->sPrevText, sOldPrev, sizeof(sOldPrev));
-		memcpy(pData->sNextText, sOldNext, sizeof(sOldNext));
-		return iRet;
-	}
+	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	if ( iRet != XUI_OK ) return iRet;
+	pData->tLabels = t;
+	pData->iItemCount = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	return XUI_OK;
 }
@@ -1414,30 +1310,20 @@ XUI_API int xuiPageGetText(xui_widget pWidget, const char** ppFirst, const char*
 {
 	xui_page_data_t* pData = __xuiPageGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( ppFirst != NULL ) *ppFirst = pData->sFirstText;
-	if ( ppLast != NULL ) *ppLast = pData->sLastText;
-	if ( ppPrev != NULL ) *ppPrev = pData->sPrevText;
-	if ( ppNext != NULL ) *ppNext = pData->sNextText;
+	if ( ppFirst != NULL ) *ppFirst = pData->tLabels.sFirst;
+	if ( ppLast != NULL ) *ppLast = pData->tLabels.sLast;
+	if ( ppPrev != NULL ) *ppPrev = pData->tLabels.sPrev;
+	if ( ppNext != NULL ) *ppNext = pData->tLabels.sNext;
 	return XUI_OK;
 }
 
 XUI_API int xuiPageSetFont(xui_widget pWidget, xui_font pFont)
 {
 	xui_page_data_t* pData = __xuiPageGetData(pWidget);
-	int iRet;
 
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->pFont == pFont ) return XUI_OK;
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	iRet = xuiWidgetInvalidate(pWidget,
-		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) if(xuiInternalFontSlotRestore(&fontUpdate)!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
-	return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
+	return xuiLeafSetFont(pWidget, &pData->pFont, pFont);
 }
 
 XUI_API xui_font xuiPageGetFont(xui_widget pWidget)
@@ -1449,19 +1335,6 @@ XUI_API xui_font xuiPageGetFont(xui_widget pWidget)
 XUI_API int xuiPageSetMetrics(xui_widget pWidget, float fItemHeight, float fPageWidth, float fTextWidth, float fNavWidth, float fEllipsisWidth)
 {
 	xui_page_data_t* pData = __xuiPageGetData(pWidget);
-	float fOldItemHeight;
-	float fOldPageWidth;
-	float fOldTextWidth;
-	float fOldNavWidth;
-	float fOldEllipsisWidth;
-	float fNewItemHeight;
-	float fNewPageWidth;
-	float fNewTextWidth;
-	float fNewNavWidth;
-	float fNewEllipsisWidth;
-	int iOldHover;
-	int iRet;
-
 	if ( (pData == NULL) ||
 	     !__xuiPageMetricValid(fItemHeight, XUI_LAYOUT_UNBOUNDED) ||
 	     !__xuiPageMetricValid(fPageWidth, XUI_PAGE_MAX_ITEM_WIDTH) ||
@@ -1470,38 +1343,20 @@ XUI_API int xuiPageSetMetrics(xui_widget pWidget, float fItemHeight, float fPage
 	     !__xuiPageMetricValid(fEllipsisWidth, XUI_PAGE_MAX_ITEM_WIDTH) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	fNewItemHeight = (fItemHeight > 0.0f) ? fItemHeight : 28.0f;
-	fNewPageWidth = (fPageWidth > 0.0f) ? fPageWidth : 38.0f;
-	fNewTextWidth = (fTextWidth > 0.0f) ? fTextWidth : 56.0f;
-	fNewNavWidth = (fNavWidth > 0.0f) ? fNavWidth : 46.0f;
-	fNewEllipsisWidth = (fEllipsisWidth > 0.0f) ? fEllipsisWidth : 32.0f;
-	if ( pData->fItemHeight == fNewItemHeight && pData->fPageWidth == fNewPageWidth &&
-	     pData->fTextWidth == fNewTextWidth && pData->fNavWidth == fNewNavWidth &&
-	     pData->fEllipsisWidth == fNewEllipsisWidth ) return XUI_OK;
-	iOldHover = pData->iHover;
-	iRet = __xuiPageClearInteraction(pWidget, pData, 1);
+	xui_page_metrics_t t = {fItemHeight, fPageWidth, fTextWidth, fNavWidth, fEllipsisWidth};
+	__xuiPageDefaultMetrics(&t);
+	if ( memcmp(&t, &pData->tMetrics, sizeof(t)) == 0 ) return XUI_OK;
+	int iOldHover = pData->iHover;
+	int iRet = __xuiPageClearInteraction(pWidget, pData, 1);
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
-	fOldItemHeight = pData->fItemHeight;
-	fOldPageWidth = pData->fPageWidth;
-	fOldTextWidth = pData->fTextWidth;
-	fOldNavWidth = pData->fNavWidth;
-	fOldEllipsisWidth = pData->fEllipsisWidth;
-	pData->fItemHeight = fNewItemHeight;
-	pData->fPageWidth = fNewPageWidth;
-	pData->fTextWidth = fNewTextWidth;
-	pData->fNavWidth = fNewNavWidth;
-	pData->fEllipsisWidth = fNewEllipsisWidth;
 	iRet = xuiWidgetInvalidate(pWidget,
 		XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) {
-		pData->fItemHeight = fOldItemHeight;
-		pData->fPageWidth = fOldPageWidth;
-		pData->fTextWidth = fOldTextWidth;
-		pData->fNavWidth = fOldNavWidth;
-		pData->fEllipsisWidth = fOldEllipsisWidth;
 		pData->iHover = iOldHover;
 		return iRet;
 	}
+	pData->tMetrics = t;
+	pData->iItemCount = 0;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_TREE_CHANGED);
 	return XUI_OK;
 }
@@ -1510,18 +1365,17 @@ XUI_API int xuiPageGetMetrics(xui_widget pWidget, float* pItemHeight, float* pPa
 {
 	xui_page_data_t* pData = __xuiPageGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pItemHeight != NULL ) *pItemHeight = pData->fItemHeight;
-	if ( pPageWidth != NULL ) *pPageWidth = pData->fPageWidth;
-	if ( pTextWidth != NULL ) *pTextWidth = pData->fTextWidth;
-	if ( pNavWidth != NULL ) *pNavWidth = pData->fNavWidth;
-	if ( pEllipsisWidth != NULL ) *pEllipsisWidth = pData->fEllipsisWidth;
+	if ( pItemHeight != NULL ) *pItemHeight = pData->tMetrics.fItemHeight;
+	if ( pPageWidth != NULL ) *pPageWidth = pData->tMetrics.fPageWidth;
+	if ( pTextWidth != NULL ) *pTextWidth = pData->tMetrics.fTextWidth;
+	if ( pNavWidth != NULL ) *pNavWidth = pData->tMetrics.fNavWidth;
+	if ( pEllipsisWidth != NULL ) *pEllipsisWidth = pData->tMetrics.fEllipsisWidth;
 	return XUI_OK;
 }
 
 XUI_API int xuiPageSetColors(xui_widget pWidget, uint32_t iBackground, uint32_t iBorder, uint32_t iText, uint32_t iHover, uint32_t iActive, uint32_t iCurrent, uint32_t iCurrentText, uint32_t iDisabledText)
 {
 	xui_page_data_t* pData = __xuiPageGetData(pWidget);
-	uint32_t arrOld[8];
 	int iRet;
 
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -1531,14 +1385,8 @@ XUI_API int xuiPageSetColors(xui_widget pWidget, uint32_t iBackground, uint32_t 
 	     pData->iCurrentTextColor == iCurrentText && pData->iDisabledTextColor == iDisabledText ) {
 		return XUI_OK;
 	}
-	arrOld[0] = pData->iBackgroundColor;
-	arrOld[1] = pData->iBorderColor;
-	arrOld[2] = pData->iTextColor;
-	arrOld[3] = pData->iHoverColor;
-	arrOld[4] = pData->iActiveColor;
-	arrOld[5] = pData->iCurrentColor;
-	arrOld[6] = pData->iCurrentTextColor;
-	arrOld[7] = pData->iDisabledTextColor;
+	iRet = xuiLeafDirty(pWidget);
+	if ( iRet != XUI_OK ) return iRet;
 	pData->iBackgroundColor = iBackground;
 	pData->iBorderColor = iBorder;
 	pData->iTextColor = iText;
@@ -1547,18 +1395,7 @@ XUI_API int xuiPageSetColors(xui_widget pWidget, uint32_t iBackground, uint32_t 
 	pData->iCurrentColor = iCurrent;
 	pData->iCurrentTextColor = iCurrentText;
 	pData->iDisabledTextColor = iDisabledText;
-	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	if ( iRet != XUI_OK ) {
-		pData->iBackgroundColor = arrOld[0];
-		pData->iBorderColor = arrOld[1];
-		pData->iTextColor = arrOld[2];
-		pData->iHoverColor = arrOld[3];
-		pData->iActiveColor = arrOld[4];
-		pData->iCurrentColor = arrOld[5];
-		pData->iCurrentTextColor = arrOld[6];
-		pData->iDisabledTextColor = arrOld[7];
-	}
-	return iRet;
+	return XUI_OK;
 }
 
 XUI_API int xuiPageGetColors(xui_widget pWidget, uint32_t* pBackground, uint32_t* pBorder, uint32_t* pText, uint32_t* pHover, uint32_t* pActive, uint32_t* pCurrent, uint32_t* pCurrentText, uint32_t* pDisabledText)
@@ -1603,7 +1440,7 @@ XUI_API int xuiPageGetItemCount(xui_widget pWidget)
 
 	pData = __xuiPageGetData(pWidget);
 	if ( pData == NULL ) return 0;
-	(void)__xuiPageRefreshItems(pWidget, pData);
+	__xuiPageRefreshItems(pWidget, pData);
 	return pData->iItemCount;
 }
 
@@ -1614,7 +1451,7 @@ XUI_API int xuiPageGetItemInfo(xui_widget pWidget, int iIndex, xui_page_item_inf
 	if ( pInfo == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	pData = __xuiPageGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	(void)xuiPageGetItemCount(pWidget);
+	__xuiPageRefreshItems(pWidget, pData);
 	if ( (iIndex < 0) || (iIndex >= pData->iItemCount) ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(pInfo, 0, sizeof(*pInfo));
 	pInfo->iSize = sizeof(*pInfo);
@@ -1622,7 +1459,7 @@ XUI_API int xuiPageGetItemInfo(xui_widget pWidget, int iIndex, xui_page_item_inf
 	pInfo->iType = pData->arrItems[iIndex].iType;
 	pInfo->iPage = pData->arrItems[iIndex].iPage;
 	pInfo->bEnabled = pData->arrItems[iIndex].bEnabled;
-	__xuiPageCopyText(pInfo->sText, sizeof(pInfo->sText), pData->arrItems[iIndex].sText, "");
+	memcpy(pInfo->sText, pData->arrItems[iIndex].sText, strlen(pData->arrItems[iIndex].sText) + 1);
 	return XUI_OK;
 }
 

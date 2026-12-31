@@ -107,6 +107,47 @@ static int __xuiPageClippingTest(void)
 		xuiWidgetSetRect(pPage, (xui_rect_t){20, 20, 540, 36}) == XUI_OK &&
 		xuiWidgetAddChild(pClip, pPage) == XUI_OK && xuiLayout(pContext) == XUI_OK,
 		"clipping fixture");
+	xui_vec2_t tSize, tLimit = {XUI_LAYOUT_UNBOUNDED, XUI_LAYOUT_UNBOUNDED};
+	xui_style_property_t tWidth = __xuiPageStyleProp("page.width.page", __xuiPageStyleFloat(22.0f));
+	XUI_TEST_CHECK(xuiPageSetMetrics(pPage, 30, 38.6f, 56.6f, 46.6f, 32.6f) == XUI_OK &&
+		xuiWidgetMeasureContent(pPage, tLimit, &tSize) == XUI_OK && tSize.fX == 399 &&
+		tSize.fY == 30 && xuiPageGetItemCount(pPage) == 9, "snap total width once");
+	float fRight = 0;
+	for ( int i = 0; i < 9; ++i ) {
+		XUI_TEST_CHECK(xuiPageGetItemInfo(pPage, i, &tNext) == XUI_OK &&
+			tNext.tRect.fX == fRight && tNext.tRect.fH == 36 &&
+			xuiWidgetGetAccessibleNode(pPage, i + 1, &tNode) == XUI_OK &&
+			tNode.tBounds.fX == 20 + fRight && tNode.tBounds.fW == tNext.tRect.fW,
+			"fractional items share edges and match accessible bounds");
+		fRight += tNext.tRect.fW;
+	}
+	XUI_TEST_CHECK(fRight == tSize.fX &&
+		xuiWidgetSetInlineStyle(pPage, &tWidth, 1) == XUI_OK &&
+		xuiPageGetItemInfo(pPage, 2, &tNext) == XUI_OK && tNext.tRect.fW == 22 &&
+		xuiWidgetSetInlineStyle(pPage, NULL, 0) == XUI_OK &&
+		xuiPageGetItemInfo(pPage, 2, &tNext) == XUI_OK && tNext.tRect.fW == 39 &&
+		xuiPageSetMetrics(pPage, 0, 0, 0, 0, 0) == XUI_OK, "refresh widths after style changes");
+
+	xui_cache_policy_t tPolicy = xuiWidgetGetCachePolicy(pPage);
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiWidgetGetCacheSurface(pPage, 0) && !xuiWidgetGetCacheSurface(pPage, XUI_WIDGET_STATE_HOVER),
+		"draw only the current page state by default");
+	XUI_TEST_CHECK(xuiWidgetSetStateId(pPage, XUI_WIDGET_STATE_HOVER) == XUI_OK &&
+		xuiPageSetText(pPage, "Start", "Last", "Prev", "Next") == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && xuiWidgetGetAccessibleNode(pPage, 2, &tNode) == XUI_OK &&
+		!strcmp(tNode.sName, "Start"), "rebuild labels in the new state");
+	xui_surface pNormal = xuiWidgetGetCacheSurface(pPage, 0);
+	int iDraws = xuiTestSurfaceGetTextDrawCount(pNormal);
+	XUI_TEST_CHECK(xuiWidgetSetStateId(pPage, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+		xuiTestSurfaceGetTextDrawCount(pNormal) == iDraws + 9, "refresh previous state on return");
+	tPolicy.iFlags |= XUI_CACHE_UPDATE_ALL_STATES;
+	XUI_TEST_CHECK(xuiWidgetSetCachePolicy(pPage, &tPolicy) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && xuiWidgetGetCacheStateCount(pPage) == 5,
+		"allow explicit prepainting");
+	for ( int i = 0; i < 5; ++i )
+		XUI_TEST_CHECK(xuiWidgetGetCacheSurface(pPage, xuiWidgetGetCacheStateId(pPage, i)),
+			"all requested page states painted");
+
 	iCount = xuiPageGetItemCount(pPage);
 	XUI_TEST_CHECK(xuiPageGetItemInfo(pPage, iCount - 1, &tNext) == XUI_OK &&
 		tNext.iType == XUI_PAGE_ITEM_NEXT && tNext.tRect.fW >= 8, "clipping item geometry");
@@ -344,6 +385,8 @@ int main(void)
 	iRet = xuiPageGetText(pPage, &sFirstText, NULL, NULL, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(sFirstText, sGraphemeExpected) == 0,
 		"text truncation preserves grapheme boundaries");
+	XUI_TEST_CHECK(xuiPageGetItemInfo(pPage, 1, &tInfo) == XUI_OK &&
+		!strcmp(tInfo.sText, sGraphemeExpected), "item uses the complete grapheme prefix");
 	iRet = xuiPageSetText(pPage, "First", "Last", "Prev", "Next");
 	XUI_TEST_CHECK(iRet == XUI_OK, "restore text");
 	xuiWidgetClearDirty(pPage, XUI_WIDGET_DIRTY_ALL);
