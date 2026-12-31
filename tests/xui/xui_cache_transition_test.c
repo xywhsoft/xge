@@ -576,9 +576,9 @@ static int control_cache_states(void)
 	CHECK_STATES(Radio, 0, 1, 2, 4, 8, 16, 17, 18, 20, 24);
 	CHECK_STATES(Toggle, 0, 1, 2, 4, 8, 16, 17, 18, 20, 24);
 	CHECK_STATES(Page, 0, 1, 2, 4, 8);
-	CHECK_STATES(RangeSlider, 0, 1, 2, 4, 8);
+	CHECK_STATES(RangeSlider, 0, 1, 2, 4, 8, 5);
 	CHECK_STATES(ScrollBar, 0, 1, 2, 4, 8);
-	CHECK_STATES(Slider, 0, 1, 2, 4, 8);
+	CHECK_STATES(Slider, 0, 1, 2, 4, 8, 5);
 	CHECK_STATES(VirtualJoystick, 0, 1, 2, 4, 8);
 #undef CHECK_STATES
 	XUI_TEST_CHECK(xuiSplitLayoutCreate(context, &widget, NULL) == XUI_OK, "split layout");
