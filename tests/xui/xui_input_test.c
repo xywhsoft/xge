@@ -566,6 +566,53 @@ static int __xuiTestLayoutPointerSamples(void)
 	return iFailed;
 }
 
+typedef struct {
+	xui_widget root, branch, target;
+	int phases;
+} dispatch_path_t;
+
+static int change_route(xui_widget widget, const xui_event_t* event, void* user)
+{
+	dispatch_path_t* p = user;
+	if ( event->pTarget != p->target || event->pCurrentTarget != widget ) return XUI_ERROR_INVALID_STATE;
+	if ( widget == p->root && event->iPhase == XUI_EVENT_PHASE_CAPTURE ) {
+		if ( xuiWidgetRemoveFromParent(p->target) != XUI_OK ||
+		     xuiWidgetAddChild(p->root, p->target) != XUI_OK ||
+		     xuiWidgetSetEventHandler(p->branch, XUI_EVENT_COMMAND, change_route, p) != XUI_OK )
+			return XUI_ERROR_INVALID_STATE;
+	}
+	p->phases = 10 * p->phases + event->iPhase;
+	return XUI_OK;
+}
+
+static int check_dispatch_path(int depth)
+{
+	xui_context context = NULL;
+	dispatch_path_t p = {0};
+	int iFailed = 0;
+	XUI_TEST_CHECK(xuiCreate(&context) == XUI_OK && xuiWidgetCreate(context, &p.root) == XUI_OK &&
+		xuiSetRootWidget(context, p.root) == XUI_OK, "dispatch root");
+	xui_widget parent = p.root;
+	for (int i = 1; i < depth; ++i) {
+		xui_widget child = NULL;
+		XUI_TEST_CHECK(xuiWidgetCreate(context, &child) == XUI_OK &&
+			xuiWidgetAddChild(parent, child) == XUI_OK, "dispatch depth");
+		if (i == 1) p.branch = child;
+		parent = child;
+	}
+	p.target = parent;
+	XUI_TEST_CHECK(xuiWidgetSetEventHandler(p.root, XUI_EVENT_COMMAND, change_route, &p) == XUI_OK &&
+		xuiWidgetSetEventHandler(p.target, XUI_EVENT_COMMAND, change_route, &p) == XUI_OK, "dispatch listeners");
+	xui_event_t event = {.iSize = sizeof(event), .iType = XUI_EVENT_COMMAND, .pTarget = p.target};
+	/* Freeze ancestry, not handlers. The old branch receives capture and bubble. */
+	XUI_TEST_CHECK(xuiDispatchEvent(context, &event) == XUI_OK && p.phases ==
+		11000 * XUI_EVENT_PHASE_CAPTURE + 100 * XUI_EVENT_PHASE_TARGET + 11 * XUI_EVENT_PHASE_BUBBLE &&
+		!event.iPhase && !event.pCurrentTarget, "reparent during capture and install a listener");
+cleanup:
+	if (context) xuiDestroy(context);
+	return iFailed;
+}
+
 int main(int argc, char** argv)
 {
 	xui_input_dispatch_log_t tLog;
@@ -611,6 +658,7 @@ int main(int argc, char** argv)
 	pOverflowChild = NULL;
 	pOverlay = NULL;
 	iFailed = 0;
+	XUI_TEST_CHECK(!check_dispatch_path(64) && !check_dispatch_path(65), "event path boundary");
 	XUI_TEST_CHECK(XUI_KEY_SPACE == ' ', "space key must retain its printable ASCII value");
 	XUI_TEST_CHECK(XUI_KEY_SPECIAL_BASE > 126 && XUI_KEY_CONTEXT_MENU < XUI_KEY_F1,
 		"special key namespace must not overlap printable ASCII");

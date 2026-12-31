@@ -701,46 +701,26 @@ static int __xuiInputInvokeEvent(xui_widget widget,xui_event_t* event,xui_widget
 }
 static int __xuiInputDispatchToWidget(xui_widget pWidget, xui_event_t* pEvent)
 {
-	int iRet;
-	xui_widget_event_proc onHandler;
-	void* pHandlerUser;
-	xui_callback_owner_t tOwner = {0};
-
-	if ( !xuiInternalWidgetIsValid(pWidget) ) {
-		return XUI_OK;
-	}
+	if ( !xuiInternalWidgetIsValid(pWidget) ) return XUI_OK;
+	unsigned type = (unsigned)pEvent->iType;
+	xui_widget_event_proc handler = type < XUI_WIDGET_EVENT_SLOT_COUNT ? pWidget->arrEventHandlers[type] : NULL;
+	if ( !handler && !pWidget->onEvent ) return XUI_OK;
 	pEvent->pCurrentTarget = pWidget;
-	if ( (pEvent->iType >= 0) && (pEvent->iType < XUI_WIDGET_EVENT_SLOT_COUNT) ) {
-		onHandler = pWidget->arrEventHandlers[pEvent->iType];
-		pHandlerUser = pWidget->arrEventUsers[pEvent->iType];
-		if ( pWidget->pEventOwners != NULL && pWidget->pEventOwners->pHandlers != NULL )
-			tOwner = pWidget->pEventOwners->pHandlers[pEvent->iType];
-		if ( onHandler != NULL ) {
-			iRet=__xuiInputInvokeEvent(pWidget,pEvent,onHandler,pHandlerUser,&tOwner);
-			if ( iRet < 0 ) {
-				return iRet;
-			}
-			if ( (iRet & XUI_EVENT_DISPATCH_STOP) != 0 ) {
-				pEvent->iFlags |= XUI_EVENT_DISPATCH_STOP;
-				return XUI_OK;
-			}
-			if ( !xuiInternalWidgetIsValid(pWidget) ) {
-				return XUI_OK;
-			}
-		}
+	int result = XUI_OK;
+	if ( handler ) {
+		xui_callback_owner_t owner = pWidget->pEventOwners && pWidget->pEventOwners->pHandlers ?
+			pWidget->pEventOwners->pHandlers[type] : (xui_callback_owner_t){0};
+		result = __xuiInputInvokeEvent(pWidget, pEvent, handler, pWidget->arrEventUsers[type], &owner);
+		if ( result < 0 ) return result;
+		if ( !(result & XUI_EVENT_DISPATCH_STOP) && !xuiInternalWidgetIsValid(pWidget) ) return XUI_OK;
 	}
-	if ( pWidget->onEvent != NULL ) {
-		onHandler = pWidget->onEvent;
-		pHandlerUser = pWidget->pEventUser;
-		tOwner = pWidget->pEventOwners == NULL ? (xui_callback_owner_t){0} : pWidget->pEventOwners->tPrimary;
-		iRet=__xuiInputInvokeEvent(pWidget,pEvent,onHandler,pHandlerUser,&tOwner);
-		if ( iRet < 0 ) {
-			return iRet;
-		}
-		if ( (iRet & XUI_EVENT_DISPATCH_STOP) != 0 ) {
-			pEvent->iFlags |= XUI_EVENT_DISPATCH_STOP;
-		}
+	/* The typed handler may replace the primary callback or its owner. */
+	if ( !(result & XUI_EVENT_DISPATCH_STOP) && pWidget->onEvent ) {
+		xui_callback_owner_t owner = pWidget->pEventOwners ? pWidget->pEventOwners->tPrimary : (xui_callback_owner_t){0};
+		result = __xuiInputInvokeEvent(pWidget, pEvent, pWidget->onEvent, pWidget->pEventUser, &owner);
+		if ( result < 0 ) return result;
 	}
+	if ( result & XUI_EVENT_DISPATCH_STOP ) pEvent->iFlags |= XUI_EVENT_DISPATCH_STOP;
 	return XUI_OK;
 }
 
@@ -752,56 +732,20 @@ static int __xuiInputEventIsKeyboardTargetMessage(int iType)
 	       (iType == XUI_EVENT_IME_COMPOSITION);
 }
 
-static int __xuiInputDispatchPath(const xui_event_t* pSourceEvent, xui_widget* pPath, int iCount, int* pFlags)
+static int __xuiInputDispatchPath(xui_event_t* event, xui_widget* path, int count)
 {
-	xui_event_t tEvent;
-	int i;
-	int iRet;
-
-	tEvent = *pSourceEvent;
-	tEvent.iSize = sizeof(tEvent);
-	tEvent.pCurrentTarget = NULL;
-	if ( __xuiInputEventIsKeyboardTargetMessage(tEvent.iType) ) {
-		tEvent.iPhase = XUI_EVENT_PHASE_TARGET;
-		iRet = __xuiInputDispatchToWidget(pPath[0], &tEvent);
-		if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
-		if ( (iRet != XUI_OK) || ((tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) != 0) ) {
-			return iRet;
-		}
-		for ( i = 1; i < iCount; i++ ) {
-			tEvent.iPhase = XUI_EVENT_PHASE_BUBBLE;
-			iRet = __xuiInputDispatchToWidget(pPath[i], &tEvent);
-			if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
-			if ( (iRet != XUI_OK) || ((tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) != 0) ) {
-				return iRet;
-			}
-		}
-		if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
-		return XUI_OK;
-	}
-	for ( i = iCount - 1; i > 0; i-- ) {
-		tEvent.iPhase = XUI_EVENT_PHASE_CAPTURE;
-		iRet = __xuiInputDispatchToWidget(pPath[i], &tEvent);
-		if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
-		if ( (iRet != XUI_OK) || ((tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) != 0) ) {
-			return iRet;
+	if ( !__xuiInputEventIsKeyboardTargetMessage(event->iType) ) {
+		for ( int i = count - 1; i > 0; --i ) {
+			event->iPhase = XUI_EVENT_PHASE_CAPTURE;
+			int status = __xuiInputDispatchToWidget(path[i], event);
+			if ( status != XUI_OK || (event->iFlags & XUI_EVENT_DISPATCH_STOP) ) return status;
 		}
 	}
-	tEvent.iPhase = XUI_EVENT_PHASE_TARGET;
-	iRet = __xuiInputDispatchToWidget(pPath[0], &tEvent);
-	if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
-	if ( (iRet != XUI_OK) || ((tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) != 0) ) {
-		return iRet;
+	for ( int i = 0; i < count; ++i ) {
+		event->iPhase = i ? XUI_EVENT_PHASE_BUBBLE : XUI_EVENT_PHASE_TARGET;
+		int status = __xuiInputDispatchToWidget(path[i], event);
+		if ( status != XUI_OK || (event->iFlags & XUI_EVENT_DISPATCH_STOP) ) return status;
 	}
-	for ( i = 1; i < iCount; i++ ) {
-		tEvent.iPhase = XUI_EVENT_PHASE_BUBBLE;
-		iRet = __xuiInputDispatchToWidget(pPath[i], &tEvent);
-		if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
-		if ( (iRet != XUI_OK) || ((tEvent.iFlags & XUI_EVENT_DISPATCH_STOP) != 0) ) {
-			return iRet;
-		}
-	}
-	if ( pFlags != NULL ) *pFlags = tEvent.iFlags;
 	return XUI_OK;
 }
 
@@ -2572,37 +2516,29 @@ static int __xuiInputDispatchEventWithFlags(xui_context pContext, const xui_even
 		}
 		__xuiInputPointerStateLoad(pContext, pPointerState);
 	}
+	/* Freeze the route before any callback. Common paths fit in one walk. */
+	int capacity = (int)(sizeof(arrInlinePath) / sizeof(arrInlinePath[0]));
 	iCount = 0;
-	for ( pScan = pTarget; pScan != NULL; pScan = pScan->pParent ) {
-		iCount++;
-	}
-	if ( iCount <= 0 ) {
-		if ( bPointerEvent ) {
-			__xuiInputPointerStateStore(pContext, pPointerState);
-		}
-		pContext->iWidgetCallbackDepth--;
-		xuiInternalWidgetDestroyFlush(pContext);
-		return XUI_OK;
-	}
+	for ( pScan = pTarget; pScan && iCount < capacity; pScan = pScan->pParent )
+		arrInlinePath[iCount++] = pScan;
 	pPath = arrInlinePath;
-	if ( iCount > (int)(sizeof(arrInlinePath) / sizeof(arrInlinePath[0])) ) {
-		pPath = (xui_widget*)xrtMalloc(sizeof(*pPath) * (size_t)iCount);
-		if ( pPath == NULL ) {
-			if ( bPointerEvent ) {
-				__xuiInputPointerStateStore(pContext, pPointerState);
-			}
+	if ( pScan ) {
+		xui_widget tail = pScan;
+		for ( ; pScan; pScan = pScan->pParent ) ++iCount;
+		pPath = xrtMalloc(sizeof(*pPath) * (size_t)iCount);
+		if ( !pPath ) {
+			if ( bPointerEvent ) __xuiInputPointerStateStore(pContext, pPointerState);
 			pContext->iWidgetCallbackDepth--;
 			xuiInternalWidgetDestroyFlush(pContext);
 			return XUI_ERROR_OUT_OF_MEMORY;
 		}
-	}
-	i = 0;
-	for ( pScan = pTarget; pScan != NULL; pScan = pScan->pParent ) {
-		pPath[i++] = pScan;
+		memcpy(pPath, arrInlinePath, sizeof(arrInlinePath));
+		for ( i = capacity; tail; tail = tail->pParent ) pPath[i++] = tail;
 	}
 	const xui_event_t* pPreviousEvent = pContext->pInputDispatchEvent;
 	pContext->pInputDispatchEvent = bPointerEvent ? &tEvent : NULL;
-	iRet = __xuiInputDispatchPath(&tEvent, pPath, iCount, pFlags);
+	iRet = __xuiInputDispatchPath(&tEvent, pPath, iCount);
+	if ( pFlags ) *pFlags = tEvent.iFlags;
 	pContext->pInputDispatchEvent = pPreviousEvent;
 	if ( bPointerEvent ) {
 		if ( pContext->pInputPointerState == pPointerState ) __xuiInputPointerStateStore(pContext, pPointerState);
