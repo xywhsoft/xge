@@ -733,13 +733,7 @@ static int __xuiPageCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint
 	(void)pUser;
 	pData = __xuiPageGetData(pWidget);
 	if ( (pData == NULL) || (pDraw == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	/* A previously drawn slot can become current again via xuiWidgetSetStateId. */
-	if ( !(pWidget->tCachePolicy.iFlags & XUI_CACHE_UPDATE_ALL_STATES) ) {
-		for ( i = 0; i < pWidget->iCacheCount; ++i ) {
-			if ( pWidget->pCacheSlots[i].iStateId != iStateId )
-				pWidget->pCacheSlots[i].iFlags |= XUI_WIDGET_DIRTY_CACHE;
-		}
-	}
+	xuiLeafDirtyOtherStates(pWidget, iStateId);
 	__xuiPageResolve(pWidget, pData, &tResolved);
 	__xuiPageRefreshItems(pWidget, pData);
 	if ( pData->iItemCount <= 0 ) return XUI_OK;

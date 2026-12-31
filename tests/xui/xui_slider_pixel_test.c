@@ -255,6 +255,100 @@ static void check_stale_capture_loss(pixel_fixture_t* f, xui_widget widget, int 
 	PIXEL_CHECK(xuiDispatchPendingEvents(f->context) == XUI_OK);
 }
 
+typedef struct value_probe_t {
+	xui_widget widget;
+	int range, changes, events, paints;
+	float observed;
+} value_probe_t;
+
+static void value_event(xui_context c, xui_widget w, const xui_accessibility_event_t* e, void* user)
+{
+	value_probe_t* probe = user;
+	if (w == probe->widget && e->iType == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED) {
+		++probe->events;
+		probe->observed = slider_value(w, probe->range);
+	}
+}
+
+static void slider_change(xui_widget w, float value, void* user)
+{
+	value_probe_t* probe = user;
+	PIXEL_CHECK(value == slider_value(w, probe->range));
+	++probe->changes;
+}
+
+static void range_change(xui_widget w, float start, float end, void* user)
+{
+	slider_change(w, start, user);
+}
+
+static int raw_paint(xui_widget w, xui_draw_context draw, uint32_t state, void* user)
+{
+	value_probe_t* probe = user;
+	++probe->paints;
+	probe->observed = slider_value(w, probe->range);
+	return XUI_OK;
+}
+
+static void check_value_paint(pixel_fixture_t* f, xui_widget w, int range)
+{
+	value_probe_t probe = {.widget=w, .range=range};
+	xui_context c = f->context;
+	xui_render_stats_t stats = {.iSize=sizeof(stats)};
+	PIXEL_CHECK(xuiWidgetSetRect(w, (xui_rect_t){range ? 300 : 10, 10, 215, 30}) == XUI_OK);
+	if (range) {
+		PIXEL_CHECK(xuiRangeSliderSetMetrics(w, 4, 15) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderSetStep(w, .0001f, .1f) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderSetChange(w, range_change, &probe) == XUI_OK);
+	} else {
+		PIXEL_CHECK(xuiSliderSetMetrics(w, 4, 15, 0) == XUI_OK);
+		PIXEL_CHECK(xuiSliderSetStep(w, .0001f, .1f) == XUI_OK);
+		PIXEL_CHECK(xuiSliderSetChange(w, slider_change, &probe) == XUI_OK);
+	}
+	set_unit_values(w, range, .25f);
+	PIXEL_CHECK(xuiSetFocusWidget(c, w) == XUI_OK && xuiUpdate(c, 0) == XUI_OK);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+	PIXEL_CHECK(xuiSetAccessibilityEventCallback(c, value_event, &probe) == XUI_OK);
+	xuiClearDamage(c);
+	int changes = slider_changes(w, range);
+	set_unit_values(w, range, .2501f);
+	PIXEL_CHECK(xuiUpdate(c, 0) == XUI_OK && probe.changes == 0 && probe.events == 1 && probe.observed == .2501f);
+	PIXEL_CHECK(xuiInputKeyDown(c, XUI_KEY_RIGHT, 0) == XUI_OK && xuiInputKeyUp(c, XUI_KEY_RIGHT, 0) == XUI_OK);
+	PIXEL_CHECK(xuiUpdate(c, 0) == XUI_OK && probe.changes == 1 && probe.events == 2 &&
+		probe.observed > .2501f && slider_changes(w, range) == changes + 2);
+	PIXEL_CHECK(!xuiHasDamage(c) && !(xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE));
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK && xuiGetRenderStats(c, &stats) == XUI_OK && stats.iUpdatedCaches == 0);
+	/* The odd knob moves one pixel while the fill edge stays put. */
+	set_unit_values(w, range, .2526f);
+	PIXEL_CHECK((xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE) && xuiRenderPrepare(c) == XUI_OK);
+	PIXEL_CHECK(xuiGetRenderStats(c, &stats) == XUI_OK && stats.iUpdatedCaches == 1);
+	if (range) {
+		PIXEL_CHECK(xuiRangeSliderSetValues(w, .2526f, .8001f) == XUI_OK);
+		PIXEL_CHECK(!(xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE));
+		PIXEL_CHECK(xuiRangeSliderSetValues(w, .2526f, .7999f) == XUI_OK);
+		PIXEL_CHECK((xuiWidgetGetDirtyFlags(w) & XUI_WIDGET_DIRTY_CACHE) && xuiRenderPrepare(c) == XUI_OK);
+		PIXEL_CHECK(xuiRangeSliderSetChange(w, NULL, NULL) == XUI_OK);
+	} else PIXEL_CHECK(xuiSliderSetChange(w, NULL, NULL) == XUI_OK);
+	/* Returning to a cached state must show the new value, even without new input. */
+	PIXEL_CHECK(xuiWidgetSetStateId(w, XUI_WIDGET_STATE_ACTIVE) == XUI_OK);
+	set_unit_values(w, range, .35f);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetStateId(w, XUI_WIDGET_STATE_FOCUS) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
+	PIXEL_CHECK(xuiGetRenderStats(c, &stats) == XUI_OK && stats.iUpdatedCaches == 1);
+	PIXEL_CHECK(xuiSetAccessibilityEventCallback(c, NULL, NULL) == XUI_OK);
+	xui_widget_cache_render_proc render = NULL;
+	void* user = NULL;
+	PIXEL_CHECK(xuiWidgetGetCacheRenderCallback(w, &render, &user) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetCacheRenderCallback(w, raw_paint, &probe) == XUI_OK);
+	set_unit_values(w, range, .253f);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+	probe.paints = 0;
+	set_unit_values(w, range, .2531f);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK && probe.paints && probe.observed == .2531f);
+	PIXEL_CHECK(xuiWidgetSetCacheRenderCallback(w, render, user) == XUI_OK);
+	PIXEL_CHECK(xuiSetFocusWidget(c, NULL) == XUI_OK && xuiUpdate(c, 0) == XUI_OK);
+}
+
 int main(void)
 {
 	pixel_fixture_t f;
@@ -275,6 +369,13 @@ int main(void)
 	if (!slider || !range) { pixel_cleanup(&f); return 1; }
 	PIXEL_CHECK(xuiWidgetAddChild(f.root, slider) == XUI_OK);
 	PIXEL_CHECK(xuiWidgetAddChild(f.root, range) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(range, (xui_rect_t){10, 50, 24, 20}) == XUI_OK);
+	PIXEL_CHECK(xuiRangeSliderSetValues(range, .48f, .55f) == XUI_OK);
+	PIXEL_CHECK(xuiLayout(f.context) == XUI_OK);
+	/* The endpoints at 11.8 and 12.5 snap to 12 and 13 independently. */
+	PIXEL_CHECK(xuiRangeSliderGetFillRect(range).fX == 12 && xuiRangeSliderGetFillRect(range).fW == 1);
+	check_value_paint(&f, slider, 0);
+	check_value_paint(&f, range, 1);
 	PIXEL_CHECK(xuiSliderSetColors(slider, TRACK_COLOR, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE, XUI_COLOR_WHITE) == XUI_OK);
 	for (vertical = 0; vertical <= 1; vertical++) {
 		check_compact_drag(&f, slider, 0, vertical);

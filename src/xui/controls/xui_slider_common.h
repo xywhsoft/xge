@@ -36,6 +36,36 @@ typedef struct xui_slider_paint_t {
 	uint32_t iFocus;
 } xui_slider_paint_t;
 
+static inline void xuiSliderCommonDefaults(xui_widget_type_desc_t* type)
+{
+	type->tLayout = (xui_layout_t){
+		.iLayoutType = XUI_LAYOUT_MANUAL, .iFlowMode = XUI_FLOW_BLOCK, .iDock = XUI_DOCK_FILL,
+		.iWidthMode = XUI_SIZE_CONTENT, .iHeightMode = XUI_SIZE_CONTENT,
+		.iAlignX = XUI_ALIGN_START, .iAlignY = XUI_ALIGN_START, .iOverflow = XUI_OVERFLOW_CLIP,
+		.iTableRowSpan = 1, .iTableColumnSpan = 1, .iGridColumnCount = 1,
+		.fMaxWidth = XUI_LAYOUT_UNBOUNDED, .fMaxHeight = XUI_LAYOUT_UNBOUNDED, .fShrink = 1
+	};
+	type->tCachePolicy = (xui_cache_policy_t){.iSize = sizeof(xui_cache_policy_t),
+		.iPolicy = XUI_CACHE_POLICY_SELF, .iFlags = XUI_CACHE_CLEAR_ON_UPDATE};
+}
+
+static inline uint32_t xuiSliderCommonState(xui_widget widget, bool dragging)
+{
+	uint32_t state = xuiWidgetGetInputState(widget);
+	if ( (state & XUI_WIDGET_STATE_DISABLED) || !xuiWidgetGetEffectiveEnabled(widget) )
+		return XUI_WIDGET_STATE_DISABLED;
+	return (state & (XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS)) |
+		(dragging ? XUI_WIDGET_STATE_ACTIVE : 0);
+}
+
+static inline int xuiSliderCommonSyncState(xui_widget widget, bool dragging)
+{
+	uint32_t state = xuiSliderCommonState(widget, dragging);
+	if ( state & XUI_WIDGET_STATE_ACTIVE ) state = XUI_WIDGET_STATE_ACTIVE;
+	else if ( state & XUI_WIDGET_STATE_HOVER ) state = XUI_WIDGET_STATE_HOVER;
+	return xuiWidgetSetStateId(widget, state);
+}
+
 static inline int xuiSliderCommonMetricValid(float fValue, float fMin)
 {
 	return isfinite(fValue) && fValue >= fMin &&
@@ -122,6 +152,7 @@ static inline xui_slider_paint_t xuiSliderCommonPaint(xui_widget w, bool range,
 	const xui_slider_colors_t* colors, uint32_t state)
 {
 	xui_slider_paint_t paint = {0};
+	xuiLeafDirtyOtherStates(w, state);
 	paint.iBorder = xuiLeafColor(w, range ? "rangeslider.knob.border_color" : "slider.knob.border_color",
 		colors->iKnobBorderColor);
 	if ( state & XUI_WIDGET_STATE_DISABLED ) {
@@ -292,36 +323,28 @@ static inline xui_slider_common_rect_t xuiSliderCommonTrackRect(
 	return tTrack;
 }
 
+static inline float xuiSliderCommonCenter(xui_slider_common_rect_t track, int orientation, float rate)
+{
+	return orientation == XUI_ORIENTATION_HORIZONTAL ?
+		track.fX + track.fW * rate : track.fY + track.fH * (1.0f - rate);
+}
+
 static inline xui_slider_common_rect_t xuiSliderCommonKnobRect(
 	xui_rect_t tContent, xui_slider_common_rect_t tTrack, float fKnobSize,
 	int iOrientation, float fRate)
 {
 	xui_slider_common_rect_t tRect;
 	float fSize;
-	float fCenter;
-
-	tRect = (xui_slider_common_rect_t){0};
-	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) return tRect;
-	fRate = xuiSliderCommonClamp(fRate, 0.0f, 1.0f);
+	if ( tContent.fW <= 0 || tContent.fH <= 0 ) return (xui_slider_common_rect_t){0};
 	fSize = xuiSliderCommonEffectiveKnobSize(tContent, fKnobSize);
+	float pos = xuiSliderCommonCenter(tTrack, iOrientation, fRate) - fSize * 0.5f;
+	tRect.fW = tRect.fH = fSize;
 	if ( iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		fCenter = tTrack.fX + tTrack.fW * fRate;
-		tRect.fX = fCenter - fSize * 0.5f;
+		tRect.fX = xuiSliderCommonClamp(pos, tContent.fX, tContent.fX + tContent.fW - fSize);
 		tRect.fY = tContent.fY + (tContent.fH - fSize) * 0.5f;
-		tRect.fW = fSize;
-		tRect.fH = fSize;
-		if ( tRect.fX < tContent.fX ) tRect.fX = tContent.fX;
-		if ( tRect.fX + tRect.fW > tContent.fX + tContent.fW )
-			tRect.fX = tContent.fX + tContent.fW - tRect.fW;
 	} else {
-		fCenter = tTrack.fY + tTrack.fH * (1.0f - fRate);
 		tRect.fX = tContent.fX + (tContent.fW - fSize) * 0.5f;
-		tRect.fY = fCenter - fSize * 0.5f;
-		tRect.fW = fSize;
-		tRect.fH = fSize;
-		if ( tRect.fY < tContent.fY ) tRect.fY = tContent.fY;
-		if ( tRect.fY + tRect.fH > tContent.fY + tContent.fH )
-			tRect.fY = tContent.fY + tContent.fH - tRect.fH;
+		tRect.fY = xuiSliderCommonClamp(pos, tContent.fY, tContent.fY + tContent.fH - fSize);
 	}
 	return tRect;
 }
@@ -357,6 +380,52 @@ static inline xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_t tRec
 {
 	return xuiInternalRectFromFloatNearest(tRect.fX, tRect.fY,
 		tRect.fW, tRect.fH);
+}
+
+/* The fill ends at the snapped knob centers. Adding a separately rounded
+ * interval to its start can lose a pixel right at a half-pixel boundary. */
+static inline xui_rect_t xuiSliderCommonFillRect(xui_slider_common_rect_t track,
+	int orientation, float start, float end)
+{
+	xui_rect_t fill = xuiSliderCommonOutputRect(track);
+	int a = xuiInternalSnapPixel(xuiSliderCommonCenter(track, orientation, start));
+	int b = xuiInternalSnapPixel(xuiSliderCommonCenter(track, orientation, end));
+	if ( orientation == XUI_ORIENTATION_HORIZONTAL ) {
+		fill.fX = a;
+		fill.fW = b - a;
+	} else {
+		fill.fY = b;
+		fill.fH = a - b;
+	}
+	return fill;
+}
+
+static inline bool xuiSliderCommonSamePixels(xui_rect_t content, xui_slider_common_rect_t track,
+	float knob, int orientation, float before, float after)
+{
+	if ( before == after ) return true;
+	if ( xuiInternalSnapPixel(xuiSliderCommonCenter(track, orientation, before)) !=
+	     xuiInternalSnapPixel(xuiSliderCommonCenter(track, orientation, after)) ) return false;
+	/* A fractional knob can change just one edge without moving its center pixel. */
+	xui_slider_common_rect_t a = xuiSliderCommonKnobRect(content, track, knob, orientation, before);
+	xui_slider_common_rect_t b = xuiSliderCommonKnobRect(content, track, knob, orientation, after);
+	float left = orientation == XUI_ORIENTATION_HORIZONTAL ? a.fX : a.fY;
+	float right = orientation == XUI_ORIENTATION_HORIZONTAL ? b.fX : b.fY;
+	return xuiInternalSnapPixel(left) == xuiInternalSnapPixel(right) &&
+		xuiInternalSnapPixel(left + a.fW) == xuiInternalSnapPixel(right + b.fW);
+}
+
+static inline int xuiSliderCommonInvalidateValue(xui_widget widget, xui_widget_cache_render_proc builtin,
+	xui_slider_metrics_t sizes, int orientation, float oldStart, float start, float oldEnd, float end)
+{
+	if ( widget->onCacheRender == builtin && !(widget->iDirtyFlags & XUI_WIDGET_DIRTY_CACHE) ) {
+		xui_rect_t content = xuiWidgetGetContentRect(widget);
+		xui_slider_common_rect_t track = xuiSliderCommonTrackRect(content, sizes.fTrackSize, sizes.fKnobSize, orientation);
+		if ( xuiSliderCommonSamePixels(content, track, sizes.fKnobSize, orientation, oldStart, start) &&
+		     xuiSliderCommonSamePixels(content, track, sizes.fKnobSize, orientation, oldEnd, end) &&
+		     !xuiLeafHasAncestorPainter(widget) ) return XUI_OK;
+	}
+	return xuiInternalWidgetInvalidatePaintIfNeeded(widget);
 }
 
 static inline float xuiSliderCommonDragValue(xui_widget pWidget, const xui_event_t* pEvent,
