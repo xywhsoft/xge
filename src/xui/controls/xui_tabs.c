@@ -2563,19 +2563,6 @@ static int __xuiTabsInit(xui_widget pWidget, void* pTypeData, const void* pCreat
 	return __xuiTabsSyncPages(pWidget, pData);
 }
 
-static void __xuiTabsDestroy(xui_widget pWidget, void* pTypeData, void* pUser)
-{
-	xui_tabs_data_t* pData;
-
-	(void)pUser;
-	pData = (xui_tabs_data_t*)pTypeData;
-	if ( pData != NULL ) {
-		(void)__xuiTabsClearAllInteraction(pWidget, pData);
-		(void)xuiInternalWidgetDestroyPart(pWidget,pData->pOverflowMenu);
-		memset(pData, 0, sizeof(*pData));
-	}
-}
-
 static void __xuiTabsSurfaceSlots(xui_widget widget,void* raw,xui_surface_slot_array_t* slots)
 {
     (void)widget;
@@ -2678,7 +2665,7 @@ XUI_API xui_widget_type xuiTabsGetType(xui_context pContext)
 	tDesc.iFlags = XUI_WIDGET_TYPE_DEFAULT_LAYOUT | XUI_WIDGET_TYPE_DEFAULT_CACHE_POLICY;
 	tDesc.iTypeDataSize = sizeof(xui_tabs_data_t);
 	tDesc.onInit = __xuiTabsInit;
-	tDesc.onDestroy = __xuiTabsDestroy;
+	/* The widget owns the button, page and menu parts and retires them before type teardown. */
 	tDesc.onContentMeasure = __xuiTabsContentMeasure;
 	tDesc.onLayoutPrepare = __xuiTabsPrepare;
 	tDesc.onLayoutComplete = __xuiTabsLayoutComplete;

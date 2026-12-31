@@ -14,6 +14,26 @@
 		} \
 	} while ( 0 )
 
+/* Observe the former button by address only. Its storage can already be gone. */
+static uintptr_t g_button;
+static int g_retired, g_latePaint;
+
+static void __xuiTabsButtonRetired(void* pUser)
+{
+	(void)pUser;
+	g_retired = 1;
+}
+
+int __real_xuiWidgetInvalidate(xui_widget pWidget, uint32_t iFlags);
+int __wrap_xuiWidgetInvalidate(xui_widget pWidget, uint32_t iFlags)
+{
+	if ( g_retired && (uintptr_t)pWidget == g_button ) {
+		++g_latePaint;
+		return XUI_ERROR_INVALID_ARGUMENT;
+	}
+	return __real_xuiWidgetInvalidate(pWidget, iFlags);
+}
+
 typedef struct xui_tabs_test_events_t {
 	int iSelectCount;
 	int iCloseCount;
@@ -275,6 +295,7 @@ int main(void)
 	xui_test_recorder_t tState;
 	xui_tabs_test_events_t tEvents;
 	xui_tabs_destroy_events_t tDestroyEvents;
+	xui_lifetime_link_t tWatch = {0};
 	xui_tabs_remove_events_t tRemoveEvents;
 	xui_tabs_blur_destroy_events_t tBlurDestroyEvents;
 	xui_context pContext;
@@ -1027,6 +1048,15 @@ int main(void)
 		"select callback may destroy tabs");
 	XUI_TEST_CHECK(__xuiTabsTestPendingScroll(pContext, pRoot), "inactive and newly arranged tab scroll");
 
+	XUI_TEST_CHECK(xuiLayout(pContext) == XUI_OK, "layout before window teardown");
+	xui_widget pButton = xuiTabsGetButtonWidget(pTabs, 0);
+	tTab = xuiWidgetGetWorldRect(pButton);
+	XUI_TEST_CHECK(xuiInputPointerMove(pContext, tTab.fX + 6, tTab.fY + 6, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(pContext) == XUI_OK && xuiTabsGetHoverIndex(pTabs) == 0 &&
+		xuiWidgetLifetimeWatch(pButton, &tWatch, __xuiTabsButtonRetired, NULL) == XUI_OK,
+		"keep the pointer over a page button during window teardown");
+	g_button = (uintptr_t)pButton;
+
 cleanup:
 	if ( pUtf8Tabs != NULL ) {
 		xuiWidgetDestroy(pUtf8Tabs);
@@ -1039,6 +1069,10 @@ cleanup:
 	}
 	if ( pContext != NULL ) {
 		xuiDestroy(pContext);
+	}
+	if ( g_button && (!g_retired || g_latePaint) ) {
+		printf("tabs teardown: retired=%d invalidations after retirement=%d\n", g_retired, g_latePaint);
+		return 1;
 	}
 	if ( iFailed ) {
 		return 1;
