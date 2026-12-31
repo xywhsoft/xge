@@ -290,6 +290,10 @@ int main(int argc, char** argv)
 		"input typing must not measure prefixes");
 	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeBytes(&tState) < (size_t)iInputBytes,
 		"input typing must reshape bounded chunks");
+	/* The first insertion may split the window. Following keystrokes at
+	 * the front must reuse that space instead of creating another tiny tail. */
+	XUI_PERF_CHECK(xuiTestRecorderGetTextShapeCount(&tState) <= iTypingCount * 2 + 1,
+		"input typing must not split a new chunk on every keystroke");
 	XUI_PERF_CHECK(strncmp(xuiInputGetText(pInput), "abcdefghabcdefgh", 16) == 0,
 		"input typing content");
 	xuiTestRecorderResetTextCounters(&tState);

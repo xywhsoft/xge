@@ -461,18 +461,11 @@ static int __xuiTextChunkReserve(xui_internal_text_chunk_cache_t* pCache, int iN
 	return XUI_OK;
 }
 
-static int __xuiTextChunkBoundaryAtOrAfter(const char* sText, int iTextSize,
-	int iStart, int iTarget)
+static int __xuiTextChunkEnd(const char* sText, int iTextSize, int iStart, int iSpan)
 {
-	int iAt = iStart;
-	int iNext;
-	if ( iTarget > iTextSize ) iTarget = iTextSize;
-	while ( iAt < iTarget ) {
-		iNext = xuiInternalTextGraphemeNext(sText, iTextSize, iAt);
-		if ( iNext <= iAt || iNext > iTextSize ) return iTextSize;
-		iAt = iNext;
-	}
-	return iAt;
+	if ( iTextSize - iStart <= iSpan ) return iTextSize;
+	/* Next accepts any byte inside a grapheme, including a UTF-8 continuation. */
+	return xuiInternalTextGraphemeNext(sText, iTextSize, iStart + iSpan - 1);
 }
 
 static int __xuiTextChunkCanShapeIsolated(const char* sText, int iTextSize)
@@ -505,13 +498,14 @@ static int __xuiTextChunkBuildOne(xui_context pContext, xui_font pFont,
 	if ( pContext == NULL || pFont == NULL || sText == NULL || pChunk == NULL ||
 	     iStart < 0 || iStart >= iLimit || iLimit > iTextSize ) return XUI_ERROR_INVALID_ARGUMENT;
 	memset(pChunk, 0, sizeof(*pChunk));
-	iTarget = __xuiTextChunkBoundaryAtOrAfter(sText, iTextSize, iStart,
-		iStart + (iTextSize-iStart<XUI_INTERNAL_TEXT_CHUNK_BYTES ? iTextSize-iStart:XUI_INTERNAL_TEXT_CHUNK_BYTES));
+	/* Split a short final pair evenly so repeated insertions don't leave a
+	 * new one-byte chunk behind the edited window on every keystroke. */
+	int iRemaining = iLimit - iStart;
+	int iSpan = XUI_INTERNAL_TEXT_CHUNK_BYTES;
+	if ( iRemaining > iSpan && iRemaining < 2 * iSpan ) iSpan = iRemaining / 2;
+	iTarget = iRemaining <= iSpan ? iLimit : __xuiTextChunkEnd(sText, iTextSize, iStart, iSpan);
 	if ( iTarget > iLimit ) iTarget = iLimit;
-	if ( iTarget <= iStart ) iTarget = iLimit;
-	iWindowEnd = __xuiTextChunkBoundaryAtOrAfter(sText, iTextSize, iTarget,
-		iTarget + (iTextSize-iTarget<XUI_INTERNAL_TEXT_CHUNK_LOOKAHEAD ? iTextSize-iTarget:XUI_INTERNAL_TEXT_CHUNK_LOOKAHEAD));
-	if ( iWindowEnd < iTarget ) iWindowEnd = iTarget;
+	iWindowEnd = __xuiTextChunkEnd(sText, iTextSize, iTarget, XUI_INTERNAL_TEXT_CHUNK_LOOKAHEAD);
 	pChunk->sText = (char*)xrtMalloc((size_t)(iWindowEnd - iStart) + 1u);
 	if ( pChunk->sText == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
 	memcpy(pChunk->sText, sText + iStart, (size_t)(iWindowEnd - iStart));

@@ -120,6 +120,11 @@ static int breakConformance(const char* sPath, int bGrapheme)
 			for ( i = 1; i <= iBytes; i++ ) {
 				int bBoundary = sGraphemes[i - 1] == GRAPHEMEBREAK_BREAK;
 				CHECK(!!(arrMap[i] & XUI_LB_GRAPHEME) == bBoundary);
+				if ( bGrapheme ) {
+					int end = i;
+					while ( end < iBytes && sGraphemes[end - 1] != GRAPHEMEBREAK_BREAK ) end++;
+					CHECK(__xuiTextChunkEnd(sText, iBytes, 0, i) == end);
+				}
 				CHECK(!!(arrMap[i] & XUI_LB_NORMAL) ==
 					(bBoundary && sLines[i - 1] != LINEBREAK_NOBREAK && sLines[i - 1] != LINEBREAK_INSIDEACHAR));
 				CHECK(!(arrMap[i] & XUI_LB_EMERGENCY) || bBoundary);
