@@ -74,6 +74,7 @@ void xuiInternalNativeAccessibilityTrackWindowState(xui_widget, unsigned before)
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED 32
 #define XUI_INTERNAL_ACCESSIBLE_EVENT_MESSAGE_TEXT_SELECTION 30
 bool xuiInternalAccessibilityQueueScrollChange(xui_widget);
+bool xuiInternalNativeAccessibilityBound(xui_context);
 bool xuiInternalNativeAccessibilityListening(xui_context);
 void xuiInternalNativeAccessibilityAnnounce(xui_widget, const char* title, const char* body, bool most_recent);
 /* Native Invoke reports separately; user input also raises the event here. */

@@ -401,6 +401,19 @@ static int run_case(const char* sName)
 				(node.iState & (XUI_ACCESSIBLE_STATE_DISABLED | XUI_ACCESSIBLE_STATE_OFFSCREEN)) ==
 				(XUI_ACCESSIBLE_STATE_DISABLED | XUI_ACCESSIBLE_STATE_OFFSCREEN), "query observes merged effective state");
 		}
+	} else if (strcmp(sName, "revision_without_observer") == 0) {
+		uint32_t revision = xuiWidgetGetAccessibilityRevision(s.pWidget);
+		(void)xuiWidgetSetRect(s.pWidget, (xui_rect_t){1, 2, 80, 20});
+		(void)xuiWidgetSetRect(s.pWidget, (xui_rect_t){3, 4, 80, 20});
+		(void)xuiWidgetSetEnabled(s.pWidget, 0);
+		(void)xuiSetAccessibilityEventCallback(s.pContext, NULL, NULL);
+		CHECK(&s, xuiWidgetGetAccessibilityRevision(s.pWidget) == revision &&
+			xuiUpdate(s.pContext, 0) == XUI_OK && xuiWidgetGetAccessibilityRevision(s.pWidget) == revision + 2 &&
+			!s.iBoundsEvents && !s.iStateEvents, "unobserved batch advances once per changed property");
+		(void)xuiWidgetSetEnabled(s.pWidget, 1);
+		(void)xuiSetAccessibilityEventCallback(s.pContext, accessibility_event, &s);
+		CHECK(&s, xuiUpdate(s.pContext, 0) == XUI_OK && s.iStateEvents == 1 && !s.iBoundsEvents &&
+			xuiWidgetGetAccessibilityRevision(s.pWidget) == revision + 3, "observer bound before drain sees only new state");
 	} else if (strcmp(sName, "notify_reentry") == 0) {
 		(void)xuiWidgetNotifyAccessibility(s.pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED, 1);
 		CHECK(&s, s.iCallbacks == 1, "same notification reentry is suppressed");
@@ -599,7 +612,7 @@ int main(int argc, char** argv)
 	static const char* const cases[] = {
 		"widget_tree", "button", "toggle", "checkbox", "radio", "input", "password", "textedit",
 		"slider", "combobox", "window", "popup", "inventorygrid", "action", "action_destroy_context", "focus_notify",
-		"state_notify", "notify_reentry", "provider_priority", "provider_disabled", "provider_hidden",
+		"state_notify", "revision_without_observer", "notify_reentry", "provider_priority", "provider_disabled", "provider_hidden",
 		"provider_destroy_context", "widget_tree_notify", "effective_state_notify", "action_reentry",
 		"provider_count_reentry", "provider_get_reentry", "provider_action_reentry", "provider_replace",
 		"provider_fail", "provider_widget_destroy", "provider_count_destroy_context", "provider_action_destroy_context",

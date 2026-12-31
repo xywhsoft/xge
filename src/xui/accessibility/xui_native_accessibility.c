@@ -2287,24 +2287,28 @@ static bool can_track_before(xui_widget widget, int type)
           (widget->iAccessibilitySeenEvents & bit)) && xuiWidgetIsAttachedToContext(widget);
 }
 
-static bool should_track_value_before(xui_widget widget)
+static native_bridge* bound_bridge(xui_context context)
 {
-    const uint32_t bit = 1u << (XUI_ACCESSIBLE_EVENT_VALUE_CHANGED - 1);
-    return !(widget->iPendingAccessibilityEvents & bit) &&
-        can_track_before(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+    if (!thread_has_bridge) return NULL;
+    for (native_bridge* b = bridges; b; b = b->next)
+        if (b->context == context) return b;
+    return NULL;
 }
 
-static native_node* track_root(xui_widget widget, int type)
+static native_node* track_node(xui_widget widget, int type, uint64_t id)
 {
+    /* Preserve the first value in a batch, including both range slider thumbs. */
+    if (type == XUI_ACCESSIBLE_EVENT_VALUE_CHANGED &&
+        (widget->iPendingAccessibilityEvents & (1u << (type - 1)))) return NULL;
     if (!can_track_before(widget, type)) return NULL;
-    for (native_bridge* b = bridges; b; b = b->next) if (b->context == widget->pContext)
-        return uia_listening && uia_listening() ? provider(b, widget, 1, 0) : NULL;
-    return NULL;
+    native_bridge* b = bound_bridge(widget->pContext);
+    return b && uia_listening && uia_listening() ? provider(b, widget, id, 0) : NULL;
 }
 
 static native_node* track_default_root(xui_widget widget, int type)
 {
-    return xuiInternalAccessibilityHasNodeProvider(widget) ? NULL : track_root(widget, type);
+    if (!thread_has_bridge || xuiInternalAccessibilityHasNodeProvider(widget)) return NULL;
+    return track_node(widget, type, 1);
 }
 
 void xuiInternalNativeAccessibilityTrackToggleState(xui_widget widget, uint32_t previous_state)
@@ -2380,13 +2384,13 @@ void xuiInternalNativeAccessibilityTrackRangeProperties(xui_widget widget, doubl
 void xuiInternalNativeAccessibilityTrackPublishedRange(xui_widget widget, const xui_accessible_range_t* before,
     bool value_changed, bool bounds_changed)
 {
-    if (value_changed && should_track_value_before(widget)) {
-        native_node* node = track_root(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+    if (value_changed) {
+        native_node* node = track_node(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED, 1);
         if (node && !node->value_before.tracked)
             node->value_before = (native_dual_value){.number = before->fValue, .tracked = true, .has_range = true};
     }
     if (bounds_changed)
-        track_range_properties(track_root(widget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED),
+        track_range_properties(track_node(widget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED, 1),
             before->fMin, before->fMax, before->fStep, before->fPageStep);
 }
 
@@ -2405,53 +2409,33 @@ void xuiInternalNativeAccessibilityTrackPassword(xui_widget widget, bool was_pas
 void xuiInternalNativeAccessibilityTrackDualValue(xui_widget widget, const char* text,
     bool has_range, double number)
 {
-    xui_context context = widget->pContext;
-    if (!should_track_value_before(widget) || xuiInternalAccessibilityHasNodeProvider(widget)) return;
-    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
-        if (uia_listening && uia_listening()) {
-            native_node* node = provider(b, widget, 1, 0);
-            if (node && !node->value_before.tracked) {
-                node->value_before = (native_dual_value){
-                    text ? wide(text) : NULL, number, true, text != NULL, has_range};
-            }
-        }
-        return;
-    }
+    native_node* node = track_default_root(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+    if (node && !node->value_before.tracked)
+        node->value_before = (native_dual_value){
+            text ? wide(text) : NULL, number, true, text != NULL, has_range};
 }
+
 void xuiInternalNativeAccessibilityTrackRangeSliderValues(xui_widget widget, float start, float end)
 {
-    xui_context context = widget->pContext;
-    if (!should_track_value_before(widget)) return;
-    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
-        if (uia_listening && uia_listening()) {
-            native_node* node = provider(b, widget, XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID, 0);
-            if (node) node->range_slider_before = (native_range_slider_values){
-                {start, end}, widget->iAccessibleProviderGeneration, true};
-        }
-        return;
-    }
+    native_node* node = track_node(widget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED, XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID);
+    if (node) node->range_slider_before = (native_range_slider_values){
+        {start, end}, widget->iAccessibleProviderGeneration, true};
 }
+
 void xuiInternalNativeAccessibilityTrackWindowState(xui_widget widget, unsigned before)
 {
-    const uint32_t bit = 1u << (XUI_ACCESSIBLE_EVENT_STATE_CHANGED - 1);
-    xui_context context = widget->pContext;
-    if (!thread_has_bridge || !uia_listening || !uia_listening() ||
-        (widget->iActiveAccessibilityEvents & bit) ||
-        (context->bAccessibilityFlushing && widget->iAccessibilitySeenEpoch == context->iAccessibilityFlushEpoch &&
-         (widget->iAccessibilitySeenEvents & bit)) ||
-        !xuiWidgetIsAttachedToContext(widget) || xuiInternalAccessibilityHasNodeProvider(widget)) return;
-    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
-        native_node* node = provider(b, widget, 1, 0);
-        if (node && !node->window_state_before) node->window_state_before = before;
-        return;
-    }
+    native_node* node = track_default_root(widget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+    if (node && !node->window_state_before) node->window_state_before = before;
 }
+
+bool xuiInternalNativeAccessibilityBound(xui_context context)
+{
+    return bound_bridge(context) != NULL;
+}
+
 bool xuiInternalNativeAccessibilityListening(xui_context context)
 {
-    if (!thread_has_bridge) return false;
-    for (native_bridge* b = bridges; b; b = b->next)
-        if (b->context == context) return uia_listening && uia_listening();
-    return false;
+    return xuiInternalNativeAccessibilityBound(context) && uia_listening && uia_listening();
 }
 
 static BSTR notification_text(const char* title, const char* body)
@@ -2508,13 +2492,10 @@ void xuiInternalNativeAccessibilityAnnounce(xui_widget widget, const char* title
 
 void xuiInternalNativeAccessibilityQueueOverlayChange(xui_context context)
 {
-    if (!thread_has_bridge) return;
-    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
-        if (!b->overlay_structure_pending) {
-            b->overlay_structure_pending = true;
-            ++pending_window_changes;
-        }
-        return;
+    native_bridge* b = bound_bridge(context);
+    if (b && !b->overlay_structure_pending) {
+        b->overlay_structure_pending = true;
+        ++pending_window_changes;
     }
 }
 
@@ -3062,11 +3043,8 @@ static void refresh_menu_geometry(native_node* node)
 
 void xuiInternalNativeAccessibilityDirtyMenuGeometry(xui_context context)
 {
-    if (!thread_has_bridge) return;
-    for (native_bridge* b = bridges; b; b = b->next) if (b->context == context) {
-        if (b->menu_geometry) b->menu_geometry_dirty = true;
-        return;
-    }
+    native_bridge* b = bound_bridge(context);
+    if (b && b->menu_geometry) b->menu_geometry_dirty = true;
 }
 
 void xuiInternalNativeAccessibilityFlushMenuGeometry(xui_context context)
@@ -3245,9 +3223,7 @@ static native_bridge* tree_item_cache(xui_widget widget)
     int root_index;
     if (!thread_has_bridge ||
         xuiInternalTreeViewAccessibleNodeIndex(widget, 1, &root_index) != XUI_OK) return NULL;
-    for (native_bridge* b = bridges; b; b = b->next)
-        if (b->context == widget->pContext) return b;
-    return NULL;
+    return bound_bridge(widget->pContext);
 }
 
 static native_bridge* tree_item_bridge(xui_widget widget)

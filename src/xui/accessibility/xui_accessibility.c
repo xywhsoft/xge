@@ -614,16 +614,23 @@ XUI_API uint32_t xuiWidgetGetAccessibilityRevision(xui_widget pWidget)
 	return __xuiAccessibleValid(pWidget) ? pWidget->iAccessibilityRevision : 0;
 }
 
+static bool __xuiAccessibleAdvanceRevision(xui_widget widget, uint32_t bit)
+{
+	++widget->iAccessibleMutationGeneration;
+	if ( widget->iActiveAccessibilityEvents & bit ) return false;
+	if ( ++widget->iAccessibilityRevision == 0 ) widget->iAccessibilityRevision = 1;
+	return true;
+}
+
 static int __xuiWidgetNotifyAccessibility(xui_widget widget,int type,uint64_t nodeId,bool notify_native)
 {
     if(!__xuiAccessibleValid(widget) || type<XUI_ACCESSIBLE_EVENT_TREE_CHANGED ||
        type>XUI_ACCESSIBLE_EVENT_STATE_CHANGED)return XUI_ERROR_INVALID_ARGUMENT;
     xui_context context=widget->pContext;xui_call_scope_t scope={0};
     int result=xuiCallScopeBegin(context,&scope);if(result!=XUI_OK)return result;
-    uint32_t bit=XUI_A11Y_BIT(type);++widget->iAccessibleMutationGeneration;
-    if(widget->iActiveAccessibilityEvents&bit)return xuiCallScopeEnd(&scope);
+    uint32_t bit=XUI_A11Y_BIT(type);
+    if(!__xuiAccessibleAdvanceRevision(widget,bit))return xuiCallScopeEnd(&scope);
     widget->iActiveAccessibilityEvents|=bit;
-    if(++widget->iAccessibilityRevision==0)widget->iAccessibilityRevision=1;
     const xui_accessibility_event_t event={sizeof(event),type,nodeId,widget->iAccessibilityRevision};
     if(notify_native)xuiInternalNativeAccessibilityNotify(context,widget,&event);
     xerror* first=xrtTakeError();if(first)result=XUI_ERROR_CALLBACK_FAILED;
@@ -745,6 +752,14 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 	pContext->bAccessibilityFlushing = 1;
 	pContext->iAccessibilityFlushEpoch++;
 	if ( pContext->iAccessibilityFlushEpoch == 0 ) pContext->iAccessibilityFlushEpoch = 1;
+	/* With no application or platform observer, only revision accounting
+	 * remains. Share the call guard until a native event can run code. */
+	xui_call_scope_t quiet = {0};
+	if ( pContext->pAccessibilityHead && !pContext->onAccessibilityEvent && !xrtGetError()
+#if defined(_WIN32)
+	     && !xuiInternalNativeAccessibilityBound(pContext)
+#endif
+	   ) (void)xuiCallScopeBegin(pContext, &quiet);
 	while ( !xuiInternalContextDestroyPending(pContext) && (pWidget = pContext->pAccessibilityHead) != NULL ) {
 		uint32_t iEvents = pWidget->iPendingAccessibilityEvents;
 		const uint32_t state = XUI_A11Y_BIT(XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
@@ -761,12 +776,16 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 		iEvents &= ~pWidget->iAccessibilitySeenEvents;
 		pWidget->iAccessibilitySeenEvents |= iEvents;
 		for ( iType = XUI_ACCESSIBLE_EVENT_TREE_CHANGED; iType <= XUI_ACCESSIBLE_EVENT_STATE_CHANGED; iType++ ) {
-			if ( !__xuiAccessibleValid(pWidget) ) break;
-			if ( (iEvents & XUI_A11Y_BIT(iType)) != 0 )
-				(void)__xuiWidgetNotifyAccessibility(pWidget, iType, 1,
-					iType != XUI_ACCESSIBLE_EVENT_STATE_CHANGED || root_state);
+			uint32_t bit = XUI_A11Y_BIT(iType);
+			if ( !(iEvents & bit) ) continue;
+			if ( quiet.pContext ) (void)__xuiAccessibleAdvanceRevision(pWidget, bit);
+			else (void)__xuiWidgetNotifyAccessibility(pWidget, iType, 1,
+				iType != XUI_ACCESSIBLE_EVENT_STATE_CHANGED || root_state);
 		}
 #if defined(_WIN32)
+		if ( quiet.pContext && (iEvents & (XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_MESSAGE_TEXT_SELECTION) |
+		                                   XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_SCROLL_CHANGED))) )
+			(void)xuiCallScopeEnd(&quiet);
 #if XUI_ENABLE_MESSAGE_LIST
 		if ( (iEvents & XUI_A11Y_BIT(XUI_INTERNAL_ACCESSIBLE_EVENT_MESSAGE_TEXT_SELECTION)) != 0 &&
 		     __xuiAccessibleValid(pWidget) )
@@ -780,6 +799,7 @@ void xuiInternalAccessibilityFlush(xui_context pContext)
 		}
 #endif
 	}
+	if ( quiet.pContext ) (void)xuiCallScopeEnd(&quiet);
 #if defined(_WIN32)
 #if XUI_ENABLE_TREE_VIEW
 	if ( !xuiInternalContextDestroyPending(pContext) )
