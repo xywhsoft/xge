@@ -772,48 +772,34 @@ static int __xuiScrollBarRepeatOnce(xui_widget pWidget, xui_scrollbar_data_t* pD
 	return __xuiScrollBarSetValueInternal(pWidget, pData, fValue, XUI_SCROLLBAR_SET_POINTER);
 }
 
-static int __xuiScrollBarUpdateRepeat(xui_widget pWidget, xui_scrollbar_data_t* pData, float fDelta)
+static int __xuiScrollBarUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
-	xui_context pContext;
-	int iRet;
-	int iSteps;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->iRepeatPart == XUI_SCROLLBAR_PART_NONE ) {
-		return XUI_OK;
-	}
-	pContext = xuiWidgetGetContext(pWidget);
+	xui_scrollbar_data_t* pData = pUser;
+	if ( !pData || pData->iRepeatPart == XUI_SCROLLBAR_PART_NONE ) return XUI_OK;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
 	pData->fRepeatRemaining -= fDelta;
-	iSteps = 0;
-	while ( (pData->iRepeatPart != XUI_SCROLLBAR_PART_NONE) &&
-	        (pData->fRepeatRemaining <= 0.0) &&
-	        (iSteps < XUI_SCROLLBAR_REPEAT_MAX_STEPS) ) {
+	for ( int i = 0; pData->iRepeatPart != XUI_SCROLLBAR_PART_NONE; ++i ) {
+		/* A change handler can move focus or capture before queued events arrive. */
 		if ( !pData->bPointerActive ||
 		     xuiGetPointerCaptureEx(pContext, pData->iActivePointerId, pData->iActivePointerType) != pWidget ||
 		     (pData->bPressFocused && xuiGetFocusWidget(pContext) != pWidget) ||
 		     !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) {
 			__xuiScrollBarCancelDrag(pWidget, pData);
-			return XUI_OK;
+			break;
+		}
+		if ( i == XUI_SCROLLBAR_REPEAT_MAX_STEPS && pData->fRepeatRemaining <= 0.0 )
+			pData->fRepeatRemaining = XUI_SCROLLBAR_REPEAT_INTERVAL;
+		if ( pData->fRepeatRemaining > 0.0 ) {
+			if ( pData->iHoverPart == pData->iRepeatPart &&
+			     (pData->iRepeatDirection < 0 ? pData->fValue > pData->fMin : pData->fValue < pData->fMax) )
+				xuiInternalRequestFrame(pContext, (float)pData->fRepeatRemaining);
+			break;
 		}
 		pData->fRepeatRemaining += XUI_SCROLLBAR_REPEAT_INTERVAL;
-		iRet = __xuiScrollBarRepeatOnce(pWidget, pData);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-		if ( !__xuiScrollBarDataAlive(pWidget, pData) ) return XUI_OK;
-		iSteps++;
-	}
-	if ( pData->iRepeatPart != XUI_SCROLLBAR_PART_NONE && pData->fRepeatRemaining <= 0.0 ) {
-		pData->fRepeatRemaining = XUI_SCROLLBAR_REPEAT_INTERVAL;
+		int iRet = __xuiScrollBarRepeatOnce(pWidget, pData);
+		if ( iRet != XUI_OK || !__xuiScrollBarDataAlive(pWidget, pData) ) return iRet;
 	}
 	return XUI_OK;
-}
-
-static int __xuiScrollBarUpdate(xui_widget pWidget, float fDelta, void* pUser)
-{
-	return __xuiScrollBarUpdateRepeat(pWidget, (xui_scrollbar_data_t*)pUser, fDelta);
 }
 
 static int __xuiScrollBarDragTrackChanged(xui_widget pWidget, xui_scrollbar_data_t* pData)

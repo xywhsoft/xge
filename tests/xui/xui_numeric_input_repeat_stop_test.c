@@ -189,7 +189,37 @@ static int checkMissedMouseRelease(repeat_test_t* pTest, uint32_t iButtons, int 
 	return 0;
 }
 
-static int run(xui_context pContext, xui_test_hooks hooks)
+static int checkRepeatClock(repeat_test_t* t, xui_test_recorder_t* clock)
+{
+	xui_context c = t->pContext;
+	xui_interaction_policy_t policy = {.iSize = sizeof(policy)};
+	CHECK(xuiGetInteractionPolicy(c, &policy) == XUI_OK);
+	policy.fCaretBlinkSeconds = 0;
+	CHECK(xuiSetInteractionPolicy(c, &policy) == XUI_OK);
+	xuiTestRecorderEnableFrameClock(clock, 0);
+	t->iChanges = t->iTransferOnChange = 0;
+	CHECK(xuiNumericInputSetValue(t->pNumeric, 0) == XUI_OK && press(t) == 0);
+	CHECK(xuiInputPointerUp(c, t->iX, t->iY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
+	CHECK(xuiSetPointerCapture(c, t->pOther) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+	CHECK(xuiGetPointerCapture(c) == t->pOther && xuiNumericInputGetActiveButton(t->pNumeric) == XUI_NUMERIC_INPUT_BUTTON_NONE);
+	CHECK(xuiReleasePointerCapture(c, t->pOther) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+	CHECK(t->iChanges == 0 && xuiNumericInputGetValue(t->pNumeric) == 0);
+
+	CHECK(press(t) == 0);
+	int count = clock->iFrameRequestCount;
+	CHECK(xuiUpdate(c, 0) == XUI_OK && clock->iFrameRequestCount == ++count && clock->fLastFrameDelay == .40f);
+	CHECK(xuiUpdate(c, .25f) == XUI_OK && clock->iFrameRequestCount == ++count &&
+		clock->fLastFrameDelay > .149f && clock->fLastFrameDelay < .151f);
+	CHECK(xuiUpdate(c, clock->fLastFrameDelay) == XUI_OK && t->iChanges == 1 &&
+		clock->iFrameRequestCount == ++count && clock->fLastFrameDelay == .08f);
+	t->iTransferOnChange = 2;
+	CHECK(xuiUpdate(c, clock->fLastFrameDelay) == XUI_OK && t->iChanges == 2 &&
+		xuiGetPointerCapture(c) == t->pOther && clock->iFrameRequestCount == count);
+	CHECK(release(t) == 0 && xuiReleasePointerCapture(c, t->pOther) == XUI_OK);
+	return 0;
+}
+
+static int run(xui_context pContext, xui_test_recorder_t* clock)
 {
 	repeat_test_t tTest = {.pContext = pContext};
 	xui_widget pRoot = NULL;
@@ -198,7 +228,7 @@ static int run(xui_context pContext, xui_test_hooks hooks)
 	xui_numeric_input_desc_t tDesc = {.iSize = sizeof(tDesc), .fMax = 20, .fStep = 1};
 	int iFirst, iSecond, iOther, iMissed;
 
-	CHECK(xuiTestRecord(pContext, hooks) == XUI_OK);
+	CHECK(xuiTestRecord(pContext, &clock->hooks) == XUI_OK);
 	CHECK(xuiInputViewport(pContext, 240, 160) == XUI_OK);
 	CHECK(xuiWidgetCreate(pContext, &pRoot) == XUI_OK);
 	CHECK(xuiWidgetSetRect(pRoot, (xui_rect_t){0, 0, 240, 160}) == XUI_OK);
@@ -224,6 +254,7 @@ static int run(xui_context pContext, xui_test_hooks hooks)
 	iMissed = checkMissedMouseRelease(&tTest, 0, 0);
 	iMissed |= checkMissedMouseRelease(&tTest, XUI_POINTER_BUTTON_RIGHT, 0);
 	iMissed |= checkMissedMouseRelease(&tTest, XUI_POINTER_BUTTON_RIGHT, 1);
+	CHECK(checkRepeatClock(&tTest, clock) == 0);
 	CHECK(xuiNumericInputSetChange(tTest.pNumeric, NULL, NULL) == XUI_OK);
 	return iFirst | iSecond | iOther | iMissed;
 }
@@ -236,7 +267,7 @@ int main(void)
 
 	xuiTestRecorderInit(&hooks);
 	CHECK(xuiCreate(&pContext) == XUI_OK);
-	iResult = run(pContext, &hooks.hooks);
+	iResult = run(pContext, &hooks);
 	xuiDestroy(pContext);
 	return iResult;
 }

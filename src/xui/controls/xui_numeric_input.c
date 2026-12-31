@@ -878,12 +878,19 @@ static int __xuiNumericInputPointerMove(xui_widget pWidget, xui_numeric_input_da
 	return XUI_OK;
 }
 
+static int __xuiNumericInputOwnsCapture(xui_context pContext, xui_widget pWidget,
+	const xui_numeric_input_data_t* pData)
+{
+	return pData->bPointerActive &&
+		xuiGetPointerCaptureEx(pContext, pData->iActivePointerId, pData->iActivePointerType) == pWidget;
+}
+
 static int __xuiNumericInputPointerUp(xui_widget pWidget, xui_numeric_input_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
 	int iButton;
 	int iActive;
-	int bRepeatFired;
+	int bClick;
 	int iRet;
 
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) {
@@ -892,13 +899,13 @@ static int __xuiNumericInputPointerUp(xui_widget pWidget, xui_numeric_input_data
 	if ( !__xuiNumericInputPointerMatches(pData, pEvent) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	iActive = pData->iActiveButton;
-	bRepeatFired = pData->bRepeatFired;
+	/* Capture may have moved while this release waited in the input queue. */
+	bClick = !pData->bRepeatFired && __xuiNumericInputOwnsCapture(pContext, pWidget, pData);
 	iButton = __xuiNumericInputEventButton(pWidget, pData, pEvent);
 	iRet = __xuiNumericInputCancelPointer(pWidget, pData, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( !bRepeatFired && (iActive != XUI_NUMERIC_INPUT_BUTTON_NONE) &&
-	     (iActive == iButton) &&
-	     __xuiNumericInputButtonEnabledData(pData, iActive) ) {
+	if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+	if ( bClick && iActive == iButton && __xuiNumericInputButtonEnabledData(pData, iActive) ) {
 		iRet = __xuiNumericInputStepInternal(pWidget, pData, (iActive == XUI_NUMERIC_INPUT_BUTTON_UP) ? 1 : -1, 1);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
@@ -908,76 +915,36 @@ static int __xuiNumericInputPointerUp(xui_widget pWidget, xui_numeric_input_data
 	return (iActive != XUI_NUMERIC_INPUT_BUTTON_NONE) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 }
 
-static int __xuiNumericInputOwnsCapture(xui_context pContext, xui_widget pWidget,
-	const xui_numeric_input_data_t* pData)
-{
-	return pData->bPointerActive &&
-		xuiGetPointerCaptureEx(pContext, pData->iActivePointerId, pData->iActivePointerType) == pWidget;
-}
-
 static int __xuiNumericInputUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
-	xui_numeric_input_data_t* pData;
-	xui_context pContext;
-	int iDirection;
-	int iSteps;
-	int iRet;
-
 	(void)pUser;
-	pData = __xuiNumericInputGetData(pWidget);
-	if ( pData == NULL ) return XUI_OK;
-	pContext = xuiWidgetGetContext(pWidget);
-	if ( pData->iActiveButton == XUI_NUMERIC_INPUT_BUTTON_NONE ||
-	     !__xuiNumericInputOwnsCapture(pContext, pWidget, pData) ) {
-		return XUI_OK;
-	}
-	if ( !__xuiNumericInputCanUserChange(pWidget, pData) ||
-	     pData->iHoverButton != pData->iActiveButton ||
-	     !__xuiNumericInputButtonEnabledData(pData, pData->iActiveButton) ) {
-		/* Pause the timer without turning the eventual release back into a click. */
-		pData->bRepeatRunning = 0;
-		pData->fRepeatElapsed = 0.0f;
-		return XUI_OK;
-	}
-	if ( !isfinite(fDelta) || fDelta <= 0.0f ) return XUI_OK;
+	xui_numeric_input_data_t* pData = __xuiNumericInputGetData(pWidget);
+	if ( !pData || !pData->bPointerActive ) return XUI_OK;
+	xui_context pContext = xuiWidgetGetContext(pWidget);
+	/* At most the initial step plus eight repeat intervals in a single update. */
+	int iBudget = pData->bRepeatRunning ? 8 : 9;
 	pData->fRepeatElapsed += fDelta;
-	if ( !pData->bRepeatRunning ) {
-		if ( pData->fRepeatElapsed < XUI_NUMERIC_INPUT_REPEAT_DELAY ) return XUI_OK;
-		pData->fRepeatElapsed -= XUI_NUMERIC_INPUT_REPEAT_DELAY;
-		pData->bRepeatRunning = 1;
-		pData->bRepeatFired = 1;
-		iDirection = (pData->iActiveButton == XUI_NUMERIC_INPUT_BUTTON_UP) ? 1 : -1;
-		iRet = __xuiNumericInputStepInternal(pWidget, pData, iDirection, 1);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-		/* A synchronous change callback can move capture before CAPTURE_LOST dispatches. */
-		if ( !__xuiNumericInputOwnsCapture(pContext, pWidget, pData) ||
-		     !__xuiNumericInputCanUserChange(pWidget, pData) ||
-		     pData->iHoverButton != pData->iActiveButton ||
-		     !__xuiNumericInputButtonEnabledData(pData, pData->iActiveButton) ) {
-			pData->fRepeatElapsed = 0.0f;
-			return XUI_OK;
-		}
-	}
-	if ( pData->fRepeatElapsed < XUI_NUMERIC_INPUT_REPEAT_INTERVAL ) return XUI_OK;
-	iDirection = (pData->iActiveButton == XUI_NUMERIC_INPUT_BUTTON_UP) ? 1 : -1;
-	iSteps = 0;
-	while ( pData->fRepeatElapsed >= XUI_NUMERIC_INPUT_REPEAT_INTERVAL && iSteps < 8 ) {
-		iRet = __xuiNumericInputStepInternal(pWidget, pData, iDirection, 1);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiNumericInputAlive(pContext, pWidget, pData) ) return XUI_OK;
-		iSteps++;
-		pData->fRepeatElapsed -= XUI_NUMERIC_INPUT_REPEAT_INTERVAL;
-		if ( !__xuiNumericInputOwnsCapture(pContext, pWidget, pData) ||
-		     !__xuiNumericInputCanUserChange(pWidget, pData) ||
-		     pData->iHoverButton != pData->iActiveButton ||
-		     !__xuiNumericInputButtonEnabledData(pData, pData->iActiveButton) ) {
+	while ( __xuiNumericInputOwnsCapture(pContext, pWidget, pData) ) {
+		int iButton = pData->iActiveButton;
+		if ( iButton != pData->iHoverButton || !__xuiNumericInputCanUserChange(pWidget, pData) ||
+		     !__xuiNumericInputButtonEnabledData(pData, iButton) ) {
+			/* Restart the delay on reentry, but never turn a repeat back into a click. */
+			pData->bRepeatRunning = 0;
 			pData->fRepeatElapsed = 0.0f;
 			break;
 		}
-	}
-	if ( iSteps == 8 && pData->fRepeatElapsed >= XUI_NUMERIC_INPUT_REPEAT_INTERVAL ) {
-		pData->fRepeatElapsed = fmodf(pData->fRepeatElapsed, XUI_NUMERIC_INPUT_REPEAT_INTERVAL);
+		float fDelay = pData->bRepeatRunning ? XUI_NUMERIC_INPUT_REPEAT_INTERVAL : XUI_NUMERIC_INPUT_REPEAT_DELAY;
+		if ( !iBudget && pData->fRepeatElapsed >= fDelay )
+			pData->fRepeatElapsed = fmodf(pData->fRepeatElapsed, fDelay);
+		if ( pData->fRepeatElapsed < fDelay ) {
+			xuiInternalRequestFrame(pContext, fDelay - pData->fRepeatElapsed);
+			break;
+		}
+		--iBudget;
+		pData->fRepeatElapsed -= fDelay;
+		pData->bRepeatRunning = pData->bRepeatFired = 1;
+		int iRet = __xuiNumericInputStepInternal(pWidget, pData, iButton == XUI_NUMERIC_INPUT_BUTTON_UP ? 1 : -1, 1);
+		if ( iRet != XUI_OK || !__xuiNumericInputAlive(pContext, pWidget, pData) ) return iRet;
 	}
 	return XUI_OK;
 }

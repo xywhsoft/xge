@@ -378,12 +378,29 @@ static void bar_interaction(void)
     CHECK(xuiSetInteractionPolicy(c, &policy) == XUI_OK);
     CHECK(xuiInputPointerDown(c, 125, 20, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
     CHECK(xuiDispatchPendingEvents(c) == XUI_OK && xuiScrollBarGetValue(bar) == 1);
+    xuiTestRecorderEnableFrameClock(&p, 0);
+    int requests = p.iFrameRequestCount;
+    CHECK(xuiUpdate(c, 0) == XUI_OK && p.iFrameRequestCount == ++requests && p.fLastFrameDelay == .35f);
+    CHECK(xuiUpdate(c, .20f) == XUI_OK && p.iFrameRequestCount == ++requests && fabsf(p.fLastFrameDelay - .15f) < .0001f);
     CHECK(xuiUpdate(c, 1.0e8f) == XUI_OK && xuiScrollBarGetValue(bar) == 17);
+    CHECK(p.iFrameRequestCount == ++requests && p.fLastFrameDelay == .06f);
     CHECK(xuiUpdate(c, 0) == XUI_OK && xuiScrollBarGetValue(bar) == 17);
     value = xuiScrollBarGetValue(bar);
     CHECK(xuiUpdate(c, .07f) == XUI_OK && xuiScrollBarGetValue(bar) == value + 1);
+    /* Missing mouse-up must stop both button repeat and thumb drag. */
+    CHECK(xuiInputPointerMove(c, 125, 20, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    requests = p.iFrameRequestCount;
+    CHECK(xuiUpdate(c, .5f) == XUI_OK && p.iFrameRequestCount == requests &&
+        xuiGetPointerCapture(c) == NULL && xuiScrollBarGetValue(bar) == value + 1);
     CHECK(xuiInputPointerUp(c, 125, 20, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK);
     CHECK(xuiDispatchPendingEvents(c) == XUI_OK && xuiGetPointerCapture(c) == NULL);
+    value = xuiScrollBarGetValue(bar);
+    start = 10 + xuiScrollBarGetThumbRect(bar).fX + 3;
+    CHECK(xuiInputPointerDown(c, start, 20, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK && xuiGetPointerCapture(c) == bar);
+    CHECK(xuiInputPointerMove(c, start + 20, 20, XUI_POINTER_BUTTON_RIGHT) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK && xuiGetPointerCapture(c) == NULL &&
+        xuiScrollBarGetValue(bar) == value && xuiScrollBarGetActivePart(bar) == XUI_SCROLLBAR_PART_NONE);
     xuiDestroy(c);
 }
 
