@@ -693,6 +693,14 @@ static void __xuiTextEditResolve(xui_widget pWidget, xui_text_edit_data_t* pData
 {
 	*pResolved = *pData;
 	pResolved->pFont = __xuiTextEditBaseFont(pWidget, pData);
+	(void)__xuiTextEditStyleFloat(pWidget, "textedit.line_gap", NULL, &pResolved->fLineGap);
+	(void)__xuiTextEditStyleFloat(pWidget, "textedit.line_number.width", NULL, &pResolved->fLineNumberWidth);
+	pResolved->pFont = __xuiTextEditStyleFont(pWidget, pResolved->pFont);
+}
+
+static void __xuiTextEditResolvePaint(xui_widget pWidget, xui_text_edit_data_t* pData, xui_text_edit_data_t* pResolved)
+{
+	__xuiTextEditResolve(pWidget, pData, pResolved);
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.text.color", "input.text.color", &pResolved->iTextColor);
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.placeholder.color", "input.placeholder.color", &pResolved->iPlaceholderColor);
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.text.disabled_color", "input.text.disabled_color", &pResolved->iDisabledTextColor);
@@ -710,9 +718,6 @@ static void __xuiTextEditResolve(xui_widget pWidget, xui_text_edit_data_t* pData
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.line_number.background_color", NULL, &pResolved->iLineNumberBackgroundColor);
 	(void)__xuiTextEditStyleColor(pWidget, "textedit.line_number.border_color", NULL, &pResolved->iLineNumberBorderColor);
 	(void)__xuiTextEditStyleFloat(pWidget, "textedit.border.width", "input.border.width", &pResolved->fBorderWidth);
-	(void)__xuiTextEditStyleFloat(pWidget, "textedit.line_gap", NULL, &pResolved->fLineGap);
-	(void)__xuiTextEditStyleFloat(pWidget, "textedit.line_number.width", NULL, &pResolved->fLineNumberWidth);
-	pResolved->pFont = __xuiTextEditStyleFont(pWidget, pResolved->pFont);
 }
 
 static float __xuiTextEditLineNumberWidth(const xui_text_edit_data_t* pResolved)
@@ -737,32 +742,6 @@ static xui_rect_t __xuiTextEditRawTextContentRect(xui_widget pWidget, const xui_
 		} else {
 			tContent.fX += tContent.fW;
 			tContent.fW = 0.0f;
-		}
-	}
-	return tContent;
-}
-
-static xui_rect_t __xuiTextEditTextContentRect(xui_widget pWidget, const xui_text_edit_data_t* pResolved)
-{
-	xui_text_edit_data_t* pData;
-	xui_rect_t tContent;
-
-	tContent = __xuiTextEditRawTextContentRect(pWidget, pResolved);
-	pData = __xuiTextEditGetData(pWidget);
-	if ( pData != NULL ) {
-		if ( pData->bShowVScrollBar ) {
-			if ( XUI_TEXT_EDIT_SCROLLBAR_SIZE < tContent.fW ) {
-				tContent.fW -= XUI_TEXT_EDIT_SCROLLBAR_SIZE;
-			} else {
-				tContent.fW = 0.0f;
-			}
-		}
-		if ( pData->bShowHScrollBar ) {
-			if ( XUI_TEXT_EDIT_SCROLLBAR_SIZE < tContent.fH ) {
-				tContent.fH -= XUI_TEXT_EDIT_SCROLLBAR_SIZE;
-			} else {
-				tContent.fH = 0.0f;
-			}
 		}
 	}
 	return tContent;
@@ -2138,85 +2117,42 @@ static int __xuiTextEditDirectPatchApply(xui_widget pWidget,
 	return XUI_OK;
 }
 
-static void __xuiTextEditClampScroll(xui_widget pWidget, xui_text_edit_data_t* pData)
+/* Use the same layout for caret geometry, scrolling and paint. */
+static int __xuiTextEditPositionCursor(xui_widget pWidget, xui_text_edit_data_t* pData, bool reveal)
 {
-	(void)__xuiTextEditUpdateScrollModel(pWidget, pData);
-}
-
-static int __xuiTextEditUpdateCursorRect(xui_widget pWidget, xui_text_edit_data_t* pData)
-{
-	xui_text_edit_data_t tResolved;
-	xui_rect_t tContent;
-	xui_text_edit_line_t* pLine;
-	int iLine;
-	int iCursor;
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	const xui_rect_t view = pData->tScrollViewportRect;
+	const int line = __xuiTextEditFindLineForCursor(pData);
+	const xui_text_edit_line_t* row = &pData->pLines[line];
+	int cursor = pData->iCursor;
+	if ( cursor < row->iStart ) cursor = row->iStart;
+	if ( cursor > row->iEnd ) cursor = row->iEnd;
+	const float y = row->fY;
+	const float x = __xuiTextEditCaretAdvance(pWidget, pData, pData->tTextLayout.pFont,
+		line, cursor, pData->bCaretTrailing);
+	if ( reveal ) {
+		float sx = pData->fScrollX, sy = pData->fScrollY;
+		if ( x < sx ) sx = x;
+		else if ( x > sx + view.fW - 2.0f ) sx = x - view.fW + 2.0f;
+		if ( y < sy ) sy = y;
+		else if ( y + pData->fLineHeight > sy + view.fH ) sy = y + pData->fLineHeight - view.fH;
+		if ( sx != pData->fScrollX || sy != pData->fScrollY ) {
+			pData->fScrollX = sx;
+			pData->fScrollY = sy;
+			int status = __xuiTextEditUpdateScrollModel(pWidget, pData);
+			if ( status != XUI_OK ) return status;
+		}
 	}
-	__xuiTextEditResolve(pWidget, pData, &tResolved);
-	iRet = __xuiTextEditUpdateScrollModel(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	tContent = __xuiTextEditTextContentRect(pWidget, &tResolved);
-	iLine = __xuiTextEditFindLineForCursor(pData);
-	pLine = &pData->pLines[iLine];
-	iCursor = pData->iCursor;
-	if ( iCursor < pLine->iStart ) iCursor = pLine->iStart;
-	if ( iCursor > pLine->iEnd ) iCursor = pLine->iEnd;
-	const float fCaret = __xuiTextEditCaretAdvance(pWidget, pData, tResolved.pFont,
-		iLine, iCursor, pData->bCaretTrailing);
 	pData->tCursorRect = xuiInternalRectFromFloatNearest(
-		tContent.fX + fCaret - pData->fScrollX,
-		tContent.fY + pLine->fY - pData->fScrollY + 2.0f,
-		1.0f,
-		pData->fLineHeight - 4.0f);
-	pData->tTextRect = tContent;
+		view.fX + x - pData->fScrollX, view.fY + y - pData->fScrollY + 2.0f,
+		1.0f, pData->fLineHeight - 4.0f);
+	pData->tTextRect = view;
 	return XUI_OK;
 }
 
-static int __xuiTextEditEnsureCursorVisible(xui_widget pWidget, xui_text_edit_data_t* pData)
+static int __xuiTextEditUpdateCursorRect(xui_widget pWidget, xui_text_edit_data_t* pData, bool reveal)
 {
-	xui_text_edit_data_t tResolved;
-	xui_rect_t tContent;
-	xui_text_edit_line_t* pLine;
-	float fCursorX;
-	float fCursorY;
-	int iLine;
-	int iCursor;
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiTextEditResolve(pWidget, pData, &tResolved);
-	iRet = __xuiTextEditUpdateScrollModel(pWidget, pData);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	tContent = __xuiTextEditTextContentRect(pWidget, &tResolved);
-	iLine = __xuiTextEditFindLineForCursor(pData);
-	pLine = &pData->pLines[iLine];
-	iCursor = pData->iCursor;
-	if ( iCursor < pLine->iStart ) iCursor = pLine->iStart;
-	if ( iCursor > pLine->iEnd ) iCursor = pLine->iEnd;
-	fCursorX = __xuiTextEditCaretAdvance(pWidget, pData, tResolved.pFont,
-		iLine, iCursor, pData->bCaretTrailing);
-	fCursorY = pLine->fY;
-	if ( fCursorX < pData->fScrollX ) {
-		pData->fScrollX = fCursorX;
-	} else if ( fCursorX > pData->fScrollX + tContent.fW - 2.0f ) {
-		pData->fScrollX = fCursorX - tContent.fW + 2.0f;
-	}
-	if ( fCursorY < pData->fScrollY ) {
-		pData->fScrollY = fCursorY;
-	} else if ( fCursorY + pData->fLineHeight > pData->fScrollY + tContent.fH ) {
-		pData->fScrollY = fCursorY + pData->fLineHeight - tContent.fH;
-	}
-	__xuiTextEditClampScroll(pWidget, pData);
-	return __xuiTextEditUpdateCursorRect(pWidget, pData);
+	int status = __xuiTextEditUpdateScrollModel(pWidget, pData);
+	return status == XUI_OK ? __xuiTextEditPositionCursor(pWidget, pData, reveal) : status;
 }
 
 static int __xuiTextEditSyncCursor(xui_widget pWidget, xui_text_edit_data_t* pData)
@@ -2227,7 +2163,7 @@ static int __xuiTextEditSyncCursor(xui_widget pWidget, xui_text_edit_data_t* pDa
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	iRet = __xuiTextEditEnsureCursorVisible(pWidget, pData);
+	iRet = __xuiTextEditUpdateCursorRect(pWidget, pData, true);
 	if ( iRet != XUI_OK ) {
 		return iRet;
 	}
@@ -2269,7 +2205,7 @@ static int __xuiTextEditSetTextInternalImpl(xui_widget pWidget, xui_text_edit_da
 	(void)__xuiTextEditClearSelectionData(pData);
 	__xuiTextEditImeReset(pData);
 	__xuiTextEditInvalidateFindState(pData);
-	int geometryStatus=__xuiTextEditEnsureCursorVisible(pWidget,pData);
+	int geometryStatus=__xuiTextEditUpdateCursorRect(pWidget, pData, true);
 	if ( bUndo ) {
 		__xuiTextEditHistoryFinish(pData, &tHistory);
 		iRet = __xuiTextEditHistoryCommit(pData, &tHistory);
@@ -2356,7 +2292,7 @@ static int __xuiTextEditDeleteRangeImpl(xui_widget pWidget, xui_text_edit_data_t
 		bPatch = 0;
 		__xuiTextEditMarkLinesDirty(pData);
 	}
-	(void)__xuiTextEditEnsureCursorVisible(pWidget, pData);
+	(void)__xuiTextEditUpdateCursorRect(pWidget, pData, true);
 	if ( bUndo ) {
 		__xuiTextEditHistoryFinish(pData, &tHistory);
 		iRet = __xuiTextEditHistoryCommit(pData, &tHistory);
@@ -2484,7 +2420,7 @@ static int __xuiTextEditInsertTextImpl(xui_widget pWidget, xui_text_edit_data_t*
 		bPatch = 0;
 		__xuiTextEditMarkLinesDirty(pData);
 	}
-	(void)__xuiTextEditEnsureCursorVisible(pWidget, pData);
+	(void)__xuiTextEditUpdateCursorRect(pWidget, pData, true);
 	if ( pGroupedHistory != NULL ) {
 		__xuiTextEditHistoryFinish(pData, pGroupedHistory);
 	} else {
@@ -2594,7 +2530,7 @@ static int __xuiTextEditMoveSelectionToCursorImpl(xui_widget pWidget, xui_text_e
 	memcpy(pData->sText + iNewStart, pData->sScratch, (size_t)iSelected);
 	(void)__xuiTextEditSetSelectionData(pData, iNewStart, iNewStart + iSelected);
 	__xuiTextEditMarkLinesDirty(pData);
-	(void)__xuiTextEditEnsureCursorVisible(pWidget, pData);
+	(void)__xuiTextEditUpdateCursorRect(pWidget, pData, true);
 	__xuiTextEditHistoryFinish(pData, &tHistory);
 	iRet = __xuiTextEditHistoryCommit(pData, &tHistory);
 	if ( iRet != XUI_OK ) {
@@ -2756,10 +2692,8 @@ static int __xuiTextEditMoveCursor(xui_widget pWidget, xui_text_edit_data_t* pDa
 static bool __xuiTextEditBidiArrow(xui_widget widget, xui_text_edit_data_t* data, bool right, int extend)
 {
 	if ( __xuiTextEditUpdateScrollModel(widget, data) != XUI_OK ) return false;
-	xui_text_edit_data_t resolved;
-	__xuiTextEditResolve(widget, data, &resolved);
 	int line = __xuiTextEditFindLineForCursor(data);
-	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(widget, data, resolved.pFont, line);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(widget, data, data->tTextLayout.pFont, line);
 	const xui_text_edit_line_t* row = &data->pLines[line];
 	bool trailing = data->bCaretTrailing;
 	int at;
@@ -2792,7 +2726,7 @@ static bool __xuiTextEditBidiArrow(xui_widget widget, xui_text_edit_data_t* data
 		/* Leave ordinary LTR stepping alone except when entering a bidi paragraph. */
 		if ( !fromBidi && data->pLines[line].iPhysicalLine == row->iPhysicalLine ) return false;
 		row = &data->pLines[line];
-		bidi = __xuiTextEditBidiLine(widget, data, resolved.pFont, line);
+		bidi = __xuiTextEditBidiLine(widget, data, data->tTextLayout.pFont, line);
 		if ( !bidi && !fromBidi ) return false;
 		trailing = !right;
 		at = bidi ? __xuiTextEditBidiHit(bidi, right ? 0.0 : bidi->pBidi->width, false, &trailing) :
@@ -2828,7 +2762,6 @@ static int __xuiTextEditSelectWordAt(xui_widget pWidget, xui_text_edit_data_t* p
 
 static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_data_t* pData, int iDelta, int bExtend)
 {
-	xui_text_edit_data_t tResolved;
 	xui_text_edit_line_t* pLine;
 	xui_vec2_t tPrefix;
 	float fQueryX;
@@ -2845,7 +2778,6 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiTextEditResolve(pWidget, pData, &tResolved);
 	iRet = __xuiTextEditUpdateScrollModel(pWidget, pData);
 	if ( iRet != XUI_OK ) {
 		return iRet;
@@ -2859,13 +2791,13 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 	if ( iCursor < pLine->iStart ) iCursor = pLine->iStart;
 	if ( iCursor > pLine->iEnd ) iCursor = pLine->iEnd;
 	if ( !pData->bPreferredCaretX ) {
-		pData->fPreferredCaretX = __xuiTextEditCaretAdvance(pWidget, pData, tResolved.pFont,
+		pData->fPreferredCaretX = __xuiTextEditCaretAdvance(pWidget, pData, pData->tTextLayout.pFont,
 			iLine, iCursor, pData->bCaretTrailing);
 		pData->bPreferredCaretX = 1;
 	}
 	fQueryX = pData->fPreferredCaretX;
 	pLine = &pData->pLines[iTarget];
-	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(pWidget, pData, tResolved.pFont, iTarget);
+	const xui_text_edit_paint_cache_t* bidi = __xuiTextEditBidiLine(pWidget, pData, pData->tTextLayout.pFont, iTarget);
 	if ( bidi ) {
 		iPos = pLine->iStart + __xuiTextEditBidiHit(bidi, fQueryX, false, &trailing);
 		goto move;
@@ -2877,7 +2809,7 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 	}
 	if ( pData->tTextLayout.pLayout == NULL ) {
 		xui_text_edit_paint_cache_t* pEntry = __xuiTextEditLineShapeEnsure(
-			pWidget, pData, tResolved.pFont, iTarget);
+			pWidget, pData, pData->tTextLayout.pFont, iTarget);
 		if ( __xuiTextEditLineShapeHitTest(pEntry, fQueryX, 0, &iPos) == XUI_OK ) {
 			iPos += pLine->iStart;
 			goto move;
@@ -2887,7 +2819,7 @@ static int __xuiTextEditMoveCursorVertical(xui_widget pWidget, xui_text_edit_dat
 	fPrev = 0.0f;
 	while ( iPos < pLine->iEnd ) {
 		iNext = __xuiTextEditNextVisualCaret(pData, pLine->iEnd, iPos);
-		tPrefix = __xuiTextEditMeasureRange(pWidget, pData, tResolved.pFont, pLine->iStart, iNext);
+		tPrefix = __xuiTextEditMeasureRange(pWidget, pData, pData->tTextLayout.pFont, pLine->iStart, iNext);
 		fNext = tPrefix.fX;
 		if ( fQueryX < (fPrev + fNext) * 0.5f ) {
 			break;
@@ -2903,7 +2835,6 @@ move:
 
 static int __xuiTextEditPageLineCount(xui_widget pWidget, xui_text_edit_data_t* pData)
 {
-	xui_text_edit_data_t tResolved;
 	xui_rect_t tContent;
 	int iLines;
 
@@ -2911,8 +2842,7 @@ static int __xuiTextEditPageLineCount(xui_widget pWidget, xui_text_edit_data_t* 
 	     (__xuiTextEditUpdateScrollModel(pWidget, pData) != XUI_OK) ) {
 		return 1;
 	}
-	__xuiTextEditResolve(pWidget, pData, &tResolved);
-	tContent = __xuiTextEditTextContentRect(pWidget, &tResolved);
+	tContent = pData->tScrollViewportRect;
 	if ( pData->fLineHeight <= 0.0f || tContent.fH <= 0.0f ) {
 		return 1;
 	}
@@ -2989,17 +2919,15 @@ static int __xuiTextEditLineAtPointerY(const xui_text_edit_data_t* data, float l
 static int __xuiTextEditOffsetFromPoint(xui_widget pWidget, xui_text_edit_data_t* pData,
 	float fLocalX, float fLocalY, int bGlyph, int* pHitLine, bool* trailing)
 {
-	xui_text_edit_data_t tResolved;
 	if ( pHitLine != NULL ) *pHitLine = -1;
 	if ( trailing ) *trailing = false;
 	if ( pWidget == NULL || pData == NULL || pData->sText == NULL ) return 0;
-	__xuiTextEditResolve(pWidget, pData, &tResolved);
 	if ( __xuiTextEditUpdateScrollModel(pWidget, pData) != XUI_OK ) return pData->iCursor;
 	if ( pData->iLineCount <= 0 ) return 0;
 	xui_rect_t tContent = pData->tScrollViewportRect;
 	int iLine = __xuiTextEditLineAtPointerY(pData, fLocalY);
 	if ( pHitLine != NULL ) *pHitLine = iLine;
-	return __xuiTextEditOffsetOnLine(pWidget, pData, tResolved.pFont, iLine,
+	return __xuiTextEditOffsetOnLine(pWidget, pData, pData->tTextLayout.pFont, iLine,
 		fLocalX - tContent.fX + pData->fScrollX, bGlyph, trailing);
 }
 
@@ -3054,7 +2982,7 @@ static int __xuiTextEditSelectLineAtY(xui_widget pWidget, xui_text_edit_data_t* 
 	const bool changed = anchor != pData->iSelectStart || caret != pData->iSelectEnd;
 	if ( !bBegin && !changed && !pData->bCaretAtWrapStart && !pData->bCaretTrailing ) return XUI_OK;
 	int iRet = __xuiTextEditSetSelectionData(pData, anchor, caret);
-	if ( iRet == XUI_OK ) iRet = __xuiTextEditUpdateCursorRect(pWidget, pData);
+	if ( iRet == XUI_OK ) iRet = __xuiTextEditPositionCursor(pWidget, pData, false);
 	if ( iRet == XUI_OK ) iRet = __xuiTextEditInvalidatePaint(pWidget);
 	if ( iRet == XUI_OK && changed ) {
 		(void)xuiInternalEditEmit(pWidget, XUI_EDIT_EVENT_SELECTION_CHANGED,
@@ -3276,7 +3204,6 @@ static int __xuiTextEditNextRangeRect(xui_widget widget, xui_text_edit_data_t* d
 
 static int __xuiTextEditHitSelection(xui_widget pWidget, xui_text_edit_data_t* pData, float fX, float fY)
 {
-	xui_text_edit_data_t tResolved;
 	xui_rect_t tContent;
 	xui_rect_t tSelection;
 	int iLine;
@@ -3287,11 +3214,10 @@ static int __xuiTextEditHitSelection(xui_widget pWidget, xui_text_edit_data_t* p
 	if ( fX < tContent.fX || fX >= tContent.fX + tContent.fW ||
 	     fY < tContent.fY || fY >= tContent.fY + tContent.fH ) return 0;
 	iLine = (int)((fY - tContent.fY + pData->fScrollY) / pData->fLineHeight);
-	__xuiTextEditResolve(pWidget, pData, &tResolved);
 	/* A caret hit clamps blank space to a text boundary; only the highlight can start a text move. */
 	int first, last, next = 0;
 	__xuiTextEditSelectionRange(pData, &first, &last);
-	while ( __xuiTextEditNextRangeRect(pWidget, pData, tResolved.pFont, tContent, iLine, first, last, &next, &tSelection) ) {
+	while ( __xuiTextEditNextRangeRect(pWidget, pData, pData->tTextLayout.pFont, tContent, iLine, first, last, &next, &tSelection) ) {
 		if ( fX >= tSelection.fX && fX < tSelection.fX + tSelection.fW &&
 		     fY >= tSelection.fY && fY < tSelection.fY + tSelection.fH ) return 1;
 	}
@@ -3495,7 +3421,7 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiTextEditResolve(pWidget, pData, &tResolved);
+	__xuiTextEditResolvePaint(pWidget, pData, &tResolved);
 	iState = xuiTextEditGetState(pWidget);
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
@@ -3523,7 +3449,7 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 
 	iRet = __xuiTextEditUpdateScrollModel(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
-	tContent = __xuiTextEditTextContentRect(pWidget, &tResolved);
+	tContent = pData->tScrollViewportRect;
 	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
@@ -3623,7 +3549,7 @@ text_done:
 		if ( iRet == XUI_OK ) iRet = iRestore;
 	}
 	if ( iRet != XUI_OK ) return iRet;
-	(void)__xuiTextEditUpdateCursorRect(pWidget, pData);
+	(void)__xuiTextEditPositionCursor(pWidget, pData, false);
 	tCursor = pData->tCursorRect;
 	if ( tCursor.fX < tContent.fX ) tCursor.fX = tContent.fX;
 	if ( tCursor.fX > tContent.fX + tContent.fW ) tCursor.fX = tContent.fX + tContent.fW;
@@ -4418,13 +4344,13 @@ static xui_rect_t __xuiTextEditImeRect(xui_widget widget, void* user)
 	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
 	if ( data == NULL ) return (xui_rect_t){0};
 	if ( !data->bImeActive ) {
-		(void)__xuiTextEditUpdateCursorRect(widget, data);
+		(void)__xuiTextEditUpdateCursorRect(widget, data, false);
 	} else if ( data->sText != data->sImeDisplay ) {
 		xui_text_edit_projection_t saved;
 		int activity = data->iCacheActivity;
 		data->iCacheActivity = 2;
 		if ( __xuiTextEditImeProject(data, &saved) == XUI_OK ) {
-			(void)__xuiTextEditUpdateCursorRect(widget, data);
+			(void)__xuiTextEditUpdateCursorRect(widget, data, false);
 			__xuiTextEditImeUnproject(data, &saved);
 		}
 		data->iCacheActivity = activity;
@@ -6335,7 +6261,7 @@ static int __xuiTextEditApplyHistoryStateImpl(xui_widget pWidget,
 	pData->fScrollY = bRedo ? pState->fAfterScrollY : pState->fBeforeScrollY;
 	pData->bUndoInsertGroup = 0;
 	pData->iUndoInsertEnd = 0;
-	(void)__xuiTextEditEnsureCursorVisible(pWidget, pData);
+	(void)__xuiTextEditUpdateCursorRect(pWidget, pData, true);
 	return bPatch ? __xuiTextEditInvalidatePaint(pWidget) :
 		__xuiTextEditInvalidateGeometry(pWidget);
 }
@@ -6499,7 +6425,7 @@ static int xuiTextEditSetScrollImpl(xui_widget pWidget, float fScrollX, float fS
 		(void)xuiScrollModelSetOffset(&pData->tScrollModel, fOldScrollX, fOldScrollY);
 		return iRet;
 	}
-	iRet = __xuiTextEditUpdateCursorRect(pWidget, pData);
+	iRet = __xuiTextEditPositionCursor(pWidget, pData, false);
 	if ( iRet != XUI_OK ) return iRet;
 	tContent = xuiWidgetGetContentRect(pWidget);
 	/* A hidden editor may still report the viewport from its previous layout. */
@@ -6697,7 +6623,7 @@ XUI_API xui_rect_t xuiTextEditGetCursorRect(xui_widget widget)
     xui_rect_t result={0};xui_text_edit_data_t* data=__xuiTextEditGetData(widget);
     if(!data || data->iCacheActivity)return result;
     xui_call_scope_t scope={0};if(xuiCallScopeBegin(widget->pContext,&scope)!=XUI_OK)return result;
-    data->iCacheActivity=2;int status=__xuiTextEditUpdateCursorRect(widget,data);
+    data->iCacheActivity=2;int status=__xuiTextEditUpdateCursorRect(widget, data, false);
     if(status==XUI_OK)result=data->tCursorRect;
     data->iCacheActivity=0;xerror* error=xrtTakeError();
     return xuiInternalCallScopeEndRestored(&scope,status,error)==XUI_OK ? result:(xui_rect_t){0};
@@ -6708,7 +6634,7 @@ XUI_API int xuiTextEditGetLineCount(xui_widget widget)
     xui_text_edit_data_t* data=__xuiTextEditGetData(widget);
     if(!data || data->iCacheActivity)return 0;
     xui_call_scope_t scope={0};if(xuiCallScopeBegin(widget->pContext,&scope)!=XUI_OK)return 0;
-    data->iCacheActivity=2;int status=__xuiTextEditUpdateCursorRect(widget,data),count=data->iLineCount;
+    data->iCacheActivity=2;int status=__xuiTextEditUpdateCursorRect(widget, data, false),count=data->iLineCount;
     data->iCacheActivity=0;xerror* error=xrtTakeError();
     return xuiInternalCallScopeEndRestored(&scope,status,error)==XUI_OK ? count:0;
 }

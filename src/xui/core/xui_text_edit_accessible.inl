@@ -20,7 +20,7 @@ static int text_edit_accessible_end(text_edit_accessible_layout* layout, int sta
 
 static int text_edit_accessible_begin(xui_widget widget, text_edit_accessible_layout* layout)
 {
-	xui_text_edit_data_t* data = __xuiTextEditGetData(widget), resolved;
+	xui_text_edit_data_t* data = __xuiTextEditGetData(widget);
 	if ( !data ) return XUI_ERROR_INVALID_STATE;
 	if ( data->bImeActive ) return XUI_ERROR_UNSUPPORTED;
 	if ( data->iCacheActivity ) return XUI_ERROR_BUSY;
@@ -33,8 +33,7 @@ static int text_edit_accessible_begin(xui_widget widget, text_edit_accessible_la
 	status = __xuiTextEditUpdateScrollModel(widget, data);
 	if ( status != XUI_OK || !__xuiTextEditAlive(layout->context, widget, data) )
 		return text_edit_accessible_end(layout, status);
-	__xuiTextEditResolve(widget, data, &resolved);
-	layout->font = resolved.pFont;
+	layout->font = data->tTextLayout.pFont;
 	xui_rect_t world = xuiWidgetGetWorldRect(widget);
 	layout->view = data->tScrollViewportRect;
 	layout->view.fX += world.fX;

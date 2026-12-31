@@ -100,7 +100,11 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
     if (second) CHECK(strcmp(drawn[1], second) == 0);
     measured = __xuiTextEditMeasureRange(edit, data, font, 0, data->pLines[0].iEnd);
     CHECK(measured.fX == firstWidth);
-    content = __xuiTextEditTextContentRect(edit, data);
+    content = xuiTextEditGetTextRect(edit);
+    CHECK(content.fX == 0 && content.fY == 0 && content.fW == width && content.fH == 160);
+    const xui_rect_t painted = data->tCursorRect, queried = xuiTextEditGetCursorRect(edit);
+    CHECK(painted.fX == queried.fX && painted.fY == queried.fY &&
+        painted.fW == queried.fW && painted.fH == queried.fH && painted.fH > 0);
     (void)__xuiTextEditOffsetFromPoint(edit, data, content.fX + firstWidth + 1,
         content.fY + data->fLineHeight * 0.5f, 0, NULL, NULL);
     before = shapes;
