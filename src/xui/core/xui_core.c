@@ -2551,6 +2551,22 @@ static int __xuiCoreReserveFonts(xui_context pContext, int iCapacity)
 	return XUI_OK;
 }
 
+/* A font.name rule can stay unchanged while its handle appears or changes. */
+static int __xuiInvalidateNamedFont(xui_context context, const char* name)
+{
+	int result = XUI_OK;
+	for ( xui_widget w = context->pAllWidgets; w; w = w->pContextNext ) {
+		xui_style_property_t prop;
+		if ( !w->bTypeInitialized || !w->iResolvedStyleCount ||
+		     xuiWidgetGetResolvedStyleProperty(w, "font.name", &prop) != XUI_OK ||
+		     prop.tValue.iType != XUI_STYLE_VALUE_STRING || !prop.tValue.sText ) continue;
+		if ( name && strcmp(prop.tValue.sText, name) != 0 ) continue;
+		int status = xuiWidgetInvalidate(w, XUI_WIDGET_DIRTY_LAYOUT | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		if ( result == XUI_OK ) result = status;
+	}
+	return result;
+}
+
 XUI_API int xuiRegisterFont(xui_context pContext, const char* sName, xui_font pFont)
 {
 	char* sCopy;
@@ -2566,7 +2582,8 @@ XUI_API int xuiRegisterFont(xui_context pContext, const char* sName, xui_font pF
             iRet=xuiInternalFontSlotBegin(pContext,&pContext->pFonts[i].pFont,pFont,true,&update);
             if(iRet!=XUI_OK)return iRet;
 			xuiInternalContextBumpGeneration(pContext);
-			return xuiInternalFontSlotEnd(&update,true,XUI_OK);
+			if ( update.previous != update.current ) iRet = __xuiInvalidateNamedFont(pContext, pContext->pFonts[i].sName);
+			return xuiInternalFontSlotEnd(&update,true,iRet);
 		}
 	}
 	iRet = __xuiCoreReserveFonts(pContext, pContext->iFontCount + 1);
@@ -2585,7 +2602,8 @@ XUI_API int xuiRegisterFont(xui_context pContext, const char* sName, xui_font pF
 
 	pContext->iFontCount++;
 	xuiInternalContextBumpGeneration(pContext);
-	return xuiInternalFontSlotEnd(&update,true,XUI_OK);
+	iRet = __xuiInvalidateNamedFont(pContext, sCopy);
+	return xuiInternalFontSlotEnd(&update,true,iRet);
 }
 
 XUI_API xui_font xuiFindFont(xui_context pContext, const char* sName)
@@ -2610,6 +2628,9 @@ XUI_API void xuiClearFonts(xui_context pContext)
 	}
     xui_call_scope_t scope={0};
     if(pContext->pGroup && xuiCallScopeBegin(pContext,&scope)!=XUI_OK)return;
+	/* Flag dependents before the backend can reenter while releasing the old handles. */
+	if ( pContext->pDefaultFont ) (void)xuiInternalWidgetInvalidateDefaultFont(pContext);
+	if ( pContext->iFontCount ) (void)__xuiInvalidateNamedFont(pContext, NULL);
 	__xuiContextDestroyFonts(pContext);
 	xuiInternalContextBumpGeneration(pContext);
     (void)xuiCallScopeEnd(&scope);

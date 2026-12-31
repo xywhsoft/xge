@@ -96,6 +96,22 @@ static void font_case(const font_control_t* control)
 	PIXEL_CHECK(observed[0] == f.font && observed[1] == f.font);
 	initial[0] = measure(pair[0]); initial[1] = measure(pair[1]);
 
+	/* The name can be registered or rebound after styles and caches are warm. */
+	const xui_style_property_t style = {.iSize = sizeof(style), .sName = "font.name",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING, .sText = "live"}};
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(pair[1], &style, 1) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK);
+	observed[0] = observed[1] = NULL;
+	PIXEL_CHECK(xuiRegisterFont(f.context, "live", large) == XUI_OK &&
+		(xuiWidgetGetDirtyFlags(pair[1]) & XUI_WIDGET_DIRTY_LAYOUT) && xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(!observed[0] && observed[1] == large && measure(pair[1]).fX > initial[1].fX);
+	observed[0] = observed[1] = NULL;
+	PIXEL_CHECK(xuiRegisterFont(f.context, "live", large) == XUI_OK &&
+		xuiRegisterFont(f.context, "unused", f.font) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(!observed[0] && !observed[1]);
+	PIXEL_CHECK(xuiRegisterFont(f.context, "live", f.font) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK);
+	PIXEL_CHECK(!observed[0] && observed[1] == f.font && measure(pair[1]).fX == initial[1].fX);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(pair[1], NULL, 0) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK);
+
 	observed[0] = observed[1] = NULL;
 	PIXEL_CHECK(xuiSetDefaultFont(f.context, large) == XUI_OK);
 	PIXEL_CHECK(xuiLayout(f.context) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK);
@@ -122,6 +138,13 @@ static void font_case(const font_control_t* control)
 	PIXEL_CHECK(xuiSetDefaultFont(f.context, large) == XUI_OK && xuiLayout(f.context) == XUI_OK &&
 		xuiRenderPrepare(f.context) == XUI_OK);
 	PIXEL_CHECK(observed[0] == large && observed[1] == large && control->get_font(pair[1]) == large);
+	PIXEL_CHECK(control->set_font(pair[1], large) == XUI_OK &&
+		xuiWidgetSetInlineStyle(pair[1], &style, 1) == XUI_OK && xuiRenderPrepare(f.context) == XUI_OK);
+	observed[0] = observed[1] = NULL;
+	xuiClearFonts(f.context);
+	PIXEL_CHECK((xuiWidgetGetDirtyFlags(pair[0]) & XUI_WIDGET_DIRTY_LAYOUT) &&
+		(xuiWidgetGetDirtyFlags(pair[1]) & XUI_WIDGET_DIRTY_LAYOUT));
+	PIXEL_CHECK(xuiRenderPrepare(f.context) == XUI_OK && observed[1] == large);
 cleanup:
 	printf("%s default font: %d failures\n", control->name, g_failures - before);
 	pixel_cleanup(&f);
