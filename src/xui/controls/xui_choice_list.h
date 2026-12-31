@@ -27,11 +27,12 @@ typedef struct choice_list {
 	char* filter;
 	int *map, *flags;
 	int count;
+	bool hasEnabled;
 	void (*checked)(struct choice_list*, int index);
 } choice_list;
 
-void xuiInternalListViewReadChecks(xui_widget view, int* flags, int count);
-int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count);
+int xuiInternalListViewReadChecks(xui_widget view, int* flags, int count, int index);
+int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count, int row);
 void choiceFree(choice_model* m);
 int choiceBuild(choice_model* out, const xui_choice_item_t* items, int count, int limit);
 choice_entry* choiceFind(choice_model* model, int id);
@@ -39,7 +40,8 @@ int choiceCopy(const choice_model* model, int* ids, int capacity);
 int choiceListInit(choice_list* list, choice_base* b, choice_model* model, int side,
 	void (*checked)(choice_list*, int), xui_list_view_activate_proc activate);
 int choiceListRebuild(choice_list* list);
-int choiceListChecks(choice_list* list);
+int choiceListChecks(choice_list* list, int row);
+int choiceListCheckEntry(choice_list* list, const choice_entry* entry);
 int choiceListFilter(choice_list* list, const char* text);
 void choiceListDispose(choice_list* list);
 #endif

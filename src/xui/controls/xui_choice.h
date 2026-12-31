@@ -40,12 +40,12 @@ static inline int choiceBegin(choice_base* b)
 	return XUI_OK;
 }
 
-static inline int choiceEnd(choice_base* b, int result, bool notify)
+static inline int choiceFinish(choice_base* b, int result, bool changed, bool notify)
 {
 	xui_widget w = b->widget;
 	xui_context ctx = w->pContext;
 	b->busy = false;
-	if (result == XUI_OK && xuiInternalWidgetIsValid(w) && !xuiInternalContextDestroyPending(ctx)) {
+	if (changed && result == XUI_OK && xuiInternalWidgetIsValid(w) && !xuiInternalContextDestroyPending(ctx)) {
 		result = xuiLeafDirty(w);
 		if (notify && result == XUI_OK) {
 			xuiInternalAccessibilityQueue(w, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
@@ -54,6 +54,11 @@ static inline int choiceEnd(choice_base* b, int result, bool notify)
 	}
 	xuiInternalOperationLeave(ctx);
 	return result;
+}
+
+static inline int choiceEnd(choice_base* b, int result, bool notify)
+{
+	return choiceFinish(b, result, true, notify);
 }
 
 static inline int choiceCallback(choice_base* b, xui_choice_change_proc change, void* user,

@@ -1,5 +1,6 @@
 #include "xui.h"
 #include "xui_internal.h"
+#include "xui_native_accessibility_internal.h"
 #include "xui_test_recorder.h"
 
 #include <math.h>
@@ -971,6 +972,29 @@ int main(int argc, char** argv)
 		XUI_ACCESSIBLE_ACTION_ACTIVATE, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && pActivateDestroyList == NULL && tActivateDestroy.iCount == 1,
 		"activation callback may destroy listview");
+
+#if defined(_WIN32) && XUI_ENABLE_MULTI_SELECT
+	/* A redundant model write used to mask accepted UIA changes as reentry. */
+	{
+		xui_choice_item_t choices[] = {{3, "A", 0, 0}, {1, "B", 0, 0}};
+		xui_multi_select_desc_t desc = {.iSize = sizeof(desc), .arrItems = choices, .iItemCount = 2, .iMaxSelected = 1};
+		xui_widget owner = NULL;
+		XUI_TEST_CHECK(xuiMultiSelectCreate(pContext, &owner, &desc) == XUI_OK &&
+			xuiWidgetAddChild(pRoot, owner) == XUI_OK &&
+			xuiWidgetSetRect(owner, (xui_rect_t){10, 10, 180, 32}) == XUI_OK &&
+			xuiMultiSelectSetOpen(owner, 1) == XUI_OK && xuiLayout(pContext) == XUI_OK, "open accessible checklist");
+		xui_widget view = xuiMultiSelectGetListView(owner);
+		bool changed = false;
+		for ( int step = 0; step < 3; ++step ) {
+			int row = step == 1 ? 2 : 1;
+			XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(view, row, &tAccessible) == XUI_OK &&
+				xuiInternalListViewModifyAccessibleSelection(view, tAccessible.iId, step != 2, &changed) == XUI_OK &&
+				changed == (step != 1) && xuiMultiSelectIsSelected(owner, 3) == (step != 2) &&
+				!xuiMultiSelectIsSelected(owner, 1), "report accepted adds and removes, suppress capped adds");
+		}
+		xuiWidgetDestroy(owner);
+	}
+#endif
 
 cleanup:
 	if ( pVirtualList != NULL ) xuiWidgetDestroy(pVirtualList);

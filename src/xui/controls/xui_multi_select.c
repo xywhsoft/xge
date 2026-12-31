@@ -83,16 +83,16 @@ static bool set(multi_data* d, choice_entry* e, bool selected)
  * Remove first so the cap is applied to the final set, not the old one. */
 static void checked(choice_list* l, int index)
 {
-	(void)index;
 	multi_data* d = (multi_data*)l->base;
 	if (choiceBegin(l->base) != XUI_OK) return;
 	bool changed = false;
-	for (int pass = 0; pass < 2; ++pass)
+	if (index >= 0) changed = set(d, d->model.items+l->map[index], l->flags[index]);
+	else for (int pass = 0; pass < 2; ++pass)
 		for (int r = 0; r < l->count; ++r)
 			if (l->flags[r] == pass)
 				changed |= set(d, d->model.items+l->map[r], pass != 0);
-	int rc = choiceListChecks(l);
-	(void)choiceEnd(l->base, rc, changed);
+	int rc = choiceListChecks(l, index);
+	(void)choiceFinish(l->base, rc, changed, true);
 }
 
 static int updateOne(multi_data* d, int id, bool selected, bool notify)
@@ -104,7 +104,7 @@ static int updateOne(multi_data* d, int id, bool selected, bool notify)
 	int rc = choiceBegin(&d->popup.base);
 	if (rc != XUI_OK) return rc;
 	if (!set(d,e,selected)) rc = XUI_ERROR_LIMIT_EXCEEDED;
-	else rc = choiceListChecks(&d->list);
+	else rc = choiceListCheckEntry(&d->list, e);
 	return choiceEnd(&d->popup.base, rc, notify);
 }
 
@@ -116,8 +116,8 @@ static int updateAll(multi_data* d, bool visible, bool selected, bool notify)
 	int count = visible ? d->list.count : d->model.count;
 	for (int i = 0; i < count; ++i)
 		changed |= set(d, &d->model.items[visible ? d->list.map[i] : i], selected);
-	rc = choiceListChecks(&d->list);
-	return choiceEnd(&d->popup.base, rc, notify && changed);
+	if (changed) rc = choiceListChecks(&d->list, -1);
+	return choiceFinish(&d->popup.base, rc, changed, notify);
 }
 
 static int removeValue(choice_popup* p, int last)

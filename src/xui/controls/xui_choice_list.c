@@ -103,9 +103,8 @@ static int drawItem(xui_widget view, int index, xui_draw_context draw, xui_rect_
 static void checkedRow(xui_widget view, int index, void* user)
 {
 	choice_list* l = user;
-	if (l->base->busy) return;
-	xuiInternalListViewReadChecks(view, l->flags, l->count);
-	l->checked(l, index);
+	if (l->base->busy || index < 0 || index >= l->count) return;
+	l->checked(l, xuiInternalListViewReadChecks(view, l->flags, l->count, index));
 }
 
 int choiceListInit(choice_list* l, choice_base* b, choice_model* m, int side,
@@ -124,13 +123,28 @@ int choiceListInit(choice_list* l, choice_base* b, choice_model* m, int side,
 	return rc;
 }
 
-int choiceListChecks(choice_list* l)
+int choiceListChecks(choice_list* l, int row)
 {
-	for (int r = 0; r < l->count; ++r) {
-		choice_entry* e = &l->model->items[l->map[r]];
+	int end = row < 0 ? l->count : row + 1;
+	for (int r = row < 0 ? 0 : row; r < end; ++r) {
+		choice_entry* e = l->model->items + l->map[r];
 		l->flags[r] = l->side < 0 ? e->selected : e->marked;
 	}
-	return xuiInternalListViewApplyChecks(l->view, l->flags, l->count);
+	return xuiInternalListViewApplyChecks(l->view, l->flags, l->count, row);
+}
+
+/* Projections preserve source order. A hidden entry has no visible check. */
+int choiceListCheckEntry(choice_list* l, const choice_entry* entry)
+{
+	int index = (int)(entry - l->model->items);
+	if (l->count == l->model->count) return choiceListChecks(l, index);
+	int lo = 0, hi = l->count;
+	while (lo < hi) {
+		int mid = lo + (hi - lo) / 2;
+		if (l->map[mid] < index) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo < l->count && l->map[lo] == index ? choiceListChecks(l, lo) : XUI_OK;
 }
 
 int choiceListRebuild(choice_list* l)
@@ -141,13 +155,14 @@ int choiceListRebuild(choice_list* l)
 	if (size && !map) return XUI_ERROR_OUT_OF_MEMORY;
 	int* flags = map ? map + size : NULL;
 	int count = 0;
-	bool disabled = false;
+	bool disabled = false, enabled = false;
 	for (int i = 0; i < size; ++i) {
 		choice_entry* e = &l->model->items[i];
 		if ((l->side >= 0 && l->side != e->selected) || !choiceMatches(e->text, l->filter)) continue;
 		map[count] = i;
 		flags[count++] = !e->disabled;
 		disabled |= e->disabled;
+		enabled |= !e->disabled;
 	}
 	int rc = xuiInternalListViewSetVirtualItemsResetSelection(l->view, count, listText, l);
 	if (rc != XUI_OK) { xrtFree(map); return rc; }
@@ -155,8 +170,9 @@ int choiceListRebuild(choice_list* l)
 	l->map = map;
 	l->flags = flags;
 	l->count = count;
+	l->hasEnabled = enabled;
 	if (disabled) rc = xuiListViewSetEnabledItems(l->view, flags, count);
-	return rc == XUI_OK ? choiceListChecks(l) : rc;
+	return rc == XUI_OK ? choiceListChecks(l, -1) : rc;
 }
 
 int choiceListFilter(choice_list* l, const char* text)

@@ -63,7 +63,7 @@ static int row_icon(xui_widget widget, int index, xui_draw_context draw, xui_rec
 
 static int clear(xui_widget widget, xui_draw_context draw, uint32_t state, void* user)
 {
-	fixture_t* f = user;
+	(void)user;
 	(void)state;
 	return xuiDrawBox(draw, xuiWidgetGetContentRect(widget), 0, XUI_COLOR_WHITE, 0, 0);
 }
@@ -237,7 +237,10 @@ static void run_case(void)
 		REQUIRE(render(&f, 0));
 		REQUIRE(key(&f, XUI_KEY_HOME, 0));
 		CHECK(xuiListViewGetSelected(f.list) == 0);
+		REQUIRE(render(&f, 0));
 		REQUIRE(key(&f, XUI_KEY_DOWN, 0));
+		CHECK(!(xuiWidgetGetDirtyFlags(f.list) & XUI_WIDGET_DIRTY_CACHE));
+		CHECK(xuiWidgetGetDirtyFlags(xuiListViewGetViewportWidget(f.list)) & XUI_WIDGET_DIRTY_CACHE);
 		CHECK(xuiListViewGetSelected(f.list) == 2);
 		REQUIRE(key(&f, XUI_KEY_END, 0));
 		CHECK(xuiListViewGetSelected(f.list) == 7 && xuiListViewGetScroll(f.list) > 0);

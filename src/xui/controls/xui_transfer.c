@@ -17,15 +17,8 @@ static int syncButtons(transfer_data* d)
 {
 	for (int s = 0; s < 2; ++s) {
 		choice_list* l = d->lists + s;
-		bool any = false, marked = false;
-		for (int i = 0; i < l->count && !marked; ++i) {
-			choice_entry* e = d->model.items + l->map[i];
-			if (e->disabled) continue;
-			any = true;
-			marked |= e->marked;
-		}
-		int rc = xuiWidgetSetEnabled(d->buttons[s], marked);
-		if (rc == XUI_OK) rc = xuiWidgetSetEnabled(d->buttons[s+2], any);
+		int rc = xuiWidgetSetEnabled(d->buttons[s], xuiListViewGetSelected(l->view) >= 0);
+		if (rc == XUI_OK) rc = xuiWidgetSetEnabled(d->buttons[s+2], l->hasEnabled);
 		if (rc != XUI_OK) return rc;
 	}
 	return XUI_OK;
@@ -40,8 +33,8 @@ static int rebuild(transfer_data* d)
 
 static void markList(choice_list* l, int index)
 {
-	(void)index;
-	for (int r = 0; r < l->count; ++r) {
+	int end = index < 0 ? l->count : index + 1;
+	for (int r = index < 0 ? 0 : index; r < end; ++r) {
 		choice_entry* e = l->model->items + l->map[r];
 		e->marked = !e->disabled && l->flags[r];
 	}
@@ -74,12 +67,12 @@ static int moveItems(transfer_data* d, bool target, bool all, choice_entry* sing
 			(void)rebuild(d);
 		} else {
 			for (int i = 0; i < n; ++i) moved[i]->marked = false;
-			rc = choiceListChecks(&d->lists[target]);
+			rc = choiceListChecks(&d->lists[target], -1);
 			if (rc == XUI_OK) rc = syncButtons(d);
 		}
 	}
 	xrtFree(moved);
-	return choiceEnd(&d->base, rc, notify && n);
+	return choiceFinish(&d->base, rc, n != 0, notify);
 }
 
 static void press(xui_widget button, void* user)
@@ -300,12 +293,13 @@ XUI_API int xuiTransferSetMarked(xui_widget w, int id, int marked)
 	choice_entry* e = choiceFind(&d->model, id);
 	if (!e) return XUI_ERROR_NOT_FOUND;
 	if (e->disabled) return XUI_ERROR_INVALID_STATE;
+	if (e->marked == (marked != 0)) return XUI_OK;
 	int rc = choiceBegin(&d->base);
 	if (rc != XUI_OK) return rc;
 	e->marked = marked != 0;
-	rc = choiceListChecks(&d->lists[e->selected]);
+	rc = choiceListCheckEntry(&d->lists[e->selected], e);
 	if (rc == XUI_OK) rc = syncButtons(d);
-	return choiceEnd(&d->base, rc, false);
+	return choiceFinish(&d->base, rc, false, false);
 }
 
 XUI_API int xuiTransferIsMarked(xui_widget w, int id)

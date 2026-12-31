@@ -412,28 +412,19 @@ static int __xuiListViewApplyScrollColors(xui_widget frame, xui_list_view_scroll
 
 static int* __xuiListViewSelectionArray(xui_list_view_data_t* pData, int* pCount)
 {
-	int* arrSelection;
-	int iCount;
-
-	if ( pCount != NULL ) {
-		*pCount = 0;
-	}
-	if ( pData == NULL ) {
-		return NULL;
-	}
-	arrSelection = pData->arrSelected;
-	iCount = arrSelection ? pData->iItemCount : 0;
-	if ( (pData->arrExternalSelected != NULL) && (pData->iExternalSelectedCount > 0) ) {
-		arrSelection = pData->arrExternalSelected;
-		iCount = pData->iExternalSelectedCount;
-		if ( iCount > pData->iItemCount ) {
-			iCount = pData->iItemCount;
+	int* flags = NULL;
+	int count = 0;
+	if ( pData ) {
+		flags = pData->arrSelected;
+		count = flags ? pData->iItemCount : 0;
+		if ( pData->arrExternalSelected && pData->iExternalSelectedCount > 0 ) {
+			flags = pData->arrExternalSelected;
+			count = pData->iExternalSelectedCount < pData->iItemCount ?
+				pData->iExternalSelectedCount : pData->iItemCount;
 		}
 	}
-	if ( pCount != NULL ) {
-		*pCount = iCount;
-	}
-	return arrSelection;
+	if ( pCount ) *pCount = count;
+	return flags;
 }
 
 static int __xuiListViewItemEnabledData(const xui_list_view_data_t* pData, int iIndex)
@@ -446,62 +437,36 @@ static int __xuiListViewItemEnabledData(const xui_list_view_data_t* pData, int i
 
 static int __xuiListViewItemSelectedData(xui_list_view_data_t* pData, int iIndex)
 {
-	int* arrSelection;
-	int iCount;
-
-	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) {
-		return 0;
-	}
-	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE ) {
-		return pData->iSelected == iIndex;
-	}
-	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
-	return (arrSelection != NULL) && (iIndex < iCount) && arrSelection[iIndex];
+	if ( !pData || iIndex < 0 || iIndex >= pData->iItemCount ) return 0;
+	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE ) return pData->iSelected == iIndex;
+	int count;
+	const int* flags = __xuiListViewSelectionArray(pData, &count);
+	return iIndex < count && flags[iIndex];
 }
 
 static void __xuiListViewClearSelectionArray(xui_list_view_data_t* pData)
 {
-	int* arrSelection;
-	int iCount;
-
-	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
-	if ( (arrSelection != NULL) && (iCount > 0) ) {
-		memset(arrSelection, 0, (size_t)iCount * sizeof(int));
-	}
+	int count;
+	int* flags = __xuiListViewSelectionArray(pData, &count);
+	if ( count > 0 ) memset(flags, 0, (size_t)count * sizeof(*flags));
 }
 
 static void __xuiListViewSetSelectionFlag(xui_list_view_data_t* pData, int iIndex, int bSelected)
 {
-	int* arrSelection;
-	int iCount;
-
-	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
-	if ( (arrSelection != NULL) && (iIndex >= 0) && (iIndex < iCount) ) {
-		arrSelection[iIndex] = bSelected ? 1 : 0;
-	}
+	int count;
+	int* flags = __xuiListViewSelectionArray(pData, &count);
+	if ( iIndex >= 0 && iIndex < count ) flags[iIndex] = bSelected != 0;
 }
 
 static int __xuiListViewFirstSelected(xui_list_view_data_t* pData)
 {
-	int* arrSelection;
-	int iCount;
-	int i;
-
-	if ( pData == NULL ) {
-		return -1;
-	}
-	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE ) {
+	if ( !pData ) return -1;
+	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE )
 		return __xuiListViewItemEnabledData(pData, pData->iSelected) ? pData->iSelected : -1;
-	}
-	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
-	if ( arrSelection == NULL ) {
-		return -1;
-	}
-	for ( i = 0; i < iCount; i++ ) {
-		if ( arrSelection[i] && __xuiListViewItemEnabledData(pData, i) ) {
-			return i;
-		}
-	}
+	int count;
+	const int* flags = __xuiListViewSelectionArray(pData, &count);
+	for ( int i = 0; i < count; ++i )
+		if ( flags[i] && __xuiListViewItemEnabledData(pData, i) ) return i;
 	return -1;
 }
 
@@ -628,6 +593,12 @@ static int __xuiListViewInvalidateRows(xui_widget pWidget, xui_list_view_data_t*
 	return xuiCollectionInvalidate(pWidget, pData->pViewport, 0);
 }
 
+/* Selection changes affect the row cache. Focus and styles also repaint the frame. */
+static int __xuiListViewInvalidateSelection(xui_list_view_data_t* pData)
+{
+	return xuiWidgetInvalidate(pData->pViewport, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
 static int __xuiListViewInvalidateLayoutRows(xui_widget pWidget, xui_list_view_data_t* pData)
 {
 	if ( !pWidget || !pData ) return XUI_ERROR_INVALID_ARGUMENT;
@@ -746,7 +717,7 @@ static int __xuiListViewSetSelectedInternal(xui_widget pWidget, xui_list_view_da
 	}
 	iRet = __xuiListViewRevealForWrite(pWidget, pData, iIndex, &bCurrent);
 	if ( !bCurrent ) return iRet == XUI_OK ? iStaleResult : iRet;
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
 	pData->iSelected = iIndex;
@@ -796,7 +767,7 @@ static int __xuiListViewSelectRange(xui_widget pWidget, xui_list_view_data_t* pD
 	}
 	iRet = __xuiListViewRevealForWrite(pWidget, pData, iTo, &bCurrent);
 	if ( !bCurrent ) return iRet;
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
 	__xuiListViewClearSelectionArray(pData);
@@ -844,7 +815,7 @@ static int __xuiListViewSelectIndexChecked(xui_widget pWidget, xui_list_view_dat
 	}
 	iRet = __xuiListViewRevealForWrite(pWidget, pData, iIndex, &bCurrent);
 	if ( !bCurrent ) return iRet == XUI_OK ? iStaleResult : iRet;
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
 	if ( bCtrl ) {
@@ -896,42 +867,31 @@ static int __xuiListViewMoveFocus(xui_widget pWidget, xui_list_view_data_t* pDat
 	return XUI_OK;
 }
 
-static int __xuiListViewSelectAll(xui_widget pWidget, xui_list_view_data_t* pData, int bNotify)
+static int __xuiListViewSelectAll(xui_widget pWidget, xui_list_view_data_t* pData)
 {
-	int* arrSelection;
-	int iCount;
-	int i;
-	int iNotifyIndex;
-	int bChanged;
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE ) return XUI_OK;
-	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
-	if ( arrSelection == NULL ) return XUI_OK;
-	bChanged = 0;
-	for ( i = 0; i < iCount; i++ ) {
-		int bSelected = __xuiListViewItemEnabledData(pData, i) ? 1 : 0;
-		if ( arrSelection[i] != bSelected ) {
-			bChanged = 1;
-		}
-	}
-	if ( !bChanged ) return XUI_OK;
-	iNotifyIndex = __xuiListViewItemEnabledData(pData, pData->iFocus) ? pData->iFocus :
+	int count;
+	int* flags = __xuiListViewSelectionArray(pData, &count);
+	/* Disabled checks can be locked on. Ctrl+A only adds enabled rows. */
+	int first = 0;
+	while ( first < count && (flags[first] || !__xuiListViewItemEnabledData(pData, first)) ) ++first;
+	if ( first == count ) return XUI_OK;
+	uint64_t version = pData->iSourceVersion;
+	int rc = __xuiListViewInvalidateSelection(pData);
+	if ( rc != XUI_OK || !__xuiListViewSourceCurrent(pWidget, pData, version) ||
+	     pData->iSelectionMode == XUI_SELECTION_SINGLE ) return rc;
+	flags = __xuiListViewSelectionArray(pData, &count);
+	for ( int i = 0; i < count; ++i )
+		if ( __xuiListViewItemEnabledData(pData, i) ) flags[i] = 1;
+	int row = __xuiListViewItemEnabledData(pData, pData->iFocus) ? pData->iFocus :
 		__xuiListViewFindEnabled(pData, 0, 1);
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
-	for ( i = 0; i < iCount; i++ ) {
-		arrSelection[i] = __xuiListViewItemEnabledData(pData, i) ? 1 : 0;
-	}
-	pData->iSelected = iNotifyIndex;
-	pData->iFocus = iNotifyIndex;
-	if ( pData->iAnchor < 0 ) pData->iAnchor = iNotifyIndex;
+	if ( row < 0 ) return XUI_OK;
+	pData->iSelected = pData->iFocus = row;
+	if ( pData->iAnchor < 0 ) pData->iAnchor = row;
 	__xuiListViewIncrement(&pData->iChangeCount);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-	if ( bNotify && iNotifyIndex >= 0 ) __xuiListViewNotifySelect(pWidget, pData, iNotifyIndex);
+	__xuiListViewNotifySelect(pWidget, pData, row);
 	return XUI_OK;
 }
 
@@ -1148,7 +1108,7 @@ static int __xuiListViewKeyDown(xui_widget pWidget, xui_list_view_data_t* pData,
 	case 'a':
 		if ( (pEvent->iModifiers & XUI_MOD_CTRL) != 0 &&
 		     pData->iSelectionMode != XUI_SELECTION_SINGLE ) {
-			iRet = __xuiListViewSelectAll(pWidget, pData, 1);
+			iRet = __xuiListViewSelectAll(pWidget, pData);
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
 		break;
@@ -2552,7 +2512,7 @@ XUI_API int xuiListViewSetSelectionMode(xui_widget pWidget, int iMode)
 		memset(arrNewSelected, 0, (size_t)pData->iItemCount * sizeof(int));
 	}
 	iSelected = (pData->iSelectionMode == XUI_SELECTION_SINGLE) ? pData->iSelected : __xuiListViewFirstSelected(pData);
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) {
 		if ( arrNewSelected != NULL ) xrtFree(arrNewSelected);
 		return iRet;
@@ -2624,7 +2584,7 @@ XUI_API int xuiListSelectionBufferGet(xui_list_selection_buffer pBuffer, int iIn
 static int __xuiListViewPrepareSelectionBuffer(xui_widget pWidget, xui_list_view_data_t* pData,
 	const int* arrSelected)
 {
-	int iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	int iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
 	if ( arrSelected == NULL && pData->iSelectionMode != XUI_SELECTION_SINGLE &&
@@ -2730,7 +2690,7 @@ XUI_API int xuiListViewClearSelection(xui_widget pWidget)
 	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
 	for ( i = 0; !bChanged && i < iCount; i++ ) bChanged = arrSelection[i] != 0;
 	if ( !bChanged ) return XUI_OK;
-	iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK || !__xuiListViewWidgetAlive(pWidget, pData) ) return iRet;
 	__xuiListViewClearSelectionArray(pData);
 	pData->iSelected = -1;
@@ -2749,7 +2709,7 @@ static int __xuiListViewSetItemSelectionFlag(xui_widget pWidget, xui_list_view_d
 	if ( !!__xuiListViewItemSelectedData(pData, iIndex) == bSelected ) return XUI_OK;
 	int iMode = pData->iSelectionMode;
 	uint64_t iVersion = pData->iSourceVersion;
-	int iRet = __xuiListViewInvalidateRows(pWidget, pData);
+	int iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewSourceCurrent(pWidget, pData, iVersion) )
 		return bUpdateNavigation ? XUI_OK : XUI_ERROR_NOT_FOUND;
@@ -2818,27 +2778,40 @@ XUI_API int xuiListViewIsItemSelected(xui_widget pWidget, int iIndex)
 }
 
 #if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
-void xuiInternalListViewReadChecks(xui_widget view, int* flags, int count)
+int xuiInternalListViewReadChecks(xui_widget view, int* flags, int count, int index)
 {
-	xui_list_view_data_t* data = __xuiListViewGetData(view);
-	for (int i = 0; i < count; ++i) flags[i] = __xuiListViewItemSelectedData(data, i);
+	int size;
+	const int* selected = __xuiListViewSelectionArray(__xuiListViewGetData(view), &size);
+	if ( count != size || index < 0 || index >= count ) return -1;
+	/* The notification index can also be the end of a range or Ctrl+A.
+	 * Compare against the last projection, including any external buffer edits. */
+	flags[index] = !!selected[index];
+	if ( !memcmp(flags, selected, (size_t)count * sizeof(*flags)) ) return index;
+	for ( int i = 0; i < count; ++i ) flags[i] = !!selected[i];
+	return -1;
 }
 
 /* An embedded checkbox list has independent checkmarks and keyboard focus.
  * Bulk restore must not reveal each selected row or emit user events. */
-int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count)
+int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count, int row)
 {
 	xui_list_view_data_t* data = __xuiListViewGetData(view);
 	int capacity;
 	int* selected = __xuiListViewSelectionArray(data, &capacity);
-	if (!data || data->iSelectionMode == XUI_SELECTION_SINGLE || count != data->iItemCount ||
-		(count && (!flags || count > capacity))) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( !data || data->iSelectionMode == XUI_SELECTION_SINGLE || count != data->iItemCount ||
+	     count != capacity || row >= count || (count && !flags) ) return XUI_ERROR_INVALID_ARGUMENT;
 	data->bCheckList = true;
-	if (count) memcpy(selected, flags, count * sizeof(*flags));
+	bool changed = row >= 0 ? selected[row] != flags[row] :
+		count && memcmp(selected, flags, (size_t)count * sizeof(*flags));
+	if ( changed ) {
+		if ( row >= 0 ) selected[row] = flags[row];
+		else memcpy(selected, flags, (size_t)count * sizeof(*flags));
+	}
 	data->iSelected = __xuiListViewFirstSelected(data);
+	if ( !changed ) return XUI_OK;
 	__xuiListViewIncrement(&data->iChangeCount);
 	xuiInternalAccessibilityQueue(view, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	return __xuiListViewInvalidateRows(view, data);
+	return __xuiListViewInvalidateSelection(data);
 }
 #endif
 
