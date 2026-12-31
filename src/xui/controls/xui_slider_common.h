@@ -1,6 +1,7 @@
 #ifndef XUI_SLIDER_COMMON_H
 #define XUI_SLIDER_COMMON_H
 
+#include "xui_leaf.h"
 #include <float.h>
 #include <math.h>
 
@@ -10,6 +11,30 @@ typedef struct xui_slider_common_rect_t {
 	float fW;
 	float fH;
 } xui_slider_common_rect_t;
+
+typedef struct xui_slider_metrics_t {
+	float fTrackSize;
+	float fKnobSize;
+} xui_slider_metrics_t;
+
+typedef struct xui_slider_colors_t {
+	uint32_t iTrackColor;
+	uint32_t iFillColor;
+	uint32_t iFillHoverColor;
+	uint32_t iFillActiveColor;
+	uint32_t iKnobColor;
+	uint32_t iKnobBorderColor;
+	uint32_t iFocusColor;
+	uint32_t iDisabledColor;
+} xui_slider_colors_t;
+
+typedef struct xui_slider_paint_t {
+	uint32_t iTrack;
+	uint32_t iFill;
+	uint32_t iKnob;
+	uint32_t iBorder;
+	uint32_t iFocus;
+} xui_slider_paint_t;
 
 static inline int xuiSliderCommonMetricValid(float fValue, float fMin)
 {
@@ -37,6 +62,100 @@ static inline float xuiSliderCommonMin(float fA, float fB)
 static inline float xuiSliderCommonMax(float fA, float fB)
 {
 	return (fA > fB) ? fA : fB;
+}
+
+static float xuiSliderCommonStyleSize(xui_widget w, const char* name, float current, float fallback)
+{
+	xui_style_property_t prop = {.iSize = sizeof(prop)};
+	if ( xuiWidgetGetResolvedStyleProperty(w, name, &prop) != XUI_OK ||
+	     prop.tValue.iType != XUI_STYLE_VALUE_FLOAT || !xuiSliderCommonMetricValid(prop.tValue.fFloat, 0) )
+		return current;
+	return prop.tValue.fFloat > 0 ? prop.tValue.fFloat : fallback;
+}
+
+/* Geometry queries and dragging only depend on sizes, never on paint state. */
+static inline xui_slider_metrics_t xuiSliderCommonMetrics(xui_widget w, bool range, float track, float knob)
+{
+	if ( w->iResolvedStyleCount ) {
+		track = xuiSliderCommonStyleSize(w, range ? "rangeslider.track.size" : "slider.track.size", track, 4);
+		knob = xuiSliderCommonStyleSize(w, range ? "rangeslider.knob.size" : "slider.knob.size", knob, 14);
+	}
+	return (xui_slider_metrics_t){track, knob};
+}
+
+static inline int xuiSliderCommonMeasure(xui_slider_metrics_t sizes, int orientation,
+	xui_vec2_t limit, xui_vec2_t* size)
+{
+	float cross = xuiSliderCommonMax(18, xuiSliderCommonMax(sizes.fKnobSize, sizes.fTrackSize));
+	float length = xuiSliderCommonMin(XUI_LAYOUT_UNBOUNDED, xuiSliderCommonMax(sizes.fKnobSize * 8, 144));
+	return orientation == XUI_ORIENTATION_HORIZONTAL ?
+		xuiLeafMeasure(limit, size, length, cross) : xuiLeafMeasure(limit, size, cross, length);
+}
+
+static inline uint32_t xuiSliderCommonColorWithAlpha(uint32_t iColor, uint32_t iAlpha)
+{
+	if ( (iColor & 0xffu) == 0u ) return iColor;
+	return (iColor & 0xffffff00u) | (iAlpha & 0xffu);
+}
+
+static uint32_t xuiSliderCommonLighten(uint32_t iColor, int iAmount)
+{
+	int iR;
+	int iG;
+	int iB;
+	uint32_t iA;
+
+	iR = (int)((iColor >> 24) & 0xffu) + iAmount;
+	iG = (int)((iColor >> 16) & 0xffu) + iAmount;
+	iB = (int)((iColor >> 8) & 0xffu) + iAmount;
+	iA = iColor & 0xffu;
+	if ( iR < 0 ) iR = 0;
+	if ( iR > 255 ) iR = 255;
+	if ( iG < 0 ) iG = 0;
+	if ( iG > 255 ) iG = 255;
+	if ( iB < 0 ) iB = 0;
+	if ( iB > 255 ) iB = 255;
+	return XUI_COLOR_RGBA(iR, iG, iB, iA);
+}
+
+static inline xui_slider_paint_t xuiSliderCommonPaint(xui_widget w, bool range,
+	const xui_slider_colors_t* colors, uint32_t state)
+{
+	xui_slider_paint_t paint = {0};
+	paint.iBorder = xuiLeafColor(w, range ? "rangeslider.knob.border_color" : "slider.knob.border_color",
+		colors->iKnobBorderColor);
+	if ( state & XUI_WIDGET_STATE_DISABLED ) {
+		paint.iFill = xuiLeafColor(w, range ? "rangeslider.disabled.color" : "slider.disabled.color", colors->iDisabledColor);
+		paint.iTrack = xuiSliderCommonColorWithAlpha(paint.iFill, 72);
+		paint.iKnob = xuiLeafColor(w, range ? "rangeslider.knob.disabled_color" : "slider.knob.disabled_color",
+			XUI_COLOR_RGBA(232, 237, 244, 255));
+		paint.iBorder = xuiSliderCommonColorWithAlpha(paint.iBorder, 105);
+		return paint;
+	}
+	paint.iTrack = xuiLeafColor(w, range ? "rangeslider.track.color" : "slider.track.color", colors->iTrackColor);
+	paint.iKnob = xuiLeafColor(w, range ? "rangeslider.knob.color" : "slider.knob.color", colors->iKnobColor);
+	if ( state & XUI_WIDGET_STATE_ACTIVE )
+		paint.iFill = xuiLeafColor(w, range ? "rangeslider.fill.active_color" : "slider.fill.active_color", colors->iFillActiveColor);
+	else if ( state & XUI_WIDGET_STATE_HOVER )
+		paint.iFill = xuiLeafColor(w, range ? "rangeslider.fill.hover_color" : "slider.fill.hover_color", colors->iFillHoverColor);
+	else
+		paint.iFill = xuiLeafColor(w, range ? "rangeslider.fill.color" : "slider.fill.color", colors->iFillColor);
+	if ( state & XUI_WIDGET_STATE_FOCUS )
+		paint.iFocus = xuiLeafColor(w, range ? "rangeslider.focus.color" : "slider.focus.color", colors->iFocusColor);
+	return paint;
+}
+
+static inline int xuiSliderCommonColorAlpha(uint32_t iColor)
+{
+	return (int)(iColor & 0xffu);
+}
+
+static inline int xuiSliderCommonDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
+{
+	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (xuiSliderCommonColorAlpha(iColor) == 0) ) {
+		return XUI_OK;
+	}
+	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
 }
 
 static inline void xuiSliderCommonNormalizeRange(float* pMin, float* pMax)
@@ -72,7 +191,7 @@ static inline float xuiSliderCommonRate(float fMin, float fMax, float fValue)
 	return (float)fRate;
 }
 
-static inline float xuiSliderCommonStep(float fMin, float fMax,
+static XUI_NOINLINE float xuiSliderCommonStep(float fMin, float fMax,
 	float fConfigured, double fFraction)
 {
 	double fRange;
@@ -83,7 +202,8 @@ static inline float xuiSliderCommonStep(float fMin, float fMax,
 	fStep = (fRange > 0.0) ? (fRange * fFraction) : 1.0;
 	if ( (fRange >= 1.0) && (fStep < 1.0) ) fStep = 1.0;
 	if ( fStep > (double)FLT_MAX ) fStep = (double)FLT_MAX;
-	return (fStep > 0.0) ? (float)fStep : 1.0f;
+	/* A percentage of a nonempty subnormal range can round to zero. */
+	return (float)fStep > 0.0f ? (float)fStep : nextafterf(0.0f, 1.0f);
 }
 
 static inline float xuiSliderCommonValueWithDelta(float fValue, float fMin,
@@ -96,6 +216,42 @@ static inline float xuiSliderCommonValueWithDelta(float fValue, float fMin,
 	if ( fResult <= (double)fMin ) return fMin;
 	if ( fResult >= (double)fMax ) return fMax;
 	return (float)fResult;
+}
+
+/* Discrete inputs must make progress even when one step rounds back to the
+ * current float. Continuous scroll offsets retain their normal rounding. */
+static XUI_NOINLINE float xuiSliderCommonStepValue(float fValue, float fMin,
+	float fMax, double fDelta)
+{
+	float fNext = xuiSliderCommonValueWithDelta(fValue, fMin, fMax, fDelta);
+	if ( fNext != fValue ) return fNext;
+	if ( fDelta > 0 && fValue < fMax ) return nextafterf(fValue, fMax);
+	if ( fDelta < 0 && fValue > fMin ) return nextafterf(fValue, fMin);
+	return fValue;
+}
+
+/* Range sliders clamp the result again to the active thumb's interval. */
+static inline bool xuiSliderCommonKeyValue(int key, float min, float max, float step, float page, float* value)
+{
+	switch ( key ) {
+	case XUI_KEY_HOME: *value = min; return true;
+	case XUI_KEY_END: *value = max; return true;
+	case XUI_KEY_PAGE_DOWN:
+	case XUI_KEY_PAGE_UP:
+		step = xuiSliderCommonStep(min, max, page, 0.10);
+		break;
+	case XUI_KEY_LEFT:
+	case XUI_KEY_DOWN:
+	case XUI_KEY_RIGHT:
+	case XUI_KEY_UP:
+		step = xuiSliderCommonStep(min, max, step, 0.01);
+		break;
+	default:
+		return false;
+	}
+	if ( key == XUI_KEY_LEFT || key == XUI_KEY_DOWN || key == XUI_KEY_PAGE_DOWN ) step = -step;
+	*value = xuiSliderCommonStepValue(*value, min, max, step);
+	return true;
 }
 
 static inline float xuiSliderCommonEffectiveKnobSize(xui_rect_t tContent, float fKnobSize)
@@ -170,12 +326,31 @@ static inline xui_slider_common_rect_t xuiSliderCommonKnobRect(
 	return tRect;
 }
 
-static inline int xuiSliderCommonRectContains(xui_slider_common_rect_t tRect,
-	float fX, float fY)
+static inline int xuiSliderCommonRectContains(xui_rect_t tRect, float fX, float fY)
 {
-	return (tRect.fW > 0.0f) && (tRect.fH > 0.0f) &&
-	       (fX >= tRect.fX) && (fY >= tRect.fY) &&
-	       (fX < tRect.fX + tRect.fW) && (fY < tRect.fY + tRect.fH);
+	return (tRect.fW > 0.0f) &&
+	       (tRect.fH > 0.0f) &&
+	       (fX >= tRect.fX) &&
+	       (fY >= tRect.fY) &&
+	       (fX < (tRect.fX + tRect.fW)) &&
+	       (fY < (tRect.fY + tRect.fH));
+}
+
+static inline int xuiSliderCommonPointerInside(xui_widget pWidget, const xui_event_t* pEvent)
+{
+	xui_rect_t tWorld;
+	xui_rect_t tContent;
+	float fLocalX;
+	float fLocalY;
+
+	if ( (pWidget == NULL) || (pEvent == NULL) ) {
+		return 0;
+	}
+	tWorld = xuiWidgetGetWorldRect(pWidget);
+	tContent = xuiWidgetGetContentRect(pWidget);
+	fLocalX = (float)((double)pEvent->fX - tWorld.fX);
+	fLocalY = (float)((double)pEvent->fY - tWorld.fY);
+	return xuiSliderCommonRectContains(tContent, fLocalX, fLocalY);
 }
 
 static inline xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_t tRect)
@@ -184,21 +359,26 @@ static inline xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_t tRec
 		tRect.fW, tRect.fH);
 }
 
-static inline float xuiSliderCommonValueFromPoint(float fCurrent, float fMin,
-	float fMax, int iOrientation, xui_slider_common_rect_t tTrack,
-	float fLocalX, float fLocalY)
+static inline float xuiSliderCommonDragValue(xui_widget pWidget, const xui_event_t* pEvent,
+	xui_slider_metrics_t sizes, int iOrientation, float fOffset, float fCurrent, float fMin, float fMax)
 {
+	xui_slider_common_rect_t tTrack = xuiSliderCommonTrackRect(xuiWidgetGetContentRect(pWidget),
+		sizes.fTrackSize, sizes.fKnobSize, iOrientation);
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
 	float fRate;
 	double fValue;
-
 	if ( iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		if ( tTrack.fW <= 0.0f ) return fCurrent;
-		fRate = (fLocalX - tTrack.fX) / tTrack.fW;
+		if ( tTrack.fW <= 0 ) return fCurrent;
+		float x = (float)((double)pEvent->fX - tWorld.fX) - fOffset;
+		fRate = (x - tTrack.fX) / tTrack.fW;
 	} else {
-		if ( tTrack.fH <= 0.0f ) return fCurrent;
-		fRate = 1.0f - ((fLocalY - tTrack.fY) / tTrack.fH);
+		if ( tTrack.fH <= 0 ) return fCurrent;
+		float y = (float)((double)pEvent->fY - tWorld.fY) - fOffset;
+		fRate = 1.0f - ((y - tTrack.fY) / tTrack.fH);
 	}
-	fRate = xuiSliderCommonClamp(fRate, 0.0f, 1.0f);
+	/* Adding the full span to a much larger negative minimum can lose the maximum. */
+	if ( fRate <= 0.0f ) return fMin;
+	if ( fRate >= 1.0f ) return fMax;
 	fValue = (double)fMin + ((double)fMax - (double)fMin) * (double)fRate;
 	if ( fValue <= (double)fMin ) return fMin;
 	if ( fValue >= (double)fMax ) return fMax;

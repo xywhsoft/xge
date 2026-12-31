@@ -760,6 +760,10 @@ int main(void)
 		XUI_ACCESSIBLE_ACTION_INCREMENT, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiScrollBarGetValue(pBar) == FLT_MAX,
 		"accessible increment saturates at wide range maximum");
+	XUI_TEST_CHECK(xuiScrollBarSetRange(pBar, -16777224.0f, -16777216.0f, 0) == XUI_OK &&
+		xuiScrollBarSetSteps(pBar, 0.25f, 1) == XUI_OK &&
+		xuiWidgetPerformAccessibleAction(pBar, 1, XUI_ACCESSIBLE_ACTION_DECREMENT, NULL) == XUI_OK &&
+		xuiScrollBarGetValue(pBar) == -16777218.0f, "small decrement reaches the next representable value");
 	iRet = xuiScrollBarSetRange(pBar, FLT_MAX, FLT_MAX, 0.0f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "normalize maximum equal range");
 	iRet = xuiScrollBarGetRange(pBar, &fMin, &fMax, &fPage);

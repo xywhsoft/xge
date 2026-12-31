@@ -1,7 +1,5 @@
 #include "xui_test_recorder.h"
 #include "xui_control_pixel_test.h"
-#include "../src/xui/controls/xui_slider.c"
-#include "../src/xui/controls/xui_range_slider.c"
 #include "../src/xui/controls/xui_scrollbar.c"
 #include "../src/xui/controls/xui_virtual_joystick.c"
 #include "../src/xui/controls/xui_toolbar.c"
@@ -176,7 +174,15 @@ static void chrome_sliders(pixel_fixture_t* f)
 	chrome_key(f, slider, "slider.knob.disabled_color", XUI_COLOR_RGBA(232, 237, 244, 255), disabled);
 	chrome_key(f, range, "rangeslider.knob.disabled_color", XUI_COLOR_RGBA(232, 237, 244, 255), disabled);
 	chrome_key(f, joystick, "virtual_joystick.knob.border_color", XUI_COLOR_RGBA(255, 255, 255, 170), disabled);
-	chrome_key(f, slider, "slider.knob.color", __xuiSliderGetData(slider)->iKnobColor, 0);
+	uint32_t knob, fill;
+	PIXEL_CHECK(xuiSliderGetColors(slider, NULL, &fill, &knob, NULL, NULL) == XUI_OK);
+	chrome_key(f, slider, "slider.knob.color", knob, 0);
+	PIXEL_CHECK(xuiSliderSetValue(slider, 0.5f) == XUI_OK);
+	chrome_key(f, slider, "slider.fill.color", fill, 0);
+	chrome_inline(slider, "slider.fill.active_color", 0x336699ffu);
+	chrome_expect(f, slider, XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_HOVER, 0x336699ffu);
+	chrome_inline(range, "rangeslider.fill.hover_color", 0x669933ffu);
+	chrome_expect(f, range, XUI_WIDGET_STATE_HOVER, 0x669933ffu);
 	chrome_inline(slider, "slider.disabled.color", 0);
 	chrome_paint(f, slider, disabled);
 	PIXEL_CHECK(chrome_count(72) == 0);

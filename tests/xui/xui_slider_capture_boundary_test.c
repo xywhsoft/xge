@@ -1,6 +1,8 @@
 #include "xui.h"
 #include "xui_test_recorder.h"
 
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 
 #define XUI_TEST_OK(call) \
@@ -117,6 +119,93 @@ static int __xuiNonMouseCaptureCase(xui_context pContext, xui_widget pSlider, in
 	return !bPass;
 }
 
+/* The input step is smaller than one float spacing at this magnitude. */
+static int __xuiSliderPrecision(xui_context pContext, xui_widget w, int bRange)
+{
+	const float base = 16777216.0f;
+	if ( bRange ) {
+		XUI_TEST_OK(xuiRangeSliderSetRange(w, base, base + 8));
+		XUI_TEST_OK(xuiRangeSliderSetValues(w, base, base + 8));
+		XUI_TEST_OK(xuiRangeSliderSetStep(w, 0.25f, 1));
+		XUI_TEST_OK(xuiWidgetPerformAccessibleAction(w, 2, XUI_ACCESSIBLE_ACTION_FOCUS, NULL));
+	} else {
+		XUI_TEST_OK(xuiSliderSetRange(w, base, base + 8));
+		XUI_TEST_OK(xuiSliderSetValue(w, base));
+		XUI_TEST_OK(xuiSliderSetStep(w, 0.25f, 1));
+		XUI_TEST_OK(xuiSetFocusWidget(pContext, w));
+	}
+	int before = bRange ? xuiRangeSliderGetChangeCount(w) : xuiSliderGetChangeCount(w);
+	XUI_TEST_OK(xuiInputKeyDown(pContext, XUI_KEY_RIGHT, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	float key = __xuiCaptureValue(w, bRange);
+	XUI_TEST_OK(xuiInputPointerWheel(pContext, 80, bRange ? 85 : 35, 0, 1, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	float wheel = __xuiCaptureValue(w, bRange);
+	XUI_TEST_OK(xuiWidgetPerformAccessibleAction(w, bRange ? 2 : 0, XUI_ACCESSIBLE_ACTION_DECREMENT, NULL));
+	float accessible = __xuiCaptureValue(w, bRange);
+	XUI_TEST_OK(xuiInputKeyDown(pContext, XUI_KEY_PAGE_DOWN, 0));
+	XUI_TEST_OK(xuiInputKeyDown(pContext, XUI_KEY_LEFT, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	int changes = (bRange ? xuiRangeSliderGetChangeCount(w) : xuiSliderGetChangeCount(w)) - before;
+	printf("range=%d precision offsets: %g %g %g, changes=%d\n", bRange, key-base, wheel-base, accessible-base, changes);
+	return key != base + 2 || wheel != base + 4 || accessible != base + 2 ||
+		__xuiCaptureValue(w, bRange) != base || changes != 4 || (bRange && xuiRangeSliderGetEnd(w) != base + 8);
+}
+
+static int __xuiSliderEndpoints(xui_context pContext, xui_widget pSlider, xui_widget pRange)
+{
+	xui_accessible_node_t node = {.iSize = sizeof(node)};
+	XUI_TEST_OK(xuiSliderSetRange(pSlider, -FLT_MAX, 7));
+	XUI_TEST_OK(xuiSliderSetValue(pSlider, -FLT_MAX));
+	XUI_TEST_OK(xuiInputPointerDown(pContext, 215, 35, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+	XUI_TEST_OK(xuiInputPointerUp(pContext, 215, 35, XUI_POINTER_BUTTON_LEFT, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	XUI_TEST_OK(xuiRangeSliderSetRange(pRange, -FLT_MAX, 7));
+	XUI_TEST_OK(xuiRangeSliderSetValues(pRange, -FLT_MAX, 0));
+	XUI_TEST_OK(xuiWidgetGetAccessibleNode(pRange, 2, &node));
+	XUI_TEST_OK(xuiWidgetPerformAccessibleAction(pRange, node.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL));
+	XUI_TEST_OK(xuiInputKeyDown(pContext, XUI_KEY_END, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	printf("asymmetric maxima: %g %g %g\n", xuiSliderGetValue(pSlider), node.tRange.fMax, xuiRangeSliderGetEnd(pRange));
+	int failed = xuiSliderGetValue(pSlider) != 7 || node.tRange.fMax != 7 || xuiRangeSliderGetEnd(pRange) != 7;
+	XUI_TEST_OK(xuiRangeSliderSetRange(pRange, -7, FLT_MAX));
+	XUI_TEST_OK(xuiRangeSliderSetValues(pRange, 0, FLT_MAX));
+	XUI_TEST_OK(xuiWidgetGetAccessibleNode(pRange, 1, &node));
+	XUI_TEST_OK(xuiWidgetPerformAccessibleAction(pRange, node.iId, XUI_ACCESSIBLE_ACTION_FOCUS, NULL));
+	XUI_TEST_OK(xuiInputKeyDown(pContext, XUI_KEY_HOME, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+	failed |= node.tRange.fMin != -7 || xuiRangeSliderGetStart(pRange) != -7;
+	float tiny = nextafterf(0, 1);
+	XUI_TEST_OK(xuiSliderSetRange(pSlider, 0, tiny));
+	XUI_TEST_OK(xuiSliderSetValue(pSlider, 0));
+	XUI_TEST_OK(xuiSliderSetStep(pSlider, 0, 0));
+	XUI_TEST_OK(xuiWidgetPerformAccessibleAction(pSlider, 0, XUI_ACCESSIBLE_ACTION_INCREMENT, NULL));
+	return failed || xuiSliderGetValue(pSlider) != tiny;
+}
+
+static int __xuiRangeTrackSides(xui_context pContext, xui_widget w)
+{
+	XUI_TEST_OK(xuiRangeSliderSetRange(w, 0, 100));
+	for ( int vertical = 0; vertical <= 1; ++vertical ) {
+		XUI_TEST_OK(xuiRangeSliderSetOrientation(w, vertical ? XUI_ORIENTATION_VERTICAL : XUI_ORIENTATION_HORIZONTAL));
+		XUI_TEST_OK(xuiWidgetSetRect(w, vertical ? (xui_rect_t){20, 60, 30, 98} : (xui_rect_t){20, 70, 200, 30}));
+		for ( int end = 0; end <= 1; ++end ) {
+			int x = vertical ? 35 : (end ? 215 : 25);
+			int y = vertical ? (end ? 63 : 155) : 85;
+			XUI_TEST_OK(xuiRangeSliderSetValues(w, 50, 50));
+			XUI_TEST_OK(xuiInputPointerDown(pContext, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+			XUI_TEST_OK(xuiInputPointerUp(pContext, x, y, XUI_POINTER_BUTTON_LEFT, 0));
+			XUI_TEST_OK(xuiDispatchPendingEvents(pContext));
+			if ( xuiRangeSliderGetStart(w) != (end ? 50 : 0) || xuiRangeSliderGetEnd(w) != (end ? 100 : 50) ||
+			     xuiRangeSliderGetActiveThumb(w) != (end ? XUI_RANGE_SLIDER_THUMB_END : XUI_RANGE_SLIDER_THUMB_START) ) {
+				printf("overlap track failed: vertical=%d end=%d\n", vertical, end);
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 static int __xuiCaptureRun(xui_context pContext, xui_test_hooks hooks)
 {
 	xui_widget pRoot = NULL;
@@ -163,6 +252,10 @@ static int __xuiCaptureRun(xui_context pContext, xui_test_hooks hooks)
 	}
 	printf("Slider and RangeSlider: %d cache updates in 128 unchanged frames\n", iWarmCacheUpdates);
 	iFailed |= iWarmCacheUpdates != 0;
+	iFailed |= __xuiSliderPrecision(pContext, pSlider, 0);
+	iFailed |= __xuiSliderPrecision(pContext, pRange, 1);
+	iFailed |= __xuiSliderEndpoints(pContext, pSlider, pRange);
+	iFailed |= __xuiRangeTrackSides(pContext, pRange);
 	return iFailed;
 }
 

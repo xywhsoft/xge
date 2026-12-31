@@ -28,15 +28,7 @@ typedef struct xui_range_slider_data_t {
 	float fMaxInterval;
 	float fTrackSize;
 	float fKnobSize;
-	uint32_t iTrackColor;
-	uint32_t iFillColor;
-	uint32_t iFillHoverColor;
-	uint32_t iFillActiveColor;
-	uint32_t iKnobColor;
-	uint32_t iDisabledKnobColor;
-	uint32_t iKnobBorderColor;
-	uint32_t iFocusColor;
-	uint32_t iDisabledColor;
+	xui_slider_colors_t tColors;
 	int iOrientation;
 	int bPointerActive;
 	uint64_t iActivePointerId;
@@ -86,26 +78,6 @@ static int __xuiRangeSliderOrientationValid(int iOrientation)
 	return (iOrientation == XUI_ORIENTATION_HORIZONTAL) || (iOrientation == XUI_ORIENTATION_VERTICAL);
 }
 
-static float __xuiRangeSliderClampFloat(float fValue, float fMin, float fMax)
-{
-	return xuiSliderCommonClamp(fValue, fMin, fMax);
-}
-
-static float __xuiRangeSliderAbsFloat(float fValue)
-{
-	return xuiSliderCommonAbs(fValue);
-}
-
-static float __xuiRangeSliderMaxFloat(float fA, float fB)
-{
-	return xuiSliderCommonMax(fA, fB);
-}
-
-static void __xuiRangeSliderNormalizeRange(float* pMin, float* pMax)
-{
-	xuiSliderCommonNormalizeRange(pMin, pMax);
-}
-
 static double __xuiRangeSliderEffectiveMinInterval(float fMinInterval, float fMin, float fMax)
 {
 	double fRange;
@@ -129,37 +101,6 @@ static double __xuiRangeSliderEffectiveMaxInterval(float fMaxInterval, float fMi
 	if ( (double)fMaxInterval < fMinEffective ) return fMinEffective;
 	if ( (double)fMaxInterval > fRange ) return fRange;
 	return (double)fMaxInterval;
-}
-
-static uint32_t __xuiRangeSliderColorWithAlpha(uint32_t iColor, uint32_t iAlpha)
-{
-	if ( (iColor & 0xffu) == 0u ) return iColor;
-	return (iColor & 0xffffff00u) | (iAlpha & 0xffu);
-}
-
-static int __xuiRangeSliderColorAlpha(uint32_t iColor)
-{
-	return (int)(iColor & 0xffu);
-}
-
-static uint32_t __xuiRangeSliderLighten(uint32_t iColor, int iAmount)
-{
-	int iR;
-	int iG;
-	int iB;
-	uint32_t iA;
-
-	iR = (int)((iColor >> 24) & 0xffu) + iAmount;
-	iG = (int)((iColor >> 16) & 0xffu) + iAmount;
-	iB = (int)((iColor >> 8) & 0xffu) + iAmount;
-	iA = iColor & 0xffu;
-	if ( iR < 0 ) iR = 0;
-	if ( iR > 255 ) iR = 255;
-	if ( iG < 0 ) iG = 0;
-	if ( iG > 255 ) iG = 255;
-	if ( iB < 0 ) iB = 0;
-	if ( iB > 255 ) iB = 255;
-	return XUI_COLOR_RGBA(iR, iG, iB, iA);
 }
 
 static float __xuiRangeSliderRateFromValue(const xui_range_slider_data_t* pData, float fValue)
@@ -216,39 +157,9 @@ static int __xuiRangeSliderPointerMatches(const xui_range_slider_data_t* pData,
 	       pData->iActivePointerType == pEvent->iPointerType;
 }
 
-static int __xuiRangeSliderStyleFloat(xui_widget pWidget, const char* sName, float* pValue)
+static inline xui_slider_metrics_t __xuiRangeSliderMetrics(xui_widget pWidget, const xui_range_slider_data_t* pData)
 {
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, sName, &tProperty);
-	if ( (iRet == XUI_OK) && (tProperty.tValue.iType == XUI_STYLE_VALUE_FLOAT) &&
-	     xuiSliderCommonMetricValid(tProperty.tValue.fFloat, 0.0f) ) {
-		*pValue = tProperty.tValue.fFloat;
-		return 1;
-	}
-	return 0;
-}
-
-static void __xuiRangeSliderResolve(xui_widget pWidget, const xui_range_slider_data_t* pData, xui_range_slider_data_t* pResolved)
-{
-	*pResolved = *pData;
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.track.color", &pResolved->iTrackColor);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.fill.color", &pResolved->iFillColor);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.fill.hover_color", &pResolved->iFillHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.fill.active_color", &pResolved->iFillActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.knob.color", &pResolved->iKnobColor);
-	pResolved->iDisabledKnobColor = XUI_COLOR_RGBA(232, 237, 244, 255);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.knob.disabled_color", &pResolved->iDisabledKnobColor);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.knob.border_color", &pResolved->iKnobBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.focus.color", &pResolved->iFocusColor);
-	(void)xuiInternalStyleColor(pWidget, "rangeslider.disabled.color", &pResolved->iDisabledColor);
-	(void)__xuiRangeSliderStyleFloat(pWidget, "rangeslider.track.size", &pResolved->fTrackSize);
-	(void)__xuiRangeSliderStyleFloat(pWidget, "rangeslider.knob.size", &pResolved->fKnobSize);
-	if ( pResolved->fTrackSize <= 0.0f ) pResolved->fTrackSize = 4.0f;
-	if ( pResolved->fKnobSize <= 0.0f ) pResolved->fKnobSize = 14.0f;
+	return xuiSliderCommonMetrics(pWidget, true, pData->fTrackSize, pData->fKnobSize);
 }
 
 static uint32_t __xuiRangeSliderBaseState(xui_widget pWidget, const xui_range_slider_data_t* pData)
@@ -289,16 +200,6 @@ static int __xuiRangeSliderSyncState(xui_widget pWidget, xui_range_slider_data_t
 	return xuiWidgetSetStateId(pWidget, __xuiRangeSliderStateId(pWidget, pData));
 }
 
-static int __xuiRangeSliderRectContains(xui_rect_t tRect, float fX, float fY)
-{
-	return (tRect.fW > 0.0f) &&
-	       (tRect.fH > 0.0f) &&
-	       (fX >= tRect.fX) &&
-	       (fY >= tRect.fY) &&
-	       (fX < (tRect.fX + tRect.fW)) &&
-	       (fY < (tRect.fY + tRect.fH));
-}
-
 typedef struct xui_range_slider_geometry_t {
 	xui_slider_common_rect_t tTrack;
 	xui_slider_common_rect_t tFill;
@@ -306,102 +207,56 @@ typedef struct xui_range_slider_geometry_t {
 	xui_slider_common_rect_t tEndKnob;
 } xui_range_slider_geometry_t;
 
-static xui_slider_common_rect_t __xuiRangeSliderFillRect(
-	const xui_range_slider_data_t* pData, xui_slider_common_rect_t tTrack)
-{
-	xui_slider_common_rect_t tFill;
-	float fStartRate;
-	float fEndRate;
-	float fA;
-	float fB;
-
-	tFill = tTrack;
-	fStartRate = __xuiRangeSliderRateFromValue(pData, pData->fStart);
-	fEndRate = __xuiRangeSliderRateFromValue(pData, pData->fEnd);
-	if ( fEndRate < fStartRate ) {
-		fA = fEndRate;
-		fB = fStartRate;
-	} else {
-		fA = fStartRate;
-		fB = fEndRate;
-	}
-	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		tFill.fX = tTrack.fX + tTrack.fW * fA;
-		tFill.fW = tTrack.fW * (fB - fA);
-	} else {
-		tFill.fY = tTrack.fY + tTrack.fH * (1.0f - fB);
-		tFill.fH = tTrack.fH * (fB - fA);
-	}
-	return tFill;
-}
-
 static void __xuiRangeSliderComputeGeometry(xui_widget pWidget,
-	const xui_range_slider_data_t* pResolved,
+	const xui_range_slider_data_t* pData,
 	xui_range_slider_geometry_t* pGeometry)
 {
-	xui_rect_t tContent;
-
-	memset(pGeometry, 0, sizeof(*pGeometry));
-	tContent = xuiWidgetGetContentRect(pWidget);
-	pGeometry->tTrack = xuiSliderCommonTrackRect(tContent,
-		pResolved->fTrackSize, pResolved->fKnobSize, pResolved->iOrientation);
-	pGeometry->tFill = __xuiRangeSliderFillRect(pResolved, pGeometry->tTrack);
-	pGeometry->tStartKnob = xuiSliderCommonKnobRect(tContent,
-		pGeometry->tTrack, pResolved->fKnobSize, pResolved->iOrientation,
-		__xuiRangeSliderRateFromValue(pResolved, pResolved->fStart));
-	pGeometry->tEndKnob = xuiSliderCommonKnobRect(tContent,
-		pGeometry->tTrack, pResolved->fKnobSize, pResolved->iOrientation,
-		__xuiRangeSliderRateFromValue(pResolved, pResolved->fEnd));
+	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
+	xui_slider_metrics_t sizes = __xuiRangeSliderMetrics(pWidget, pData);
+	int iOrientation = pData->iOrientation;
+	xui_slider_common_rect_t tTrack = xuiSliderCommonTrackRect(tContent,
+		sizes.fTrackSize, sizes.fKnobSize, iOrientation);
+	pGeometry->tTrack = tTrack;
+	pGeometry->tFill = tTrack;
+	float fStart = __xuiRangeSliderRateFromValue(pData, pData->fStart);
+	float fEnd = __xuiRangeSliderRateFromValue(pData, pData->fEnd);
+	if ( iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
+		pGeometry->tFill.fX += tTrack.fW * fStart;
+		pGeometry->tFill.fW = tTrack.fW * (fEnd - fStart);
+	} else {
+		pGeometry->tFill.fY += tTrack.fH * (1.0f - fEnd);
+		pGeometry->tFill.fH = tTrack.fH * (fEnd - fStart);
+	}
+	pGeometry->tStartKnob = xuiSliderCommonKnobRect(tContent, tTrack, sizes.fKnobSize, iOrientation, fStart);
+	pGeometry->tEndKnob = xuiSliderCommonKnobRect(tContent, tTrack, sizes.fKnobSize, iOrientation, fEnd);
 }
 
 static int __xuiRangeSliderNearestThumb(
 	const xui_range_slider_data_t* pData,
 	const xui_range_slider_geometry_t* pGeometry, float fLocalX, float fLocalY)
 {
-	float fStartCenter;
-	float fEndCenter;
-	float fDistanceStart;
-	float fDistanceEnd;
-	int bStartHit;
-	int bEndHit;
-
-	if ( (pData == NULL) || (pGeometry == NULL) ) {
-		return XUI_RANGE_SLIDER_THUMB_NONE;
-	}
-	bStartHit = __xuiRangeSliderRectContains(xuiSliderCommonOutputRect(pGeometry->tStartKnob),
-		fLocalX, fLocalY);
-	bEndHit = __xuiRangeSliderRectContains(xuiSliderCommonOutputRect(pGeometry->tEndKnob),
-		fLocalX, fLocalY);
+	xui_slider_common_rect_t start = pGeometry->tStartKnob;
+	xui_slider_common_rect_t end = pGeometry->tEndKnob;
+	int bStartHit = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(start), fLocalX, fLocalY);
+	int bEndHit = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(end), fLocalX, fLocalY);
 	if ( bStartHit && bEndHit ) {
 		return pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START ?
 			XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END;
 	}
 	if ( bStartHit ) return XUI_RANGE_SLIDER_THUMB_START;
 	if ( bEndHit ) return XUI_RANGE_SLIDER_THUMB_END;
-	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		fStartCenter = pGeometry->tStartKnob.fX +
-			pGeometry->tStartKnob.fW * 0.5f;
-		fEndCenter = pGeometry->tEndKnob.fX +
-			pGeometry->tEndKnob.fW * 0.5f;
-		fDistanceStart = __xuiRangeSliderAbsFloat(fLocalX - fStartCenter);
-		fDistanceEnd = __xuiRangeSliderAbsFloat(fLocalX - fEndCenter);
-	} else {
-		fStartCenter = pGeometry->tStartKnob.fY +
-			pGeometry->tStartKnob.fH * 0.5f;
-		fEndCenter = pGeometry->tEndKnob.fY +
-			pGeometry->tEndKnob.fH * 0.5f;
-		fDistanceStart = __xuiRangeSliderAbsFloat(fLocalY - fStartCenter);
-		fDistanceEnd = __xuiRangeSliderAbsFloat(fLocalY - fEndCenter);
-	}
-	return (fDistanceStart <= fDistanceEnd) ?
-		XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END;
+	/* Off the knobs, split the track at their midpoint. This also lets a
+	 * collapsed interval expand on either side instead of always grabbing Start. */
+	int bEnd = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ?
+		fLocalX > (start.fX + end.fX + start.fW) * 0.5f :
+		fLocalY < (start.fY + end.fY + start.fH) * 0.5f;
+	return bEnd ? XUI_RANGE_SLIDER_THUMB_END : XUI_RANGE_SLIDER_THUMB_START;
 }
 
 static int __xuiRangeSliderGrabInfo(xui_widget pWidget,
 	const xui_range_slider_data_t* pData, const xui_event_t* pEvent,
 	float* pOffset, int* pKnobHit)
 {
-	xui_range_slider_data_t tResolved;
 	xui_range_slider_geometry_t tGeometry;
 	xui_slider_common_rect_t tKnob;
 	xui_rect_t tWorld;
@@ -409,16 +264,15 @@ static int __xuiRangeSliderGrabInfo(xui_widget pWidget,
 	float fLocalY;
 	int iThumb;
 
-	__xuiRangeSliderResolve(pWidget, pData, &tResolved);
-	__xuiRangeSliderComputeGeometry(pWidget, &tResolved, &tGeometry);
+	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
 	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fLocalX = pEvent->fX - tWorld.fX;
-	fLocalY = pEvent->fY - tWorld.fY;
+	fLocalX = (float)((double)pEvent->fX - tWorld.fX);
+	fLocalY = (float)((double)pEvent->fY - tWorld.fY);
 	iThumb = __xuiRangeSliderNearestThumb(pData, &tGeometry, fLocalX, fLocalY);
 	tKnob = iThumb == XUI_RANGE_SLIDER_THUMB_START ?
 		tGeometry.tStartKnob : tGeometry.tEndKnob;
 	*pOffset = 0.0f;
-	*pKnobHit = __xuiRangeSliderRectContains(xuiSliderCommonOutputRect(tKnob), fLocalX, fLocalY);
+	*pKnobHit = xuiSliderCommonRectContains(xuiSliderCommonOutputRect(tKnob), fLocalX, fLocalY);
 	if ( *pKnobHit ) {
 		*pOffset = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ?
 			fLocalX - (tKnob.fX + tKnob.fW * 0.5f) :
@@ -457,8 +311,8 @@ static void __xuiRangeSliderNormalizeValues(float* pStart, float* pEnd, float fM
 	double fEnd;
 	float fSwap;
 
-	*pStart = __xuiRangeSliderClampFloat(*pStart, fMin, fMax);
-	*pEnd = __xuiRangeSliderClampFloat(*pEnd, fMin, fMax);
+	*pStart = xuiSliderCommonClamp(*pStart, fMin, fMax);
+	*pEnd = xuiSliderCommonClamp(*pEnd, fMin, fMax);
 	if ( *pEnd < *pStart ) {
 		fSwap = *pStart;
 		*pStart = *pEnd;
@@ -539,69 +393,49 @@ static int __xuiRangeSliderSetValuesInternal(xui_widget pWidget, xui_range_slide
 	return XUI_OK;
 }
 
+static void __xuiRangeSliderThumbBounds(const xui_range_slider_data_t* pData,
+	int iThumb, double* pMin, double* pMax)
+{
+	double fSpan = (double)pData->fMax - pData->fMin;
+	double fGap = pData->fMinInterval;
+	double fLimit = pData->fMaxInterval;
+	/* Use the actual endpoints when no maximum interval constrains the thumb. */
+	int bLimited = fLimit > 0 && fLimit < fSpan;
+	if ( fGap >= fSpan ) {
+		*pMin = *pMax = iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fMin : pData->fMax;
+	} else if ( iThumb == XUI_RANGE_SLIDER_THUMB_START ) {
+		*pMin = bLimited ? fmax(pData->fMin, pData->fEnd - fLimit) : pData->fMin;
+		*pMax = fmax(*pMin, pData->fEnd - fGap);
+	} else {
+		*pMax = bLimited ? fmin(pData->fMax, pData->fStart + fLimit) : pData->fMax;
+		*pMin = fmin(*pMax, pData->fStart + fGap);
+	}
+}
+
 static int __xuiRangeSliderSetThumbValueInternal(xui_widget pWidget, xui_range_slider_data_t* pData, int iThumb, float fValue, int bNotify)
 {
-	float fStart;
-	float fEnd;
-	double fMaxInterval;
-	double fMinInterval;
-	double fLower;
-	double fUpper;
-
-	if ( (pWidget == NULL) || (pData == NULL) || !isfinite(fValue) ) {
+	double fLower, fUpper;
+	if ( !pWidget || !pData || !isfinite(fValue) ||
+	     (iThumb != XUI_RANGE_SLIDER_THUMB_START && iThumb != XUI_RANGE_SLIDER_THUMB_END) )
 		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	fStart = pData->fStart;
-	fEnd = pData->fEnd;
-	fMinInterval = __xuiRangeSliderEffectiveMinInterval(pData->fMinInterval, pData->fMin, pData->fMax);
-	fMaxInterval = __xuiRangeSliderEffectiveMaxInterval(pData->fMaxInterval, pData->fMinInterval, pData->fMin, pData->fMax);
-	if ( iThumb == XUI_RANGE_SLIDER_THUMB_START ) {
-		fLower = fmax((double)pData->fMin, (double)fEnd - fMaxInterval);
-		fUpper = (double)fEnd - fMinInterval;
-		if ( fUpper < fLower ) fUpper = fLower;
-		fStart = __xuiRangeSliderClampFloat(fValue, (float)fLower, (float)fUpper);
-	} else if ( iThumb == XUI_RANGE_SLIDER_THUMB_END ) {
-		fLower = (double)fStart + fMinInterval;
-		fUpper = fmin((double)pData->fMax, (double)fStart + fMaxInterval);
-		if ( fUpper < fLower ) fLower = fUpper;
-		fEnd = __xuiRangeSliderClampFloat(fValue, (float)fLower, (float)fUpper);
-	} else {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	return __xuiRangeSliderSetValuesInternal(pWidget, pData, fStart, fEnd, bNotify);
+	__xuiRangeSliderThumbBounds(pData, iThumb, &fLower, &fUpper);
+	fValue = xuiSliderCommonClamp(fValue, (float)fLower, (float)fUpper);
+	return __xuiRangeSliderSetValuesInternal(pWidget, pData,
+		iThumb == XUI_RANGE_SLIDER_THUMB_START ? fValue : pData->fStart,
+		iThumb == XUI_RANGE_SLIDER_THUMB_END ? fValue : pData->fEnd, bNotify);
 }
 
 static int __xuiRangeSliderDragValue(xui_widget pWidget, xui_range_slider_data_t* pData,
 	const xui_event_t* pEvent, float* pValue)
 {
-	xui_range_slider_data_t tResolved;
-	xui_slider_common_rect_t tTrack;
-	xui_rect_t tWorld;
-	float fLocalX;
-	float fLocalY;
-	float fCurrent;
-	int iPoint;
-
-	iPoint = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ? pEvent->fX : pEvent->fY;
+	int iPoint = pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ? pEvent->fX : pEvent->fY;
 	/* Reproject only axis motion; rounded knob geometry cannot recover the exact value. */
 	if ( pData->bHasDragPoint && pData->iDragPoint == iPoint ) return 0;
 	pData->bHasDragPoint = 1;
 	pData->iDragPoint = iPoint;
-	__xuiRangeSliderResolve(pWidget, pData, &tResolved);
-	tTrack = xuiSliderCommonTrackRect(xuiWidgetGetContentRect(pWidget),
-		tResolved.fTrackSize, tResolved.fKnobSize, tResolved.iOrientation);
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	fLocalX = (float)((double)pEvent->fX - tWorld.fX);
-	fLocalY = (float)((double)pEvent->fY - tWorld.fY);
-	if ( pData->iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		fLocalX -= pData->fDragOffset;
-	} else {
-		fLocalY -= pData->fDragOffset;
-	}
-	fCurrent = pData->iDragThumb == XUI_RANGE_SLIDER_THUMB_START ?
-		pData->fStart : pData->fEnd;
-	*pValue = xuiSliderCommonValueFromPoint(fCurrent, pData->fMin, pData->fMax,
-		pData->iOrientation, tTrack, fLocalX, fLocalY);
+	float fCurrent = pData->iDragThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fStart : pData->fEnd;
+	*pValue = xuiSliderCommonDragValue(pWidget, pEvent, __xuiRangeSliderMetrics(pWidget, pData),
+		pData->iOrientation, pData->fDragOffset, fCurrent, pData->fMin, pData->fMax);
 	return 1;
 }
 
@@ -635,23 +469,6 @@ static int __xuiRangeSliderCancelDrag(xui_widget pWidget, xui_range_slider_data_
 	return iRet;
 }
 
-static int __xuiRangeSliderPointerInside(xui_widget pWidget, const xui_event_t* pEvent)
-{
-	xui_rect_t tWorld;
-	xui_rect_t tContent;
-	float fLocalX;
-	float fLocalY;
-
-	if ( (pWidget == NULL) || (pEvent == NULL) ) {
-		return 0;
-	}
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	tContent = xuiWidgetGetContentRect(pWidget);
-	fLocalX = pEvent->fX - tWorld.fX;
-	fLocalY = pEvent->fY - tWorld.fY;
-	return __xuiRangeSliderRectContains(tContent, fLocalX, fLocalY);
-}
-
 static int __xuiRangeSliderPointerDown(xui_widget pWidget, xui_range_slider_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
@@ -665,7 +482,7 @@ static int __xuiRangeSliderPointerDown(xui_widget pWidget, xui_range_slider_data
 		return XUI_OK;
 	}
 	if ( !__xuiRangeSliderCanInteract(pWidget) ||
-	     !__xuiRangeSliderPointerInside(pWidget, pEvent) ) {
+	     !xuiSliderCommonPointerInside(pWidget, pEvent) ) {
 		return XUI_OK;
 	}
 	if ( pData->bPointerActive ) {
@@ -776,7 +593,6 @@ static int __xuiRangeSliderPointerUp(xui_widget pWidget, xui_range_slider_data_t
 
 static int __xuiRangeSliderWheel(xui_widget pWidget, xui_range_slider_data_t* pData, const xui_event_t* pEvent)
 {
-	xui_range_slider_data_t tResolved;
 	xui_range_slider_geometry_t tGeometry;
 	xui_rect_t tWorld;
 	float fLocalX;
@@ -788,24 +604,23 @@ static int __xuiRangeSliderWheel(xui_widget pWidget, xui_range_slider_data_t* pD
 	if ( !__xuiRangeSliderCanInteract(pWidget) ) {
 		return XUI_OK;
 	}
-	fDelta = (__xuiRangeSliderAbsFloat(pEvent->fWheelY) >= __xuiRangeSliderAbsFloat(pEvent->fWheelX)) ? pEvent->fWheelY : pEvent->fWheelX;
+	fDelta = (xuiSliderCommonAbs(pEvent->fWheelY) >= xuiSliderCommonAbs(pEvent->fWheelX)) ? pEvent->fWheelY : pEvent->fWheelX;
 	if ( !isfinite(fDelta) || fDelta == 0.0f ) {
 		return XUI_OK;
 	}
 	iThumb = pData->iActiveThumb;
 	if ( iThumb == XUI_RANGE_SLIDER_THUMB_NONE ) {
-		__xuiRangeSliderResolve(pWidget, pData, &tResolved);
-		__xuiRangeSliderComputeGeometry(pWidget, &tResolved, &tGeometry);
+		__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
 		tWorld = xuiWidgetGetWorldRect(pWidget);
-		fLocalX = pEvent->fX - tWorld.fX;
-		fLocalY = pEvent->fY - tWorld.fY;
+		fLocalX = (float)((double)pEvent->fX - tWorld.fX);
+		fLocalY = (float)((double)pEvent->fY - tWorld.fY);
 		iThumb = __xuiRangeSliderNearestThumb(pData, &tGeometry,
 			fLocalX, fLocalY);
 	}
 	iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, iThumb);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = __xuiRangeSliderSetThumbValueInternal(pWidget, pData, iThumb,
-		xuiSliderCommonValueWithDelta(
+		xuiSliderCommonStepValue(
 			iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fStart : pData->fEnd,
 			pData->fMin, pData->fMax,
 			(double)fDelta * (double)__xuiRangeSliderSmallStep(pData)), 1);
@@ -841,32 +656,9 @@ static int __xuiRangeSliderKeyDown(xui_widget pWidget, xui_range_slider_data_t* 
 		iRet = __xuiRangeSliderCancelDrag(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_HOME:
-		fValue = iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fMin : pData->fStart;
-		break;
-	case XUI_KEY_END:
-		fValue = iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fEnd : pData->fMax;
-		break;
-	case XUI_KEY_PAGE_DOWN:
-		fValue = xuiSliderCommonValueWithDelta(fValue, pData->fMin, pData->fMax,
-			-(double)__xuiRangeSliderPageStep(pData));
-		break;
-	case XUI_KEY_PAGE_UP:
-		fValue = xuiSliderCommonValueWithDelta(fValue, pData->fMin, pData->fMax,
-			(double)__xuiRangeSliderPageStep(pData));
-		break;
-	case XUI_KEY_LEFT:
-	case XUI_KEY_DOWN:
-		fValue = xuiSliderCommonValueWithDelta(fValue, pData->fMin, pData->fMax,
-			-(double)__xuiRangeSliderSmallStep(pData));
-		break;
-	case XUI_KEY_RIGHT:
-	case XUI_KEY_UP:
-		fValue = xuiSliderCommonValueWithDelta(fValue, pData->fMin, pData->fMax,
-			(double)__xuiRangeSliderSmallStep(pData));
-		break;
 	default:
-		return XUI_OK;
+		if ( !xuiSliderCommonKeyValue(pEvent->iKey, pData->fMin, pData->fMax,
+		     pData->fStep, pData->fPageStep, &fValue) ) return XUI_OK;
 	}
 	iRet = __xuiRangeSliderSetActiveThumb(pWidget, pData, iThumb);
 	if ( iRet != XUI_OK ) return iRet;
@@ -938,32 +730,10 @@ static int __xuiRangeSliderEvent(xui_widget pWidget, const xui_event_t* pEvent, 
 
 static int __xuiRangeSliderDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (__xuiRangeSliderColorAlpha(iColor) == 0) ) {
+	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (xuiSliderCommonColorAlpha(iColor) == 0) ) {
 		return XUI_OK;
 	}
 	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
-}
-
-static int __xuiRangeSliderDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (__xuiRangeSliderColorAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
-}
-
-static uint32_t __xuiRangeSliderFillForState(const xui_range_slider_data_t* pData, uint32_t iStateId)
-{
-	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0 ) {
-		return pData->iDisabledColor;
-	}
-	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) {
-		return pData->iFillActiveColor;
-	}
-	if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0 ) {
-		return pData->iFillHoverColor;
-	}
-	return pData->iFillColor;
 }
 
 static int __xuiRangeSliderDrawKnob(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iKnobColor, uint32_t iBorderColor)
@@ -972,7 +742,7 @@ static int __xuiRangeSliderDrawKnob(xui_draw_context pDraw, xui_rect_t tRect, ui
 
 	iRet = __xuiRangeSliderDrawRectFill(pDraw, tRect, iKnobColor);
 	if ( iRet == XUI_OK ) {
-		iRet = __xuiRangeSliderDrawRectStroke(pDraw, tRect, 1.0f, iBorderColor);
+		iRet = xuiSliderCommonDrawRectStroke(pDraw, tRect, 1.0f, iBorderColor);
 	}
 	return iRet;
 }
@@ -980,7 +750,6 @@ static int __xuiRangeSliderDrawKnob(xui_draw_context pDraw, xui_rect_t tRect, ui
 static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_range_slider_data_t* pData;
-	xui_range_slider_data_t tResolved;
 	xui_range_slider_geometry_t tGeometry;
 	xui_rect_t tContent;
 	xui_rect_t tFocus;
@@ -988,10 +757,6 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	xui_rect_t tFill;
 	xui_rect_t tStartKnob;
 	xui_rect_t tEndKnob;
-	uint32_t iTrackColor;
-	uint32_t iFillColor;
-	uint32_t iKnobColor;
-	uint32_t iBorderColor;
 	int iRet;
 
 	(void)pUser;
@@ -999,35 +764,31 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 	if ( (pData == NULL) || (pDraw == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiRangeSliderResolve(pWidget, pData, &tResolved);
-	__xuiRangeSliderComputeGeometry(pWidget, &tResolved, &tGeometry);
+	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
 	tTrack = xuiSliderCommonOutputRect(tGeometry.tTrack);
 	tFill = xuiSliderCommonOutputRect(tGeometry.tFill);
 	tStartKnob = xuiSliderCommonOutputRect(tGeometry.tStartKnob);
 	tEndKnob = xuiSliderCommonOutputRect(tGeometry.tEndKnob);
 	tContent = xuiWidgetGetContentRect(pWidget);
-	iTrackColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiRangeSliderColorWithAlpha(tResolved.iDisabledColor, 72) : tResolved.iTrackColor;
-	iFillColor = __xuiRangeSliderFillForState(&tResolved, iStateId);
-	iKnobColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledKnobColor : tResolved.iKnobColor;
-	iBorderColor = ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) ? __xuiRangeSliderColorWithAlpha(tResolved.iKnobBorderColor, 105) : tResolved.iKnobBorderColor;
+	xui_slider_paint_t paint = xuiSliderCommonPaint(pWidget, true, &pData->tColors, iStateId);
 	float fRadius = xuiInternalStyleRadius(pWidget, "rangeslider.track.radius", pData->fTrackRadius);
-	iRet = xuiInternalDrawBox(pDraw, tTrack, fRadius, iTrackColor, 0, 0);
+	iRet = xuiInternalDrawBox(pDraw, tTrack, fRadius, paint.iTrack, 0, 0);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = xuiInternalFillBoxPart(pDraw, tTrack, tFill, fRadius, iFillColor);
+	iRet = xuiInternalFillBoxPart(pDraw, tTrack, tFill, fRadius, paint.iFill);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iActiveThumb == XUI_RANGE_SLIDER_THUMB_START ) {
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, paint.iKnob, paint.iBorder);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, paint.iKnob, paint.iBorder);
 	} else {
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tStartKnob, paint.iKnob, paint.iBorder);
 		if ( iRet != XUI_OK ) return iRet;
-		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, iKnobColor, iBorderColor);
+		iRet = __xuiRangeSliderDrawKnob(pDraw, tEndKnob, paint.iKnob, paint.iBorder);
 	}
 	if ( iRet != XUI_OK ) return iRet;
 	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
 		tFocus = xuiInternalInsetRect(tContent, 1.0f);
-		iRet = __xuiRangeSliderDrawRectStroke(pDraw, tFocus, 1.5f, tResolved.iFocusColor);
+		iRet = xuiSliderCommonDrawRectStroke(pDraw, tFocus, 1.5f, paint.iFocus);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -1035,37 +796,10 @@ static int __xuiRangeSliderCacheRender(xui_widget pWidget, xui_draw_context pDra
 
 static int __xuiRangeSliderContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
-	xui_range_slider_data_t* pData;
-	xui_range_slider_data_t tResolved;
-	float fCross;
-	float fLong;
-
 	(void)pUser;
-	if ( pSize == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiRangeSliderGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiRangeSliderResolve(pWidget, pData, &tResolved);
-	fCross = __xuiRangeSliderMaxFloat(tResolved.fKnobSize, tResolved.fTrackSize);
-	if ( fCross < 18.0f ) fCross = 18.0f;
-	fLong = __xuiRangeSliderMaxFloat(tResolved.fKnobSize * 8.0f, 144.0f);
-	if ( fCross > XUI_LAYOUT_UNBOUNDED ) fCross = XUI_LAYOUT_UNBOUNDED;
-	if ( fLong > XUI_LAYOUT_UNBOUNDED ) fLong = XUI_LAYOUT_UNBOUNDED;
-	if ( tResolved.iOrientation == XUI_ORIENTATION_HORIZONTAL ) {
-		*pSize = (xui_vec2_t){fLong, fCross};
-	} else {
-		*pSize = (xui_vec2_t){fCross, fLong};
-	}
-	if ( (tConstraint.fX >= 0.0f) &&
-	     (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fX > tConstraint.fX) ) pSize->fX = tConstraint.fX;
-	if ( (tConstraint.fY >= 0.0f) &&
-	     (tConstraint.fY < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fY > tConstraint.fY) ) pSize->fY = tConstraint.fY;
-	return XUI_OK;
+	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
+	if ( !pData || !pSize ) return XUI_ERROR_INVALID_ARGUMENT;
+	return xuiSliderCommonMeasure(__xuiRangeSliderMetrics(pWidget, pData), pData->iOrientation, tConstraint, pSize);
 }
 
 static void __xuiRangeSliderDefaultLayout(xui_layout_t* pLayout)
@@ -1141,31 +875,10 @@ static int __xuiRangeSliderAccessibleFocus(xui_widget pWidget, uint64_t* pNodeId
 	return XUI_OK;
 }
 
-static void __xuiRangeSliderAccessibleBounds(const xui_range_slider_data_t* pData,
-	int iThumb, double* pMin, double* pMax)
-{
-	double fMinInterval;
-	double fMaxInterval;
-
-	fMinInterval = __xuiRangeSliderEffectiveMinInterval(pData->fMinInterval,
-		pData->fMin, pData->fMax);
-	fMaxInterval = __xuiRangeSliderEffectiveMaxInterval(pData->fMaxInterval,
-		pData->fMinInterval, pData->fMin, pData->fMax);
-	if ( iThumb == XUI_RANGE_SLIDER_THUMB_START ) {
-		*pMin = fmax((double)pData->fMin, (double)pData->fEnd - fMaxInterval);
-		*pMax = (double)pData->fEnd - fMinInterval;
-	} else {
-		*pMin = (double)pData->fStart + fMinInterval;
-		*pMax = fmin((double)pData->fMax, (double)pData->fStart + fMaxInterval);
-	}
-	if ( *pMax < *pMin ) *pMax = *pMin;
-}
-
 static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 	xui_accessible_node_t* pNode, void* pUser)
 {
 	xui_range_slider_data_t* pData = (xui_range_slider_data_t*)pUser;
-	xui_range_slider_data_t tResolved;
 	xui_range_slider_geometry_t tGeometry;
 	xui_rect_t tWorld;
 	xui_rect_t tVisible;
@@ -1199,8 +912,7 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 		return XUI_OK;
 	}
 	iThumb = iIndex == 1 ? XUI_RANGE_SLIDER_THUMB_START : XUI_RANGE_SLIDER_THUMB_END;
-	__xuiRangeSliderResolve(pWidget, pData, &tResolved);
-	__xuiRangeSliderComputeGeometry(pWidget, &tResolved, &tGeometry);
+	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
 	tKnob = iThumb == XUI_RANGE_SLIDER_THUMB_START ?
 		xuiSliderCommonOutputRect(tGeometry.tStartKnob) :
 		xuiSliderCommonOutputRect(tGeometry.tEndKnob);
@@ -1208,7 +920,7 @@ static int __xuiRangeSliderAccessibleGet(xui_widget pWidget, int iIndex,
 		pData->sAccessibleStartValue : pData->sAccessibleEndValue;
 	(void)snprintf(sValue, 48u, "%.9g",
 		(double)(iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fStart : pData->fEnd));
-	__xuiRangeSliderAccessibleBounds(pData, iThumb, &fMin, &fMax);
+	__xuiRangeSliderThumbBounds(pData, iThumb, &fMin, &fMax);
 	pNode->iId = __xuiRangeSliderAccessibleThumbId(iThumb);
 	pNode->iParentId = XUI_RANGE_SLIDER_ACCESSIBLE_ROOT_ID;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_SLIDER;
@@ -1266,7 +978,7 @@ static int __xuiRangeSliderAccessibleAction(xui_widget pWidget, uint64_t iNodeId
 		if ( iRet != XUI_OK ) return iRet;
 		return xuiSetFocusWidget(xuiWidgetGetContext(pWidget), pWidget);
 	}
-	__xuiRangeSliderAccessibleBounds(pData, iThumb, &fMin, &fMax);
+	__xuiRangeSliderThumbBounds(pData, iThumb, &fMin, &fMax);
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) {
 		pValue = (const xui_accessible_value_t*)pPayload;
 		if ( pValue == NULL || pValue->iSize < sizeof(*pValue) ||
@@ -1276,7 +988,7 @@ static int __xuiRangeSliderAccessibleAction(xui_widget pWidget, uint64_t iNodeId
 		if ( fValue < fMin || fValue > fMax ) return XUI_ERROR_INVALID_ARGUMENT;
 	} else if ( iAction == XUI_ACCESSIBLE_ACTION_INCREMENT ||
 	            iAction == XUI_ACCESSIBLE_ACTION_DECREMENT ) {
-		fValue = xuiSliderCommonValueWithDelta(
+		fValue = xuiSliderCommonStepValue(
 			iThumb == XUI_RANGE_SLIDER_THUMB_START ? pData->fStart : pData->fEnd,
 			pData->fMin, pData->fMax,
 			(iAction == XUI_ACCESSIBLE_ACTION_INCREMENT ? 1.0 : -1.0) *
@@ -1327,7 +1039,7 @@ static int __xuiRangeSliderInit(xui_widget pWidget, void* pTypeData, const void*
 	if ( (pDesc == NULL) || (fMin == 0.0f && fMax == 0.0f) ) {
 		fMax = 1.0f;
 	}
-	__xuiRangeSliderNormalizeRange(&fMin, &fMax);
+	xuiSliderCommonNormalizeRange(&fMin, &fMax);
 	fMinInterval = (pDesc != NULL && pDesc->fMinInterval > 0.0f) ? pDesc->fMinInterval : 0.0f;
 	fMaxInterval = (pDesc != NULL && pDesc->fMaxInterval > 0.0f) ? pDesc->fMaxInterval : 0.0f;
 	if ( (fMaxInterval > 0.0f) && (fMinInterval > fMaxInterval) ) {
@@ -1347,14 +1059,14 @@ static int __xuiRangeSliderInit(xui_widget pWidget, void* pTypeData, const void*
 	pData->fMaxInterval = fMaxInterval;
 	pData->fTrackSize = (pDesc != NULL && pDesc->fTrackSize > 0.0f) ? pDesc->fTrackSize : 4.0f;
 	pData->fKnobSize = (pDesc != NULL && pDesc->fKnobSize > 0.0f) ? pDesc->fKnobSize : 14.0f;
-	pData->iTrackColor = (pDesc != NULL && pDesc->iTrackColor != 0) ? pDesc->iTrackColor : XUI_COLOR_RGBA(229, 231, 235, 255);
-	pData->iFillColor = iFill;
-	pData->iFillHoverColor = __xuiRangeSliderLighten(iFill, 12);
-	pData->iFillActiveColor = __xuiRangeSliderLighten(iFill, -18);
-	pData->iKnobColor = (pDesc != NULL && pDesc->iKnobColor != 0) ? pDesc->iKnobColor : XUI_COLOR_RGBA(255, 255, 255, 255);
-	pData->iKnobBorderColor = (pDesc != NULL && pDesc->iKnobBorderColor != 0) ? pDesc->iKnobBorderColor : iFill;
-	pData->iFocusColor = (pDesc != NULL && pDesc->iFocusColor != 0) ? pDesc->iFocusColor : __xuiRangeSliderColorWithAlpha(iFill, 130);
-	pData->iDisabledColor = (pDesc != NULL && pDesc->iDisabledColor != 0) ? pDesc->iDisabledColor : XUI_COLOR_RGBA(172, 184, 200, 150);
+	pData->tColors.iTrackColor = (pDesc != NULL && pDesc->iTrackColor != 0) ? pDesc->iTrackColor : XUI_COLOR_RGBA(229, 231, 235, 255);
+	pData->tColors.iFillColor = iFill;
+	pData->tColors.iFillHoverColor = xuiSliderCommonLighten(iFill, 12);
+	pData->tColors.iFillActiveColor = xuiSliderCommonLighten(iFill, -18);
+	pData->tColors.iKnobColor = (pDesc != NULL && pDesc->iKnobColor != 0) ? pDesc->iKnobColor : XUI_COLOR_RGBA(255, 255, 255, 255);
+	pData->tColors.iKnobBorderColor = (pDesc != NULL && pDesc->iKnobBorderColor != 0) ? pDesc->iKnobBorderColor : iFill;
+	pData->tColors.iFocusColor = (pDesc != NULL && pDesc->iFocusColor != 0) ? pDesc->iFocusColor : xuiSliderCommonColorWithAlpha(iFill, 130);
+	pData->tColors.iDisabledColor = (pDesc != NULL && pDesc->iDisabledColor != 0) ? pDesc->iDisabledColor : XUI_COLOR_RGBA(172, 184, 200, 150);
 	pData->iOrientation = (pDesc != NULL && __xuiRangeSliderOrientationValid(pDesc->iOrientation)) ? pDesc->iOrientation : XUI_ORIENTATION_HORIZONTAL;
 	pData->iActiveThumb = XUI_RANGE_SLIDER_THUMB_START;
 	iRet = xuiWidgetSetPadding(pWidget, (xui_thickness_t){0.0f, 0.0f, 0.0f, 0.0f});
@@ -1506,7 +1218,7 @@ XUI_API int xuiRangeSliderSetRange(xui_widget pWidget, float fMin, float fMax)
 
 	pData = __xuiRangeSliderGetData(pWidget);
 	if ( pData == NULL || !isfinite(fMin) || !isfinite(fMax) ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiRangeSliderNormalizeRange(&fMin, &fMax);
+	xuiSliderCommonNormalizeRange(&fMin, &fMax);
 	if ( pData->fMin == fMin && pData->fMax == fMax ) return XUI_OK;
 	fStart = pData->fStart;
 	fEnd = pData->fEnd;
@@ -1708,18 +1420,18 @@ XUI_API int xuiRangeSliderSetColors(xui_widget pWidget, uint32_t iTrack, uint32_
 	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iTrackColor == iTrack && pData->iFillColor == iFill &&
-	     pData->iKnobColor == iKnob && pData->iFocusColor == iFocus &&
-	     pData->iDisabledColor == iDisabled ) return XUI_OK;
+	if ( pData->tColors.iTrackColor == iTrack && pData->tColors.iFillColor == iFill &&
+	     pData->tColors.iKnobColor == iKnob && pData->tColors.iFocusColor == iFocus &&
+	     pData->tColors.iDisabledColor == iDisabled ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iTrackColor = iTrack;
-	pData->iFillColor = iFill;
-	pData->iFillHoverColor = __xuiRangeSliderLighten(iFill, 12);
-	pData->iFillActiveColor = __xuiRangeSliderLighten(iFill, -18);
-	pData->iKnobColor = iKnob;
-	pData->iFocusColor = iFocus;
-	pData->iDisabledColor = iDisabled;
+	pData->tColors.iTrackColor = iTrack;
+	pData->tColors.iFillColor = iFill;
+	pData->tColors.iFillHoverColor = xuiSliderCommonLighten(iFill, 12);
+	pData->tColors.iFillActiveColor = xuiSliderCommonLighten(iFill, -18);
+	pData->tColors.iKnobColor = iKnob;
+	pData->tColors.iFocusColor = iFocus;
+	pData->tColors.iDisabledColor = iDisabled;
 	return XUI_OK;
 }
 
@@ -1727,11 +1439,11 @@ XUI_API int xuiRangeSliderGetColors(xui_widget pWidget, uint32_t* pTrack, uint32
 {
 	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pTrack != NULL ) *pTrack = pData->iTrackColor;
-	if ( pFill != NULL ) *pFill = pData->iFillColor;
-	if ( pKnob != NULL ) *pKnob = pData->iKnobColor;
-	if ( pFocus != NULL ) *pFocus = pData->iFocusColor;
-	if ( pDisabled != NULL ) *pDisabled = pData->iDisabledColor;
+	if ( pTrack != NULL ) *pTrack = pData->tColors.iTrackColor;
+	if ( pFill != NULL ) *pFill = pData->tColors.iFillColor;
+	if ( pKnob != NULL ) *pKnob = pData->tColors.iKnobColor;
+	if ( pFocus != NULL ) *pFocus = pData->tColors.iFocusColor;
+	if ( pDisabled != NULL ) *pDisabled = pData->tColors.iDisabledColor;
 	return XUI_OK;
 }
 
@@ -1740,31 +1452,29 @@ XUI_API int xuiRangeSliderSetKnobBorderColor(xui_widget pWidget, uint32_t iColor
 	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
 	int iRet;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iKnobBorderColor == iColor ) return XUI_OK;
+	if ( pData->tColors.iKnobBorderColor == iColor ) return XUI_OK;
 	iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	if ( iRet != XUI_OK ) return iRet;
-	pData->iKnobBorderColor = iColor;
+	pData->tColors.iKnobBorderColor = iColor;
 	return XUI_OK;
 }
 
 XUI_API uint32_t xuiRangeSliderGetKnobBorderColor(xui_widget pWidget)
 {
 	xui_range_slider_data_t* pData = __xuiRangeSliderGetData(pWidget);
-	return (pData != NULL) ? pData->iKnobBorderColor : 0;
+	return (pData != NULL) ? pData->tColors.iKnobBorderColor : 0;
 }
 
 static xui_rect_t __xuiRangeSliderGetComputedRect(xui_widget pWidget, int iWhich)
 {
 	xui_range_slider_data_t* pData;
-	xui_range_slider_data_t tResolved;
 	xui_range_slider_geometry_t tGeometry;
 	xui_rect_t tZero;
 
 	memset(&tZero, 0, sizeof(tZero));
 	pData = __xuiRangeSliderGetData(pWidget);
 	if ( pData == NULL ) return tZero;
-	__xuiRangeSliderResolve(pWidget, pData, &tResolved);
-	__xuiRangeSliderComputeGeometry(pWidget, &tResolved, &tGeometry);
+	__xuiRangeSliderComputeGeometry(pWidget, pData, &tGeometry);
 	if ( iWhich == 1 ) return xuiSliderCommonOutputRect(tGeometry.tTrack);
 	if ( iWhich == 2 ) return xuiSliderCommonOutputRect(tGeometry.tFill);
 	if ( iWhich == 3 ) return xuiSliderCommonOutputRect(tGeometry.tStartKnob);

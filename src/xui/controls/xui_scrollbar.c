@@ -715,7 +715,7 @@ static int __xuiScrollBarStepValue(xui_widget pWidget, xui_scrollbar_data_t* pDa
 	float fValue;
 
 	if ( pData == NULL || isnan(fStep) ) return XUI_ERROR_INVALID_ARGUMENT;
-	fValue = xuiSliderCommonValueWithDelta(pData->fValue, pData->fMin,
+	fValue = xuiSliderCommonStepValue(pData->fValue, pData->fMin,
 		pData->fMax, fStep);
 	return __xuiScrollBarSetValueInternal(pWidget, pData, fValue, iSource);
 }
@@ -763,7 +763,7 @@ static int __xuiScrollBarRepeatOnce(xui_widget pWidget, xui_scrollbar_data_t* pD
 		if ( iHit != pData->iRepeatPart ) return XUI_OK;
 		fStep = __xuiScrollBarSmallStep(pData);
 	}
-	fValue = xuiSliderCommonValueWithDelta(pData->fValue, pData->fMin, pData->fMax,
+	fValue = xuiSliderCommonStepValue(pData->fValue, pData->fMin, pData->fMax,
 		(double)fStep * pData->iRepeatDirection);
 	if ( fValue == pData->fValue ) {
 		__xuiScrollBarStopRepeat(pData);
