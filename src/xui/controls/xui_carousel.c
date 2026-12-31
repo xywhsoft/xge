@@ -1119,39 +1119,40 @@ static int __xuiCarouselPreparePaint(xui_widget pWidget)
 	return xuiWidgetInvalidate(pData->pOverlay, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
+static float __xuiCarouselAutoInterval(xui_widget pWidget, const xui_carousel_data_t* pData)
+{
+	if ( !__xuiCarouselArrowAvailable(pData, XUI_CAROUSEL_ARROW_NEXT) || pData->bHover ||
+	     pData->iActiveArrow != XUI_CAROUSEL_ARROW_NONE || pData->iActiveIndicator >= 0 ) return 0.0f;
+	int bEnabled = pData->bAutoPlay;
+	if ( pWidget->iResolvedStyleCount ) __xuiCarouselStyleInt(pWidget, "carousel.auto.enabled", &bEnabled);
+	if ( !bEnabled || !xuiWidgetGetEffectiveEnabled(pWidget) ||
+	     !xuiWidgetGetEffectiveVisible(pWidget) ) return 0.0f;
+	float fInterval = pData->fAutoInterval;
+	if ( pWidget->iResolvedStyleCount ) __xuiCarouselStyleFloat(pWidget, "carousel.auto.interval", FLT_MAX, &fInterval);
+	return fInterval > 0.0f ? fInterval : 3.0f;
+}
+
 static int __xuiCarouselUpdate(xui_widget pWidget, float fDelta, void* pUser)
 {
-	xui_carousel_data_t* pData;
-	float fInterval;
-	int bEnabled;
-	int iRet;
-
 	(void)pUser;
-	pData = __xuiCarouselGetData(pWidget);
-	if ( (pData == NULL) || !isfinite(fDelta) || (fDelta < 0.0f) ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->iPageCount <= 1 || !xuiWidgetGetEffectiveEnabled(pWidget) ||
-	     !xuiWidgetGetEffectiveVisible(pWidget) || pData->bHover ||
-	     pData->iActiveArrow != XUI_CAROUSEL_ARROW_NONE ||
-	     pData->iActiveIndicator >= 0 ) {
+	xui_carousel_data_t* pData = __xuiCarouselGetData(pWidget);
+	if ( !pData || !isfinite(fDelta) || fDelta < 0.0f ) return XUI_ERROR_INVALID_ARGUMENT;
+	float fInterval = __xuiCarouselAutoInterval(pWidget, pData);
+	if ( !fInterval ) {
 		pData->fAutoElapsed = 0.0f;
 		return XUI_OK;
 	}
-	bEnabled = pData->bAutoPlay;
-	(void)__xuiCarouselStyleInt(pWidget, "carousel.auto.enabled", &bEnabled);
-	if ( !bEnabled ) {
-		pData->fAutoElapsed = 0.0f;
-		return XUI_OK;
-	}
-	fInterval = pData->fAutoInterval;
-	(void)__xuiCarouselStyleFloat(pWidget, "carousel.auto.interval", FLT_MAX, &fInterval);
-	if ( fInterval <= 0.0f ) fInterval = 3.0f;
 	pData->fAutoElapsed += fDelta;
-	if ( pData->fAutoElapsed < fInterval ) {
-		return XUI_OK;
+	if ( pData->fAutoElapsed >= fInterval ) {
+		pData->fAutoElapsed = 0.0f;
+		int iRet = __xuiCarouselMove(pWidget, pData, 1, 1);
+		if ( iRet != XUI_OK ) return iRet == XUI_ERROR_INVALID_ARGUMENT ? XUI_OK : iRet;
+		/* A change handler can stop playback, replace the interval or destroy the control. */
+		if ( !__xuiCarouselWidgetAlive(pWidget, pData) ) return XUI_OK;
+		fInterval = __xuiCarouselAutoInterval(pWidget, pData);
 	}
-	pData->fAutoElapsed = 0.0f;
-	iRet = __xuiCarouselMove(pWidget, pData, 1, 1);
-	return (iRet == XUI_ERROR_INVALID_ARGUMENT) ? XUI_OK : iRet;
+	if ( fInterval > 0.0f ) xuiInternalRequestFrame(pWidget->pContext, fInterval - pData->fAutoElapsed);
+	return XUI_OK;
 }
 
 static int __xuiCarouselAccessibleCount(xui_widget pWidget, void* pUser)

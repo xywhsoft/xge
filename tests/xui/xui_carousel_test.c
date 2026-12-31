@@ -19,6 +19,7 @@ typedef struct xui_carousel_test_state_t {
 	int iOld;
 	int iNew;
 	int iEscapes;
+	int bStopOnChange;
 	int bDestroyOnChange;
 } xui_carousel_test_state_t;
 
@@ -68,6 +69,7 @@ static void __xuiCarouselTestChanged(xui_widget pWidget, int iOldIndex, int iNew
 		pState->iChanges++;
 		pState->iOld = iOldIndex;
 		pState->iNew = iNewIndex;
+		if ( pState->bStopOnChange ) xuiCarouselSetAutoPlay(pWidget, 0, 0);
 		if ( pState->bDestroyOnChange ) xuiWidgetDestroy(pWidget);
 	}
 }
@@ -739,8 +741,23 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "set autoplay");
 	iRet = xuiCarouselGetAutoPlay(pCarousel, &bAuto, &fInterval);
 	XUI_TEST_CHECK(iRet == XUI_OK && bAuto && fInterval >= 0.09f, "get autoplay");
-	iRet = xuiUpdate(pContext, 0.11f);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 1, "auto advance");
+	xuiTestRecorderEnableFrameClock(&tProxyState, 0.0);
+	int iRequests = tProxyState.iFrameRequestCount;
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.04f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0 &&
+		tProxyState.iFrameRequestCount == ++iRequests && fabsf(tProxyState.fLastFrameDelay - 0.06f) < 0.0001f,
+		"on-demand autoplay requests only the remaining interval");
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.07f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 1 &&
+		tProxyState.iFrameRequestCount == ++iRequests && fabsf(tProxyState.fLastFrameDelay - 0.1f) < 0.0001f,
+		"auto advance requests the next page");
+	XUI_TEST_CHECK(xuiCarouselSetLoop(pCarousel, 0) == XUI_OK &&
+		xuiCarouselSetCurrent(pCarousel, 2, 0) == XUI_OK && xuiUpdate(pContext, 0.1f) == XUI_OK &&
+		xuiCarouselGetCurrent(pCarousel) == 3 && xuiUpdate(pContext, 0.01f) == XUI_OK &&
+		tProxyState.iFrameRequestCount == iRequests, "a non-looping last page needs no wakeup");
+	XUI_TEST_CHECK(xuiCarouselSetLoop(pCarousel, 1) == XUI_OK, "resume loop");
+	tState.bStopOnChange = 1;
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.1f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0 &&
+		tProxyState.iFrameRequestCount == iRequests, "callback can pause before the next wakeup");
+	tState.bStopOnChange = 0;
 	XUI_TEST_CHECK(xuiCarouselSetAutoPlay(pCarousel, 0, 0.0f) == XUI_OK &&
 		xuiCarouselSetCurrent(pCarousel, 0, 0) == XUI_OK,
 		"prepare style autoplay default interval");
@@ -751,6 +768,8 @@ int main(void)
 	XUI_TEST_CHECK(xuiUpdate(pContext, 2.9f) == XUI_OK &&
 		xuiCarouselGetCurrent(pCarousel) == 0,
 		"style autoplay waits for its default interval");
+	XUI_TEST_CHECK(tProxyState.iFrameRequestCount == ++iRequests &&
+		fabsf(tProxyState.fLastFrameDelay - 0.1f) < 0.0001f, "style autoplay schedules its remainder");
 	XUI_TEST_CHECK(xuiUpdate(pContext, 0.2f) == XUI_OK &&
 		xuiCarouselGetCurrent(pCarousel) == 1,
 		"style autoplay uses the API default interval");
@@ -818,12 +837,14 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "reset before autoplay state tests");
 	iRet = xuiCarouselSetAutoPlay(pCarousel, 1, 0.1f);
 	XUI_TEST_CHECK(iRet == XUI_OK, "enable autoplay state tests");
+	iRequests = tProxyState.iFrameRequestCount;
 	tWorld = xuiWidgetGetWorldRect(pCarousel);
 	XUI_TEST_CHECK(xuiInputPointerMove(pContext,
 		tWorld.fX + tWorld.fW * 0.5f, tWorld.fY + tWorld.fH * 0.5f, 0) == XUI_OK &&
 		xuiDispatchPendingEvents(pContext) == XUI_OK &&
 		xuiUpdate(pContext, 0.11f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0,
 		"hover pauses autoplay");
+	XUI_TEST_CHECK(tProxyState.iFrameRequestCount == iRequests, "hover suspends autoplay wakeups");
 	XUI_TEST_CHECK(xuiInputPointerMove(pContext, 2, 2, 0) == XUI_OK &&
 		xuiDispatchPendingEvents(pContext) == XUI_OK &&
 		xuiUpdate(pContext, 0.05f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0 &&
@@ -838,7 +859,9 @@ int main(void)
 		"restore page count after autoplay timing test");
 	XUI_TEST_CHECK(xuiWidgetSetEnabled(pCarousel, 0) == XUI_OK, "disable carousel");
 	XUI_TEST_CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch disabled carousel");
-	XUI_TEST_CHECK(xuiUpdate(pContext, 0.11f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0, "disabled carousel pauses autoplay");
+	iRequests = tProxyState.iFrameRequestCount;
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.11f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0 &&
+		tProxyState.iFrameRequestCount == iRequests, "disabled carousel pauses autoplay");
 	XUI_TEST_CHECK(xuiWidgetSetEnabled(pCarousel, 1) == XUI_OK, "enable carousel");
 	XUI_TEST_CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch enabled carousel");
 	XUI_TEST_CHECK(xuiUpdate(pContext, 0.05f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0, "enabled carousel restarts autoplay interval");
@@ -847,7 +870,9 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "reset before hidden autoplay test");
 	XUI_TEST_CHECK(xuiWidgetSetVisible(pCarousel, 0) == XUI_OK, "hide carousel");
 	XUI_TEST_CHECK(xuiDispatchPendingEvents(pContext) == XUI_OK, "dispatch hidden carousel");
-	XUI_TEST_CHECK(xuiUpdate(pContext, 0.11f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0, "hidden carousel pauses autoplay");
+	iRequests = tProxyState.iFrameRequestCount;
+	XUI_TEST_CHECK(xuiUpdate(pContext, 0.11f) == XUI_OK && xuiCarouselGetCurrent(pCarousel) == 0 &&
+		tProxyState.iFrameRequestCount == iRequests, "hidden carousel pauses autoplay");
 	memset(&tAccessible, 0, sizeof(tAccessible));
 	tAccessible.iSize = sizeof(tAccessible);
 	XUI_TEST_CHECK(xuiWidgetGetAccessibleNode(pCarousel, 0, &tAccessible) == XUI_OK &&
