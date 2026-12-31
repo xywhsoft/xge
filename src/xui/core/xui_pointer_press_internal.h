@@ -6,16 +6,16 @@
 #include <string.h>
 
 typedef struct xui_pointer_owner_t {
-	int bActive;
 	uint64_t iPointerId;
 	int iPointerType;
+	int bActive;
 } xui_pointer_owner_t;
 
 typedef struct xui_pointer_press_t {
 	xui_pointer_owner_t tOwner;
-	int bClickPending;
 	uint64_t iClickPointerId;
 	int iClickPointerType;
+	int bClickPending;
 } xui_pointer_press_t;
 
 /* A child's local state changes must not disarm its parent's press. */

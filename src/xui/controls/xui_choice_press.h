@@ -16,24 +16,33 @@ typedef struct xui_choice_press_t {
 	/* Positive while armed, negative after Escape until that key is released. */
 	int iActivationKey;
 	uint32_t iFocusGeneration;
+	bool bPointerFocus;
 	xui_pointer_press_t tPointer;
 } xui_choice_press_t;
 
-static inline bool xuiInternalChoicePressed(xui_widget widget, const xui_choice_press_t* press)
+static inline uint32_t xuiInternalChoiceInputState(xui_widget widget, const xui_choice_press_t* press)
 {
-	return press->tPointer.tOwner.bActive ||
-	       (press->iActivationKey > 0 && press->iFocusGeneration == widget->pContext->iFocusGeneration);
+	uint32_t state = xuiWidgetGetInputState(widget) & ~XUI_WIDGET_STATE_ACTIVE;
+	if ( press->tPointer.tOwner.bActive ||
+	     (press->iActivationKey > 0 && press->iFocusGeneration == widget->pContext->iFocusGeneration) )
+		state |= XUI_WIDGET_STATE_ACTIVE;
+	return state;
 }
 
-/* CheckCard keeps its focus outline over both hover and press fills. */
-static inline uint32_t xuiInternalChoiceStateId(uint32_t iState, uint32_t iValueMask, bool bCard)
+static inline uint32_t xuiInternalChoiceStateId(uint32_t state, uint32_t valueMask)
 {
-	uint32_t iValue = iState & iValueMask;
-	if ( iState & XUI_WIDGET_STATE_DISABLED ) return iValue | XUI_WIDGET_STATE_DISABLED;
-	if ( bCard ) iValue |= iState & XUI_WIDGET_STATE_FOCUS;
-	if ( iState & XUI_WIDGET_STATE_ACTIVE ) return iValue | XUI_WIDGET_STATE_ACTIVE;
-	if ( iState & XUI_WIDGET_STATE_HOVER ) return iValue | XUI_WIDGET_STATE_HOVER;
-	return iValue | (iState & XUI_WIDGET_STATE_FOCUS);
+	uint32_t value = state & valueMask;
+	if ( state & XUI_WIDGET_STATE_DISABLED ) return value | XUI_WIDGET_STATE_DISABLED;
+	if ( state & XUI_WIDGET_STATE_ACTIVE ) state &= ~XUI_WIDGET_STATE_HOVER;
+	return value | (state & (XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS));
+}
+
+/* A pointer click keeps the plain hover/press fill. Keyboard focus is an overlay. */
+static inline int xuiInternalChoiceSetVisualState(xui_widget widget, const xui_choice_press_t* press, uint32_t state)
+{
+	if ( press->bPointerFocus && (state & (XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_HOVER)) )
+		state &= ~XUI_WIDGET_STATE_FOCUS;
+	return xuiWidgetSetStateId(widget, state);
 }
 
 static inline bool xuiInternalChoicePointerTarget(xui_widget pWidget, const xui_event_t* pEvent, int iKind)
@@ -73,6 +82,10 @@ static inline int xuiInternalChoicePressEvent(xui_widget pWidget, const xui_even
 		*pSync = pEvent->iType == XUI_EVENT_KEY_UP;
 	}
 	switch ( pEvent->iType ) {
+	case XUI_EVENT_FOCUS:
+		if ( !pPress->iActivationKey ) pPress->bPointerFocus = (pEvent->iFlags & XUI_INTERNAL_EVENT_FOCUS_POINTER) != 0;
+		*pSync = true;
+		return XUI_OK;
 	case XUI_EVENT_BLUR:
 		if ( context->pFocusWidget != pWidget ) pPress->iActivationKey = 0;
 		*pSync = true;
@@ -84,7 +97,6 @@ static inline int xuiInternalChoicePressEvent(xui_widget pWidget, const xui_even
 	case XUI_EVENT_POINTER_ENTER:
 	case XUI_EVENT_POINTER_LEAVE:
 	case XUI_EVENT_POINTER_MOVE:
-	case XUI_EVENT_FOCUS:
 		*pSync = true;
 		return XUI_OK;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
@@ -102,7 +114,8 @@ static inline int xuiInternalChoicePressEvent(xui_widget pWidget, const xui_even
 			if ( pPointer->tOwner.bActive )
 				return xuiInternalPointerPressMatches(pPointer, pEvent) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 			iRet = xuiInternalPointerPressBegin(context, pWidget, pEvent, pPointer);
-			if ( iRet != XUI_OK )
+			if ( iRet == XUI_OK ) pPress->bPointerFocus = true;
+			else
 				(void)xuiInternalPointerPressCancel(context, pWidget, pPointer);
 		} else {
 			if ( !xuiInternalPointerPressMatches(pPointer, pEvent) ) return XUI_OK;
@@ -115,6 +128,7 @@ static inline int xuiInternalChoicePressEvent(xui_widget pWidget, const xui_even
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		if ( pEvent->iKey == XUI_KEY_SPACE || (bCard && pEvent->iKey == XUI_KEY_ENTER) ) {
 			if ( !pPress->iActivationKey && !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ) {
+				pPress->bPointerFocus = false;
 				pPress->iActivationKey = pEvent->iKey;
 				pPress->iFocusGeneration = context->iFocusGeneration;
 				*pSync = true;

@@ -212,23 +212,15 @@ static void __xuiCheckBoxResolve(xui_widget pWidget, xui_checkbox_data_t* pData,
 
 static uint32_t __xuiCheckBoxComputeState(xui_widget pWidget, xui_checkbox_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( (pData != NULL) && pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_CHECKED ) {
-		iState |= XUI_CHECKBOX_STATE_CHECKED;
-	} else if ( (pData != NULL) && pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED ) {
-		iState |= XUI_CHECKBOX_STATE_MIXED;
-	}
-	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
-		iState |= XUI_WIDGET_STATE_ACTIVE;
-	}
+	uint32_t iState = xuiInternalChoiceInputState(pWidget, &pData->tPress);
+	if ( pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_CHECKED ) iState |= XUI_CHECKBOX_STATE_CHECKED;
+	else if ( pData->iCheckState == XUI_CHECKBOX_CHECK_STATE_MIXED ) iState |= XUI_CHECKBOX_STATE_MIXED;
 	return iState;
 }
 
 static uint32_t __xuiCheckBoxStateId(uint32_t iState)
 {
-	return xuiInternalChoiceStateId(iState, XUI_CHECKBOX_STATE_CHECKED | XUI_CHECKBOX_STATE_MIXED, false);
+	return xuiInternalChoiceStateId(iState, XUI_CHECKBOX_STATE_CHECKED | XUI_CHECKBOX_STATE_MIXED);
 }
 
 static int __xuiCheckBoxSyncState(xui_widget pWidget, xui_checkbox_data_t* pData)
@@ -236,7 +228,8 @@ static int __xuiCheckBoxSyncState(xui_widget pWidget, xui_checkbox_data_t* pData
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return xuiWidgetSetStateId(pWidget, __xuiCheckBoxStateId(__xuiCheckBoxComputeState(pWidget, pData)));
+	return xuiInternalChoiceSetVisualState(pWidget, &pData->tPress,
+		__xuiCheckBoxStateId(__xuiCheckBoxComputeState(pWidget, pData)));
 }
 
 static int __xuiCheckBoxStateVisual(uint32_t iStateId)

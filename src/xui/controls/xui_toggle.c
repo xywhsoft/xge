@@ -307,21 +307,13 @@ static void __xuiToggleResolve(xui_widget pWidget, xui_toggle_data_t* pData, xui
 
 static uint32_t __xuiToggleComputeState(xui_widget pWidget, xui_toggle_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( (pData != NULL) && pData->bChecked ) {
-		iState |= XUI_TOGGLE_STATE_CHECKED;
-	}
-	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
-		iState |= XUI_WIDGET_STATE_ACTIVE;
-	}
-	return iState;
+	return xuiInternalChoiceInputState(pWidget, &pData->tPress) |
+		(pData->bChecked ? XUI_TOGGLE_STATE_CHECKED : 0);
 }
 
 static uint32_t __xuiToggleStateId(uint32_t iState)
 {
-	return xuiInternalChoiceStateId(iState, XUI_TOGGLE_STATE_CHECKED, false);
+	return xuiInternalChoiceStateId(iState, XUI_TOGGLE_STATE_CHECKED);
 }
 
 static int __xuiToggleSyncState(xui_widget pWidget, xui_toggle_data_t* pData)
@@ -329,7 +321,8 @@ static int __xuiToggleSyncState(xui_widget pWidget, xui_toggle_data_t* pData)
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return xuiWidgetSetStateId(pWidget, __xuiToggleStateId(__xuiToggleComputeState(pWidget, pData)));
+	return xuiInternalChoiceSetVisualState(pWidget, &pData->tPress,
+		__xuiToggleStateId(__xuiToggleComputeState(pWidget, pData)));
 }
 
 static int __xuiToggleStateVisual(uint32_t iStateId)
@@ -768,7 +761,7 @@ static int __xuiToggleCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	iVisual = __xuiToggleStateVisual(iRenderState);
 	bChecked = ((iRenderState & XUI_TOGGLE_STATE_CHECKED) != 0);
 	__xuiToggleLayoutContent(pWidget, &tGeometry, &tResolved, bChecked);
-	if ( iRenderState == __xuiToggleStateId(__xuiToggleComputeState(pWidget, pData)) ) {
+	if ( iRenderState == xuiWidgetGetStateId(pWidget) ) {
 		pData->tGeometry = tGeometry;
 	}
 	iRet = __xuiToggleDrawIndicator(pWidget, pDraw, &tGeometry, &tResolved,

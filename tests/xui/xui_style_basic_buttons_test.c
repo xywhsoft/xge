@@ -16,6 +16,8 @@ static void button_cases(pixel_fixture_t* f, xui_surface surface)
 		basic_case(f, w, borders[i], states[i], BASIC_STROKE);
 	}
 	basic_case(f, w, "button.focus_color", XUI_WIDGET_STATE_FOCUS, BASIC_STROKE);
+	basic_case(f, w, "button.focus_color", XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER, BASIC_STROKE);
+	basic_case(f, w, "button.focus_color", XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_ACTIVE, BASIC_STROKE);
 	basic_case(f, w, "button.text_color", 0, BASIC_TEXT);
 	basic_case(f, w, "text.color", 0, BASIC_TEXT);
 	basic_case(f, w, "button.disabled_text_color", XUI_WIDGET_STATE_DISABLED, BASIC_TEXT);
@@ -40,6 +42,15 @@ static void button_cases(pixel_fixture_t* f, xui_surface surface)
 	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, p, 2) == XUI_OK);
 	basic_paint(f, w, XUI_BUTTON_STATE_CHECKED | XUI_WIDGET_STATE_FOCUS);
 	PIXEL_CHECK(basic_seen(BASIC_FILL, p[0].tValue.iColor) > 0 && basic_seen(BASIC_STROKE, p[1].tValue.iColor) > 0);
+	/* A focus-only patch must not replace the hover fill under the focus stroke. */
+	xui_nine_patch_t patch = {.iSize = sizeof(patch), .pSurface = surface, .tSrc = {0, 0, 16, 16},
+		.tSlice = {2, 2, 2, 2}, .iMode = XUI_NINE_PATCH_STRETCH};
+	PIXEL_CHECK(xuiButtonSetPatch(w, XUI_WIDGET_STATE_FOCUS, &patch) == XUI_OK);
+	p[0] = basic_color("button.hover_color", 0x246813ffu);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, p, 2) == XUI_OK);
+	basic_paint(f, w, XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_FOCUS);
+	PIXEL_CHECK(basic_seen(BASIC_FILL, p[0].tValue.iColor) > 0 && basic_seen(BASIC_STROKE, p[1].tValue.iColor) > 0);
+	PIXEL_CHECK(xuiButtonClearPatch(w, XUI_WIDGET_STATE_FOCUS) == XUI_OK);
 	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, NULL, 0) == XUI_OK);
 	PIXEL_CHECK(xuiButtonSetBadgeSurface(w, surface, (xui_rect_t){0, 0, 16, 16}) == XUI_OK);
 	p[0] = basic_color("button.badge.color", 0);

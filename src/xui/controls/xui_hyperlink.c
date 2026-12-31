@@ -135,31 +135,7 @@ static int __xuiHyperlinkVisualIndexFromStateId(uint32_t iStateId)
 
 static uint32_t __xuiHyperlinkComputeState(xui_widget pWidget, xui_hyperlink_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
-		iState |= XUI_WIDGET_STATE_ACTIVE;
-	}
-	return iState;
-}
-
-static uint32_t __xuiHyperlinkVisualStateId(uint32_t iState)
-{
-	uint32_t iVisual = 0;
-
-	if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0 ) {
-		return 0;
-	}
-	if ( (iState & XUI_WIDGET_STATE_ACTIVE) != 0 ) {
-		iVisual = XUI_WIDGET_STATE_ACTIVE;
-	} else if ( (iState & XUI_WIDGET_STATE_HOVER) != 0 ) {
-		iVisual = XUI_WIDGET_STATE_HOVER;
-	}
-	if ( (iState & XUI_WIDGET_STATE_FOCUS) != 0 ) {
-		iVisual |= XUI_WIDGET_STATE_FOCUS;
-	}
-	return iVisual;
+	return xuiInternalChoiceInputState(pWidget, &pData->tPress);
 }
 
 static int __xuiHyperlinkSyncState(xui_widget pWidget, xui_hyperlink_data_t* pData)
@@ -170,7 +146,7 @@ static int __xuiHyperlinkSyncState(xui_widget pWidget, xui_hyperlink_data_t* pDa
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	iState = __xuiHyperlinkComputeState(pWidget, pData);
-	return xuiWidgetSetStateId(pWidget, __xuiHyperlinkVisualStateId(iState));
+	return xuiWidgetSetStateId(pWidget, (iState & XUI_WIDGET_STATE_DISABLED) ? 0 : xuiInternalChoiceStateId(iState, 0));
 }
 
 static void __xuiHyperlinkResolve(xui_widget pWidget, xui_hyperlink_data_t* pData, uint32_t iStateId, xui_text_layout_desc_t* pDesc, uint32_t* pTextColor)

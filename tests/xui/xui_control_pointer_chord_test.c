@@ -271,10 +271,45 @@ done:
 	pixel_cleanup(&fixture);
 }
 
+static void keyboard_focus(const control_t* control)
+{
+	pixel_fixture_t fixture;
+	xui_widget widget = NULL;
+	activation_t activation = {0};
+	if (!pixel_init(&fixture) || !place_control(&fixture, control, START, &widget, &activation)) {
+		PIXEL_CHECK(0);
+		goto done;
+	}
+	xui_context ctx = fixture.context;
+	int count = xuiWidgetGetCacheStateCount(widget);
+	int lazy = control->create != create_CheckCard && control->create != create_Hyperlink;
+	PIXEL_CHECK(xuiLayout(ctx) == XUI_OK && xuiInputPointerMove(ctx, START, Y, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(ctx) == XUI_OK && xuiWidgetGetStateId(widget) == XUI_WIDGET_STATE_HOVER);
+	PIXEL_CHECK(xuiInputKeyDown(ctx, XUI_KEY_TAB, 0) == XUI_OK && xuiInputKeyUp(ctx, XUI_KEY_TAB, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(ctx) == XUI_OK && xuiGetFocusWidget(ctx) == widget);
+	PIXEL_CHECK(xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER));
+	PIXEL_CHECK(xuiRenderPrepare(ctx) == XUI_OK && xuiWidgetGetCacheStateCount(widget) == count + lazy);
+	PIXEL_CHECK(xuiInputKeyDown(ctx, XUI_KEY_SPACE, 0) == XUI_OK &&
+		xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_ACTIVE));
+	PIXEL_CHECK(xuiRenderPrepare(ctx) == XUI_OK && xuiWidgetGetCacheStateCount(widget) == count + 2 * lazy);
+	PIXEL_CHECK(xuiInputKeyDown(ctx, XUI_KEY_ESCAPE, 0) == XUI_OK && xuiInputKeyUp(ctx, XUI_KEY_ESCAPE, 0) == XUI_OK &&
+		xuiInputKeyUp(ctx, XUI_KEY_SPACE, 0) == XUI_OK && activation.count == 0 &&
+		xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER));
+	PIXEL_CHECK(xuiInputPointerDown(ctx, START, Y, L, L) == XUI_OK && xuiDispatchPendingEvents(ctx) == XUI_OK &&
+		xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_ACTIVE | (lazy ? 0 : XUI_WIDGET_STATE_FOCUS)));
+	PIXEL_CHECK(xuiInputPointerUp(ctx, START, Y, L, 0) == XUI_OK && xuiDispatchPendingEvents(ctx) == XUI_OK &&
+		activation.count == 1);
+	PIXEL_CHECK(xuiInputKeyDown(ctx, XUI_KEY_SPACE, 0) == XUI_OK &&
+		(xuiWidgetGetStateId(widget) & XUI_WIDGET_STATE_FOCUS));
+done:
+	pixel_cleanup(&fixture);
+}
+
 static int run_matrix(void)
 {
 	for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); ++i) {
 		int checks = g_checks, failures = g_failures;
+		keyboard_focus(&controls[i]);
 		for (int scenario = 0; scenario < OWNER_CASES; ++scenario) {
 			keyboard_owner(&controls[i], scenario, XUI_KEY_SPACE);
 			if (controls[i].create == create_CheckCard) keyboard_owner(&controls[i], scenario, XUI_KEY_ENTER);

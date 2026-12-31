@@ -249,21 +249,13 @@ static void __xuiRadioResolve(xui_widget pWidget, xui_radio_data_t* pData, xui_r
 
 static uint32_t __xuiRadioComputeState(xui_widget pWidget, xui_radio_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( (pData != NULL) && pData->bChecked ) {
-		iState |= XUI_RADIO_STATE_CHECKED;
-	}
-	if ( (pData != NULL) && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
-		iState |= XUI_WIDGET_STATE_ACTIVE;
-	}
-	return iState;
+	return xuiInternalChoiceInputState(pWidget, &pData->tPress) |
+		(pData->bChecked ? XUI_RADIO_STATE_CHECKED : 0);
 }
 
 static uint32_t __xuiRadioStateId(uint32_t iState)
 {
-	return xuiInternalChoiceStateId(iState, XUI_RADIO_STATE_CHECKED, false);
+	return xuiInternalChoiceStateId(iState, XUI_RADIO_STATE_CHECKED);
 }
 
 static int __xuiRadioSyncState(xui_widget pWidget, xui_radio_data_t* pData)
@@ -271,7 +263,8 @@ static int __xuiRadioSyncState(xui_widget pWidget, xui_radio_data_t* pData)
 	if ( (pWidget == NULL) || (pData == NULL) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	return xuiWidgetSetStateId(pWidget, __xuiRadioStateId(__xuiRadioComputeState(pWidget, pData)));
+	return xuiInternalChoiceSetVisualState(pWidget, &pData->tPress,
+		__xuiRadioStateId(__xuiRadioComputeState(pWidget, pData)));
 }
 
 static int __xuiRadioStateVisual(uint32_t iStateId)

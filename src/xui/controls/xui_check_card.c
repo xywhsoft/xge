@@ -116,19 +116,13 @@ static void __xuiCheckCardResolve(xui_widget pWidget, const xui_check_card_data_
 
 static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_card_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( (pData != NULL) && pData->bChecked ) iState |= XUI_CHECKCARD_STATE_CHECKED;
-	if ( pData != NULL && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
-		iState |= XUI_WIDGET_STATE_ACTIVE;
-	}
-	return iState;
+	return xuiInternalChoiceInputState(pWidget, &pData->tPress) |
+		(pData->bChecked ? XUI_CHECKCARD_STATE_CHECKED : 0);
 }
 
 static uint32_t __xuiCheckCardStateId(uint32_t iState)
 {
-	return xuiInternalChoiceStateId(iState, XUI_CHECKCARD_STATE_CHECKED, true);
+	return xuiInternalChoiceStateId(iState, XUI_CHECKCARD_STATE_CHECKED);
 }
 
 static int __xuiCheckCardSyncState(xui_widget pWidget, xui_check_card_data_t* pData)

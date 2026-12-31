@@ -286,21 +286,8 @@ static int __xuiButtonStateIndex(uint32_t iState)
 
 static uint32_t __xuiButtonVisualStateId(uint32_t iState)
 {
-	switch ( __xuiButtonStateIndex(iState) ) {
-	case XUI_BUTTON_VISUAL_HOVER:
-		return XUI_WIDGET_STATE_HOVER;
-	case XUI_BUTTON_VISUAL_ACTIVE:
-		return XUI_WIDGET_STATE_ACTIVE;
-	case XUI_BUTTON_VISUAL_FOCUS:
-		return XUI_WIDGET_STATE_FOCUS;
-	case XUI_BUTTON_VISUAL_DISABLED:
-		return XUI_WIDGET_STATE_DISABLED;
-	case XUI_BUTTON_VISUAL_CHECKED:
-		return XUI_BUTTON_STATE_CHECKED |
-			(iState & XUI_WIDGET_STATE_FOCUS);
-	default:
-		return 0;
-	}
+	uint32_t transient = XUI_WIDGET_STATE_DISABLED | XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_HOVER;
+	return xuiInternalChoiceStateId(iState, (iState & transient) ? 0 : XUI_BUTTON_STATE_CHECKED);
 }
 
 static int __xuiButtonPatchIndex(xui_button_data_t* pData, uint32_t iState)
@@ -320,7 +307,8 @@ static int __xuiButtonPatchIndex(xui_button_data_t* pData, uint32_t iState)
 	if ( ((iState & XUI_WIDGET_STATE_HOVER) != 0) && pData->arrHasPatch[XUI_BUTTON_VISUAL_HOVER] ) {
 		return XUI_BUTTON_VISUAL_HOVER;
 	}
-	if ( ((iState & XUI_WIDGET_STATE_FOCUS) != 0) && pData->arrHasPatch[XUI_BUTTON_VISUAL_FOCUS] ) {
+	if ( (iState & XUI_WIDGET_STATE_FOCUS) && !(iState & (XUI_WIDGET_STATE_HOVER | XUI_WIDGET_STATE_ACTIVE)) &&
+	     pData->arrHasPatch[XUI_BUTTON_VISUAL_FOCUS] ) {
 		return XUI_BUTTON_VISUAL_FOCUS;
 	}
 	return pData->arrHasPatch[XUI_BUTTON_VISUAL_NORMAL] ? XUI_BUTTON_VISUAL_NORMAL : -1;
@@ -328,16 +316,8 @@ static int __xuiButtonPatchIndex(xui_button_data_t* pData, uint32_t iState)
 
 static uint32_t __xuiButtonComputeState(xui_widget pWidget, xui_button_data_t* pData)
 {
-	uint32_t iState;
-
-	iState = xuiWidgetGetInputState(pWidget) & ~XUI_WIDGET_STATE_ACTIVE;
-	if ( pData != NULL && xuiInternalChoicePressed(pWidget, &pData->tPress) ) {
-		iState |= XUI_WIDGET_STATE_ACTIVE;
-	}
-	if ( (pData != NULL) && pData->bSelected ) {
-		iState |= XUI_BUTTON_STATE_CHECKED;
-	}
-	return iState;
+	return xuiInternalChoiceInputState(pWidget, &pData->tPress) |
+		(pData->bSelected ? XUI_BUTTON_STATE_CHECKED : 0);
 }
 
 static int __xuiButtonSyncState(xui_widget pWidget, xui_button_data_t* pData)
@@ -348,7 +328,8 @@ static int __xuiButtonSyncState(xui_widget pWidget, xui_button_data_t* pData)
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	iState = __xuiButtonComputeState(pWidget, pData);
-	return xuiWidgetSetStateId(pWidget, __xuiButtonVisualStateId(iState));
+	return xuiInternalChoiceSetVisualState(pWidget, &pData->tPress,
+		__xuiButtonVisualStateId(iState));
 }
 
 static void __xuiButtonApplyThemeDefaults(xui_button_data_t* pData, const xui_theme_t* pTheme, const xui_button_desc_t* pDesc)

@@ -16,6 +16,8 @@ static void choice_cases(pixel_fixture_t* f, xui_widget w, int radio)
 	basic_case(f, w, "choice.accent.hover_color", checked | XUI_WIDGET_STATE_HOVER, fill);
 	basic_case(f, w, "choice.accent.active_color", checked | XUI_WIDGET_STATE_ACTIVE, fill);
 	basic_case(f, w, "choice.focus.color", XUI_WIDGET_STATE_FOCUS, border);
+	basic_case(f, w, "choice.focus.color", XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER, border);
+	basic_case(f, w, "choice.focus.color", XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_ACTIVE | checked, border);
 	basic_case(f, w, radio ? "radio.dot.color" : "checkbox.check.color", checked, radio ? BASIC_CIRCLE : BASIC_LINE);
 	basic_case(f, w, radio ? "radio.dot.disabled_color" : "checkbox.check.disabled_color", checked | XUI_WIDGET_STATE_DISABLED, radio ? BASIC_CIRCLE : BASIC_LINE);
 	basic_case(f, w, "choice.text.color", 0, BASIC_TEXT);
@@ -108,6 +110,8 @@ int main(void)
 	toggle_state_cases(&f, toggle);
 	for (i = 0; i < sizeof(keys) / sizeof(*keys); ++i) basic_case(&f, toggle, keys[i], states[i], kinds[i]);
 	basic_case(&f, toggle, "choice.focus.color", XUI_WIDGET_STATE_FOCUS, BASIC_STROKE);
+	basic_case(&f, toggle, "choice.focus.color", XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER, BASIC_STROKE);
+	basic_case(&f, toggle, "choice.focus.color", XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_ACTIVE | XUI_TOGGLE_STATE_CHECKED, BASIC_STROKE);
 	basic_case(&f, toggle, "choice.accent.color", XUI_TOGGLE_STATE_CHECKED, BASIC_FILL);
 	basic_case(&f, toggle, "choice.accent.hover_color", XUI_TOGGLE_STATE_CHECKED | XUI_WIDGET_STATE_HOVER, BASIC_FILL);
 	basic_case(&f, toggle, "choice.accent.active_color", XUI_TOGGLE_STATE_CHECKED | XUI_WIDGET_STATE_ACTIVE, BASIC_FILL);
