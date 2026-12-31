@@ -115,7 +115,7 @@ static int breakConformance(const char* sPath, int bGrapheme)
 		{
 			unsigned char arrMap[16385] = {0};
 			g_tWork.iDecode = 0;
-			CHECK(__xuiTextBreakMap(sText, iBytes, arrMap) == XUI_OK && g_iLive == 0);
+			CHECK(xuiInternalTextBreakMap(sText, iBytes, arrMap) == XUI_OK && g_iLive == 0);
 			CHECK(g_tWork.iDecode <= 2ull * iCount + 1);
 			for ( i = 1; i <= iBytes; i++ ) {
 				int bBoundary = sGraphemes[i - 1] == GRAPHEMEBREAK_BREAK;
@@ -294,7 +294,7 @@ static int breakMalformed(void)
 	unsigned char arrMap[sizeof(arrText) + 1] = {0};
 	int i;
 	g_iFailAfter = 0;
-	CHECK(__xuiTextBreakMap(arrText, sizeof(arrText), arrMap) == XUI_OK && g_iFailAfter == 0);
+	CHECK(xuiInternalTextBreakMap(arrText, sizeof(arrText), arrMap) == XUI_OK && g_iFailAfter == 0);
 	g_iFailAfter = -1;
 	for ( i = 1; i <= (int)sizeof(arrText); i++ ) CHECK(arrMap[i] & XUI_LB_GRAPHEME);
 	CHECK(g_iLive == 0);
@@ -308,17 +308,30 @@ static int breakDisplay(void)
 	const char* sDisplay = NULL;
 	int iSize = 0;
 	tTooLarge.iTextSize = INT_MAX;
-	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tTooLarge, &sDisplay, &iSize) == XUI_ERROR_OUT_OF_MEMORY);
+	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tTooLarge, true, &sDisplay, &iSize) == XUI_ERROR_OUT_OF_MEMORY);
+	CHECK(g_iLive == 0);
+	CHECK(breakPrepare(&tLayout, "abc\ndef", 1));
+	CHECK(__xuiTextLayoutBuild(&tLayout) == XUI_OK && tLayout.iLineCount == 2);
+	g_iFailAfter = 0;
+	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[0], false, &sDisplay, &iSize) == XUI_OK);
+	CHECK(sDisplay == tLayout.sText && iSize == 3 && g_iFailAfter == 0);
+	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[1], true, &sDisplay, &iSize) == XUI_OK);
+	CHECK(iSize == 3 && strcmp(sDisplay, "def") == 0 && g_iFailAfter == 0);
+	g_iFailAfter = -1;
+	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[0], true, &sDisplay, &iSize) == XUI_OK);
+	CHECK(iSize == 3 && strcmp(sDisplay, "abc") == 0);
+	breakClear(&tLayout, NULL);
+	breakFree(tLayout.pScratch);
 	CHECK(g_iLive == 0);
 	CHECK(breakPrepare(&tLayout, "ab\xc2\xad" "cd", 1));
 	tLayout.tDesc.fMaxWidth = 3;
 	CHECK(__xuiTextLayoutBuild(&tLayout) == XUI_OK && tLayout.iLineCount == 2);
 	g_iFailAfter = 0;
-	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[0], &sDisplay, &iSize) == XUI_ERROR_OUT_OF_MEMORY);
+	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[0], true, &sDisplay, &iSize) == XUI_ERROR_OUT_OF_MEMORY);
 	g_iFailAfter = -1;
-	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[0], &sDisplay, &iSize) == XUI_OK);
+	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[0], true, &sDisplay, &iSize) == XUI_OK);
 	CHECK(iSize == 3 && strcmp(sDisplay, "ab-") == 0);
-	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[1], &sDisplay, &iSize) == XUI_OK);
+	CHECK(__xuiTextLayoutDisplayLine(&tLayout, &tLayout.pLines[1], true, &sDisplay, &iSize) == XUI_OK);
 	CHECK(iSize == 2 && strcmp(sDisplay, "cd") == 0);
 	CHECK(strcmp(tLayout.sText, "ab\xc2\xad" "cd") == 0);
 	breakClear(&tLayout, NULL);

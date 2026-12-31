@@ -101,7 +101,13 @@ static enum LineBreakClass __xuiTextBreakClass(utf32_t iScalar)
 	return resolve_lb_class(get_char_lb_class_default(iScalar), false, true, iScalar);
 }
 
-static int __xuiTextBreakMap(const char* sText, int iSize, unsigned char* pMap)
+typedef struct xui_text_projection_info_t {
+	int iHiddenBytes, iFormats;
+	bool bSoftHyphen;
+} xui_text_projection_info_t;
+
+static int __xuiTextBreakMap(const char* sText, int iSize, unsigned char* pMap,
+	xui_text_projection_info_t* pInfo)
 {
 	enum LineBreakClass iPrevious = LBP_Undefined;
 	xge_grapheme_state_t state = {0};
@@ -137,11 +143,16 @@ static int __xuiTextBreakMap(const char* sText, int iSize, unsigned char* pMap)
 			if ( !(iClass == LBP_CR && iAt < (size_t)iSize && sText[iAt] == '\n') )
 				pMap[iAt] |= XUI_LB_HARD_END;
 		}
-		if ( iScalar == 0xadu ) pMap[iAt] |= XUI_LB_SOFT_HYPHEN;
         if ( iScalar == 0xadu || iScalar == 0x200bu || iScalar == 0x2060u || iScalar == 0xfeffu ||
              iScalar == 0x61cu || iScalar == 0x200eu || iScalar == 0x200fu ||
              (iScalar >= 0x202au && iScalar <= 0x202eu) ||
              (iScalar >= 0x2066u && iScalar <= 0x2069u) ) {
+			if ( iScalar == 0xadu ) pMap[iAt] |= XUI_LB_SOFT_HYPHEN;
+			if ( pInfo ) {
+				pInfo->iHiddenBytes += (int)(iAt - iStart);
+				pInfo->iFormats++;
+				if ( iScalar == 0xadu ) pInfo->bSoftHyphen = true;
+			}
 			for ( j = iStart; j < iAt; j++ ) pMap[j] |= XUI_LB_INVISIBLE;
 		}
 		if ( iClass != LBP_CM ) iPrevious = iClass;

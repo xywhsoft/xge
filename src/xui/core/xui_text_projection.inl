@@ -28,15 +28,12 @@ static int __xuiTextShapeProjection(xui_text_layout pLayout, int caret_fragments
     char* pGraphemes;
     int* pSource = NULL;
     xui_text_cluster_t* pClusters;
-    int i, iDisplaySize = 0, iFormats = 0, iAt = 0, iCount = 0;
+    int i, iAt = 0, iCount = 0;
+    int iDisplaySize = pLayout->iTextSize - pLayout->tProjection.iHiddenBytes;
+    int iFormats = pLayout->tProjection.iFormats;
     int iRet, bOrdered = 1;
     uint32_t iShapeFlags = XUI_TEXT_SHAPE_DEFAULT |
         ((pLayout->tDesc.iFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0);
-    for ( i = 0; i < pLayout->iTextSize; i++ ) {
-        XUI_TEXT_BREAK_TEST_COUNT(iMap, 1);
-        if ( !(pLayout->pBreaks[i] & XUI_LB_INVISIBLE) ) iDisplaySize++;
-        else if ( ((unsigned char)pLayout->sText[i] & 0xc0u) != 0x80u ) iFormats++;
-    }
     if ( iDisplaySize == pLayout->iTextSize )
         return xuiTextShape(pLayout->pContext, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pLayout->tDesc.pFont, .sText=pLayout->sText, .iTextSize=pLayout->iTextSize, .sLanguage=language, .iFlags=iShapeFlags}, &pLayout->tShape);
     if ( (size_t)iDisplaySize + 1u > SIZE_MAX / 2u ||

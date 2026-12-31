@@ -74,20 +74,22 @@ static int g_iDraw, g_iDrawFailed;
 
 static int breakMeasure(xui_test_hooks hooks, const xui_text_item_t* pTextItem, xui_vec2_t* pSize)
 {
-    const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
-
-	const unsigned char* p = (const unsigned char*)sText;
+	if ( !pTextItem || pTextItem->iSize < sizeof(*pTextItem) || !pTextItem->sText ) return XUI_ERROR_INVALID_ARGUMENT;
+	const unsigned char* p = (const unsigned char*)pTextItem->sText;
+	int size = pTextItem->iTextSize < 0 ? (int)strlen(pTextItem->sText) : pTextItem->iTextSize;
 	pSize->fX = 0;
 	pSize->fY = 2;
-	for ( ; *p; p++ ) if ( (*p & 0xc0u) != 0x80u ) pSize->fX++;
+	for ( int i = 0; i < size; i++ ) if ( (p[i] & 0xc0u) != 0x80u ) pSize->fX++;
 	return XUI_OK;
 }
 
 static int breakDraw(xui_test_hooks hooks, xui_surface pTarget, const xui_text_item_t* pTextItem, xui_rect_t tRect, uint32_t iColor, uint32_t iFlags)
 {
-    const char* sText = pTextItem && pTextItem->iSize >= sizeof(*pTextItem) ? pTextItem->sText : NULL;
-
-	if ( g_iDraw >= g_pCase->iCount || strcmp(sText, g_pCase->sDraw[g_iDraw]) != 0 ) g_iDrawFailed = 1;
+	/* A line can be a non-terminated span of the original paragraph. */
+	const char* expected = g_iDraw < g_pCase->iCount ? g_pCase->sDraw[g_iDraw] : NULL;
+	if ( !expected || !pTextItem || pTextItem->iSize < sizeof(*pTextItem) || !pTextItem->sText ||
+	     pTextItem->iTextSize != (int)strlen(expected) ||
+	     memcmp(pTextItem->sText, expected, (size_t)pTextItem->iTextSize) != 0 ) g_iDrawFailed = 1;
 	g_iDraw++;
 	return XUI_OK;
 }

@@ -109,6 +109,14 @@ static void run_case(const char* raw, int width, int wrap, const char* first,
             content.fY + data->fLineHeight * 0.5f, 0, NULL, NULL) == data->pLines[0].iEnd);
     }
     CHECK(shapes == before);
+    if (second && strcmp(first, "ab-") == 0) {
+        /* The visible hyphen occupies [20,30) and maps to the two-byte SHY. */
+        float y = content.fY + data->fLineHeight * 0.5f;
+        CHECK(__xuiTextEditOffsetFromPoint(edit, data, content.fX + 22, y, 0, NULL, NULL) == 2);
+        CHECK(__xuiTextEditOffsetFromPoint(edit, data, content.fX + 25, y, 0, NULL, NULL) == 4);
+        CHECK(__xuiTextEditOffsetFromPoint(edit, data, content.fX + 28, y, 1, NULL, NULL) == 2);
+        CHECK(shapes == before);
+    }
     if (joined == 1) {
         CHECK(xuiInternalTextLayoutNextCaret(data->tTextLayout.pLayout, 1, length, &next) == XUI_OK);
         CHECK(next == length - 1);

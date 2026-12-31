@@ -107,12 +107,18 @@ int xuiInternalTextLayoutEnsure(xui_context,xui_text_layout*,const xui_text_layo
 /* Use only within one paint pass: a borrowed font may change between passes. */
 int xuiInternalTextLayoutMatchesPaint(xui_text_layout pLayout, const xui_text_layout_desc_t* pDesc);
 /* Raw GetText/GetLine offsets always refer to the original UTF-8 source.
- * This borrowed, NUL-terminated display string omits SHY/ZWSP/WJ/FEFF and
+ * The borrowed display span omits hidden formatting characters and
  * adds '-' for a selected WORD soft-hyphen break. Valid until the next
  * display-line/Draw/Reset call or destruction. Do not use display byte
- * offsets for source caret/selection mapping. */
-int xuiInternalTextLayoutGetDisplayLine(xui_text_layout pLayout, int iIndex,
+ * offsets for source caret/selection mapping. Unless bTerminate is set,
+ * read exactly *pSize bytes as more lines may follow in the same buffer. */
+int xuiInternalTextLayoutGetDisplaySpan(xui_text_layout pLayout, int iIndex, bool bTerminate,
 	const char** ppText, int* pSize);
+static inline int xuiInternalTextLayoutGetDisplayLine(xui_text_layout pLayout, int iIndex,
+	const char** ppText, int* pSize)
+{
+	return xuiInternalTextLayoutGetDisplaySpan(pLayout, iIndex, true, ppText, pSize);
+}
 
 /* Draw retained layout lines through an existing cache/render draw context.
  * Line geometry is snapped once from float top/bottom edges so fractional

@@ -1183,7 +1183,7 @@ static xui_text_edit_paint_cache_t* __xuiTextEditLineShapeEnsure(xui_widget pWid
 	const char* text = pData->sText + pLine->iStart;
 	int bytes = pLine->iEnd - pLine->iStart;
 	if ( pData->tTextLayout.pLayout &&
-	     xuiInternalTextLayoutGetDisplayLine(pData->tTextLayout.pLayout, iLine, &text, &bytes) != XUI_OK )
+	     xuiInternalTextLayoutGetDisplaySpan(pData->tTextLayout.pLayout, iLine, false, &text, &bytes) != XUI_OK )
 		return NULL;
 	return __xuiTextEditPaintCacheEnsure(pWidget, pData, pFont, iLine, text, bytes);
 }
@@ -3668,7 +3668,7 @@ static int __xuiTextEditCacheRenderCore(xui_widget pWidget, xui_draw_context pDr
 			iRet = __xuiTextEditDrawImeUnderlineLine(pWidget, pDraw, pData, &tResolved, tContent, i);
 			if ( iRet != XUI_OK ) break;
 			if ( pData->tTextLayout.pLayout != NULL ) {
-				iRet = xuiInternalTextLayoutGetDisplayLine(pData->tTextLayout.pLayout, i,
+				iRet = xuiInternalTextLayoutGetDisplaySpan(pData->tTextLayout.pLayout, i, false,
 					&sLineText, &iDisplaySize);
 				if ( iRet != XUI_OK ) break;
 			} else {

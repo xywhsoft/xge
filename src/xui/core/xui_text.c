@@ -99,7 +99,7 @@ int xuiInternalTextBufferReserve(char** ppBuffer, int* pCapacity, int iRequired)
 int xuiInternalTextBreakMap(const char* text, int bytes, unsigned char* boundaries)
 {
     if (!text || bytes < 0 || !boundaries) return XUI_ERROR_INVALID_ARGUMENT;
-    return __xuiTextBreakMap(text, bytes, boundaries);
+    return __xuiTextBreakMap(text, bytes, boundaries, NULL);
 }
 
 int xuiInternalTextCjkJustifyAfter(const char* text, int bytes)
@@ -146,6 +146,7 @@ int xuiInternalTextNextHardLine(const char* sText, int iSize, int iStart, int* p
     double* pClusterAdvances; \
     unsigned char* pBreaks; \
     float fHyphenWidth; \
+    xui_text_projection_info_t tProjection; \
     int iTrimStart,iTrimEnd,iSkipStart,iSkipEnd; \
     char* sText; \
     int iTextSize; \
@@ -295,13 +296,6 @@ static int __xuiTextLineReserve(xui_text_layout pLayout, int iCapacity)
 	return XUI_OK;
 }
 
-static int __xuiTextScratchReserve(xui_text_layout pLayout, int iCapacity)
-{
-	if ( pLayout == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiInternalTextBufferReserve(&pLayout->pScratch,
-		&pLayout->iScratchCapacity, iCapacity);
-}
-
 static int __xuiTextBuildClusterIndex(xui_text_layout pLayout)
 {
 	const xui_text_cluster_t* pClusters = pLayout->tShape.pClusters;
@@ -357,7 +351,7 @@ static int __xuiTextBuildBreakIndex(xui_text_layout pLayout)
 	if ( pLayout->pBreaks != NULL || pLayout->iTextSize <= 0 ) return XUI_OK;
 	pLayout->pBreaks = (unsigned char*)xrtCalloc((size_t)pLayout->iTextSize + 1u, 1);
 	if ( pLayout->pBreaks == NULL ) return XUI_ERROR_OUT_OF_MEMORY;
-	return __xuiTextBreakMap(pLayout->sText, pLayout->iTextSize, pLayout->pBreaks);
+	return __xuiTextBreakMap(pLayout->sText, pLayout->iTextSize, pLayout->pBreaks, &pLayout->tProjection);
 }
 
 #include "xui_text_projection.inl"
@@ -385,9 +379,7 @@ int xuiInternalTextShapeProjection(xui_context context, xui_font font,
     }
     projection.pContext = context; projection.tDesc.pFont = font;
     projection.sText = (char*)text; projection.iTextSize = bytes;
-    projection.pBreaks = xrtCalloc((size_t)bytes + 1, 1);
-    if (!projection.pBreaks) return XUI_ERROR_OUT_OF_MEMORY;
-    result = __xuiTextBreakMap(text, bytes, projection.pBreaks);
+    result = __xuiTextBuildBreakIndex(&projection);
     if (result == XUI_OK) result = __xuiTextShapeProjection(&projection, 1, language);
     xrtFree(projection.pBreaks);
     /* The caller receives the real partial owner even on a later mapping
@@ -1127,6 +1119,19 @@ static const xui_internal_text_chunk_t* __xuiTextWrapSeek(xui_text_layout pLayou
 	return pChunk;
 }
 
+static int __xuiTextClusterRange(xui_text_layout pLayout, int iStart, int iEnd, int* pFirst)
+{
+	int iLo = *pFirst = __xuiTextClusterAfter(pLayout, iStart, 0);
+	int iHi = pLayout->tShape.iClusterCount;
+	while ( iLo < iHi ) {
+		int iMid = iLo + (iHi - iLo) / 2;
+		XUI_TEXT_TEST_COUNT(iRangeProbes, 1);
+		if ( pLayout->tShape.pClusters[iMid].iTextStart < iEnd ) iLo = iMid + 1;
+		else iHi = iMid;
+	}
+	return iLo;
+}
+
 static int __xuiTextMeasureRange(xui_text_layout pLayout, const char* sStart, const char* sEnd, xui_vec2_t* pSize)
 {
 	int iStart;
@@ -1153,16 +1158,9 @@ static int __xuiTextMeasureRange(xui_text_layout pLayout, const char* sStart, co
 		return XUI_OK;
 	}
 	if ( pLayout->pClusterAdvances != NULL ) {
-		int iFirst = __xuiTextClusterAfter(pLayout, iStart, 0);
-		int iLo = iFirst;
-		int iHi = pLayout->tShape.iClusterCount;
-		while ( iLo < iHi ) {
-			int iMid = iLo + (iHi - iLo) / 2;
-			XUI_TEXT_TEST_COUNT(iRangeProbes, 1);
-			if ( pLayout->tShape.pClusters[iMid].iTextStart < iEnd ) iLo = iMid + 1;
-			else iHi = iMid;
-		}
-		pSize->fX = (float)(pLayout->pClusterAdvances[iLo] - pLayout->pClusterAdvances[iFirst]);
+		int iFirst;
+		int iLast = __xuiTextClusterRange(pLayout, iStart, iEnd, &iFirst);
+		pSize->fX = (float)(pLayout->pClusterAdvances[iLast] - pLayout->pClusterAdvances[iFirst]);
 		return XUI_OK;
 	}
 	for ( i = 0; i < pLayout->tShape.iClusterCount; i++ ) {
@@ -1317,6 +1315,12 @@ static const char* __xuiTextFindNewline(xui_text_layout pLayout, const char* sSt
 	return sEnd;
 }
 
+static bool __xuiTextLineHasHyphen(xui_text_layout layout, const xui_text_line_t* line)
+{
+	return line->iBreakType == XUI_TEXT_BREAK_WRAP && layout->pBreaks &&
+		(layout->pBreaks[line->iTextOffset + line->iTextSize] & XUI_LB_HYPHEN_USED);
+}
+
 static int __xuiTextAddLine(xui_text_layout pLayout, const char* sStart, const char* sEnd, int iBreakType)
 {
 	xui_text_line_t tLine;
@@ -1350,8 +1354,7 @@ static int __xuiTextAddLine(xui_text_layout pLayout, const char* sStart, const c
 	tLine.iBreakType = iBreakType;
 	tLine.fY = pLayout->fNextY;
 	tLine.fW = tMeasure.fX;
-	if ( iBreakType == XUI_TEXT_BREAK_WRAP && pLayout->pBreaks != NULL &&
-	     (pLayout->pBreaks[sEnd - pLayout->sText] & XUI_LB_HYPHEN_USED) ) tLine.fW += pLayout->fHyphenWidth;
+	if ( __xuiTextLineHasHyphen(pLayout, &tLine) ) tLine.fW += pLayout->fHyphenWidth;
 	tLine.fH = pLayout->tMetrics.fLineHeight;
 	tLine.fBaseline = pLayout->tMetrics.fAscent;
 	pLayout->pLines[pLayout->iLineCount++] = tLine;
@@ -2000,7 +2003,7 @@ static int __xuiTextLayoutCompute(xui_text_layout pLayout)
 {
 	xui_context context=pLayout->pContext;
     uint32_t iDpiGeneration=context->iDpiGeneration;
-	int iRet, i;
+	int iRet;
 
 	iRet = xuiInternalXgeFontGetMetrics(pLayout->tDesc.pFont, &pLayout->tMetrics);
 	if ( iRet != XUI_OK ) return iRet;
@@ -2017,19 +2020,15 @@ static int __xuiTextLayoutCompute(xui_text_layout pLayout)
 		pLayout->tMetrics.fDescent = pLayout->tShape.fDescent;
 		pLayout->tMetrics.fLineHeight = pLayout->tShape.fLineHeight;
 	}
-	if ( pLayout->tDesc.iWrapMode == XUI_TEXT_WRAP_WORD && __xuiTextMaxFinite(pLayout->tDesc.fMaxWidth) ) {
-		for ( i = 0; i + 1 < pLayout->iTextSize; i++ ) {
-			if ( (unsigned char)pLayout->sText[i] == 0xc2u && (unsigned char)pLayout->sText[i + 1] == 0xadu ) {
-                xui_vec2_t hyphenSize={0};
-                xui_text_item_t hyphen={.iSize=sizeof(hyphen),.pFont=pLayout->tDesc.pFont,.sText="-",.iTextSize=1};
-                iRet=xuiInternalXgeTextMeasure(&hyphen,&hyphenSize);
-                if(iRet==XUI_OK){pLayout->fHyphenWidth=hyphenSize.fX;
-                    if(!__xuiTextFloatValid(pLayout->fHyphenWidth))iRet=XUI_ERROR_INVALID_ARGUMENT;}
-				if ( iRet != XUI_OK ) return iRet;
-    if(context->bCloseRequested || context->bDestroyPending || context->bDestroying)return XUI_ERROR_INVALID_STATE;
-				break;
-			}
-		}
+	if ( pLayout->tProjection.bSoftHyphen && pLayout->tDesc.iWrapMode == XUI_TEXT_WRAP_WORD &&
+	     __xuiTextMaxFinite(pLayout->tDesc.fMaxWidth) ) {
+		xui_vec2_t hyphenSize = {0};
+		xui_text_item_t hyphen = {.iSize=sizeof(hyphen), .pFont=pLayout->tDesc.pFont, .sText="-", .iTextSize=1};
+		iRet = xuiInternalXgeTextMeasure(&hyphen, &hyphenSize);
+		if ( iRet != XUI_OK ) return iRet;
+		if ( !__xuiTextFloatValid(hyphenSize.fX) ) return XUI_ERROR_INVALID_ARGUMENT;
+		pLayout->fHyphenWidth = hyphenSize.fX;
+		if ( context->bCloseRequested || context->bDestroyPending || context->bDestroying ) return XUI_ERROR_INVALID_STATE;
 	}
 	iRet = __xuiTextLayoutBuild(pLayout);
 	if ( iRet != XUI_OK ) return iRet;
@@ -2190,26 +2189,37 @@ XUI_API int xuiTextLayoutGetTruncated(xui_text_layout pLayout)
 	return __xuiTextLayoutEnsureDpi(pLayout,true) == XUI_OK ? pLayout->bTruncated : 0;
 }
 
-static int __xuiTextLayoutDisplayLine(xui_text_layout pLayout, const xui_text_line_t* pLine, const char** ppText, int* pSize)
+static int __xuiTextLayoutDisplayLine(xui_text_layout pLayout, const xui_text_line_t* pLine,
+	bool bTerminate, const char** ppText, int* pSize)
 {
-	int i, iEnd, iSize = 0, iRet;
-	/* Replacing the two-byte SHY by one byte never increases source length. */
 	if ( pLine->iTextSize == INT_MAX ) return XUI_ERROR_OUT_OF_MEMORY;
-	iRet = __xuiTextScratchReserve(pLayout, pLine->iTextSize + 1);
-	if ( iRet != XUI_OK ) return iRet;
-	iEnd = pLine->iTextOffset + pLine->iTextSize;
-	for ( i = pLine->iTextOffset; i < iEnd; i++ ) {
-		if ( pLayout->pBreaks == NULL || !(pLayout->pBreaks[i] & XUI_LB_INVISIBLE) ) pLayout->pScratch[iSize++] = pLayout->sText[i];
+	int iStart = pLine->iTextOffset, iEnd = iStart + pLine->iTextSize;
+	if ( !pLayout->tProjection.iFormats && (!bTerminate || iEnd == pLayout->iTextSize) ) {
+		*ppText = pLayout->sText + iStart;
+		*pSize = pLine->iTextSize;
+		return XUI_OK;
 	}
-	if ( pLine->iBreakType == XUI_TEXT_BREAK_WRAP && pLayout->pBreaks != NULL &&
-	     (pLayout->pBreaks[iEnd] & XUI_LB_HYPHEN_USED) ) pLayout->pScratch[iSize++] = '-';
+	/* Replacing the two-byte SHY by one byte never increases source length. */
+	int iRet = xuiInternalTextBufferReserve(&pLayout->pScratch, &pLayout->iScratchCapacity, pLine->iTextSize + 1);
+	if ( iRet != XUI_OK ) return iRet;
+	int iSize = 0;
+	if ( !pLayout->tProjection.iFormats ) {
+		iSize = pLine->iTextSize;
+		memcpy(pLayout->pScratch, pLayout->sText + iStart, (size_t)iSize);
+	} else {
+		for ( int i = iStart; i < iEnd; i++ ) {
+			if ( !(pLayout->pBreaks[i] & XUI_LB_INVISIBLE) ) pLayout->pScratch[iSize++] = pLayout->sText[i];
+		}
+		if ( __xuiTextLineHasHyphen(pLayout, pLine) ) pLayout->pScratch[iSize++] = '-';
+	}
 	pLayout->pScratch[iSize] = 0;
 	*ppText = pLayout->pScratch;
 	*pSize = iSize;
 	return XUI_OK;
 }
 
-int xuiInternalTextLayoutGetDisplayLine(xui_text_layout pLayout, int iIndex, const char** ppText, int* pSize)
+int xuiInternalTextLayoutGetDisplaySpan(xui_text_layout pLayout, int iIndex, bool bTerminate,
+	const char** ppText, int* pSize)
 {
 	xui_text_line_t tLine;
 	int iRet;
@@ -2218,7 +2228,7 @@ int xuiInternalTextLayoutGetDisplayLine(xui_text_layout pLayout, int iIndex, con
 	*pSize = 0;
 	iRet = xuiTextLayoutGetLine(pLayout, iIndex, &tLine);
 	if ( iRet != XUI_OK ) return iRet;
-	return __xuiTextLayoutDisplayLine(pLayout, &tLine, ppText, pSize);
+	return __xuiTextLayoutDisplayLine(pLayout, &tLine, bTerminate, ppText, pSize);
 }
 
 int xuiInternalTextLayoutLineAdvance(xui_text_layout pLayout, int iLine, int iOffset, float* pAdvance)
@@ -2274,15 +2284,7 @@ int xuiInternalTextLayoutLineHitTest(xui_text_layout pLayout, int iLine,
 		return XUI_ERROR_UNSUPPORTED;
 	}
 	pClusters = pLayout->tShape.pClusters;
-	iFirst = __xuiTextClusterAfter(pLayout, iStart, 0);
-	iLo = iFirst;
-	iHi = pLayout->tShape.iClusterCount;
-	while ( iLo < iHi ) {
-		int iMid = iLo + (iHi - iLo) / 2;
-		if ( pClusters[iMid].iTextStart < iEnd ) iLo = iMid + 1;
-		else iHi = iMid;
-	}
-	iLast = iLo;
+	iLast = __xuiTextClusterRange(pLayout, iStart, iEnd, &iFirst);
 	if ( iFirst >= iLast ) {
 		*pOffset = iEnd;
 		return XUI_OK;
@@ -2298,7 +2300,10 @@ int xuiInternalTextLayoutLineHitTest(xui_text_layout pLayout, int iLine,
 	}
 	iCluster = iLo;
 	if ( iCluster >= iLast ) {
-		*pOffset = iEnd;
+		/* Only a selected soft hyphen has ink past the shaped advances. */
+		*pOffset = __xuiTextLineHasHyphen(pLayout, pLine) &&
+			(bGlyph || fAdvance < pLine->fW - pLayout->fHyphenWidth * 0.5f)
+			? pClusters[iLast - 1].iTextStart : iEnd;
 		return XUI_OK;
 	}
 	iGroupFirst = iCluster;
@@ -2419,7 +2424,7 @@ static int __xuiTextLayoutDrawBody(xui_text_layout pLayout, xui_surface pTarget,
 		if ( bClip && fTop >= (double)tRect.fY + tRect.fH ) break;
 		if ( pLine->iTextSize <= 0 ||
 		     !__xuiTextLayoutPixelLineRect(tRect, fTop, pLine, iMergedFlags, &tLineRect) ) continue;
-		iRet = __xuiTextLayoutDisplayLine(pLayout, pLine, &sDisplay, &iDisplaySize);
+		iRet = __xuiTextLayoutDisplayLine(pLayout, pLine, false, &sDisplay, &iDisplaySize);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
