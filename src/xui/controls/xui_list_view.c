@@ -1323,11 +1323,6 @@ static int __xuiListViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		colors.background, colors.border, colors.focus);
 }
 
-static xui_rect_t __xuiListViewHighlight(xui_rect_t row)
-{
-	return (xui_rect_t){row.fX + 3, row.fY + 2, row.fW > 6 ? row.fW - 6 : 1, row.fH > 4 ? row.fH - 4 : 1};
-}
-
 static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_widget pWidget;
@@ -1356,9 +1351,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	xui_list_view_metrics_t metrics = pData->metrics;
 	xui_font font = __xuiListViewResolveFont(pWidget, pData);
 	tRect = xuiWidgetGetRect(pViewport);
-	tRect.fX = 0.0f;
-	tRect.fY = 0.0f;
-	tRect = xuiInternalSnapRect(tRect);
+	tRect.fX = tRect.fY = 0;
 	iRet = xuiInternalDrawRectFill(pDraw, tRect, colors.background);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( pData->iItemCount <= 0 || metrics.height <= 0 || tRect.fW <= 0 || tRect.fH <= 0 ) return XUI_OK;
@@ -1366,6 +1359,9 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
 	double fFirst = (double)fOffsetY / metrics.height;
 	iStart = fFirst >= pData->iItemCount ? pData->iItemCount : (int)fFirst;
+	/* User callbacks can disable an ancestor between rows. */
+	const bool dynamic = pData->onRenderItem || pData->onText || pData->onTextOwned;
+	const bool enabled = !dynamic && xuiWidgetGetEffectiveEnabled(pWidget);
 	for ( i = iStart; i < pData->iItemCount; i++ ) {
 		tRow = xuiFixedRowRect(0, 0, tRect.fW, metrics.height, i, fOffsetY);
 		if ( tRow.fY >= tRect.fH ) break;
@@ -1373,7 +1369,7 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 		iState = 0;
 		if ( __xuiListViewItemSelectedData(pData, i) ) iState |= XUI_LIST_ITEM_SELECTED;
 		if ( pData->iHover == i ) iState |= XUI_LIST_ITEM_HOVER;
-		if ( !__xuiListViewItemEnabledData(pData, i) || !xuiWidgetGetEffectiveEnabled(pWidget) ) iState |= XUI_LIST_ITEM_DISABLED;
+		if ( !__xuiListViewItemEnabledData(pData, i) || !(dynamic ? xuiWidgetGetEffectiveEnabled(pWidget) : enabled) ) iState |= XUI_LIST_ITEM_DISABLED;
 		if ( pData->iFocus == i ) iState |= XUI_LIST_ITEM_FOCUS;
 		if ( pData->onRenderItem != NULL ) {
 			onRenderItem = pData->onRenderItem;
@@ -1394,20 +1390,8 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 			if ( iHandled ) continue;
 			font = __xuiListViewResolveFont(pWidget, pData);
 		}
-		if ( iState & (XUI_LIST_ITEM_SELECTED | XUI_LIST_ITEM_HOVER) ) {
-			uint32_t fill = (iState & XUI_LIST_ITEM_SELECTED) ? colors.selected : colors.hover;
-			iRet = xuiCollectionFill(pDraw, __xuiListViewHighlight(tRow), fill);
-			if ( iRet != XUI_OK ) return iRet;
-		} else if ( __xuiListViewAlpha(colors.row) != 0 ) {
-			iRet = xuiInternalDrawRectFill(pDraw, tRow, colors.row);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		if ( ((iState & XUI_LIST_ITEM_FOCUS) != 0) &&
-		     (xuiGetFocusWidget(xuiWidgetGetContext(pWidget)) == pWidget) &&
-		     ((iState & XUI_LIST_ITEM_DISABLED) == 0) ) {
-			iRet = xuiCollectionStroke(pDraw, __xuiListViewHighlight(tRow), 1.0f, colors.focus);
-			if ( iRet != XUI_OK ) return iRet;
-		}
+		iRet = xuiFixedRowFill(pDraw, tRow, iState, colors.row, colors.hover, colors.selected);
+		if ( iRet != XUI_OK ) return iRet;
 		iTextColor = ((iState & XUI_LIST_ITEM_DISABLED) != 0) ? colors.disabledText : colors.text;
 		if ( (iState & XUI_LIST_ITEM_SELECTED) != 0 ) {
 			iTextColor = colors.selectedText;
@@ -1431,6 +1415,8 @@ static int __xuiListViewViewportRender(xui_widget pViewport, xui_draw_context pD
 			__xuiListViewTextRelease(&tLabel);
 			if ( iRet != XUI_OK ) return iRet;
 		}
+		iRet = xuiFixedRowFocus(pWidget, pDraw, tRow, iState, colors.focus);
+		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
 }
@@ -2925,31 +2911,14 @@ XUI_API xui_rect_t xuiListViewGetViewportRect(xui_widget pWidget)
 
 XUI_API xui_rect_t xuiListViewGetItemRect(xui_widget pWidget, int iIndex)
 {
-	xui_list_view_data_t* pData;
-	xui_rect_t tViewport;
-	float fOffsetY;
-
-	pData = __xuiListViewGetData(pWidget);
-	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iItemCount) ) {
-		return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	}
-	tViewport = xuiFixedRowViewport(pData ? pData->pFrame : NULL);
-	fOffsetY = 0.0f;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, NULL, &fOffsetY);
-	return xuiFixedRowRect(tViewport.fX, tViewport.fY, tViewport.fW,
-		pData->metrics.height, iIndex, fOffsetY);
+	xui_list_view_data_t* data = __xuiListViewGetData(pWidget);
+	return data ? xuiFixedRowItemRect(data->pFrame, data->iItemCount, data->metrics.height, iIndex) : (xui_rect_t){0};
 }
 
 XUI_API int xuiListViewGetItemAt(xui_widget pWidget, float fX, float fY)
 {
-	xui_list_view_data_t* pData;
-	xui_rect_t tViewport;
-
-	pData = __xuiListViewGetData(pWidget);
-	if ( (pData == NULL) || (pData->metrics.height <= 0.0f) ) return -1;
-	tViewport = xuiFixedRowViewport(pData ? pData->pFrame : NULL);
-	if ( !xuiCollectionContains(tViewport, fX, fY) ) return -1;
-	return xuiFixedRowHit(pData->pFrame, pData->iItemCount, pData->metrics.height, fY - tViewport.fY);
+	xui_list_view_data_t* data = __xuiListViewGetData(pWidget);
+	return data ? xuiFixedRowHitLocal(data->pFrame, data->iItemCount, data->metrics.height, fX, fY) : -1;
 }
 
 XUI_API int xuiListViewGetHoverIndex(xui_widget pWidget)

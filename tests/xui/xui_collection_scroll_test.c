@@ -2,6 +2,36 @@
 
 enum { LIST, TREE, TABLE, COUNT = 40, HEIGHT = 20 };
 
+static int rows_seen;
+
+static int row_callback(xui_widget w, int i, xui_draw_context draw, xui_rect_t r, int state, void* parent)
+{
+	PIXEL_CHECK((i == 0) == !(state & XUI_LIST_ITEM_DISABLED));
+	if (!i) PIXEL_CHECK(xuiWidgetSetEnabled(parent, 0) == XUI_OK);
+	++rows_seen;
+	return 1;
+}
+
+static int node_callback(xui_widget w, int id, int i, const xui_tree_view_node_t* node,
+	xui_draw_context draw, xui_rect_t r, int state, void* parent)
+{
+	return row_callback(w, i, draw, r, state, parent);
+}
+
+static xui_rect_t selection, outline;
+
+static int fill_row(xui_test_hooks h, xui_draw_context draw, xui_rect_t rect, uint32_t color)
+{
+	if (color == 0x123456ff) selection = rect;
+	return XUI_OK;
+}
+
+static int stroke_row(xui_test_hooks h, xui_draw_context draw, xui_rect_t rect, float width, uint32_t color)
+{
+	if (color == 0x345678ff) outline = rect;
+	return XUI_OK;
+}
+
 typedef struct hover_log {
 	int calls, row, column;
 } hover_log;
@@ -50,9 +80,9 @@ static void check_scroll(int kind)
 		nodes[i] = (xui_tree_view_node_t){.iId = i + 1, .iParent = -1, .sText = labels[i], .bEnabled = 1};
 	}
 	xui_list_view_desc_t list = {.iSize = sizeof(list), .arrItems = labels, .iItemCount = COUNT,
-		.fItemHeight = HEIGHT, .iSelected = -1};
+		.fItemHeight = HEIGHT, .iSelected = 0, .iSelectedColor = 0x123456ff, .iFocusColor = 0x345678ff};
 	xui_tree_view_desc_t tree = {.iSize = sizeof(tree), .arrNodes = nodes, .iNodeCount = COUNT,
-		.fItemHeight = HEIGHT, .iSelectedId = -1};
+		.fItemHeight = HEIGHT, .iSelectedId = 1, .iSelectedColor = 0x123456ff, .iFocusColor = 0x345678ff};
 	xui_table_view_desc_t table = {.iSize = sizeof(table), .arrColumns = columns, .iColumnCount = 2,
 		.arrRows = rows, .iRowCount = COUNT, .fDefaultRowHeight = HEIGHT, .fHeaderHeight = 24,
 		.iSelectionMode = XUI_TABLE_VIEW_SELECTION_CELL, .iSelectedRow = -1, .iSelectedColumn = -1};
@@ -68,6 +98,8 @@ static void check_scroll(int kind)
 	PIXEL_CHECK(xuiLayout(c) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
 	xui_widget viewport = kind == LIST ? xuiListViewGetViewportWidget(w) :
 		kind == TREE ? xuiTreeViewGetViewportWidget(w) : xuiTableViewGetViewportWidget(w);
+	if (kind == LIST) PIXEL_CHECK(xuiListViewGetScroll(w) == 0);
+	if (kind == TREE) PIXEL_CHECK(xuiTreeViewGetScroll(w) == 0);
 	xui_rect_t view = xuiWidgetGetWorldRect(viewport);
 	int x = view.fX + 55, y = view.fY + HEIGHT / 2;
 	PIXEL_CHECK(xuiInputPointerMove(c, x, y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
@@ -114,6 +146,24 @@ static void check_scroll(int kind)
 		/* This later move targets column zero. The wheel still belongs to column one. */
 		PIXEL_CHECK(xuiInputPointerMove(c, x - 40, y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
 		PIXEL_CHECK(closes == 2 && xuiWidgetGetChildCount(f.root) == 0);
+	} else {
+		/* A compact row's selection and keyboard outline must not spill into the next row. */
+		PIXEL_CHECK(xuiSetFocusWidget(c, w) == XUI_OK);
+		PIXEL_CHECK((kind == LIST ? xuiListViewSetMetrics(w, 2, 4, 1) :
+			xuiTreeViewSetMetrics(w, 2, 14, 4, 1)) == XUI_OK);
+		PIXEL_CHECK(xuiLayout(c) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
+		PIXEL_CHECK((kind == LIST ? xuiListViewSetSelected(w, 2) : xuiTreeViewSetSelected(w, 3)) == XUI_OK);
+		f.proxy.hooks.drawRectFill = fill_row;
+		f.proxy.hooks.drawRectStroke = stroke_row;
+		selection = outline = (xui_rect_t){0};
+		pixel_paint(&f, viewport, 0);
+		PIXEL_CHECK(selection.fH > 0 && selection.fY >= 4 && selection.fY + selection.fH <= 6);
+		PIXEL_CHECK(outline.fH == selection.fH && outline.fY == selection.fY && outline.fW == selection.fW);
+		rows_seen = 0;
+		PIXEL_CHECK((kind == LIST ? xuiListViewSetItemRenderer(w, row_callback, f.root) :
+			xuiTreeViewSetItemRenderer(w, node_callback, f.root)) == XUI_OK);
+		pixel_paint(&f, viewport, 0);
+		PIXEL_CHECK(rows_seen == COUNT);
 	}
 cleanup:
 	pixel_cleanup(&f);

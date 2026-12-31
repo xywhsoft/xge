@@ -76,7 +76,7 @@ int main(void)
 	PIXEL_CHECK(calls == 1);
 
 	/* Five rows occupy 88.25 logical pixels and end at the 88th pixel. */
-	PIXEL_CHECK(xuiTreeViewSetScroll(tree, 0) == XUI_OK);
+	PIXEL_CHECK(xuiTreeViewGetScroll(tree) == 0);
 	xui_rect_t page = xuiTreeViewGetViewportRect(tree), last = xuiTreeViewGetItemRect(tree, 4);
 	PIXEL_CHECK(page.fH == 88 && last.fY + last.fH == page.fY + page.fH);
 	PIXEL_CHECK(xuiInputKeyDown(c, XUI_KEY_PAGE_DOWN, 0) == XUI_OK && xuiTreeViewGetSelected(tree) == 6);

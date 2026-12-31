@@ -52,6 +52,28 @@ static inline int xuiFixedRowHit(xui_widget pFrame, int iCount, float fHeight, f
 	return xuiFixedRowIndex(iCount, fHeight, fOffset, fY);
 }
 
+/* Even a one-pixel row must keep the selection and focus inside its own bounds. */
+static inline xui_rect_t xuiFixedRowHighlight(xui_rect_t row)
+{
+	int w = row.fW > 6 ? row.fW - 6 : 1;
+	int h = row.fH > 4 ? row.fH - 4 : 1;
+	return (xui_rect_t){row.fX + (row.fW - w) / 2, row.fY + (row.fH - h) / 2, w, h};
+}
+
+static inline int xuiFixedRowFill(xui_draw_context draw, xui_rect_t row, int state,
+	uint32_t normal, uint32_t hover, uint32_t selected)
+{
+	if ( !(state & (XUI_LIST_ITEM_SELECTED | XUI_LIST_ITEM_HOVER)) ) return xuiCollectionFill(draw, row, normal);
+	return xuiCollectionFill(draw, xuiFixedRowHighlight(row), state & XUI_LIST_ITEM_SELECTED ? selected : hover);
+}
+
+static inline int xuiFixedRowFocus(xui_widget widget, xui_draw_context draw, xui_rect_t row, int state, uint32_t color)
+{
+	if ( (state & (XUI_LIST_ITEM_FOCUS | XUI_LIST_ITEM_DISABLED)) != XUI_LIST_ITEM_FOCUS ||
+	     xuiGetFocusWidget(xuiWidgetGetContext(widget)) != widget ) return XUI_OK;
+	return xuiCollectionStroke(draw, xuiFixedRowHighlight(row), 1, color);
+}
+
 static inline int xuiFixedRowDrawFrame(xui_widget pWidget, xui_draw_context pDraw, float fBorder,
 	uint32_t iBackground, uint32_t iBorder, uint32_t iFocus)
 {
@@ -69,6 +91,21 @@ static inline int xuiFixedRowDrawFrame(xui_widget pWidget, xui_draw_context pDra
 static inline xui_rect_t xuiFixedRowViewport(xui_widget pFrame)
 {
 	return pFrame ? xuiCollectionViewport(pFrame, xuiScrollFrameGetViewportRect(pFrame)) : (xui_rect_t){0};
+}
+
+static inline xui_rect_t xuiFixedRowItemRect(xui_widget frame, int count, float height, int index)
+{
+	if ( index < 0 || index >= count ) return (xui_rect_t){0};
+	xui_rect_t view = xuiFixedRowViewport(frame);
+	float offset = 0;
+	(void)xuiScrollFrameGetOffset(frame, NULL, &offset);
+	return xuiFixedRowRect(view.fX, view.fY, view.fW, height, index, offset);
+}
+
+static inline int xuiFixedRowHitLocal(xui_widget frame, int count, float height, float x, float y)
+{
+	xui_rect_t view = xuiFixedRowViewport(frame);
+	return xuiCollectionContains(view, x, y) ? xuiFixedRowHit(frame, count, height, y - view.fY) : -1;
 }
 
 static inline int xuiFixedRowHitWorld(xui_widget pFrame, xui_widget pViewport, int iCount,
@@ -110,6 +147,12 @@ static inline int xuiFixedRowScroll(xui_widget pWidget, xui_widget pFrame,
 	float fBefore, fAfter;
 	int iRet = xuiScrollFrameGetOffset(pFrame, NULL, &fBefore);
 	if ( iRet != XUI_OK ) return iRet;
+	/* Before layout a zero-height frame would scroll past the requested row.
+	 * Anchor the top whenever the row cannot fit, including repeated reveals. */
+	if ( pReveal && pReveal->fH > xuiScrollFrameGetViewportRect(pFrame).fH ) {
+		fOffset = pReveal->fY;
+		pReveal = NULL;
+	}
 	xuiInternalOperationEnter(pContext);
 	iRet = pReveal ? xuiScrollFrameEnsureRectVisible(pFrame, *pReveal) :
 		xuiScrollFrameSetOffset(pFrame, 0, fOffset);
