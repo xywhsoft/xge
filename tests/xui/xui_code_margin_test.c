@@ -128,6 +128,21 @@ int main(void)
 		(xui_rect_t){INT_MAX, 0, 1, 1}, arrInfos, 8, &iCount, &tTextRect);
 	XUI_TEST_CHECK(iRet == XUI_ERROR_INVALID_ARGUMENT && iCount == 0,
 		"overflowing integer viewport rejected");
+	xui_rect_t negative = {-4, 0, 20, 10};
+	XUI_TEST_CHECK(xuiCodeMarginModelSetWidth(pModel, 20, .25f) == XUI_OK &&
+		xuiCodeMarginModelSetWidth(pModel, 21, .25f) == XUI_OK, "two subpixel margins");
+	iRet = xuiCodeMarginModelLayout(pModel, negative, arrInfos, 2, &iCount, &tTextRect);
+	XUI_TEST_CHECK(iRet == XUI_OK && iCount == 2 && arrInfos[0].tRect.fW == 0 &&
+		arrInfos[1].tRect.fX == -4 && arrInfos[1].tRect.fW == 1 && tTextRect.fX == -3,
+		"round negative half pixel only after accumulating widths");
+	iRet = xuiCodeMarginModelHitTest(pModel, negative, -4, 0, 12, 0, &tHit);
+	XUI_TEST_CHECK(iRet == XUI_OK && tHit.iId == 21, "zero-pixel margin never takes a hit");
+	/* Both endpoints fit in int, but the distance between them does not. */
+	XUI_TEST_CHECK(xuiCodeMarginModelSetWidth(pModel, 21, 2147483648.0f) == XUI_OK, "wide margin");
+	arrInfos[0].iId = 0;
+	iRet = xuiCodeMarginModelLayout(pModel, negative, arrInfos, 1, &iCount, &tTextRect);
+	XUI_TEST_CHECK(iRet == XUI_ERROR_LIMIT_EXCEEDED && !iCount && !arrInfos[0].iId && tTextRect.fX == -3,
+		"overflow beyond capacity leaves earlier output intact");
 	iRet = xuiCodeMarginModelLoadDefaults(pModel, 1, 1, 1, 1);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiCodeMarginModelGetCount(pModel) == 5,
 		"defaults restored after fractional geometry checks");

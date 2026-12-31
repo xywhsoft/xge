@@ -212,12 +212,23 @@ static int __xuiCodeMarginReserve(xui_code_margin_model pModel, int iCapacity)
 	return XUI_OK;
 }
 
-static int __xuiCodeMarginRectFromEdges(double fLeft, double fRight,
-	xui_rect_t tViewport, xui_rect_t* pRect)
+/* Adjacent margins share a pixel edge. Keep the unsnapped sum for the next
+ * width, including when a fractional margin occupies zero pixels. */
+typedef struct xui_code_margin_cursor_t {
+	double edge;
+	int pixel;
+} xui_code_margin_cursor_t;
+
+static int __xuiCodeMarginAdvance(xui_code_margin_cursor_t* cursor, float width,
+	xui_rect_t viewport, xui_rect_t* rect)
 {
-	if ( pRect == NULL || fRight < fLeft ) return XUI_ERROR_INVALID_ARGUMENT;
-	return xuiCodeInternalRectFromDouble(fLeft, tViewport.fY,
-		fRight - fLeft, tViewport.fH, pRect);
+	int left = cursor->pixel;
+	cursor->edge += width;
+	int status = xuiCodeInternalSnapPixel(cursor->edge, &cursor->pixel);
+	if ( status != XUI_OK ) return status;
+	if ( (int64_t)cursor->pixel - left > INT_MAX ) return XUI_ERROR_LIMIT_EXCEEDED;
+	*rect = (xui_rect_t){left, viewport.fY, cursor->pixel - left, viewport.fH};
+	return XUI_OK;
 }
 
 static int __xuiCodeMarginFind(xui_code_margin_model pModel, int iId)
@@ -443,14 +454,14 @@ XUI_API int xuiCodeMarginModelGetCount(xui_code_margin_model pModel)
 
 XUI_API int xuiCodeMarginModelGet(xui_code_margin_model pModel, int iIndex, xui_code_margin_info_t* pInfo)
 {
-	xui_rect_t tRect;
-
-	int modelStatus=__xuiCodeMarginReadStatus(pModel);if(modelStatus!=XUI_OK)return modelStatus;
-	if ( (pModel == NULL) || (pInfo == NULL) || (iIndex < 0) || (iIndex >= pModel->iCount) ) return XUI_ERROR_INVALID_ARGUMENT;
-    for(xui_code_margin_slot_t* node=pModel->slots;node;node=node->next)
-        if(node->id==pModel->pMargins[iIndex].iId)return XUI_ERROR_UNSUPPORTED;
-	memset(&tRect, 0, sizeof(tRect));
-	__xuiCodeMarginCopyInfo(pInfo, &pModel->pMargins[iIndex], tRect);
+	int status = __xuiCodeMarginReadStatus(pModel);
+	if ( status != XUI_OK ) return status;
+	if ( !pInfo || iIndex < 0 || iIndex >= pModel->iCount ) return XUI_ERROR_INVALID_ARGUMENT;
+	const xui_code_margin_desc_t* desc = &pModel->pMargins[iIndex];
+	for ( xui_code_margin_slot_t* node = pModel->slots; node; node = node->next ) {
+		if ( node->id == desc->iId ) return XUI_ERROR_UNSUPPORTED;
+	}
+	__xuiCodeMarginCopyInfo(pInfo, desc, (xui_rect_t){0});
 	return XUI_OK;
 }
 
@@ -474,89 +485,62 @@ XUI_API int xuiCodeMarginModelGetTotalWidth(xui_code_margin_model pModel, float*
 
 XUI_API int xuiCodeMarginModelGetRect(xui_code_margin_model pModel, int iId, xui_rect_t tViewport, xui_rect_t* pRect)
 {
-	xui_rect_t tRect;
-	double fCurrentX;
-	double fNextX;
-	int i;
-	int iRet;
-
-	int modelStatus=__xuiCodeMarginReadStatus(pModel);if(modelStatus!=XUI_OK)return modelStatus;
-	if ( (pModel == NULL) || (iId <= 0) || (pRect == NULL) ||
-	     !xuiCodeInternalRectValid(tViewport) ) return XUI_ERROR_INVALID_ARGUMENT;
-	fCurrentX = tViewport.fX;
-	for ( i = 0; i < pModel->iCount; i++ ) {
-		if ( pModel->pMargins[i].iId == iId ) {
-			if ( !__xuiCodeMarginVisible(&pModel->pMargins[i]) ) return XUI_ERROR_UNSUPPORTED;
-			fNextX = fCurrentX + (double)pModel->pMargins[i].fWidth;
-			return __xuiCodeMarginRectFromEdges(fCurrentX, fNextX, tViewport, pRect);
+	int status = __xuiCodeMarginReadStatus(pModel);
+	if ( status != XUI_OK ) return status;
+	if ( iId <= 0 || !pRect || !xuiCodeInternalRectValid(tViewport) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_code_margin_cursor_t cursor = {tViewport.fX, tViewport.fX};
+	for ( int i = 0; i < pModel->iCount; ++i ) {
+		const xui_code_margin_desc_t* desc = &pModel->pMargins[i];
+		if ( !__xuiCodeMarginVisible(desc) ) {
+			if ( desc->iId == iId ) break;
+			continue;
 		}
-		if ( __xuiCodeMarginVisible(&pModel->pMargins[i]) ) {
-			fNextX = fCurrentX + (double)pModel->pMargins[i].fWidth;
-			iRet = __xuiCodeMarginRectFromEdges(fCurrentX, fNextX, tViewport, &tRect);
-			if ( iRet != XUI_OK ) return iRet;
-			fCurrentX = fNextX;
+		xui_rect_t rect;
+		status = __xuiCodeMarginAdvance(&cursor, desc->fWidth, tViewport, &rect);
+		if ( status != XUI_OK ) return status;
+		if ( desc->iId == iId ) {
+			*pRect = rect;
+			return XUI_OK;
 		}
 	}
 	return XUI_ERROR_UNSUPPORTED;
 }
 
-static int __xuiCodeMarginLayout(xui_code_margin_model pModel,xui_rect_t tViewport,xui_code_margin_info_t* pInfos,xui_code_margin_entry_t* pEntries,int iInfoCapacity,int* pInfoCount,xui_rect_t* pTextRect)
+static int __xuiCodeMarginLayout(xui_code_margin_model model, xui_rect_t viewport,
+	xui_code_margin_info_t* infos, xui_code_margin_entry_t* entries, int capacity,
+	int* count, xui_rect_t* text)
 {
-	xui_rect_t tRect;
-	xui_rect_t tTextRect;
-	double fX;
-	double fNextX;
-	int iTextLeft;
-	int iViewportRight;
-	int i;
-	int iCount;
-	int iRet;
+	if ( count ) *count = 0;
+	int status = __xuiCodeMarginReadStatus(model);
+	if ( status != XUI_OK ) return status;
+	if ( !count || capacity < 0 || (!infos && !entries && capacity) || !xuiCodeInternalRectValid(viewport) )
+		return XUI_ERROR_INVALID_ARGUMENT;
 
-	if ( pInfoCount != NULL ) *pInfoCount = 0;
-	int modelStatus=__xuiCodeMarginReadStatus(pModel);if(modelStatus!=XUI_OK)return modelStatus;
-	if ( (pModel == NULL) || (pInfoCount == NULL) || (iInfoCapacity < 0) ||
-	     (pInfos == NULL && pEntries == NULL && iInfoCapacity > 0) ||
-	     !xuiCodeInternalRectValid(tViewport) ) return XUI_ERROR_INVALID_ARGUMENT;
-	fX = tViewport.fX;
-	iCount = 0;
-	for ( i = 0; i < pModel->iCount; i++ ) {
-		if ( !__xuiCodeMarginVisible(&pModel->pMargins[i]) ) continue;
-		fNextX = fX + (double)pModel->pMargins[i].fWidth;
-		iRet = __xuiCodeMarginRectFromEdges(fX, fNextX, tViewport, &tRect);
-		if ( iRet != XUI_OK ) return iRet;
-		fX = fNextX;
-		iCount++;
+	/* Validate even margins beyond capacity before publishing any output. */
+	xui_code_margin_cursor_t cursor = {viewport.fX, viewport.fX};
+	xui_rect_t rect;
+	int total = 0;
+	for ( int i = 0; i < model->iCount; ++i ) {
+		const xui_code_margin_desc_t* desc = &model->pMargins[i];
+		if ( !__xuiCodeMarginVisible(desc) ) continue;
+		status = __xuiCodeMarginAdvance(&cursor, desc->fWidth, viewport, &rect);
+		if ( status != XUI_OK ) return status;
+		++total;
 	}
-	iRet = xuiCodeInternalSnapPixel(fX, &iTextLeft);
-	if ( iRet != XUI_OK ) return iRet;
-	iViewportRight = tViewport.fX + tViewport.fW;
-	if ( iTextLeft < tViewport.fX ) iTextLeft = tViewport.fX;
-	if ( iTextLeft > iViewportRight ) iTextLeft = iViewportRight;
-	tTextRect = (xui_rect_t){ iTextLeft, tViewport.fY,
-		iViewportRight - iTextLeft, tViewport.fH };
-	if ( iInfoCapacity == 0 ) {
-		*pInfoCount = iCount;
-		if ( pTextRect != NULL ) *pTextRect = tTextRect;
-		return XUI_OK;
+	int right = viewport.fX + viewport.fW;
+	int left = cursor.pixel < right ? cursor.pixel : right;
+	cursor = (xui_code_margin_cursor_t){viewport.fX, viewport.fX};
+	for ( int i = 0, written = 0; written < capacity && written < total; ++i ) {
+		const xui_code_margin_desc_t* desc = &model->pMargins[i];
+		if ( !__xuiCodeMarginVisible(desc) ) continue;
+		status = __xuiCodeMarginAdvance(&cursor, desc->fWidth, viewport, &rect);
+		if ( status != XUI_OK ) return status;
+		if ( entries ) entries[written].render = NULL;
+		__xuiCodeMarginCopyInfo(entries ? &entries[written].info : &infos[written], desc, rect);
+		++written;
 	}
-	fX = tViewport.fX;
-	iCount = 0;
-	for ( i = 0; i < pModel->iCount; i++ ) {
-		if ( !__xuiCodeMarginVisible(&pModel->pMargins[i]) ) continue;
-		fNextX = fX + (double)pModel->pMargins[i].fWidth;
-		iRet = __xuiCodeMarginRectFromEdges(fX, fNextX, tViewport, &tRect);
-		if ( iRet != XUI_OK ) return iRet;
-        if(iCount<iInfoCapacity){
-            if(pInfos)__xuiCodeMarginCopyInfo(&pInfos[iCount],&pModel->pMargins[i],tRect);
-            if(pEntries){__xuiCodeMarginCopyInfo(&pEntries[iCount].info,&pModel->pMargins[i],tRect);pEntries[iCount].render=NULL;}
-        }
-		fX = fNextX;
-		iCount++;
-	}
-	*pInfoCount = iCount;
-	if ( pTextRect != NULL ) {
-		*pTextRect = tTextRect;
-	}
+	*count = total;
+	if ( text ) *text = (xui_rect_t){left, viewport.fY, right - left, viewport.fH};
 	return XUI_OK;
 }
 
@@ -564,7 +548,7 @@ XUI_API int xuiCodeMarginModelLayout(xui_code_margin_model model,xui_rect_t view
 {
     int status=__xuiCodeMarginReadStatus(model);if(status!=XUI_OK)return status;
     if(model->slots)return XUI_ERROR_UNSUPPORTED;
-    return __xuiCodeMarginLayout(model,viewport,infos,NULL,capacity,count,text);
+    return __xuiCodeMarginLayout(model, viewport, infos, NULL, capacity, count, text);
 }
 
 XUI_API int xuiCodeMarginModelMeasureLayout(xui_code_margin_model model, xui_rect_t viewport,
@@ -601,21 +585,19 @@ XUI_API int xuiCodeMarginModelCaptureLayout(xui_code_margin_model model, xui_rec
     layout->total = total;
     layout->text = text;
 
-    double left = viewport.fX;
+    xui_code_margin_cursor_t cursor = {viewport.fX, viewport.fX};
     size_t written = 0;
     for (int i = 0; written < count; ++i) {
         const xui_code_margin_desc_t* desc = &model->pMargins[i];
         if (!__xuiCodeMarginVisible(desc)) continue;
-        double right = left + (double)desc->fWidth;
         xui_rect_t rect;
-        status = __xuiCodeMarginRectFromEdges(left, right, viewport, &rect);
+        status = __xuiCodeMarginAdvance(&cursor, desc->fWidth, viewport, &rect);
         if (status != XUI_OK) {
             xrtFree(layout);
             return status;
         }
         layout->entries[written++] = (xui_code_margin_geometry_t){
             {sizeof(xui_code_margin_state_t), desc->iId, desc->iKind, desc->fWidth, desc->iFlags}, rect};
-        left = right;
     }
     *out = layout;
     return XUI_OK;
@@ -654,8 +636,6 @@ XUI_API int xuiCodeMarginLayoutGetEntries(const xui_code_margin_layout_t* layout
 XUI_API int xuiCodeMarginModelHitTest(xui_code_margin_model pModel, xui_rect_t tViewport, float fX, float fY, float fLineHeight, float fScrollY, xui_code_margin_hit_t* pHit)
 {
 	xui_rect_t tRect;
-	double fCurrentX;
-	double fNextX;
 	double fLine;
 	int i;
 	int iRet;
@@ -674,11 +654,10 @@ XUI_API int xuiCodeMarginModelHitTest(xui_code_margin_model pModel, xui_rect_t t
 	}
 	if ( fY < tViewport.fY || fY >= tViewport.fY + tViewport.fH ) return XUI_ERROR_UNSUPPORTED;
 	if ( fX < tViewport.fX || fX >= tViewport.fX + tViewport.fW ) return XUI_ERROR_UNSUPPORTED;
-	fCurrentX = tViewport.fX;
+	xui_code_margin_cursor_t cursor = {tViewport.fX, tViewport.fX};
 	for ( i = 0; i < pModel->iCount; i++ ) {
 		if ( !__xuiCodeMarginVisible(&pModel->pMargins[i]) ) continue;
-		fNextX = fCurrentX + (double)pModel->pMargins[i].fWidth;
-		iRet = __xuiCodeMarginRectFromEdges(fCurrentX, fNextX, tViewport, &tRect);
+		iRet = __xuiCodeMarginAdvance(&cursor, pModel->pMargins[i].fWidth, tViewport, &tRect);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( fX >= tRect.fX && fX < tRect.fX + tRect.fW ) {
 			pHit->iId = pModel->pMargins[i].iId;
@@ -690,7 +669,6 @@ XUI_API int xuiCodeMarginModelHitTest(xui_code_margin_model pModel, xui_rect_t t
 			pHit->tRect = tRect;
 			return XUI_OK;
 		}
-		fCurrentX = fNextX;
 	}
 	return XUI_ERROR_UNSUPPORTED;
 }
