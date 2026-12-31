@@ -3,50 +3,36 @@
 #include "xui_internal.h"
 #include "xui_box.h"
 #include "xui_choice_press.h"
-#include "xui_text_internal.h"
+#include "xui_choice_indicator.h"
 
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
 
-#define XUI_TOGGLE_VISUAL_NORMAL	0
-#define XUI_TOGGLE_VISUAL_HOVER		1
-#define XUI_TOGGLE_VISUAL_ACTIVE	2
-#define XUI_TOGGLE_VISUAL_FOCUS		3
-#define XUI_TOGGLE_VISUAL_DISABLED	4
-#define XUI_TOGGLE_VISUAL_CHECKED	5
-#define XUI_TOGGLE_VISUAL_CHECKED_HOVER	6
-#define XUI_TOGGLE_VISUAL_CHECKED_ACTIVE	7
-#define XUI_TOGGLE_VISUAL_CHECKED_FOCUS	8
-#define XUI_TOGGLE_VISUAL_CHECKED_DISABLED	9
-#define XUI_TOGGLE_VISUAL_COUNT		10
 #define XUI_TOGGLE_SURFACE_DEPENDENCY_COUNT	2
 
-typedef struct xui_toggle_visual_t {
-	uint32_t iTrackColor;
-	uint32_t iTrackBorderColor;
-	uint32_t iThumbColor;
-	uint32_t iThumbBorderColor;
-	uint32_t iTextColor;
-	float fTrackBorderWidth;
-	float fThumbBorderWidth;
-} xui_toggle_visual_t;
+typedef struct xui_toggle_metrics_t {
+	float width, height, thumb, gap, padding, innerGap;
+	uint32_t flags;
+	bool inner;
+} xui_toggle_metrics_t;
 
 typedef struct xui_toggle_geometry_t {
-	xui_rect_t tTrackRect;
-	xui_rect_t tThumbRect;
-	xui_rect_t tTextRect;
-	xui_rect_t tInnerTextRect;
+	xui_rect_t track, text, thumb[2], inner[2];
+	int width, height;
+	uint32_t generation, styleVersion, flags;
 } xui_toggle_geometry_t;
 
 typedef struct xui_toggle_data_t {
 	char* sText;
-	int iTextCapacity;
 	char* sUncheckedText;
-	int iUncheckedTextCapacity;
 	char* sCheckedText;
+	int iTextCapacity;
+	int iUncheckedTextCapacity;
 	int iCheckedTextCapacity;
+	bool bChecked;
+	bool bUseBuiltinAtlas;
 	xui_font pFont;
 	xui_toggle_change_proc onChange;
 	void* pChangeUser;
@@ -60,32 +46,21 @@ typedef struct xui_toggle_data_t {
 	uint32_t iAccentActiveColor;
 	uint32_t iTrackColor;
 	uint32_t iTrackHoverColor;
-	uint32_t iTrackActiveColor;
-	uint32_t iTrackBorderColor;
-	uint32_t iThumbColor;
-	uint32_t iThumbBorderColor;
 	uint32_t iFocusColor;
-	uint32_t iDisabledTrackColor;
-	uint32_t iDisabledTrackBorderColor;
-	uint32_t iDisabledThumbColor;
-	uint32_t iDisabledThumbBorderColor;
 	float fTrackRadius;
 	float fTrackWidth;
 	float fTrackHeight;
 	float fThumbSize;
 	float fGap;
-	float fFocusWidth;
 	float fInnerTextPadding;
 	float fInnerTextGap;
-	int bChecked;
 	xui_choice_press_t tPress;
-	int iChangeCount;
-	int bUseBuiltinAtlas;
 	xui_surface pUncheckedSurface;
 	xui_surface pCheckedSurface;
 	xui_rect_t tUncheckedSrc;
 	xui_rect_t tCheckedSrc;
 	xui_toggle_geometry_t tGeometry;
+	int iChangeCount;
 	xui_surface_dependency_t arrSurfaceDependencies[XUI_TOGGLE_SURFACE_DEPENDENCY_COUNT];
 } xui_toggle_data_t;
 
@@ -100,11 +75,6 @@ static void __xuiToggleInvokeOwnedChange(xui_widget widget,xui_toggle_data_t* da
     (void)xuiInternalCallbackSnapshotEnd(&snapshot,XUI_OK);
 }
 
-
-static uint32_t __xuiToggleColorAlpha(uint32_t iColor)
-{
-	return iColor & 0xffu;
-}
 
 static int __xuiToggleFloatValid(float fValue)
 {
@@ -247,62 +217,16 @@ cleanup:
 	return iRet;
 }
 
+static int __xuiToggleInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser);
+
 static XUI_NOINLINE xui_toggle_data_t* __xuiToggleGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "toggle");
+	return xuiInternalIndicatorData(pWidget, __xuiToggleInit, "toggle");
 }
 
 static int __xuiToggleDataAlive(xui_widget pWidget, const xui_toggle_data_t* pData)
 {
 	return (pData != NULL) && (__xuiToggleGetData(pWidget) == pData);
-}
-
-static void __xuiToggleResolve(xui_widget pWidget, xui_toggle_data_t* pData, xui_toggle_data_t* pResolved)
-{
-	int iTextFlags;
-
-	*pResolved = *pData;
-	pResolved->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pResolved->iTextFlags = pData->iTextFlags | XUI_TEXT_CLIP;
-	pResolved->fTrackWidth = (pData->fTrackWidth > 0.0f) ? pData->fTrackWidth : 38.0f;
-	pResolved->fTrackHeight = (pData->fTrackHeight > 0.0f) ? pData->fTrackHeight : 22.0f;
-	pResolved->fThumbSize = (pData->fThumbSize > 0.0f) ? pData->fThumbSize : 14.0f;
-	pResolved->fGap = (pData->fGap >= 0.0f) ? pData->fGap : 8.0f;
-	pResolved->fFocusWidth = (pData->fFocusWidth > 0.0f) ? pData->fFocusWidth : 2.0f;
-	pResolved->fInnerTextPadding = (pData->fInnerTextPadding >= 0.0f) ? pData->fInnerTextPadding : 6.0f;
-	pResolved->fInnerTextGap = (pData->fInnerTextGap >= 0.0f) ? pData->fInnerTextGap : 2.0f;
-	(void)xuiInternalStyleColor(pWidget, "choice.text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.inner_text.unchecked_color", &pResolved->iUncheckedTextColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.inner_text.checked_color", &pResolved->iCheckedTextColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.color", &pResolved->iAccentColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.hover_color", &pResolved->iAccentHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.accent.active_color", &pResolved->iAccentActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "choice.focus.color", &pResolved->iFocusColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.track.color", &pResolved->iTrackColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.track.hover_color", &pResolved->iTrackHoverColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.track.active_color", &pResolved->iTrackActiveColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.track.border_color", &pResolved->iTrackBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.thumb.color", &pResolved->iThumbColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.thumb.border_color", &pResolved->iThumbBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.track.disabled_color", &pResolved->iDisabledTrackColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.track.disabled_border_color", &pResolved->iDisabledTrackBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.thumb.disabled_color", &pResolved->iDisabledThumbColor);
-	(void)xuiInternalStyleColor(pWidget, "toggle.thumb.disabled_border_color", &pResolved->iDisabledThumbBorderColor);
-	(void)xuiInternalStyleMetric(pWidget, "toggle.track.width", &pResolved->fTrackWidth);
-	(void)xuiInternalStyleMetric(pWidget, "toggle.track.height", &pResolved->fTrackHeight);
-	(void)xuiInternalStyleMetric(pWidget, "toggle.thumb.size", &pResolved->fThumbSize);
-	(void)xuiInternalStyleMetric(pWidget, "choice.indicator.gap", &pResolved->fGap);
-	(void)xuiInternalStyleMetric(pWidget, "choice.focus.width", &pResolved->fFocusWidth);
-	(void)xuiInternalStyleMetric(pWidget, "toggle.inner_text.padding", &pResolved->fInnerTextPadding);
-	(void)xuiInternalStyleMetric(pWidget, "toggle.inner_text.gap", &pResolved->fInnerTextGap);
-	iTextFlags = (int)pResolved->iTextFlags;
-	if ( xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags) ) {
-		pResolved->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
-	}
-	pResolved->pFont = xuiInternalStyleFont(pWidget, pResolved->pFont);
 }
 
 static uint32_t __xuiToggleComputeState(xui_widget pWidget, xui_toggle_data_t* pData)
@@ -323,33 +247,6 @@ static int __xuiToggleSyncState(xui_widget pWidget, xui_toggle_data_t* pData)
 	}
 	return xuiInternalChoiceSetVisualState(pWidget, &pData->tPress,
 		__xuiToggleStateId(__xuiToggleComputeState(pWidget, pData)));
-}
-
-static int __xuiToggleStateVisual(uint32_t iStateId)
-{
-	if ( ((iStateId & XUI_WIDGET_STATE_DISABLED) != 0) && ((iStateId & XUI_TOGGLE_STATE_CHECKED) != 0) ) return XUI_TOGGLE_VISUAL_CHECKED_DISABLED;
-	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0 ) return XUI_TOGGLE_VISUAL_DISABLED;
-	if ( ((iStateId & XUI_TOGGLE_STATE_CHECKED) != 0) && ((iStateId & XUI_WIDGET_STATE_ACTIVE) != 0) ) return XUI_TOGGLE_VISUAL_CHECKED_ACTIVE;
-	if ( ((iStateId & XUI_TOGGLE_STATE_CHECKED) != 0) && ((iStateId & XUI_WIDGET_STATE_HOVER) != 0) ) return XUI_TOGGLE_VISUAL_CHECKED_HOVER;
-	if ( ((iStateId & XUI_TOGGLE_STATE_CHECKED) != 0) && ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) ) return XUI_TOGGLE_VISUAL_CHECKED_FOCUS;
-	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) return XUI_TOGGLE_VISUAL_ACTIVE;
-	if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0 ) return XUI_TOGGLE_VISUAL_HOVER;
-	if ( (iStateId & XUI_TOGGLE_STATE_CHECKED) != 0 ) return XUI_TOGGLE_VISUAL_CHECKED;
-	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) return XUI_TOGGLE_VISUAL_FOCUS;
-	return XUI_TOGGLE_VISUAL_NORMAL;
-}
-
-static xui_vec2_t __xuiToggleMeasureText(xui_widget pWidget, xui_font pFont,
-	const char* sText, uint32_t iTextFlags)
-{
-	xui_vec2_t tSize;
-
-	memset(&tSize, 0, sizeof(tSize));
-	if ( (pFont == NULL) || (sText == NULL) || (sText[0] == '\0') ) {
-		return tSize;
-	}
-	(void)xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pFont, .sText=sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, &tSize);
-	return tSize;
 }
 
 static int __xuiToggleHasSurfaceIndicator(const xui_toggle_data_t* pData)
@@ -378,412 +275,241 @@ static uint32_t __xuiToggleIndicatorDirty(const xui_toggle_data_t* pData, int bS
 	return iDirty;
 }
 
-static xui_vec2_t __xuiToggleMeasureInnerText(xui_widget pWidget, xui_toggle_data_t* pResolved)
+static xui_toggle_metrics_t __xuiToggleMetrics(xui_widget w, const xui_toggle_data_t* data)
 {
-	xui_vec2_t tUnchecked;
-	xui_vec2_t tChecked;
-
-	memset(&tUnchecked, 0, sizeof(tUnchecked));
-	memset(&tChecked, 0, sizeof(tChecked));
-	if ( !__xuiToggleHasInnerText(pResolved) ) {
-		return tUnchecked;
+	xui_toggle_metrics_t m = {data->fTrackWidth, data->fTrackHeight, data->fThumbSize, data->fGap,
+		data->fInnerTextPadding, data->fInnerTextGap, data->iTextFlags, __xuiToggleHasInnerText(data)};
+	if ( w->iResolvedStyleCount ) {
+		int flags;
+		xuiInternalStyleMetric(w, "toggle.track.width", &m.width);
+		xuiInternalStyleMetric(w, "toggle.track.height", &m.height);
+		xuiInternalStyleMetric(w, "toggle.thumb.size", &m.thumb);
+		xuiInternalStyleMetric(w, "choice.indicator.gap", &m.gap);
+		if ( m.inner ) {
+			xuiInternalStyleMetric(w, "toggle.inner_text.padding", &m.padding);
+			xuiInternalStyleMetric(w, "toggle.inner_text.gap", &m.innerGap);
+		}
+		if ( xuiInternalStyleInt(w, "text.flags", &flags) ) m.flags = (uint32_t)flags | XUI_TEXT_CLIP;
 	}
-	tUnchecked = __xuiToggleMeasureText(pWidget, pResolved->pFont,
-		pResolved->sUncheckedText, pResolved->iTextFlags);
-	tChecked = __xuiToggleMeasureText(pWidget, pResolved->pFont,
-		pResolved->sCheckedText, pResolved->iTextFlags);
-	if ( tChecked.fX > tUnchecked.fX ) {
-		tUnchecked.fX = tChecked.fX;
-	}
-	if ( tChecked.fY > tUnchecked.fY ) {
-		tUnchecked.fY = tChecked.fY;
-	}
-	return tUnchecked;
+	if ( m.width < 2 ) m.width = 2;
+	if ( m.height < 2 ) m.height = 2;
+	return m;
 }
 
-static float __xuiToggleEffectiveTrackWidth(const xui_toggle_data_t* pResolved,
-	xui_vec2_t tInnerSize, float fTrackW, float fThumb)
+static bool __xuiToggleMeasureText(xui_widget w, const xui_toggle_data_t* data, uint32_t flags,
+	const char* text, xui_vec2_t* size)
 {
-	float fMinW;
-
-	if ( __xuiToggleHasInnerText(pResolved) ) {
-		if ( fTrackW < 54.0f ) {
-			fTrackW = 54.0f;
-		}
-		fMinW = fThumb + tInnerSize.fX + pResolved->fInnerTextPadding * 2.0f + pResolved->fInnerTextGap;
-		if ( fTrackW < fMinW ) {
-			fTrackW = fMinW;
-		}
-	}
-	return fTrackW;
+	*size = (xui_vec2_t){0};
+	if ( !text || !*text ) return true;
+	xui_text_item_t item = xuiInternalIndicatorText(w, data->pFont, text, flags);
+	return item.pFont && xuiInternalXgeTextMeasure(&item, size) == XUI_OK;
 }
 
-static float __xuiToggleThumbForTrackHeight(float fThumb, float fTrackH)
+static bool __xuiToggleMeasureInner(xui_widget w, const xui_toggle_data_t* data, uint32_t flags, xui_vec2_t* size)
 {
-	float fLimit = fTrackH - 4.0f;
-	if ( fLimit < 1.0f ) fLimit = 1.0f;
-	if ( fThumb < 1.0f ) return 1.0f;
-	return (fThumb < fLimit) ? fThumb : fLimit;
+	xui_vec2_t other;
+	bool first = __xuiToggleMeasureText(w, data, flags, data->sUncheckedText, size);
+	bool second = __xuiToggleMeasureText(w, data, flags, data->sCheckedText, &other);
+	if ( other.fX > size->fX ) size->fX = other.fX;
+	if ( other.fY > size->fY ) size->fY = other.fY;
+	return first && second;
 }
 
-static void __xuiToggleLayoutContent(xui_widget pWidget,
-	xui_toggle_geometry_t* pGeometry, xui_toggle_data_t* pResolved, int bChecked)
+static float __xuiToggleWidth(const xui_toggle_metrics_t* m, float thumb, float label)
 {
-	xui_rect_t tContent;
-	xui_vec2_t tInnerSize;
-	float fTrackW;
-	float fTrackH;
-	float fThumb;
-	float fInset;
-	float fMaxInset;
-	float fMaxThumb;
-	float fThumbX;
-	float fTrackX;
-	float fTrackY;
-	float fInnerX;
-	float fInnerW;
-	float fInnerStart;
-	float fInnerEnd;
-	float fInnerAvailable;
-	float fInnerGap;
-	float fInnerPadding;
-	float fAvailable;
-	float fGap;
-	int bRtl;
-	int bThumbTrailing;
-
-	tContent = xuiWidgetGetContentRect(pWidget);
-	if ( tContent.fW < 0.0f ) tContent.fW = 0.0f;
-	if ( tContent.fH < 0.0f ) tContent.fH = 0.0f;
-	fTrackW = pResolved->fTrackWidth;
-	fTrackH = pResolved->fTrackHeight;
-	if ( fTrackW < 2.0f ) fTrackW = 2.0f;
-	if ( fTrackH < 2.0f ) fTrackH = 2.0f;
-	if ( fTrackW > tContent.fW ) fTrackW = tContent.fW;
-	if ( fTrackH > tContent.fH ) fTrackH = tContent.fH;
-	fThumb = __xuiToggleThumbForTrackHeight(pResolved->fThumbSize, fTrackH);
-	if ( __xuiToggleHasInnerText(pResolved) ) {
-		/* Reserve only the thumb that fits, and measure only if there is room to grow. */
-		fTrackW = __xuiToggleEffectiveTrackWidth(pResolved, (xui_vec2_t){0}, fTrackW, fThumb);
-		if ( fTrackW < tContent.fW ) {
-			tInnerSize = __xuiToggleMeasureInnerText(pWidget, pResolved);
-			fTrackW = __xuiToggleEffectiveTrackWidth(pResolved, tInnerSize, fTrackW, fThumb);
-		}
-	}
-	if ( fTrackW > tContent.fW ) fTrackW = tContent.fW;
-	fMaxThumb = fTrackH;
-	if ( fMaxThumb > fTrackW ) fMaxThumb = fTrackW;
-	if ( fThumb > fMaxThumb ) fThumb = fMaxThumb;
-	fInset = (fTrackH - fThumb) * 0.5f;
-	if ( fInset < 1.0f ) fInset = 1.0f;
-	fMaxInset = (fTrackW - fThumb) * 0.5f;
-	if ( fMaxInset < 0.0f ) fMaxInset = 0.0f;
-	if ( fInset > fMaxInset ) fInset = fMaxInset;
-	/* Keep dependent positions in float until each final rectangle is emitted. */
-	bRtl = ((pResolved->iTextFlags & XUI_TEXT_RTL) != 0);
-	fTrackX = bRtl ? (tContent.fX + tContent.fW - fTrackW) : tContent.fX;
-	fTrackY = tContent.fY + (tContent.fH - fTrackH) * 0.5f;
-	if ( bRtl ) {
-		fThumbX = bChecked ? (fTrackX + fInset) :
-			(fTrackX + fTrackW - fInset - fThumb);
-	} else {
-		fThumbX = bChecked ? (fTrackX + fTrackW - fInset - fThumb) :
-			(fTrackX + fInset);
-	}
-	bThumbTrailing = bRtl ? !bChecked : bChecked;
-	pGeometry->tTrackRect = xuiInternalRectFromFloatNearest(fTrackX, fTrackY, fTrackW, fTrackH);
-	pGeometry->tThumbRect = xuiInternalRectFromFloatNearest(fThumbX,
-		fTrackY + (fTrackH - fThumb) * 0.5f, fThumb, fThumb);
-	memset(&pGeometry->tInnerTextRect, 0, sizeof(pGeometry->tInnerTextRect));
-	if ( __xuiToggleHasInnerText(pResolved) ) {
-		if ( bThumbTrailing ) {
-			fInnerStart = fTrackX;
-			fInnerEnd = fThumbX;
-		} else {
-			fInnerStart = fThumbX + fThumb;
-			fInnerEnd = fTrackX + fTrackW;
-		}
-		fInnerAvailable = fInnerEnd - fInnerStart;
-		if ( fInnerAvailable < 0.0f ) fInnerAvailable = 0.0f;
-		fInnerPadding = (pResolved->fInnerTextPadding < fInnerAvailable) ?
-			pResolved->fInnerTextPadding : fInnerAvailable;
-		fInnerAvailable -= fInnerPadding;
-		fInnerGap = (pResolved->fInnerTextGap < fInnerAvailable) ?
-			pResolved->fInnerTextGap : fInnerAvailable;
-		if ( bThumbTrailing ) {
-			fInnerX = fInnerStart + fInnerPadding;
-			fInnerW = fInnerEnd - fInnerGap - fInnerX;
-		} else {
-			fInnerX = fInnerStart + fInnerGap;
-			fInnerW = fInnerEnd - fInnerPadding - fInnerX;
-		}
-		pGeometry->tInnerTextRect = xuiInternalRectFromFloatNearest(fInnerX, fTrackY, fInnerW, fTrackH);
-	}
-	fAvailable = tContent.fW - fTrackW;
-	if ( fAvailable < 0.0f ) fAvailable = 0.0f;
-	fGap = (pResolved->fGap < fAvailable) ? pResolved->fGap : fAvailable;
-	if ( bRtl ) {
-		pGeometry->tTextRect = xuiInternalRectFromFloatNearest(tContent.fX, tContent.fY,
-			fAvailable - fGap, tContent.fH);
-	} else {
-		pGeometry->tTextRect = xuiInternalRectFromFloatNearest(fTrackX + fTrackW + fGap,
-			tContent.fY, fAvailable - fGap, tContent.fH);
-	}
+	if ( !m->inner ) return m->width;
+	float width = m->width < 54 ? 54 : m->width;
+	float need = thumb + label + m->padding * 2 + m->innerGap;
+	return width < need ? need : width;
 }
 
-static void __xuiToggleRefreshCurrentGeometry(xui_widget pWidget,
-	xui_toggle_data_t* pData)
+static float __xuiToggleThumbSize(const xui_toggle_metrics_t* m)
 {
-	xui_toggle_data_t tResolved;
-	xui_toggle_geometry_t tGeometry;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) return;
-	__xuiToggleResolve(pWidget, pData, &tResolved);
-	__xuiToggleLayoutContent(pWidget, &tGeometry, &tResolved, pData->bChecked);
-	pData->tGeometry = tGeometry;
+	float limit = m->height - 4;
+	if ( limit < 1 || m->thumb < 1 ) return 1;
+	return m->thumb < limit ? m->thumb : limit;
 }
 
-static int __xuiToggleContentMeasure(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
+static int __xuiToggleContentMeasure(xui_widget w, xui_vec2_t constraint, xui_vec2_t* size, void* user)
 {
-	xui_toggle_data_t* pData;
-	xui_toggle_data_t tResolved;
-	xui_vec2_t tTextSize;
-	xui_vec2_t tInnerSize;
-	float fTrackH;
-	float fThumb;
-	float fMinW;
-	float fMinH;
-	int bHasText;
-
-	(void)pUser;
-	if ( (pWidget == NULL) || (pSize == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiToggleGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiToggleResolve(pWidget, pData, &tResolved);
-	fTrackH = tResolved.fTrackHeight;
-	if ( fTrackH < 2.0f ) {
-		fTrackH = 2.0f;
-	}
-	fThumb = __xuiToggleThumbForTrackHeight(tResolved.fThumbSize, fTrackH);
-	bHasText = pData->sText != NULL && pData->sText[0] != '\0';
-	fMinW = __xuiToggleEffectiveTrackWidth(&tResolved, (xui_vec2_t){0},
-		tResolved.fTrackWidth, fThumb) + (bHasText ? tResolved.fGap : 0.0f);
-	fMinH = (fTrackH < 24.0f) ? 24.0f : fTrackH;
-	if ( tConstraint.fX >= 0.0f && tConstraint.fX <= fMinW &&
-	     tConstraint.fY >= 0.0f && tConstraint.fY <= fMinH &&
-	     tConstraint.fX < XUI_LAYOUT_UNBOUNDED && tConstraint.fY < XUI_LAYOUT_UNBOUNDED ) {
-		*pSize = tConstraint;
+	(void)user;
+	xui_toggle_data_t* data = __xuiToggleGetData(w);
+	if ( !data || !size ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_toggle_metrics_t m = __xuiToggleMetrics(w, data);
+	float thumb = __xuiToggleThumbSize(&m);
+	bool text = data->sText && *data->sText;
+	bool capX = constraint.fX >= 0 && constraint.fX < XUI_LAYOUT_UNBOUNDED;
+	bool capY = constraint.fY >= 0 && constraint.fY < XUI_LAYOUT_UNBOUNDED;
+	size->fX = __xuiToggleWidth(&m, thumb, 0) + (text ? m.gap : 0);
+	size->fY = m.height < 24 ? 24 : m.height;
+	if ( capX && capY && constraint.fX <= size->fX && constraint.fY <= size->fY ) {
+		*size = constraint;
 		return XUI_OK;
 	}
-	if ( bHasText ) {
-		tTextSize = __xuiToggleMeasureText(pWidget, tResolved.pFont,
-			pData->sText, tResolved.iTextFlags);
+	xui_vec2_t label = {0}, inner = {0};
+	if ( text ) __xuiToggleMeasureText(w, data, m.flags, data->sText, &label);
+	if ( m.inner ) {
+		__xuiToggleMeasureInner(w, data, m.flags, &inner);
+		size->fX = __xuiToggleWidth(&m, thumb, inner.fX) + (text ? m.gap : 0);
+		if ( inner.fY > size->fY ) size->fY = inner.fY;
 	}
-	tInnerSize = __xuiToggleMeasureInnerText(pWidget, &tResolved);
-	pSize->fX = __xuiToggleEffectiveTrackWidth(&tResolved, tInnerSize,
-		tResolved.fTrackWidth, fThumb);
-	pSize->fY = fMinH;
-	if ( __xuiToggleHasInnerText(&tResolved) && (tInnerSize.fY > pSize->fY) ) {
-		pSize->fY = tInnerSize.fY;
-	}
-	if ( bHasText ) {
-		pSize->fX += tResolved.fGap + tTextSize.fX;
-		if ( tTextSize.fY > pSize->fY ) {
-			pSize->fY = tTextSize.fY;
-		}
-	}
-	if ( (tConstraint.fX >= 0.0f) && (tConstraint.fX < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fX > tConstraint.fX) ) pSize->fX = tConstraint.fX;
-	if ( (tConstraint.fY >= 0.0f) && (tConstraint.fY < XUI_LAYOUT_UNBOUNDED) &&
-	     (pSize->fY > tConstraint.fY) ) pSize->fY = tConstraint.fY;
+	size->fX += label.fX;
+	if ( label.fY > size->fY ) size->fY = label.fY;
+	if ( capX && size->fX > constraint.fX ) size->fX = constraint.fX;
+	if ( capY && size->fY > constraint.fY ) size->fY = constraint.fY;
 	return XUI_OK;
 }
 
-static xui_toggle_visual_t __xuiToggleVisual(xui_toggle_data_t* pResolved, int iVisual)
+/* Both values share a track. Keep the two thumb/label positions so painting a
+ * dormant cache slot never changes the rectangles seen by event handlers. */
+static XUI_NOINLINE void __xuiToggleLayout(xui_widget w, xui_toggle_data_t* data)
 {
-	xui_toggle_visual_t tVisual;
-
-	memset(&tVisual, 0, sizeof(tVisual));
-	tVisual.iTrackColor = pResolved->iTrackColor;
-	tVisual.iTrackBorderColor = pResolved->iTrackBorderColor;
-	tVisual.iThumbColor = pResolved->iThumbColor;
-	tVisual.iThumbBorderColor = pResolved->iThumbBorderColor;
-	tVisual.iTextColor = pResolved->iTextColor;
-	tVisual.fTrackBorderWidth = 1.0f;
-	tVisual.fThumbBorderWidth = 1.0f;
-	switch ( iVisual ) {
-	case XUI_TOGGLE_VISUAL_HOVER:
-		tVisual.iTrackColor = pResolved->iTrackHoverColor;
-		break;
-	case XUI_TOGGLE_VISUAL_ACTIVE:
-		tVisual.iTrackColor = pResolved->iTrackActiveColor;
-		break;
-	case XUI_TOGGLE_VISUAL_CHECKED:
-	case XUI_TOGGLE_VISUAL_CHECKED_FOCUS:
-		tVisual.iTrackColor = pResolved->iAccentColor;
-		tVisual.iTrackBorderColor = pResolved->iAccentColor;
-		break;
-	case XUI_TOGGLE_VISUAL_CHECKED_HOVER:
-		tVisual.iTrackColor = pResolved->iAccentHoverColor;
-		tVisual.iTrackBorderColor = pResolved->iAccentHoverColor;
-		break;
-	case XUI_TOGGLE_VISUAL_CHECKED_ACTIVE:
-		tVisual.iTrackColor = pResolved->iAccentActiveColor;
-		tVisual.iTrackBorderColor = pResolved->iAccentActiveColor;
-		break;
-	case XUI_TOGGLE_VISUAL_DISABLED:
-	case XUI_TOGGLE_VISUAL_CHECKED_DISABLED:
-		tVisual.iTrackColor = pResolved->iDisabledTrackColor;
-		tVisual.iTrackBorderColor = pResolved->iDisabledTrackBorderColor;
-		tVisual.iThumbColor = pResolved->iDisabledThumbColor;
-		tVisual.iThumbBorderColor = pResolved->iDisabledThumbBorderColor;
-		tVisual.iTextColor = pResolved->iDisabledTextColor;
-		break;
-	default:
-		break;
+	xui_toggle_metrics_t m = __xuiToggleMetrics(w, data);
+	xui_rect_t box = xuiWidgetGetContentRect(w);
+	uint32_t generation = w->iContentMeasureGeneration;
+	if ( m.height > box.fH ) m.height = box.fH;
+	float thumb = __xuiToggleThumbSize(&m);
+	float width = __xuiToggleWidth(&m, thumb, 0);
+	if ( m.inner && width < box.fW ) {
+		xui_vec2_t inner;
+		if ( !__xuiToggleMeasureInner(w, data, m.flags, &inner) ) generation = 0;
+		width = __xuiToggleWidth(&m, thumb, inner.fX);
 	}
-	return tVisual;
+	if ( width > box.fW ) width = box.fW;
+	if ( thumb > m.height ) thumb = m.height;
+	if ( thumb > width ) thumb = width;
+	float inset = (m.height - thumb) * 0.5f;
+	if ( inset < 1 ) inset = 1;
+	if ( inset > (width - thumb) * 0.5f ) inset = (width - thumb) * 0.5f;
+	bool rtl = (m.flags & XUI_TEXT_RTL) != 0;
+	float x = rtl ? box.fX + box.fW - width : box.fX;
+	float y = box.fY + (box.fH - m.height) * 0.5f;
+	float gap = m.gap < box.fW - width ? m.gap : box.fW - width;
+	xui_toggle_geometry_t* g = &data->tGeometry;
+	g->track = xuiInternalRectFromFloatNearest(x, y, width, m.height);
+	g->text = xuiInternalRectFromFloatNearest(rtl ? box.fX : x + width + gap, box.fY, box.fW - width - gap, box.fH);
+	/* Snap only final edges, including the fractional thumb inset in RTL. */
+	for ( int on = 0; on < 2; ++on ) {
+		bool trailing = on != rtl;
+		float tx = trailing ? x + width - inset - thumb : x + inset;
+		g->thumb[on] = xuiInternalRectFromFloatNearest(tx, y + (m.height - thumb) * 0.5f, thumb, thumb);
+		g->inner[on] = (xui_rect_t){0};
+		if ( !m.inner ) continue;
+		float left = trailing ? x : tx + thumb;
+		float right = trailing ? tx : x + width;
+		float space = right > left ? right - left : 0;
+		float pad = m.padding < space ? m.padding : space;
+		float innerGap = m.innerGap < space - pad ? m.innerGap : space - pad;
+		left += trailing ? pad : innerGap;
+		right -= trailing ? innerGap : pad;
+		g->inner[on] = xuiInternalRectFromFloatNearest(left, y, right - left, m.height);
+	}
+	g->width = w->tRect.fW;
+	g->height = w->tRect.fH;
+	g->flags = m.flags;
+	g->styleVersion = w->iStyleVersion;
+	g->generation = generation;
 }
 
-static int __xuiToggleDrawSurfaceIndicator(xui_widget pWidget,
-	xui_draw_context pDraw, xui_toggle_data_t* pResolved, int bChecked,
-	xui_rect_t tDst)
+static inline const xui_toggle_geometry_t* __xuiToggleGeometry(xui_widget w, xui_toggle_data_t* data)
 {
-	xui_surface pSurface;
-	xui_rect_t tSrc;
-	int iRet;
-
-	pSurface = bChecked ? pResolved->pCheckedSurface : pResolved->pUncheckedSurface;
-	tSrc = bChecked ? pResolved->tCheckedSrc : pResolved->tUncheckedSrc;
-	if ( pSurface == NULL && pResolved->bUseBuiltinAtlas ) {
-		iRet = xuiBuiltinAssetGetAtlas(xuiWidgetGetContext(pWidget), &pSurface);
-		if ( iRet == XUI_OK ) {
-			iRet = xuiBuiltinAssetGetRect(bChecked ? "toggle_checked" : "toggle_unchecked", &tSrc);
-		}
-		if ( iRet != XUI_OK ) {
-			pSurface = NULL;
-		}
-	}
-	if ( pSurface == NULL ) {
-		return XUI_ERROR_FILE_NOT_FOUND;
-	}
-	return xuiInternalDrawSurface(pDraw, pSurface, tSrc, tDst, XUI_COLOR_WHITE, 0);
+	xui_toggle_geometry_t* g = &data->tGeometry;
+	/* Resizing and paint-only style updates can bypass content measurement. */
+	if ( !g->generation || g->generation != w->iContentMeasureGeneration ||
+	     g->styleVersion != w->iStyleVersion || g->width != w->tRect.fW || g->height != w->tRect.fH )
+		__xuiToggleLayout(w, data);
+	return g;
 }
 
-static int __xuiToggleDrawDefaultIndicator(xui_widget pWidget,
-	xui_draw_context pDraw, const xui_toggle_geometry_t* pGeometry,
-	xui_toggle_data_t* pResolved, int iVisual, int bChecked)
+static int __xuiToggleDrawLabel(xui_widget w, xui_draw_context draw, const xui_toggle_data_t* data,
+	xui_rect_t rect, uint32_t flags, uint32_t state, bool inner)
 {
-	xui_toggle_visual_t tVisual;
-	xui_rect_t tTrack;
-	xui_rect_t tThumb;
-	const char* sInnerText;
-	uint32_t iInnerColor;
-	int iRet;
-
-	tTrack = pGeometry->tTrackRect;
-	tThumb = pGeometry->tThumbRect;
-	tVisual = __xuiToggleVisual(pResolved, iVisual);
-	float fTrackRadius = xuiInternalBoxRadius(tTrack, pResolved->fTrackRadius);
-	iRet = xuiInternalDrawBox(pDraw, tTrack, fTrackRadius, tVisual.iTrackColor,
-		tVisual.fTrackBorderWidth, tVisual.iTrackBorderColor);
-	if ( (iRet == XUI_OK) && __xuiToggleHasInnerText(pResolved) &&
-	     (pGeometry->tInnerTextRect.fW > 0.0f) && (pResolved->pFont != NULL) ) {
-		sInnerText = bChecked ? pResolved->sCheckedText : pResolved->sUncheckedText;
-		if ( (sInnerText != NULL) && (sInnerText[0] != '\0') ) {
-			iInnerColor = bChecked ? pResolved->iCheckedTextColor : pResolved->iUncheckedTextColor;
-			if ( (iVisual == XUI_TOGGLE_VISUAL_DISABLED) || (iVisual == XUI_TOGGLE_VISUAL_CHECKED_DISABLED) ) {
-				iInnerColor = pResolved->iDisabledTextColor;
-			}
-			if ( __xuiToggleColorAlpha(iInnerColor) != 0 ) {
-				iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pResolved->pFont, .sText=sInnerText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((pResolved->iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)}, pGeometry->tInnerTextRect, iInnerColor, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP | (pResolved->iTextFlags & XUI_TEXT_RTL));
-			}
-		}
-	}
-	if ( iRet == XUI_OK ) {
-		/* Concentric inner corners, even when the track grows to fit its label. */
-		float fThumbRadius = pResolved->fTrackRadius;
-		if ( fThumbRadius > 0.0f ) {
-			float fInset = (tTrack.fH - tThumb.fH) * 0.5f;
-			fThumbRadius = fTrackRadius > fInset ? fTrackRadius - fInset : 0.0f;
-		}
-		iRet = xuiInternalDrawBox(pDraw, tThumb, fThumbRadius, tVisual.iThumbColor,
-			tVisual.fThumbBorderWidth, tVisual.iThumbBorderColor);
-	}
-	return iRet;
+	bool on = (state & XUI_TOGGLE_STATE_CHECKED) != 0;
+	const char* text = inner ? (on ? data->sCheckedText : data->sUncheckedText) : data->sText;
+	if ( !text || !*text || rect.fW <= 0 || rect.fH <= 0 ) return XUI_OK;
+	bool disabled = (state & XUI_WIDGET_STATE_DISABLED) != 0;
+	uint32_t color = inner && !disabled ?
+		xuiInternalIndicatorColor(w, on ? "toggle.inner_text.checked_color" : "toggle.inner_text.unchecked_color",
+			on ? data->iCheckedTextColor : data->iUncheckedTextColor) :
+		xuiInternalIndicatorTextColor(w, disabled, disabled ? data->iDisabledTextColor : data->iTextColor);
+	if ( !(color & 0xffu) ) return XUI_OK;
+	xui_text_item_t item = xuiInternalIndicatorText(w, data->pFont, text, flags);
+	if ( !item.pFont ) return XUI_OK;
+	if ( inner ) flags = XUI_TEXT_ALIGN_CENTER | XUI_TEXT_CLIP | (flags & XUI_TEXT_RTL);
+	return xuiInternalDrawText(draw, &item, rect, color, flags | XUI_TEXT_ALIGN_MIDDLE);
 }
 
-static int __xuiToggleDrawIndicator(xui_widget pWidget,
-	xui_draw_context pDraw, const xui_toggle_geometry_t* pGeometry,
-	xui_toggle_data_t* pResolved, int iVisual, int bChecked)
+static int __xuiToggleDrawTrack(xui_widget w, xui_draw_context draw, const xui_toggle_data_t* data,
+	const xui_toggle_geometry_t* g, uint32_t state, float radius)
 {
-	int iRet;
-
-	if ( (pResolved->pCheckedSurface != NULL) || (pResolved->pUncheckedSurface != NULL) ||
-	     pResolved->bUseBuiltinAtlas ) {
-		iRet = __xuiToggleDrawSurfaceIndicator(pWidget, pDraw, pResolved,
-			bChecked, pGeometry->tTrackRect);
-		if ( iRet == XUI_OK ) {
-			pResolved->fTrackRadius = 0.0f;
-			return XUI_OK;
+	bool on = (state & XUI_TOGGLE_STATE_CHECKED) != 0;
+	bool active = (state & XUI_WIDGET_STATE_ACTIVE) != 0;
+	bool hover = (state & XUI_WIDGET_STATE_HOVER) != 0;
+	uint32_t fill, border, knob, edge;
+	if ( state & XUI_WIDGET_STATE_DISABLED ) {
+		fill = xuiInternalIndicatorColor(w, "toggle.track.disabled_color", XUI_COLOR_RGBA(232, 237, 244, 255));
+		border = xuiInternalIndicatorColor(w, "toggle.track.disabled_border_color", XUI_COLOR_RGBA(214, 221, 230, 255));
+		knob = xuiInternalIndicatorColor(w, "toggle.thumb.disabled_color", XUI_COLOR_RGBA(247, 249, 252, 255));
+		edge = xuiInternalIndicatorColor(w, "toggle.thumb.disabled_border_color", XUI_COLOR_RGBA(205, 214, 225, 255));
+	} else {
+		if ( on ) {
+			fill = border = xuiInternalIndicatorColor(w, active ? "choice.accent.active_color" :
+				hover ? "choice.accent.hover_color" : "choice.accent.color",
+				active ? data->iAccentActiveColor : hover ? data->iAccentHoverColor : data->iAccentColor);
+		} else {
+			fill = xuiInternalIndicatorColor(w, active ? "toggle.track.active_color" :
+				hover ? "toggle.track.hover_color" : "toggle.track.color",
+				active ? XUI_COLOR_RGBA(190, 207, 226, 255) : hover ? data->iTrackHoverColor : data->iTrackColor);
+			border = xuiInternalIndicatorColor(w, "toggle.track.border_color", XUI_COLOR_RGBA(185, 199, 216, 255));
 		}
+		knob = xuiInternalIndicatorColor(w, "toggle.thumb.color", XUI_COLOR_WHITE);
+		edge = xuiInternalIndicatorColor(w, "toggle.thumb.border_color", XUI_COLOR_RGBA(186, 199, 214, 255));
 	}
-	pResolved->fTrackRadius = xuiInternalStyleRadius(pWidget, "toggle.track.radius", pResolved->fTrackRadius);
-	return __xuiToggleDrawDefaultIndicator(pWidget, pDraw, pGeometry,
-		pResolved, iVisual, bChecked);
+	float trackRadius = xuiInternalBoxRadius(g->track, radius);
+	int result = xuiInternalDrawBox(draw, g->track, trackRadius, fill, 1.0f, border);
+	if ( result != XUI_OK ) return result;
+	if ( g->inner[on].fW > 0 ) {
+		result = __xuiToggleDrawLabel(w, draw, data, g->inner[on], g->flags, state, true);
+		if ( result != XUI_OK ) return result;
+	}
+	/* Keep the thumb concentric with the track, even when the label widens it. */
+	if ( radius > 0 ) {
+		float inset = (g->track.fH - g->thumb[on].fH) * 0.5f;
+		radius = trackRadius > inset ? trackRadius - inset : 0;
+	}
+	return xuiInternalDrawBox(draw, g->thumb[on], radius, knob, 1.0f, edge);
 }
 
-static int __xuiToggleCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
+static int __xuiToggleCacheRender(xui_widget w, xui_draw_context draw, uint32_t stateId, void* user)
 {
-	xui_toggle_data_t* pData;
-	xui_toggle_data_t tResolved;
-	xui_toggle_geometry_t tGeometry;
-	xui_toggle_visual_t tVisual;
-	uint32_t iRenderState;
-	int iVisual;
-	int bChecked;
-	int iRet;
-
-	(void)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	(void)user;
+	xui_toggle_data_t* data = __xuiToggleGetData(w);
+	if ( !data || !draw ) return XUI_ERROR_INVALID_ARGUMENT;
+	const xui_toggle_geometry_t* g = __xuiToggleGeometry(w, data);
+	if ( g->track.fW <= 0 || g->track.fH <= 0 ) return XUI_OK;
+	uint32_t state = __xuiToggleStateId(stateId);
+	bool on = (state & XUI_TOGGLE_STATE_CHECKED) != 0;
+	xui_surface surface = on ? data->pCheckedSurface : data->pUncheckedSurface;
+	const char* asset = data->bUseBuiltinAtlas ? (on ? "toggle_checked" : "toggle_unchecked") : NULL;
+	bool drawn = (surface || asset) && xuiInternalIndicatorSurface(w, draw, surface,
+		on ? data->tCheckedSrc : data->tUncheckedSrc, asset, g->track);
+	float radius = 0;
+	if ( !drawn ) {
+		radius = xuiInternalStyleRadius(w, "toggle.track.radius", data->fTrackRadius);
+		int result = __xuiToggleDrawTrack(w, draw, data, g, state, radius);
+		if ( result != XUI_OK ) return result;
 	}
-	pData = __xuiToggleGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiToggleResolve(pWidget, pData, &tResolved);
-	iRenderState = __xuiToggleStateId(iStateId);
-	iVisual = __xuiToggleStateVisual(iRenderState);
-	bChecked = ((iRenderState & XUI_TOGGLE_STATE_CHECKED) != 0);
-	__xuiToggleLayoutContent(pWidget, &tGeometry, &tResolved, bChecked);
-	if ( iRenderState == xuiWidgetGetStateId(pWidget) ) {
-		pData->tGeometry = tGeometry;
-	}
-	iRet = __xuiToggleDrawIndicator(pWidget, pDraw, &tGeometry, &tResolved,
-		iVisual, bChecked);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	if ( ((iRenderState & XUI_WIDGET_STATE_FOCUS) != 0) && ((iRenderState & XUI_WIDGET_STATE_DISABLED) == 0) &&
-	     (tResolved.fFocusWidth > 0.0f) && (tGeometry.tTrackRect.fW > 0.0f) &&
-	     (tGeometry.tTrackRect.fH > 0.0f) && (__xuiToggleColorAlpha(tResolved.iFocusColor) != 0) ) {
-		float fRadius = xuiInternalBoxRadius(tGeometry.tTrackRect, tResolved.fTrackRadius);
-		iRet = xuiInternalDrawBox(pDraw, xuiInternalInsetRect(tGeometry.tTrackRect, -2.0f),
-			fRadius > 0.0f ? fRadius + 2.0f : 0.0f, 0, tResolved.fFocusWidth, tResolved.iFocusColor);
-		if ( iRet != XUI_OK ) {
-			return iRet;
+	if ( state & XUI_WIDGET_STATE_FOCUS ) {
+		uint32_t color = xuiInternalIndicatorColor(w, "choice.focus.color", data->iFocusColor);
+		float width = xuiInternalStyleMetricOr(w, "choice.focus.width", 2.0f);
+		if ( width > 0 && (color & 0xffu) ) {
+			radius = xuiInternalBoxRadius(g->track, radius);
+			int result = xuiInternalDrawBox(draw, xuiInternalInsetRect(g->track, -2.0f),
+				radius > 0 ? radius + 2.0f : 0, 0, width, color);
+			if ( result != XUI_OK ) return result;
 		}
 	}
-	tVisual = __xuiToggleVisual(&tResolved, iVisual);
-	if ( (tResolved.pFont != NULL) && (pData->sText != NULL) && (pData->sText[0] != '\0') && (tGeometry.tTextRect.fW > 0.0f) && (__xuiToggleColorAlpha(tVisual.iTextColor) != 0) ) {
-		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=pData->sText, .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT | ((tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP) & XUI_TEXT_RTL ? XUI_TEXT_SHAPE_RTL : 0)}, tGeometry.tTextRect, tVisual.iTextColor, tResolved.iTextFlags | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
-	}
-	return iRet;
+	return __xuiToggleDrawLabel(w, draw, data, g->text, g->flags, state, false);
 }
 
 static void __xuiToggleNotify(xui_widget pWidget, xui_toggle_data_t* pData)
@@ -816,7 +542,6 @@ static int __xuiToggleSetCheckedInternal(xui_widget pWidget, xui_toggle_data_t* 
 		(void)__xuiToggleSyncState(pWidget, pData);
 		return iRet;
 	}
-	__xuiToggleRefreshCurrentGeometry(pWidget, pData);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	if ( bNotify ) {
@@ -895,7 +620,7 @@ static void __xuiToggleDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 
 static int __xuiToggleInitCacheStates(xui_widget pWidget)
 {
-	static const uint32_t arrState[XUI_TOGGLE_VISUAL_COUNT] = {
+	static const uint32_t arrState[] = {
 		0,
 		XUI_WIDGET_STATE_HOVER,
 		XUI_WIDGET_STATE_ACTIVE,
@@ -943,21 +668,12 @@ static int __xuiToggleInit(xui_widget pWidget, void* pTypeData, const void* pCre
 	pData->iAccentActiveColor = XUI_COLOR_RGBA(31, 111, 214, 255);
 	pData->iTrackColor = XUI_COLOR_RGBA(215, 225, 237, 255);
 	pData->iTrackHoverColor = XUI_COLOR_RGBA(204, 218, 233, 255);
-	pData->iTrackActiveColor = XUI_COLOR_RGBA(190, 207, 226, 255);
-	pData->iTrackBorderColor = XUI_COLOR_RGBA(185, 199, 216, 255);
-	pData->iThumbColor = XUI_COLOR_WHITE;
-	pData->iThumbBorderColor = XUI_COLOR_RGBA(186, 199, 214, 255);
 	pData->iFocusColor = XUI_COLOR_RGBA(47, 128, 237, 160);
-	pData->iDisabledTrackColor = XUI_COLOR_RGBA(232, 237, 244, 255);
-	pData->iDisabledTrackBorderColor = XUI_COLOR_RGBA(214, 221, 230, 255);
-	pData->iDisabledThumbColor = XUI_COLOR_RGBA(247, 249, 252, 255);
-	pData->iDisabledThumbBorderColor = XUI_COLOR_RGBA(205, 214, 225, 255);
 	pData->fTrackRadius = XUI_RADIUS_CAPSULE;
 	pData->fTrackWidth = (pDesc != NULL && pDesc->fTrackWidth > 0.0f) ? pDesc->fTrackWidth : 38.0f;
 	pData->fTrackHeight = (pDesc != NULL && pDesc->fTrackHeight > 0.0f) ? pDesc->fTrackHeight : 22.0f;
 	pData->fThumbSize = (pDesc != NULL && pDesc->fThumbSize > 0.0f) ? pDesc->fThumbSize : 14.0f;
 	pData->fGap = (pDesc != NULL && pDesc->fGap > 0.0f) ? pDesc->fGap : 8.0f;
-	pData->fFocusWidth = 2.0f;
 	pData->fInnerTextPadding = (pDesc != NULL && pDesc->fInnerTextPadding > 0.0f) ? pDesc->fInnerTextPadding : 6.0f;
 	pData->fInnerTextGap = (pDesc != NULL && pDesc->fInnerTextGap > 0.0f) ? pDesc->fInnerTextGap : 2.0f;
 	pData->bChecked = (pDesc != NULL) ? (pDesc->bChecked != 0) : 0;
@@ -1313,6 +1029,7 @@ XUI_API int xuiToggleSetTextFlags(xui_widget pWidget, uint32_t iTextFlags)
 	iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
 	if ( iRet != XUI_OK ) return iRet;
 	pData->iTextFlags = iTextFlags;
+	pData->tGeometry.generation = 0;
 	return XUI_OK;
 }
 
@@ -1537,29 +1254,25 @@ XUI_API int xuiToggleGetUseBuiltinAtlas(xui_widget pWidget)
 XUI_API xui_rect_t xuiToggleGetTrackRect(xui_widget pWidget)
 {
 	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
-	return (pData != NULL) ? pData->tGeometry.tTrackRect :
-		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? __xuiToggleGeometry(pWidget, pData)->track : (xui_rect_t){0};
 }
 
 XUI_API xui_rect_t xuiToggleGetThumbRect(xui_widget pWidget)
 {
 	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
-	return (pData != NULL) ? pData->tGeometry.tThumbRect :
-		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? __xuiToggleGeometry(pWidget, pData)->thumb[pData->bChecked] : (xui_rect_t){0};
 }
 
 XUI_API xui_rect_t xuiToggleGetTextRect(xui_widget pWidget)
 {
 	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
-	return (pData != NULL) ? pData->tGeometry.tTextRect :
-		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? __xuiToggleGeometry(pWidget, pData)->text : (xui_rect_t){0};
 }
 
 XUI_API xui_rect_t xuiToggleGetInnerTextRect(xui_widget pWidget)
 {
 	xui_toggle_data_t* pData = __xuiToggleGetData(pWidget);
-	return (pData != NULL) ? pData->tGeometry.tInnerTextRect :
-		(xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
+	return pData ? __xuiToggleGeometry(pWidget, pData)->inner[pData->bChecked] : (xui_rect_t){0};
 }
 
 XUI_API uint32_t xuiToggleGetState(xui_widget pWidget)

@@ -161,15 +161,20 @@ static inline bool xuiInternalIndicatorSurface(xui_widget w, xui_draw_context dr
 	return surface && xuiInternalDrawSurface(draw, surface, src, dst, XUI_COLOR_WHITE, 0) == XUI_OK;
 }
 
+static inline uint32_t xuiInternalIndicatorTextColor(xui_widget w, bool disabled, uint32_t color)
+{
+	if ( w->iResolvedStyleCount && !xuiInternalStyleColor(w, disabled ? "text.disabled_color" : "text.color", &color) )
+		xuiInternalStyleColor(w, disabled ? "choice.text.disabled_color" : "choice.text.color", &color);
+	return color;
+}
+
 static inline int xuiInternalIndicatorDrawText(xui_widget w, xui_draw_context draw,
 	const xui_choice_indicator_t* data, xui_font font, const char* text, uint32_t state)
 {
 	const xui_choice_geometry_t* g = &data->tGeometry;
 	if ( !text || !*text || g->tText.fW <= 0 ) return XUI_OK;
 	bool disabled = (state & XUI_WIDGET_STATE_DISABLED) != 0;
-	uint32_t color = disabled ? data->iDisabledTextColor : data->iTextColor;
-	if ( w->iResolvedStyleCount && !xuiInternalStyleColor(w, disabled ? "text.disabled_color" : "text.color", &color) )
-		xuiInternalStyleColor(w, disabled ? "choice.text.disabled_color" : "choice.text.color", &color);
+	uint32_t color = xuiInternalIndicatorTextColor(w, disabled, disabled ? data->iDisabledTextColor : data->iTextColor);
 	if ( !(color & 0xffu) ) return XUI_OK;
 	xui_text_item_t item = xuiInternalIndicatorText(w, font, text, g->iTextFlags);
 	if ( !item.pFont ) return XUI_OK;

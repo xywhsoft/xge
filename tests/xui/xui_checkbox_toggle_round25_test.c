@@ -218,6 +218,7 @@ static void changed(xui_widget widget, int value, void* user)
 	++c->calls;
 	c->value = value;
 	CHECK((c->toggle ? xuiToggleGetChecked(widget) : xuiCheckBoxGetCheckState(widget)) == value);
+	if (c->toggle) pixel_rect(xuiToggleGetThumbRect(widget), value ? 20 : 4, 5, 14, 14);
 }
 
 static void replace_on_change(xui_widget widget, int value, void* user)

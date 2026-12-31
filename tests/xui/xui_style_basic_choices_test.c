@@ -102,6 +102,42 @@ static void radio_state_cases(pixel_fixture_t* f, xui_widget radio)
 	PIXEL_CHECK(xuiWidgetSetInlineStyle(radio, NULL, 0) == XUI_OK);
 }
 
+static void toggle_layout(pixel_fixture_t* f, xui_widget w)
+{
+	xui_style_property_t p = choice_float("toggle.track.width", 100);
+	p.iDirtyFlags = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	pixel_rect(xuiToggleGetTrackRect(w), 4, 9, 38, 22);
+	pixel_rect(xuiToggleGetThumbRect(w), 8, 13, 14, 14);
+	pixel_rect(xuiToggleGetTextRect(w), 50, 3, 186, 34);
+	PIXEL_CHECK(xuiToggleSetInnerText(w, "Offline", "On") == XUI_OK);
+	xuiTestRecorderResetTextCounters(&f->proxy);
+	pixel_rect(xuiToggleGetInnerTextRect(w), 24, 9, 58, 22);
+	for (int i = 0; i < xuiWidgetGetCacheStateCount(w); ++i)
+		basic_paint(f, w, xuiWidgetGetCacheStateId(w, i));
+	/* Painting the opposite value must not move the public thumb. */
+	pixel_rect(xuiToggleGetThumbRect(w), 8, 13, 14, 14);
+	PIXEL_CHECK(xuiToggleSetChecked(w, 1) == XUI_OK);
+	pixel_rect(xuiToggleGetThumbRect(w), 70, 13, 14, 14);
+	pixel_rect(xuiToggleGetInnerTextRect(w), 10, 9, 58, 22);
+	PIXEL_CHECK(xuiTestRecorderGetTextMeasureCount(&f->proxy) == 2);
+	PIXEL_CHECK(xuiToggleSetTextFlags(w, XUI_TEXT_RTL) == XUI_OK && xuiWidgetSetInlineStyle(w, &p, 1) == XUI_OK);
+	pixel_rect(xuiToggleGetTrackRect(w), 136, 9, 100, 22);
+	pixel_rect(xuiToggleGetThumbRect(w), 140, 13, 14, 14);
+	pixel_rect(xuiToggleGetTextRect(w), 4, 3, 124, 34);
+	p.tValue.fFloat = 120;
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, &p, 1) == XUI_OK);
+	pixel_rect(xuiToggleGetTrackRect(w), 116, 9, 120, 22);
+	PIXEL_CHECK(xuiWidgetSetRect(w, (xui_rect_t){10, 10, 48, 20}) == XUI_OK);
+	pixel_rect(xuiToggleGetTrackRect(w), 4, 3, 40, 14);
+	pixel_rect(xuiToggleGetThumbRect(w), 6, 5, 10, 10);
+	PIXEL_CHECK(xuiToggleUseBuiltinAtlas(w, 1) == XUI_OK);
+	pixel_rect(xuiToggleGetInnerTextRect(w), 0, 0, 0, 0);
+	PIXEL_CHECK(xuiToggleUseBuiltinAtlas(w, 0) == XUI_OK && xuiWidgetSetInlineStyle(w, NULL, 0) == XUI_OK);
+	PIXEL_CHECK(xuiToggleSetChecked(w, 0) == XUI_OK && xuiToggleSetInnerText(w, NULL, NULL) == XUI_OK);
+	PIXEL_CHECK(xuiToggleSetTextFlags(w, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE) == XUI_OK &&
+		xuiWidgetSetRect(w, (xui_rect_t){10, 10, 240, 40}) == XUI_OK);
+}
+
 static void toggle_state_cases(pixel_fixture_t* f, xui_widget toggle)
 {
 	const uint32_t normal = 0x183756ffu;
@@ -145,6 +181,7 @@ int main(void)
 	indicator_layout(&f, checkbox, 0); indicator_layout(&f, radio, 1);
 	choice_cases(&f, checkbox, 0); choice_cases(&f, radio, 1);
 	radio_state_cases(&f, radio);
+	toggle_layout(&f, toggle);
 	toggle_state_cases(&f, toggle);
 	for (i = 0; i < sizeof(keys) / sizeof(*keys); ++i) basic_case(&f, toggle, keys[i], states[i], kinds[i]);
 	basic_case(&f, toggle, "choice.focus.color", XUI_WIDGET_STATE_FOCUS, BASIC_STROKE);
