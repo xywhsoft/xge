@@ -95,12 +95,12 @@ typedef struct xui_button_metrics_t {
 
 typedef struct xui_button_resolved_t {
 	xui_button_metrics_t tMetrics;
+	xui_button_visual_t tBase;
+	xui_button_visual_t tFocus;
 	uint32_t iTextColor;
-	uint32_t iDisabledTextColor;
 	uint32_t iIconColor;
 	uint32_t iBadgeColor;
 	uint32_t iBadgeBorderColor;
-	xui_button_visual_t arrVisual[XUI_BUTTON_VISUAL_COUNT];
 } xui_button_resolved_t;
 
 typedef struct xui_button_rect_t {
@@ -401,61 +401,67 @@ static void __xuiButtonApplyThemeDefaults(xui_button_data_t* pData, const xui_th
 static void __xuiButtonResolveMetrics(xui_widget pWidget, const xui_button_data_t* pData,
 	xui_button_metrics_t* pMetrics)
 {
-	int iPlacement;
-	int iTextFlags;
-
-	pMetrics->pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-	pMetrics->pFont = xuiInternalStyleFont(pWidget, pMetrics->pFont);
-	iTextFlags = (int)pData->iTextFlags;
-	(void)xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags);
+	int iTextFlags = (int)pData->iTextFlags;
+	pMetrics->pFont = NULL;
+	if ( pData->sText && pData->sText[0] ) {
+		xui_font font = pData->pFont ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+		pMetrics->pFont = xuiInternalStyleFont(pWidget, font);
+		xuiInternalStyleInt(pWidget, "text.flags", &iTextFlags);
+	}
 	pMetrics->iTextFlags = (uint32_t)iTextFlags | XUI_TEXT_CLIP;
 	pMetrics->iIconPlacement = pData->iIconPlacement;
 	pMetrics->fIconSize = pData->fIconSize;
 	pMetrics->fIconGap = pData->fIconGap;
-	(void)xuiInternalStyleMetric(pWidget, "button.icon_size", &pMetrics->fIconSize);
-	(void)xuiInternalStyleMetric(pWidget, "button.icon_gap", &pMetrics->fIconGap);
-	iPlacement = pMetrics->iIconPlacement;
-	if ( xuiInternalStyleInt(pWidget, "button.icon_placement", &iPlacement) && __xuiButtonIconPlacementValid(iPlacement) ) {
-		pMetrics->iIconPlacement = iPlacement;
+	if ( pData->pIconSurface ) {
+		int iPlacement;
+		xuiInternalStyleMetric(pWidget, "button.icon_size", &pMetrics->fIconSize);
+		xuiInternalStyleMetric(pWidget, "button.icon_gap", &pMetrics->fIconGap);
+		if ( xuiInternalStyleInt(pWidget, "button.icon_placement", &iPlacement) && __xuiButtonIconPlacementValid(iPlacement) )
+			pMetrics->iIconPlacement = iPlacement;
 	}
 }
 
-static void __xuiButtonResolve(xui_widget pWidget, xui_button_data_t* pData, xui_button_resolved_t* pResolved)
+static void __xuiButtonResolve(xui_widget widget, const xui_button_data_t* data,
+	uint32_t state, int patch, xui_button_resolved_t* out)
 {
-	memset(pResolved, 0, sizeof(*pResolved));
-	__xuiButtonResolveMetrics(pWidget, pData, &pResolved->tMetrics);
-	pResolved->iTextColor = pData->iTextColor;
-	pResolved->iDisabledTextColor = pData->iDisabledTextColor;
-	pResolved->iIconColor = pData->iIconColor;
-	pResolved->iBadgeColor = XUI_COLOR_RGBA(224, 48, 64, 255);
-	pResolved->iBadgeBorderColor = XUI_COLOR_RGBA(255, 255, 255, 245);
-	memcpy(pResolved->arrVisual, pData->arrVisual, sizeof(pResolved->arrVisual));
+	/* Focus overlays the normal or checked background. */
+	static const struct { const char *fill, *border, *width; } keys[XUI_BUTTON_VISUAL_COUNT] = {
+		[XUI_BUTTON_VISUAL_NORMAL]   = {"button.normal_color",   "button.border_color",          "button.border_width"},
+		[XUI_BUTTON_VISUAL_HOVER]    = {"button.hover_color",    "button.hover_border_color",    "button.hover_border_width"},
+		[XUI_BUTTON_VISUAL_ACTIVE]   = {"button.active_color",   "button.active_border_color",   "button.active_border_width"},
+		[XUI_BUTTON_VISUAL_DISABLED] = {"button.disabled_color", "button.disabled_border_color", "button.disabled_border_width"},
+		[XUI_BUTTON_VISUAL_CHECKED]  = {"button.checked_color",  "button.checked_border_color",  "button.checked_border_width"}
+	};
+	int visual = __xuiButtonStateIndex(state);
+	int disabled = (visual == XUI_BUTTON_VISUAL_DISABLED);
+	if ( visual == XUI_BUTTON_VISUAL_FOCUS ) visual = XUI_BUTTON_VISUAL_NORMAL;
 
-	(void)xuiInternalStyleColor(pWidget, "button.text_color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "button.disabled_text_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "button.icon_color", &pResolved->iIconColor);
-	(void)xuiInternalStyleColor(pWidget, "button.badge.color", &pResolved->iBadgeColor);
-	(void)xuiInternalStyleColor(pWidget, "button.badge.border_color", &pResolved->iBadgeBorderColor);
-
-	(void)xuiInternalStyleColor(pWidget, "button.normal_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_NORMAL].iFillColor);
-	(void)xuiInternalStyleColor(pWidget, "button.hover_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_HOVER].iFillColor);
-	(void)xuiInternalStyleColor(pWidget, "button.active_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_ACTIVE].iFillColor);
-	(void)xuiInternalStyleColor(pWidget, "button.focus_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_FOCUS].iBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "button.disabled_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_DISABLED].iFillColor);
-	(void)xuiInternalStyleColor(pWidget, "button.checked_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_CHECKED].iFillColor);
-	(void)xuiInternalStyleColor(pWidget, "button.border_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_NORMAL].iBorderColor);
-	(void)xuiInternalStyleMetric(pWidget, "button.border_width", &pResolved->arrVisual[XUI_BUTTON_VISUAL_NORMAL].fBorderWidth);
-	(void)xuiInternalStyleColor(pWidget, "button.hover_border_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_HOVER].iBorderColor);
-	(void)xuiInternalStyleMetric(pWidget, "button.hover_border_width", &pResolved->arrVisual[XUI_BUTTON_VISUAL_HOVER].fBorderWidth);
-	(void)xuiInternalStyleColor(pWidget, "button.active_border_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_ACTIVE].iBorderColor);
-	(void)xuiInternalStyleMetric(pWidget, "button.active_border_width", &pResolved->arrVisual[XUI_BUTTON_VISUAL_ACTIVE].fBorderWidth);
-	(void)xuiInternalStyleColor(pWidget, "button.disabled_border_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_DISABLED].iBorderColor);
-	(void)xuiInternalStyleMetric(pWidget, "button.disabled_border_width", &pResolved->arrVisual[XUI_BUTTON_VISUAL_DISABLED].fBorderWidth);
-	(void)xuiInternalStyleColor(pWidget, "button.checked_border_color", &pResolved->arrVisual[XUI_BUTTON_VISUAL_CHECKED].iBorderColor);
-	(void)xuiInternalStyleMetric(pWidget, "button.checked_border_width", &pResolved->arrVisual[XUI_BUTTON_VISUAL_CHECKED].fBorderWidth);
-	(void)xuiInternalStyleMetric(pWidget, "button.focus_border_width", &pResolved->arrVisual[XUI_BUTTON_VISUAL_FOCUS].fBorderWidth);
+	__xuiButtonResolveMetrics(widget, data, &out->tMetrics);
+	out->tBase = data->arrVisual[visual];
+	out->tFocus = data->arrVisual[XUI_BUTTON_VISUAL_FOCUS];
+	out->iTextColor = disabled ? data->iDisabledTextColor : data->iTextColor;
+	out->iIconColor = data->iIconColor;
+	out->iBadgeColor = XUI_COLOR_RGBA(224, 48, 64, 255);
+	out->iBadgeBorderColor = XUI_COLOR_RGBA(255, 255, 255, 245);
+	if ( !widget->iResolvedStyleCount ) return;
+	if ( patch < 0 ) {
+		xuiInternalStyleColor(widget, keys[visual].fill, &out->tBase.iFillColor);
+		xuiInternalStyleColor(widget, keys[visual].border, &out->tBase.iBorderColor);
+		xuiInternalStyleMetric(widget, keys[visual].width, &out->tBase.fBorderWidth);
+	}
+	if ( state & XUI_WIDGET_STATE_FOCUS ) {
+		xuiInternalStyleColor(widget, "button.focus_color", &out->tFocus.iBorderColor);
+		xuiInternalStyleMetric(widget, "button.focus_border_width", &out->tFocus.fBorderWidth);
+	}
+	if ( out->tMetrics.pFont ) {
+		xuiInternalStyleColor(widget, disabled ? "button.disabled_text_color" : "button.text_color", &out->iTextColor);
+		xuiInternalStyleColor(widget, disabled ? "text.disabled_color" : "text.color", &out->iTextColor);
+	}
+	if ( data->pIconSurface ) xuiInternalStyleColor(widget, "button.icon_color", &out->iIconColor);
+	if ( data->bBadgeVisible && !data->pBadgeSurface ) {
+		xuiInternalStyleColor(widget, "button.badge.color", &out->iBadgeColor);
+		xuiInternalStyleColor(widget, "button.badge.border_color", &out->iBadgeBorderColor);
+	}
 }
 
 static xui_vec2_t __xuiButtonMeasureText(xui_widget pWidget, xui_button_data_t* pData,
@@ -877,9 +883,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	xui_rect_t tIconRect;
 	xui_rect_t tTextRect;
 	uint32_t iRenderState;
-	uint32_t iTextColor;
 	uint32_t iTextFlags;
-	int iVisual;
 	int iPatch;
 	int bHasIcon;
 	int bHasText;
@@ -893,12 +897,6 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( pData == NULL ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiButtonResolve(pWidget, pData, &tResolved);
-	iRenderState = __xuiButtonVisualStateId(iStateId);
-	iVisual = __xuiButtonStateIndex(iRenderState);
-	if ( iVisual == XUI_BUTTON_VISUAL_FOCUS ) {
-		iVisual = XUI_BUTTON_VISUAL_NORMAL;
-	}
 	tRect = xuiWidgetGetRect(pWidget);
 	tRect.fX = 0.0f;
 	tRect.fY = 0.0f;
@@ -906,12 +904,14 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
+	iRenderState = __xuiButtonVisualStateId(iStateId);
 	iPatch = __xuiButtonPatchIndex(pData, iRenderState);
+	__xuiButtonResolve(pWidget, pData, iRenderState, iPatch, &tResolved);
 	float fRadius = 0.0f;
 	if ( iPatch >= 0 ) {
 		iRet = __xuiButtonDrawNinePatch(pDraw, &pData->arrPatch[iPatch], tRect);
 	} else {
-		const xui_button_visual_t* pVisual = &tResolved.arrVisual[iVisual];
+		const xui_button_visual_t* pVisual = &tResolved.tBase;
 		fRadius = xuiInternalStyleRadius(pWidget, "button.radius", pData->fRadius);
 		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, pVisual->iFillColor,
 			pVisual->fBorderWidth, pVisual->iBorderColor);
@@ -921,7 +921,7 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	}
 	if ( ((iRenderState & XUI_WIDGET_STATE_FOCUS) != 0) &&
 	     ((iRenderState & XUI_WIDGET_STATE_DISABLED) == 0) ) {
-		const xui_button_visual_t* pFocus = &tResolved.arrVisual[XUI_BUTTON_VISUAL_FOCUS];
+		const xui_button_visual_t* pFocus = &tResolved.tFocus;
 		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, 0,
 			pFocus->fBorderWidth, pFocus->iBorderColor);
 		if ( iRet != XUI_OK ) {
@@ -930,12 +930,14 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	}
 	tContentRect = xuiWidgetGetContentRect(pWidget);
 	__xuiButtonLayoutContent(pWidget, pData, &tResolved.tMetrics, tContentRect, &tContent);
-	tIconRect = xuiInternalRectFromFloatNearest(tContent.tIconRect.fX, tContent.tIconRect.fY,
-		tContent.tIconRect.fW, tContent.tIconRect.fH);
-	tTextRect = xuiInternalRectFromFloatNearest(tContent.tTextRect.fX, tContent.tTextRect.fY,
-		tContent.tTextRect.fW, tContent.tTextRect.fH);
 	bHasIcon = (pData->pIconSurface != NULL) && (tResolved.tMetrics.fIconSize > 0.0f);
-	if ( !bHasIcon ) tTextRect = tContentRect;
+	tTextRect = tContentRect;
+	if ( bHasIcon ) {
+		tIconRect = xuiInternalRectFromFloatNearest(tContent.tIconRect.fX, tContent.tIconRect.fY,
+			tContent.tIconRect.fW, tContent.tIconRect.fH);
+		tTextRect = xuiInternalRectFromFloatNearest(tContent.tTextRect.fX, tContent.tTextRect.fY,
+			tContent.tTextRect.fW, tContent.tTextRect.fH);
+	}
 	bHasText = (pData->sText != NULL) && (pData->sText[0] != '\0') && (tResolved.tMetrics.pFont != NULL);
 	if ( bHasIcon && tIconRect.fW > 0.0f && tIconRect.fH > 0.0f && (__xuiButtonColorAlpha(tResolved.iIconColor) != 0) ) {
 		tSrc = __xuiButtonSurfaceSrc(pData->pIconSurface, pData->tIconSrc);
@@ -944,24 +946,21 @@ static int __xuiButtonCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 			return iRet;
 		}
 	}
-	if ( bHasText && tTextRect.fW > 0.0f && tTextRect.fH > 0.0f ) {
-		iTextColor = ((iRenderState & XUI_WIDGET_STATE_DISABLED) != 0) ? tResolved.iDisabledTextColor : tResolved.iTextColor;
-		if ( __xuiButtonColorAlpha(iTextColor) != 0 ) {
-			iTextFlags = tResolved.tMetrics.iTextFlags;
-			if ( bHasIcon ) {
-				iTextFlags &= ~(XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_RIGHT |
-					XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_ALIGN_BOTTOM);
-				iTextFlags |= XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
-			}
-			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){
-				.iSize = sizeof(xui_text_item_t), .pFont = tResolved.tMetrics.pFont,
-				.sText = pData->sText, .iTextSize = -1,
-				.iFlags = XUI_TEXT_SHAPE_DEFAULT |
-					((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)
-			}, tTextRect, iTextColor, iTextFlags);
-			if ( iRet != XUI_OK ) {
-				return iRet;
-			}
+	if ( bHasText && tTextRect.fW > 0.0f && tTextRect.fH > 0.0f && __xuiButtonColorAlpha(tResolved.iTextColor) ) {
+		iTextFlags = tResolved.tMetrics.iTextFlags;
+		if ( bHasIcon ) {
+			iTextFlags &= ~(XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_RIGHT |
+				XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_ALIGN_BOTTOM);
+			iTextFlags |= XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP;
+		}
+		iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){
+			.iSize = sizeof(xui_text_item_t), .pFont = tResolved.tMetrics.pFont,
+			.sText = pData->sText, .iTextSize = -1,
+			.iFlags = XUI_TEXT_SHAPE_DEFAULT |
+				((iTextFlags & XUI_TEXT_RTL) ? XUI_TEXT_SHAPE_RTL : 0)
+		}, tTextRect, tResolved.iTextColor, iTextFlags);
+		if ( iRet != XUI_OK ) {
+			return iRet;
 		}
 	}
 	if ( pData->bBadgeVisible && (pData->iBadgeAnchor == XUI_BUTTON_BADGE_WIDGET_TOP_RIGHT ||

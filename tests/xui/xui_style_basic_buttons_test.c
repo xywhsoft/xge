@@ -33,6 +33,13 @@ static void button_cases(pixel_fixture_t* f, xui_surface surface)
 	p[0] = basic_color("button.text_color", 0x135724ffu); p[1] = basic_color("text.color", 0x246813ffu);
 	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, p, 2) == XUI_OK);
 	basic_paint(f, w, 0); PIXEL_CHECK(basic_seen(BASIC_TEXT, p[1].tValue.iColor) > 0);
+	p[0] = basic_color("button.disabled_text_color", 0x135724ffu); p[1] = basic_color("text.disabled_color", 0x246813ffu);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, p, 2) == XUI_OK);
+	basic_paint(f, w, XUI_WIDGET_STATE_DISABLED); PIXEL_CHECK(basic_seen(BASIC_TEXT, p[1].tValue.iColor) > 0);
+	p[0] = basic_color("button.checked_color", 0x246813ffu); p[1] = basic_color("button.focus_color", 0x135724ffu);
+	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, p, 2) == XUI_OK);
+	basic_paint(f, w, XUI_BUTTON_STATE_CHECKED | XUI_WIDGET_STATE_FOCUS);
+	PIXEL_CHECK(basic_seen(BASIC_FILL, p[0].tValue.iColor) > 0 && basic_seen(BASIC_STROKE, p[1].tValue.iColor) > 0);
 	PIXEL_CHECK(xuiWidgetSetInlineStyle(w, NULL, 0) == XUI_OK);
 	PIXEL_CHECK(xuiButtonSetBadgeSurface(w, surface, (xui_rect_t){0, 0, 16, 16}) == XUI_OK);
 	p[0] = basic_color("button.badge.color", 0);
