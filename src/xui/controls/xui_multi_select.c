@@ -3,66 +3,97 @@
 #include "xui_choice_list.h"
 #include "xui_choice_popup.h"
 
+enum { MULTI_CHIPS = 16 };
+typedef struct multi_chip { int index; float width; } multi_chip;
+
 typedef struct multi_data {
 	choice_popup popup;
 	choice_model model;
 	choice_list list;
-	int limit, hits;
-	struct { int id; xui_rect_t rect; } close[16];
+	int limit, cached;
+	multi_chip chip[MULTI_CHIPS];
+	xui_font measuredFont;
+	uint32_t dpi;
 	char summary[48];
 } multi_data;
 
 static int init(xui_widget, void*, const void*, void*);
 static multi_data* get(xui_widget w) { return xuiLeafData(w, init); }
 
+static int updateOne(multi_data* d, int id, bool selected, bool notify);
+
+/* Remember the visible prefix. More locked items can still fit in a wide field. */
+static int nextSelected(multi_data* d, int slot, int from)
+{
+	if (slot < d->cached) return d->chip[slot].index;
+	while (from < d->model.count && !d->model.items[from].selected) ++from;
+	if (slot < MULTI_CHIPS) d->chip[d->cached++] = (multi_chip){from, 0};
+	return from;
+}
+
 static const char* display(choice_popup* popup)
 {
 	multi_data* d = (multi_data*)popup;
 	if (!d->model.selected) return NULL;
-	if (d->model.selected == 1) {
-		for (int i = 0; i < d->model.count; ++i)
-			if (d->model.items[i].selected) return d->model.items[i].text;
-	}
+	if (d->model.selected == 1) return d->model.items[nextSelected(d,0,0)].text;
 	snprintf(d->summary, sizeof(d->summary), "%d selected", d->model.selected);
 	return d->summary;
 }
 
-static int chips(choice_popup* p, xui_draw_context draw, xui_rect_t area)
+static int chips(choice_popup* p, xui_draw_context draw, xui_rect_t area, const xui_vec2_t* point)
 {
 	multi_data* d = (multi_data*)p;
-	xui_choice_colors_t c = p->base.colors;
-	xui_font font = xuiLeafFont(p->base.widget, p->base.font);
-	d->hits = 0;
+	xui_widget w = p->base.widget;
+	xui_font font = xuiLeafFont(w, p->base.font);
 	if (!font || area.fH < 16) return XUI_OK;
-	float right = area.fX + area.fW, height = fminf(24, area.fH - 8);
-	int remaining = d->model.selected;
-	for (int i = 0; i < d->model.count && remaining; ++i) {
-		choice_entry* e = d->model.items + i;
-		if (!e->selected) continue;
-		float room = right-area.fX-(remaining > 1 ? 35 : 0);
-		if (room < 34 || d->hits >= 16) break;
-		xui_text_item_t item = xuiLeafText(font, e->text);
-		xui_vec2_t size;
-		int rc = xuiTextMeasure(&item, &size);
-		if (rc != XUI_OK) return rc;
-		float width = fminf(room, fmaxf(32, ceilf(size.fX)+(e->disabled ? 14 : 29)));
-		xui_rect_t r = {area.fX,area.fY+(area.fH-height)*.5f,width,height};
-		rc = xuiInternalDrawBox(draw,r,fminf(4,p->base.radius),c.iSelected,0,0);
-		bool locked = e->disabled || !xuiWidgetGetEffectiveEnabled(p->base.widget);
-		xui_rect_t text = {r.fX+7,r.fY,width-(e->disabled ? 14 : 26),height};
-		if (rc == XUI_OK) rc = choiceText(&p->base,draw,e->text,text,locked ? c.iMuted : c.iText,XUI_TEXT_ALIGN_LEFT);
-		if (!locked && rc == XUI_OK) {
-			float x = r.fX+width-10, y = r.fY+height/2;
-			rc = xuiInternalDrawLine(draw,x-2.5f,y-2.5f,x+2.5f,y+2.5f,1,c.iMuted);
-			if (rc == XUI_OK) rc = xuiInternalDrawLine(draw,x-2.5f,y+2.5f,x+2.5f,y-2.5f,1,c.iMuted);
-			d->close[d->hits].id = e->id;
-			d->close[d->hits++].rect = (xui_rect_t){x-8,r.fY,16,height};
-		}
-		if (rc != XUI_OK) return rc;
-		area.fX += width+4;
-		--remaining;
+	if (d->measuredFont != font || d->dpi != w->pContext->iDpiGeneration) {
+		d->measuredFont = font;
+		d->dpi = w->pContext->iDpiGeneration;
+		d->cached = 0;
 	}
-	if (!remaining) return XUI_OK;
+	xui_choice_colors_t c = p->base.colors;
+	int right = area.fX + area.fW, height = area.fH < 32 ? area.fH - 8 : 24;
+	int remaining = d->model.selected, hits = 0, index = -1;
+	bool enabled = xuiWidgetGetEffectiveEnabled(w);
+	for (int slot = 0; remaining && hits < MULTI_CHIPS; ++slot, --remaining) {
+		int room = right - area.fX - (remaining > 1 ? 35 : 0);
+		if (room < 34) break;
+		index = nextSelected(d,slot,index+1);
+		choice_entry* e = &d->model.items[index];
+		multi_chip* chip = slot < MULTI_CHIPS ? &d->chip[slot] : NULL;
+		float width = chip ? chip->width : 0;
+		if (!width) {
+			xui_text_item_t item = xuiLeafText(font, e->text);
+			xui_vec2_t size;
+			int rc = xuiInternalXgeTextMeasure(&item, &size);
+			if (rc != XUI_OK) return rc;
+			width = fmaxf(32, ceilf(size.fX) + (e->disabled ? 14 : 29));
+			if (chip) chip->width = width;
+		}
+		xui_rect_t r = {area.fX, area.fY + (area.fH-height)/2, fminf(room,width), height};
+		bool locked = e->disabled || !enabled;
+		float x = r.fX + r.fW - 10, y = r.fY + height*.5f;
+		if (!locked) ++hits;
+		if (point) {
+			if (!locked && point->fX >= x-8 && point->fX < x+8 &&
+			    point->fY >= r.fY && point->fY < r.fY+r.fH) {
+				int rc = updateOne(d,e->id,false,true);
+				return rc == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : rc;
+			}
+			if (point->fX < r.fX + r.fW) break;
+		} else {
+			int rc = xuiInternalDrawBox(draw,r,fminf(4,p->base.radius),c.iSelected,0,0);
+			xui_rect_t text = {r.fX+7,r.fY,r.fW-(e->disabled ? 14 : 26),height};
+			if (rc == XUI_OK) rc = choiceText(&p->base,draw,e->text,text,locked ? c.iMuted : c.iText,XUI_TEXT_ALIGN_LEFT);
+			if (!locked && rc == XUI_OK) {
+				rc = xuiInternalDrawLine(draw,x-2.5f,y-2.5f,x+2.5f,y+2.5f,1,c.iMuted);
+				if (rc == XUI_OK) rc = xuiInternalDrawLine(draw,x-2.5f,y+2.5f,x+2.5f,y-2.5f,1,c.iMuted);
+			}
+			if (rc != XUI_OK) return rc;
+		}
+		area.fX += r.fW + 4;
+	}
+	if (!remaining || point) return XUI_OK;
 	char more[24];
 	snprintf(more,sizeof(more),"+%d",remaining);
 	area.fW = right-area.fX;
@@ -75,7 +106,7 @@ static bool set(multi_data* d, choice_entry* e, bool selected)
 	if (selected && d->limit && d->model.selected >= d->limit) return false;
 	e->selected = selected;
 	d->model.selected += selected ? 1 : -1;
-	d->hits = 0;
+	d->cached = 0;
 	return true;
 }
 
@@ -131,19 +162,6 @@ static int removeValue(choice_popup* p, int last)
 	return XUI_OK;
 }
 
-static int press(choice_popup* p, float x, float y)
-{
-	multi_data* d = (multi_data*)p;
-	for (int i = 0; i < d->hits; ++i) {
-		xui_rect_t r = d->close[i].rect;
-		if (x >= r.fX && y >= r.fY && x < r.fX+r.fW && y < r.fY+r.fH) {
-			(void)updateOne(d,d->close[i].id,false,true);
-			return 1;
-		}
-	}
-	return 0;
-}
-
 static int listKey(choice_popup* p, const xui_event_t* e)
 {
 	if (e->iKey != XUI_KEY_ENTER) return XUI_OK;
@@ -181,7 +199,6 @@ static int init(xui_widget w, void* data, const void* desc, void* user)
 	p->value = display;
 	p->content = chips;
 	p->remove = removeValue;
-	p->press = press;
 	p->key = listKey;
 	rc = choiceBuild(&d->model,a->arrItems,a->iItemCount,d->limit);
 	if (rc == XUI_OK) rc = choiceListInit(&d->list,&p->base,&d->model,-1,checked,NULL);
@@ -273,12 +290,13 @@ XUI_API int xuiMultiSelectSetItems(xui_widget w, const xui_choice_item_t* items,
 	choice_model old = d->model;
 	rc = choiceBuild(&d->model,items,count,d->limit);
 	if (rc == XUI_OK) {
-		d->hits = 0;
+		d->cached = 0;
 		rc = choiceListRebuild(&d->list);
 		if (rc == XUI_OK) choiceFree(&old);
 		else {
 			choiceFree(&d->model);
 			d->model = old;
+			d->cached = 0;
 			(void)choiceListRebuild(&d->list);
 		}
 	}

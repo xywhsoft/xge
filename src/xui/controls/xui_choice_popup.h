@@ -11,8 +11,8 @@ typedef struct choice_popup {
 	void *keyUser, *inputUser;
 	const char* (*value)(struct choice_popup*);
 	int (*remove)(struct choice_popup*, int last);
-	int (*content)(struct choice_popup*, xui_draw_context, xui_rect_t);
-	int (*press)(struct choice_popup*, float x, float y);
+	/* A point requests hit testing against the same geometry used for painting. */
+	int (*content)(struct choice_popup*, xui_draw_context, xui_rect_t, const xui_vec2_t* point);
 	int (*key)(struct choice_popup*, const xui_event_t*);
 	int (*prepare)(struct choice_popup*);
 } choice_popup;

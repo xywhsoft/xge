@@ -97,6 +97,13 @@ static int dispatch(xui_widget widget, const xui_event_t* e, void* user)
 	return next ? next(widget, e, input ? p->inputUser : p->keyUser) : XUI_OK;
 }
 
+static xui_rect_t valueArea(xui_rect_t r, bool selected, xui_rect_t* clear)
+{
+	int width = selected && r.fW > 58 && r.fH >= 12 ? 22 : 0;
+	*clear = (xui_rect_t){r.fX + r.fW - 25 - width, r.fY, width, r.fH};
+	return (xui_rect_t){r.fX + 7, r.fY, r.fW - 32 - width, r.fH};
+}
+
 static int ownerEvent(xui_widget w, const xui_event_t* e, void* user)
 {
 	(void)user;
@@ -117,13 +124,24 @@ static int ownerEvent(xui_widget w, const xui_event_t* e, void* user)
 		return rc == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : rc;
 	}
 	if (e->iType != XUI_EVENT_POINTER_DOWN || e->iButton != XUI_POINTER_BUTTON_LEFT) return XUI_OK;
-	xui_rect_t r = xuiWidgetGetWorldRect(w);
-	float x = e->fX-r.fX, y = e->fY-r.fY;
 	if (!openNow(p) && xuiSetFocusWidget(w->pContext,w) != XUI_OK) return XUI_EVENT_DISPATCH_STOP;
-	if (!xuiInternalWidgetIsValid(w)) return XUI_EVENT_DISPATCH_STOP;
-	if (r.fW > 58 && x >= r.fW-47 && x < r.fW-25 && p->value(p)) (void)p->remove(p,0);
-	else if (!p->press || !p->press(p,x,y)) (void)choiceOpen(p,!openNow(p));
-	return XUI_EVENT_DISPATCH_STOP;
+	if (!xuiInternalWidgetIsValid(w) || !xuiWidgetGetEffectiveEnabled(w) || !xuiWidgetGetEffectiveVisible(w))
+		return XUI_EVENT_DISPATCH_STOP;
+	xui_rect_t world = xuiWidgetGetWorldRect(w), clear;
+	xui_vec2_t point = {e->fX - world.fX, e->fY - world.fY};
+	xui_rect_t area = valueArea(xuiWidgetGetContentRect(w), p->value(p) != NULL, &clear);
+	int rc;
+	if (point.fX >= clear.fX && point.fX < clear.fX + clear.fW &&
+	    point.fY >= clear.fY && point.fY < clear.fY + clear.fH) {
+		rc = p->remove(p,0);
+	} else {
+		if (p->content && point.fX >= area.fX && point.fX < area.fX + area.fW) {
+			rc = p->content(p,NULL,area,&point);
+			if (rc != XUI_OK) return rc;
+		}
+		rc = choiceOpen(p,!openNow(p));
+	}
+	return rc == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : rc;
 }
 
 int choicePopupInit(choice_popup* p, const char* placeholder, float height, bool searchable, xui_input_change_proc filter)
@@ -189,16 +207,15 @@ int choiceOwnerPaint(xui_widget w, xui_draw_context draw, uint32_t state, void* 
 	float x = r.fX+r.fW-14, y = r.fY+r.fH/2, sign = open ? -1 : 1;
 	rc = xuiInternalDrawLine(draw,x-4,y-2*sign,x,y+2*sign,1.5f,c.iMuted);
 	if (rc == XUI_OK) rc = xuiInternalDrawLine(draw,x,y+2*sign,x+4,y-2*sign,1.5f,c.iMuted);
-	if (rc == XUI_OK && r.fW > 58 && value) {
-		x -= 22;
+	xui_rect_t clear;
+	r = valueArea(r, value != NULL, &clear);
+	if (rc == XUI_OK && clear.fW) {
+		x = clear.fX + clear.fW/2;
 		rc = xuiInternalDrawLine(draw,x-3,y-3,x+3,y+3,1.4f,c.iMuted);
 		if (rc == XUI_OK) rc = xuiInternalDrawLine(draw,x-3,y+3,x+3,y-3,1.4f,c.iMuted);
-		r.fW -= 22;
 	}
 	if (rc != XUI_OK) return rc;
-	r.fX += 7;
-	r.fW -= 32;
-	if (value && p->content) return p->content(p,draw,r);
+	if (value && p->content) return p->content(p,draw,r,NULL);
 	return choiceText(&p->base,draw,value ? value : p->placeholder,r,enabled && value ? c.iText : c.iMuted,XUI_TEXT_ALIGN_LEFT);
 }
 
