@@ -360,6 +360,7 @@ typedef struct timeline_audit_data_t {
 	int iSeenClips;
 	int iFrames;
 	int iUnexpectedFrames;
+	int iSelectedFrames, iSelectionMismatches;
 	int iCalls;
 	int iClicks;
 	int iResult;
@@ -406,6 +407,9 @@ static int __xuiTimelineAuditFrame(xui_widget pWidget, int iLayer, int iFrame,
 	pData->iFrames++;
 	pData->tPaintCell = tRect;
 	if ( iLayer != 0 || iFrame != 2 ) pData->iUnexpectedFrames++;
+	int selected = (iState & XUI_TIMELINE_STATE_SELECTED) != 0;
+	pData->iSelectedFrames += selected;
+	if ( selected != xuiTimeLineViewIsFrameSelected(pWidget, iLayer, iFrame) ) pData->iSelectionMismatches++;
 	return 0;
 }
 
@@ -613,6 +617,17 @@ static int __xuiTimelineRunAudit(void)
 	printf("timeline audit: dense line calls=%d start\n", iAuditLines);
 
 	bAuditDense = 0;
+	tAudit.iSelectedFrames = 0;
+	iRet = xuiTimeLineViewClearSelection(pTimeline);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSelectRange(pTimeline, 0, 63, 0, 64, 1);
+	for ( int frame = 63; iRet == XUI_OK && frame <= 128; frame += 64 ) {
+		iRet = xuiTimeLineViewSetFrame(pTimeline, 0, frame, XUI_TIMELINE_FRAME_KEY, NULL);
+		if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrame(pTimeline, 0, frame + 1, XUI_TIMELINE_FRAME_KEY, NULL);
+	}
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetRenderers(pTimeline, NULL, NULL, __xuiTimelineAuditFrame, NULL, &tAudit);
+	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
+	AUDIT_EXPECT(iRet == XUI_OK && tAudit.iSelectedFrames == 2 && !tAudit.iSelectionMismatches,
+		"selected frames across column 64 do not alias later markers in a dense view");
 	tAudit.iFrames = 0;
 	iRet = xuiTimeLineViewSetFrameCount(pTimeline, 12000000);
 	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetFrameWidth(pTimeline, 10);
@@ -647,6 +662,8 @@ cleanup:
 typedef struct timeline_span_hit_audit_t {
 	int arrIds[2];
 	int iPainted;
+	int iHovered;
+	int iSelected;
 	int iContextCalls;
 	xui_rect_t arrPaint[2];
 	xui_timeline_hit_t tContextHit;
@@ -675,8 +692,18 @@ static int __xuiTimelineSpanHitPaint(xui_widget pWidget, int iLayer, int iSpanId
 		if ( pAudit->arrIds[i] != iSpanId ) continue;
 		pAudit->arrPaint[i] = tRect;
 		pAudit->iPainted |= 1 << i;
+		if ( iState & XUI_TIMELINE_STATE_HOVER ) pAudit->iHovered |= 1 << i;
+		else pAudit->iHovered &= ~(1 << i);
+		if ( iState & XUI_TIMELINE_STATE_SELECTED ) pAudit->iSelected |= 1 << i;
+		else pAudit->iSelected &= ~(1 << i);
 	}
 	return 0;
+}
+
+static int __xuiTimelineHover(xui_context context, int x, int y)
+{
+	return xuiInputPointerMove(context, x, y, 0) == XUI_OK &&
+		xuiDispatchPendingEvents(context) == XUI_OK && xuiRenderPrepare(context) == XUI_OK;
 }
 
 static int __xuiTimelineSpanHitContext(xui_widget pWidget, const xui_timeline_hit_t* pHit, void* pUser)
@@ -781,6 +808,25 @@ static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
 		tHit.iType == XUI_TIMELINE_HIT_SPAN && tHit.iSpanId == tAudit.arrIds[0], "left-clipped span stays hittable inside the viewport");
 	SPAN_EXPECT(xuiTimeLineViewHitTest(pTimeline, tViewport.fX - 21, fY, &tHit) == XUI_OK &&
 		tHit.iSpanId == -1 && tHit.iFrame == -1, "left-clipped span is not hittable in the fixed header");
+	SPAN_EXPECT(__xuiTimelineHover(pContext, 20 + fX, 20 + fY) && tAudit.iHovered == 2,
+		"the middle of an overlap hovers only the top span");
+	tAudit.iPainted = 0;
+	SPAN_EXPECT(__xuiTimelineHover(pContext, 20 + tTop.fX, 20 + fY) &&
+		tAudit.iHovered == 2 && tAudit.iPainted == 0, "same span reuses its cache across frames");
+	SPAN_EXPECT(__xuiTimelineHover(pContext, 20 + tTop.fX - 1, 20 + fY) && tAudit.iHovered == 1,
+		"moving one pixel within frame 4 switches hover to the exposed lower span");
+	SPAN_EXPECT(__xuiTimelineHover(pContext, 20 + tTop.fX, 20 + tTop.fY - 1) && !tAudit.iHovered,
+		"unpainted inset is outside both spans even at their start frame");
+	SPAN_EXPECT(__xuiTimelineTestDrag(pContext, 20 + fX, 20 + fY, 20 + tTop.fX - 1, 20 + fY, 0) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && tAudit.iHovered == 1 && !xuiGetPointerCapture(pContext),
+		"drag release restores hover at the final span without another move");
+	SPAN_EXPECT(xuiInputPointerDownEx(pContext, 91, XUI_POINTER_TYPE_TOUCH, 20 + fX, 20 + fY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 91, XUI_POINTER_TYPE_TOUCH) == pTimeline &&
+		xuiInputPointerUpEx(pContext, 91, XUI_POINTER_TYPE_TOUCH, 20 + fX, 20 + fY,
+			XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && !tAudit.iHovered &&
+		!xuiGetPointerCaptureEx(pContext, 91, XUI_POINTER_TYPE_TOUCH), "touch release leaves no hover or capture");
 	iRet = __xuiTimelineSpanHitRightClick(pContext, pNativeWindow, 20 + tTop.fX - 1, 20 + fY);
 	SPAN_EXPECT(iRet == XUI_OK && tAudit.iContextCalls == 1 && tAudit.tContextHit.iSpanId == tAudit.arrIds[0],
 		"right-click context targets the visible lower span");
@@ -815,10 +861,12 @@ static int __xuiTimelineRunSpanHitAudit(void* pNativeWindow)
 	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetSpanColor(pTimeline, tAudit.arrIds[1], arrLargeSpanColors[1]);
 	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
 	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSetOffset(pTimeline, 750000000, 0);
+	if ( iRet == XUI_OK ) iRet = xuiTimeLineViewSelectFrame(pTimeline, 1, 0, 1);
 	tAudit.iPainted = 0;
 	iLargeSpanFillMask = 0;
 	if ( iRet == XUI_OK ) iRet = __xuiTimelineTestRender(pContext, pTarget);
 	XUI_TEST_CHECK(iRet == XUI_OK, "large-span projection fixture");
+	SPAN_EXPECT(tAudit.iSelected == 3, "clipped spans retain selection at their offscreen start frame");
 	tViewport = xuiWidgetGetWorldRect(xuiTimeLineViewGetViewportWidget(pTimeline));
 	fX = tViewport.fX - 20.0f;
 	fY = tViewport.fY - 20.0f + 30.0f;
