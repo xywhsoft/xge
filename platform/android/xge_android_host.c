@@ -1,11 +1,12 @@
 /* Optional NativeActivity host for static clients. A client with its own
- * sokol_main can still supply it before the archive. All client callbacks
- * run on Sokol's rendering thread, including shutdown with a current GL context. */
+ * sokol_main can still supply it before the archive. Only preparation runs on
+ * Android's main thread. Rendering callbacks and shutdown run with a GL context. */
 #include <android/native_activity.h>
 #include <android/log.h>
 #include "xge_android_desc.h"
 #include "xge.h"
 
+extern void xgeAndroidPrepareV1(ANativeActivity*) __attribute__((weak));
 extern int xgeAndroidStartV1(ANativeActivity*) __attribute__((weak));
 extern void xgeAndroidSuspendV1(void) __attribute__((weak));
 extern void xgeAndroidResumeV1(void) __attribute__((weak));
@@ -62,6 +63,10 @@ sapp_desc sokol_main(int argc, char** argv)
 {
 	(void)argc;
 	(void)argv;
+	/* Sokol calls sokol_main inside ANativeActivity_onCreate, before its
+	 * render thread exists. Main-Looper services must be created here. */
+	if (xgeAndroidPrepareV1)
+		xgeAndroidPrepareV1((ANativeActivity*)sapp_android_get_native_activity());
 	engine = __xgeMakeAndroidSokolDesc();
 	sapp_desc desc = engine;
 	desc.init_cb = start;

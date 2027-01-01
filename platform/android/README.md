@@ -46,4 +46,6 @@ Android 增加或抬起一根手指时，事件仍包含其余触点。XGE 只�
 
 ## 应用入口
 
+静态宿主在 Android 主线程的 `sokol_main` 中调用可选弱符号 `void xgeAndroidPrepareV1(ANativeActivity*)`。只在这里初始化需要主线程消息循环的系统服务，不启动渲染、不等待工作线程。已有的 `xgeAndroidStartV1`、事件和退出回调仍在渲染线程执行。
+
 `xge_android_main.c` 提供 `sokol_main`。应用应以自身的初始化与帧回调替换或扩展该入口，并在目标设备或模拟器上完成启动、绘制和输入验证。
