@@ -353,7 +353,9 @@ static void run(HWND window)
 	REQUIRE(mouse(&f, WM_MOUSEMOVE, MK_LBUTTON, next));
 	selection(&f, "native drag to next row start at same byte", WRAP_OFFSET + 1, WRAP_OFFSET);
 	caret_at(&f, "drag back into next row start", next_row.fX, next_row.fY);
-	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, next));
+	REQUIRE(mouse(&f, WM_LBUTTONUP, 0, blank));
+	selection(&f, "release keeps the same byte range", WRAP_OFFSET + 1, WRAP_OFFSET);
+	caret_at(&f, "release alone restores the prior row end", end_x, last_glyph.fY);
 	CHECK(xuiGetPointerCapture(f.context) == NULL);
 
 	REQUIRE(mouse(&f, WM_LBUTTONDOWN, MK_LBUTTON, trailing) && mouse(&f, WM_LBUTTONUP, 0, trailing));

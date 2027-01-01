@@ -161,6 +161,10 @@ typedef struct xui_code_find_window_t {
 	uint32_t iFindLanguageRevision;
 } xui_code_find_window_t;
 
+enum {
+	XUI_CODE_DRAG_NONE, XUI_CODE_DRAG_TEXT, XUI_CODE_DRAG_MARGIN, XUI_CODE_DRAG_MINIMAP
+};
+
 typedef struct xui_code_edit_data_t {
     int iCacheActivity; /* 1 native mutation, 2 whole native consumer */
     int bProducingLineLayout; /* uses the previous pointer-alignment padding */
@@ -235,7 +239,8 @@ typedef struct xui_code_edit_data_t {
 	int bBracketMatching;
 	xui_internal_code_bracket_state_t tBracketMatch;
 	xui_pointer_owner_t tPointerOwner;
-	int bDragging;
+	int iDragMode;
+	xui_vec2_t tDragPoint;
 	int iDragAnchor;
 	xui_code_diagnostic_hover_proc onDiagnosticHover;
 	void* pDiagnosticHoverUser;
@@ -312,11 +317,8 @@ typedef struct xui_code_edit_data_t {
 	xui_rect_t tVScrollBarRect;
 	xui_rect_t tMinimapRect;
 	float fMinimapWidth;
-	int bMinimapDragging;
-	int bMarginSelecting;
 	int iMarginSelectAnchorStart;
 	int iMarginSelectAnchorEnd;
-	float fMarginPointerY;
 	float fScrollX;
 	float fScrollY;
 	xui_vec2_t tPendingScroll;
@@ -3486,9 +3488,7 @@ static int __xuiCodeEditCancelPointer(xui_widget pWidget,
 	xui_code_edit_data_t* pData)
 {
 	if ( pWidget == NULL || pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	pData->bDragging = 0;
-	pData->bMinimapDragging = 0;
-	pData->bMarginSelecting = 0;
+	pData->iDragMode = XUI_CODE_DRAG_NONE;
 	return xuiInternalPointerOwnerCancel(xuiWidgetGetContext(pWidget), pWidget,
 		&pData->tPointerOwner);
 }
@@ -5758,7 +5758,8 @@ static int __xuiCodeEditHitOffsetEx(xui_widget pWidget, xui_code_edit_data_t* pD
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( pAffinity != NULL ) *pAffinity = 0;
-	(void)__xuiCodeEditUpdateScrollModel(pWidget, pData);
+	/* Clamped hits follow drag auto-scroll or a public hit test, both with a current viewport. */
+	if ( !bClamp ) (void)__xuiCodeEditUpdateScrollModel(pWidget, pData);
 	tViewport = __xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect);
 	fViewportX = tViewport.fX;
 	fViewportY = tViewport.fY;
@@ -6749,6 +6750,14 @@ static int __xuiCodeEditAutoScrollPointer(xui_widget pWidget, xui_code_edit_data
 	return xuiCodeEditSetScroll(pWidget, pData->fScrollX + dx, pData->fScrollY + dy);
 }
 
+static bool __xuiCodeEditSameRange(xui_code_edit_data_t* data, int anchor, int caret, xui_code_selection_t* old)
+{
+	return xuiCodeSelectionGetCount(data->pSelection) == 1 &&
+		xuiCodeSelectionGetState(data->pSelection, old) == XUI_OK &&
+		old->iAnchorOffset == anchor && old->iCaretOffset == caret && old->iPreferredColumn == -1 &&
+		old->iFlags == (caret < anchor ? XUI_CODE_SELECTION_REVERSED : 0);
+}
+
 static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* pData, const xui_event_t* pEvent, int bExtend)
 {
 	int iOffset;
@@ -6756,9 +6765,10 @@ static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* 
 	int iRet;
 
 	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	const float scrollX = pData->fScrollX, scrollY = pData->fScrollY;
+	xui_code_selection_t tSelection;
 	if ( bExtend ) {
 		if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
-			xui_code_selection_t tSelection;
 			iRet = xuiCodeSelectionGetState(pData->pSelection, &tSelection);
 			if ( iRet != XUI_OK ) return iRet;
 			pData->iDragAnchor = tSelection.iAnchorOffset;
@@ -6770,11 +6780,21 @@ static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* 
 		bExtend, &iOffset, &iAffinity, NULL);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !bExtend ) pData->iDragAnchor = iOffset;
+	/* A wrap boundary or a bidi run can have two visual stops at the same offset. */
+	if ( bExtend && pEvent->iType != XUI_EVENT_POINTER_DOWN &&
+	     scrollX == pData->fScrollX && scrollY == pData->fScrollY &&
+	     __xuiCodeEditSameRange(pData, pData->iDragAnchor, iOffset, &tSelection) ) {
+		unsigned affinity = pData->bWordWrap ? __xuiCodeEditWrapCaretAffinity(pData, &tSelection) :
+			(__xuiCodeEditBidiCaretTrailing(pData, &tSelection) ? XUI_LIVE_TEXT_AFFINITY_BIDI_TRAILING : 0);
+		if ( iAffinity == affinity ) {
+			pData->tWrapNavigation.fGoalX = -1.0f;
+			return XUI_OK;
+		}
+	}
 	pData->tWrapNavigation.bActive = 0;
 	pData->bBidiTrailing = false;
 	iRet = xuiCodeSelectionSetRange(pData->pSelection, pData->pDocument, pData->iDragAnchor, iOffset);
 	if ( iRet == XUI_OK ) {
-		xui_code_selection_t tSelection;
 		if ( iAffinity && xuiCodeSelectionGetState(pData->pSelection, &tSelection) == XUI_OK &&
 		     tSelection.iCaretOffset == iOffset ) {
 			/* The hit chooses the row, but the next vertical key starts a new pixel goal. */
@@ -6782,7 +6802,6 @@ static int __xuiCodeEditPointerSelect(xui_widget pWidget, xui_code_edit_data_t* 
 			else __xuiCodeEditRememberBidiCaret(pData, &tSelection, true);
 		}
 		(void)__xuiCodeEditEnsureCaretVisible(pWidget, true);
-		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	return iRet;
 }
@@ -6802,10 +6821,7 @@ static int __xuiCodeEditPointerSelectWordOrLine(xui_widget pWidget, xui_code_edi
 	} else {
 		iRet = xuiCodeSelectionSelectWord(pData->pSelection, pData->pDocument, iOffset);
 	}
-	if ( iRet == XUI_OK ) {
-		pData->bDragging = 0;
-		(void)xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
+	if ( iRet == XUI_OK ) pData->iDragMode = XUI_CODE_DRAG_NONE;
 	return iRet;
 }
 
@@ -6868,11 +6884,7 @@ static int __xuiCodeEditApplyMarginSelection(xui_code_edit_data_t* data, int sta
 	const int anchor = reverse ? data->iMarginSelectAnchorEnd : data->iMarginSelectAnchorStart;
 	const int caret = reverse ? start : end;
 	xui_code_selection_t old;
-	if ( xuiCodeSelectionGetCount(data->pSelection) == 1 &&
-	     xuiCodeSelectionGetState(data->pSelection, &old) == XUI_OK &&
-	     old.iAnchorOffset == anchor && old.iCaretOffset == caret && old.iPreferredColumn == -1 &&
-	     old.iFlags == (reverse ? XUI_CODE_SELECTION_REVERSED : 0) ) return XUI_OK;
-	/* The selection model invalidates its owning editor. */
+	if ( __xuiCodeEditSameRange(data, anchor, caret, &old) ) return XUI_OK;
 	return xuiCodeSelectionSetRange(data->pSelection, data->pDocument, anchor, caret);
 }
 
@@ -6891,7 +6903,6 @@ static int __xuiCodeEditExtendMarginSelection(xui_widget widget, xui_code_edit_d
 	int start, end;
 	status = __xuiCodeEditLineSelectionBounds(data, __xuiCodeEditVisibleRowToLine(data, row), &start, &end);
 	if ( status != XUI_OK ) return status;
-	data->fMarginPointerY = event->fY;
 	return __xuiCodeEditApplyMarginSelection(data, start, end);
 }
 
@@ -6952,7 +6963,8 @@ static int __xuiCodeEditMinimapScrollAt(xui_widget pWidget, xui_code_edit_data_t
 	fRatio = (fY - tMinimap.fY) / tMinimap.fH;
 	if ( fRatio < 0.0f ) fRatio = 0.0f;
 	if ( fRatio > 1.0f ) fRatio = 1.0f;
-	return xuiCodeEditSetScroll(pWidget, pData->fScrollX, fRatio * fMaxY);
+	const float target = fRatio * fMaxY;
+	return target == pData->fScrollY ? XUI_OK : xuiCodeEditSetScroll(pWidget, pData->fScrollX, target);
 }
 
 static int __xuiCodeEditMinimapHit(xui_widget pWidget, xui_code_edit_data_t* pData, float fX, float fY)
@@ -6961,6 +6973,19 @@ static int __xuiCodeEditMinimapHit(xui_widget pWidget, xui_code_edit_data_t* pDa
 	     (pData->iDisplayOptions & XUI_CODE_EDIT_SHOW_MINIMAP) == 0 ) return 0;
 	(void)__xuiCodeEditUpdateScrollModel(pWidget, pData);
 	return __xuiCodeEditContainsPoint(__xuiCodeEditToWorldRect(pWidget, pData->tMinimapRect), fX, fY);
+}
+
+static int __xuiCodeEditDragAt(xui_widget widget, xui_code_edit_data_t* data, const xui_event_t* event, int mode)
+{
+	const bool down = event->iType == XUI_EVENT_POINTER_DOWN;
+	data->tDragPoint = (xui_vec2_t){event->fX, event->fY};
+	if ( mode == XUI_CODE_DRAG_MARGIN ) {
+		if ( !down ) return __xuiCodeEditExtendMarginSelection(widget, data, event);
+		return __xuiCodeEditApplyMarginSelection(data, data->iMarginSelectAnchorStart, data->iMarginSelectAnchorEnd);
+	}
+	int status = mode == XUI_CODE_DRAG_MINIMAP ? __xuiCodeEditMinimapScrollAt(widget, data, event->fY) :
+		__xuiCodeEditPointerSelect(widget, data, event, !down || (event->iModifiers & XUI_MOD_SHIFT));
+	return !down && status == XUI_ERROR_UNSUPPORTED ? XUI_OK : status;
 }
 
 static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
@@ -6972,8 +6997,7 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	int iCommand;
 	int bHandled;
 	int bMarginEvent;
-	int iStart;
-	int iEnd;
+	int mode;
 	int iRet;
 	uint32_t iDocumentVersion;
 
@@ -7040,114 +7064,80 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
 		if ( pData->tPointerOwner.bActive ) return XUI_EVENT_DISPATCH_STOP;
 		pData->tWrapNavigation.bActive = 0;
-		pData->bMarginSelecting = 0;
 		(void)__xuiCodeEditCancelCompletionInternal(pData);
 		(void)__xuiCodeEditCloseAssistInternal(pData);
 		iRet = xuiSetFocusWidget(pContext, pWidget);
 		if ( iRet != XUI_OK ) return iRet;
 		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		if ( __xuiCodeEditMinimapHit(pWidget, pData, pEvent->fX, pEvent->fY) ) {
-			iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent,
-				&pData->tPointerOwner);
+		mode = XUI_CODE_DRAG_MINIMAP;
+		if ( !__xuiCodeEditMinimapHit(pWidget, pData, pEvent->fX, pEvent->fY) ) {
+			iRet = __xuiCodeEditDispatchMarginEvent(pWidget, pData, pEvent, &bMarginEvent, &tMarginHit);
 			if ( iRet != XUI_OK ) return iRet;
-			pData->bMinimapDragging = 1;
-			iRet = __xuiCodeEditMinimapScrollAt(pWidget, pData, pEvent->fY);
-			if ( iRet != XUI_OK ) {
-				(void)__xuiCodeEditCancelPointer(pWidget, pData);
-				return (iRet == XUI_ERROR_UNSUPPORTED) ?
-					(int)XUI_EVENT_DISPATCH_STOP : iRet;
-			}
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		iRet = __xuiCodeEditDispatchMarginEvent(pWidget, pData, pEvent, &bMarginEvent, &tMarginHit);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		if ( bMarginEvent ) {
-			if ( tMarginHit.iLine >= 0 && tMarginHit.iKind == XUI_CODE_MARGIN_LINE_NUMBER &&
-			     __xuiCodeEditLineSelectionBounds(pData, tMarginHit.iLine, &iStart, &iEnd) == XUI_OK ) {
-				iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent,
-					&pData->tPointerOwner);
-				if ( iRet != XUI_OK ) return iRet;
-				pData->bMarginSelecting = 1;
-				pData->fMarginPointerY = pEvent->fY;
-				pData->iMarginSelectAnchorStart = iStart;
-				pData->iMarginSelectAnchorEnd = iEnd;
-				iRet = __xuiCodeEditApplyMarginSelection(pData, iStart, iEnd);
-				if ( iRet != XUI_OK ) {
-					(void)__xuiCodeEditCancelPointer(pWidget, pData);
-					return iRet;
+			if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( bMarginEvent ) {
+				if ( tMarginHit.iLine < 0 || tMarginHit.iKind != XUI_CODE_MARGIN_LINE_NUMBER ||
+				     __xuiCodeEditLineSelectionBounds(pData, tMarginHit.iLine,
+					     &pData->iMarginSelectAnchorStart, &pData->iMarginSelectAnchorEnd) != XUI_OK ) {
+					(void)__xuiCodeEditInlineCompletionClearData(pData);
+					return XUI_EVENT_DISPATCH_STOP;
 				}
+				mode = XUI_CODE_DRAG_MARGIN;
+			} else {
+				if ( !__xuiCodeEditContainsPoint(__xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect),
+					pEvent->fX, pEvent->fY) ) return XUI_EVENT_DISPATCH_STOP;
+				mode = XUI_CODE_DRAG_TEXT;
 			}
-			(void)__xuiCodeEditInlineCompletionClearData(pData);
-			return XUI_EVENT_DISPATCH_STOP;
 		}
-		if ( !__xuiCodeEditContainsPoint(__xuiCodeEditToWorldRect(pWidget, pData->tScrollViewportRect),
-			pEvent->fX, pEvent->fY) ) return XUI_EVENT_DISPATCH_STOP;
-		iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent,
-			&pData->tPointerOwner);
+		iRet = xuiInternalPointerOwnerBegin(pContext, pWidget, pEvent, &pData->tPointerOwner);
 		if ( iRet != XUI_OK ) return iRet;
-		pData->bDragging = 1;
-		iRet = __xuiCodeEditPointerSelect(pWidget, pData, pEvent, ((pEvent->iModifiers & XUI_MOD_SHIFT) != 0));
+		pData->iDragMode = mode;
+		iRet = __xuiCodeEditDragAt(pWidget, pData, pEvent, mode);
 		if ( iRet != XUI_OK ) {
 			(void)__xuiCodeEditCancelPointer(pWidget, pData);
+			if ( mode == XUI_CODE_DRAG_MINIMAP && iRet == XUI_ERROR_UNSUPPORTED ) return XUI_EVENT_DISPATCH_STOP;
 			return iRet;
 		}
-		(void)__xuiCodeEditInlineCompletionClearData(pData);
+		if ( mode != XUI_CODE_DRAG_MINIMAP ) (void)__xuiCodeEditInlineCompletionClearData(pData);
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_MOVE:
-		if ( pData->tPointerOwner.bActive &&
-		     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0 ) {
+		if ( pData->tPointerOwner.bActive && !(pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) ) {
 			iRet = __xuiCodeEditCancelPointer(pWidget, pData);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		if ( pData->bMinimapDragging ) {
-			iRet = __xuiCodeEditMinimapScrollAt(pWidget, pData, pEvent->fY);
-			return (iRet == XUI_OK || iRet == XUI_ERROR_UNSUPPORTED) ?
-				(int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		if ( pData->bMarginSelecting ) {
-			iRet = __xuiCodeEditExtendMarginSelection(pWidget, pData, pEvent);
 			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
-		iRet = __xuiCodeEditUpdateDiagnosticHover(pContext, pWidget, pData, pEvent);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		if ( !pData->bDragging ) {
-			__xuiCodeEditQueuePointerHover(pData, pEvent);
-			return XUI_OK;
+		if ( pData->iDragMode == XUI_CODE_DRAG_NONE || pData->iDragMode == XUI_CODE_DRAG_TEXT ) {
+			iRet = __xuiCodeEditUpdateDiagnosticHover(pContext, pWidget, pData, pEvent);
+			if ( iRet != XUI_OK ) return iRet;
+			if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
+			if ( pData->iDragMode == XUI_CODE_DRAG_NONE ) {
+				__xuiCodeEditQueuePointerHover(pData, pEvent);
+				return XUI_OK;
+			}
 		}
-		iRet = __xuiCodeEditPointerSelect(pWidget, pData, pEvent, 1);
-		if ( iRet == XUI_ERROR_UNSUPPORTED ) return XUI_EVENT_DISPATCH_STOP;
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
+		iRet = __xuiCodeEditDragAt(pWidget, pData, pEvent, pData->iDragMode);
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	case XUI_EVENT_POINTER_UP:
 		if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
-		if ( pData->bMinimapDragging ) {
-			pData->bMinimapDragging = 0;
-			iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent,
-				&pData->tPointerOwner);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
+		if ( pData->iDragMode == XUI_CODE_DRAG_NONE || pData->iDragMode == XUI_CODE_DRAG_TEXT ) {
+			iRet = __xuiCodeEditDispatchMarginEvent(pWidget, pData, pEvent, NULL, NULL);
+			if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ||
+			     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) )
+				return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+			if ( iRet != XUI_OK ) {
+				xui_cleanup_receipt_t receipt = {0};
+				xuiInternalCleanupStart(&receipt, iRet);
+				xuiInternalCleanupAdd(&receipt, __xuiCodeEditCancelPointer(pWidget, pData));
+				return xuiInternalCleanupEnd(NULL, &receipt);
+			}
 		}
-		if ( pData->bMarginSelecting ) {
-			const bool extend = pEvent->fY != pData->fMarginPointerY;
-			pData->bMarginSelecting = 0;
-			iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent, &pData->tPointerOwner);
-			if ( iRet == XUI_OK && extend && __xuiCodeEditAlive(pContext, pWidget, pData) )
-				iRet = __xuiCodeEditExtendMarginSelection(pWidget, pData, pEvent);
-			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
-		}
-		iRet = __xuiCodeEditDispatchMarginEvent(pWidget, pData, pEvent, &bMarginEvent, NULL);
-		if ( iRet != XUI_OK ) return iRet;
-		if ( !__xuiCodeEditAlive(pContext, pWidget, pData) ) return XUI_EVENT_DISPATCH_STOP;
-		if ( pData->bDragging || pData->tPointerOwner.bActive ) {
-			pData->bDragging = 0;
-			iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent,
-				&pData->tPointerOwner);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		return XUI_EVENT_DISPATCH_STOP;
+		mode = pData->iDragMode;
+		pData->iDragMode = XUI_CODE_DRAG_NONE;
+		/* A coalesced move can leave a final delta. Never repeat edge scrolling on a stationary up. */
+		if ( pEvent->fY == pData->tDragPoint.fY &&
+		     (mode != XUI_CODE_DRAG_TEXT || pEvent->fX == pData->tDragPoint.fX) ) mode = XUI_CODE_DRAG_NONE;
+		iRet = xuiInternalPointerOwnerEnd(pContext, pWidget, pEvent, &pData->tPointerOwner);
+		if ( iRet == XUI_OK && mode != XUI_CODE_DRAG_NONE && __xuiCodeEditAlive(pContext, pWidget, pData) &&
+		     !pData->tPointerOwner.bActive ) iRet = __xuiCodeEditDragAt(pWidget, pData, pEvent, mode);
+		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	case XUI_EVENT_POINTER_WHEEL:
 		__xuiCodeEditCancelPointerHover(pData);
 		iRet = xuiCodeEditSetScroll(pWidget, pData->fScrollX + pEvent->fWheelX * 32.0f, pData->fScrollY - pEvent->fWheelY * 48.0f);
@@ -7157,9 +7147,7 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( !xuiInternalPointerOwnerCaptureLost(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
-		pData->bDragging = 0;
-		pData->bMinimapDragging = 0;
-		pData->bMarginSelecting = 0;
+		pData->iDragMode = XUI_CODE_DRAG_NONE;
 		return XUI_OK;
 	case XUI_EVENT_POINTER_LEAVE:
 		if ( pEvent->iPointerType == XUI_POINTER_TYPE_MOUSE ) __xuiCodeEditCancelPointerHover(pData);
@@ -13130,7 +13118,7 @@ XUI_API int xuiCodeEditSetDisplayOptions(xui_widget pWidget, uint32_t iOptions)
 	iNewOptions = iOptions &
 		(XUI_CODE_EDIT_SHOW_WHITESPACE | XUI_CODE_EDIT_SHOW_EOL |
 		 XUI_CODE_EDIT_SHOW_INDENT_GUIDES | XUI_CODE_EDIT_SHOW_MINIMAP);
-	if ( pData->bMinimapDragging &&
+	if ( pData->iDragMode == XUI_CODE_DRAG_MINIMAP &&
 	     (iNewOptions & XUI_CODE_EDIT_SHOW_MINIMAP) == 0 ) {
 		iRet = __xuiCodeEditCancelPointer(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
@@ -13183,7 +13171,7 @@ XUI_API int xuiCodeEditSetMinimap(xui_widget pWidget, int bVisible, float fWidth
 	if ( bVisible ) {
 		pData->iDisplayOptions |= XUI_CODE_EDIT_SHOW_MINIMAP;
 	} else {
-		if ( pData->bMinimapDragging ) {
+		if ( pData->iDragMode == XUI_CODE_DRAG_MINIMAP ) {
 			iRet = __xuiCodeEditCancelPointer(pWidget, pData);
 			if ( iRet != XUI_OK ) return iRet;
 		}

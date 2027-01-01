@@ -1359,6 +1359,23 @@ int main(int argc, char** argv)
 		XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 2 && tSelection.iCaretOffset == 8,
 			"drag after Shift-click keeps the same selection anchor");
 
+		iRet = __xuiCodeEditPointerDown(pContext, tDragRect.fX, tDragRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerUp(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = xuiCodeSelectionGetState(xuiCodeEditGetSelection(pCodeEdit), &tSelection);
+		XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 8 && tSelection.iCaretOffset == 4 &&
+			xuiGetPointerCapture(pContext) == NULL, "backward selection uses release without a move");
+
+		iRet = __xuiCodeEditPointerDown(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerMove(pContext, tDragRect.fX, tDragRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = xuiRenderPrepare(pContext);
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerMove(pContext, tDragRect.fX + 1, tDragRect.fY + 4.0f);
+		XUI_TEST_CHECK(iRet == XUI_OK && !(xuiWidgetGetDirtyFlags(pCodeEdit) & XUI_WIDGET_DIRTY_CACHE),
+			"drag within the same caret stop keeps the paint cache");
+		if ( iRet == XUI_OK ) iRet = __xuiCodeEditPointerUp(pContext, tClickRect.fX, tClickRect.fY + 4.0f);
+		if ( iRet == XUI_OK ) iRet = xuiCodeSelectionGetState(xuiCodeEditGetSelection(pCodeEdit), &tSelection);
+		XUI_TEST_CHECK(iRet == XUI_OK && tSelection.iAnchorOffset == 4 && tSelection.iCaretOffset == 4,
+			"release back at the anchor supersedes the last move");
+
 		iRet = xuiCodeSelectionSetRange(xuiCodeEditGetSelection(pCodeEdit),
 			xuiCodeEditGetDocument(pCodeEdit), 5, 3);
 		if ( iRet == XUI_OK ) iRet = xuiCodeEditGetOffsetRect(pCodeEdit, 1, &tClickRect);
@@ -1958,8 +1975,11 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK, "drag auto scroll pointer move");
 	iRet = xuiCodeEditGetScroll(pCodeEdit, &fScrollX, &fScrollY);
 	XUI_TEST_CHECK(iRet == XUI_OK && fScrollY > 0.0f, "drag auto scroll updates vertical scroll");
+	fScrollBefore = fScrollY;
 	iRet = __xuiCodeEditPointerUp(pContext, 20.0f + fTextOriginX + 4.0f, 30.0f + 260.0f);
-	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL, "drag auto scroll pointer up");
+	if ( iRet == XUI_OK ) iRet = xuiCodeEditGetScroll(pCodeEdit, NULL, &fScrollY);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCapture(pContext) == NULL && fScrollY == fScrollBefore,
+		"stationary release does not repeat drag auto scroll");
 	iRet = xuiCodeEditSetScroll(pCodeEdit, 0.0f, 0.0f);
 	if ( iRet == XUI_OK ) iRet = xuiInputPointerDownEx(pContext, 1301u,
 		XUI_POINTER_TYPE_TOUCH, (int)(20.0f + fTextOriginX + 4.0f), 39,
@@ -2872,14 +2892,22 @@ int main(int argc, char** argv)
 	if ( iRet == XUI_OK ) iRet = xuiCodeEditGetScroll(pToyEdit, NULL, &fScrollY);
 	XUI_TEST_CHECK(iRet == XUI_OK && fScrollY > fScrollBefore,
 		"codeedit owner touch scrolls minimap");
+	iRet = xuiRenderPrepare(pContext);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerMoveEx(pContext, 1401u, XUI_POINTER_TYPE_TOUCH,
+		(int)(340.0f + tMinimapRect.fX + 2.0f), (int)(30.0f + tMinimapRect.fY + tMinimapRect.fH - 2.0f),
+		XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && !(xuiWidgetGetDirtyFlags(pToyEdit) & XUI_WIDGET_DIRTY_CACHE),
+		"horizontal minimap move keeps the paint cache");
 	iRet = xuiInputPointerUpEx(pContext, 1401u, XUI_POINTER_TYPE_TOUCH,
 		(int)(340.0f + tMinimapRect.fX + tMinimapRect.fW * 0.5f),
-		(int)(30.0f + tMinimapRect.fY + tMinimapRect.fH - 2.0f),
+		(int)(30.0f + tMinimapRect.fY + 2.0f),
 		XUI_POINTER_BUTTON_LEFT, 0);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
-	XUI_TEST_CHECK(iRet == XUI_OK &&
+	if ( iRet == XUI_OK ) iRet = xuiCodeEditGetScroll(pToyEdit, NULL, &fScrollY);
+	XUI_TEST_CHECK(iRet == XUI_OK && fScrollY < fScrollBefore &&
 		xuiGetPointerCaptureEx(pContext, 1401u, XUI_POINTER_TYPE_TOUCH) == NULL,
-		"codeedit owner touch releases minimap capture");
+		"minimap uses final touch position and releases capture");
 
 	/* Exercise both embedded bars with padding, including a layout while captured. */
 	iRet = xuiCodeEditSetMinimap(pToyEdit, 0, 0.0f);

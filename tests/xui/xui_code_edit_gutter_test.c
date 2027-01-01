@@ -13,10 +13,15 @@ static const char* phase;
 static int checks, failures;
 static int margin_downs, margin_ups, margin_line;
 static uint64_t pointer_id;
+static int reject_up;
 
 static int margin_event(xui_widget widget, int id, int line, int event, xui_rect_t rect, void* user)
 {
 	if (event == XUI_EVENT_POINTER_DOWN) ++margin_downs;
+	if (event == XUI_EVENT_POINTER_UP && reject_up) {
+		reject_up = 0;
+		return XUI_ERROR_INVALID_STATE;
+	}
 	if (event == XUI_EVENT_POINTER_UP) ++margin_ups;
 	margin_line = line;
 	return XUI_OK;
@@ -183,6 +188,14 @@ int main(void)
 		xui_code_selection_t selection = {0};
 		REQUIRE(OK(xuiCodeSelectionGetState(xuiCodeEditGetSelection(editor), &selection)));
 		REQUIRE(selection.iAnchorOffset == second && selection.iCaretOffset == end);
+
+		/* A failing custom margin cannot keep the body drag captured. */
+		REQUIRE(down(context, first.fX + 6, first.fY + 4) == editor);
+		reject_up = 1;
+		REQUIRE(OK(xuiInputPointerUpEx(context, pointer_id, XUI_POINTER_TYPE_TOUCH,
+			custom_x, first.fY + 4, XUI_POINTER_BUTTON_LEFT, 0)));
+		REQUIRE(OK(xuiDispatchPendingEvents(context)) && !reject_up);
+		EXPECT(!xuiGetPointerCaptureEx(context, pointer_id, XUI_POINTER_TYPE_TOUCH));
 	}
 
 	phase = "collapsed fold";
