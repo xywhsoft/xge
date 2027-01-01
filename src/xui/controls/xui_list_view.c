@@ -595,18 +595,6 @@ static int __xuiListViewInvalidateLayoutRows(xui_widget pWidget, xui_list_view_d
 	return xuiCollectionInvalidate(pWidget, pData->pViewport, XUI_WIDGET_DIRTY_LAYOUT);
 }
 
-static int __xuiListViewInvalidateHoverRows(xui_widget pWidget, xui_list_view_data_t* pData, int iOldHover, int iNewHover)
-{
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->pViewport == NULL ) {
-		return __xuiListViewInvalidateRows(pWidget, pData);
-	}
-	return xuiFixedRowInvalidatePair(pData->pViewport, pData->pFrame,
-		pData->iItemCount, pData->metrics.height, iOldHover, iNewHover);
-}
-
 static uint32_t __xuiListViewState(xui_widget pWidget)
 {
 	uint32_t iState = xuiWidgetGetInputState(pWidget);
@@ -845,7 +833,8 @@ static int __xuiListViewMoveFocus(xui_widget pWidget, xui_list_view_data_t* pDat
 	iRet = __xuiListViewRevealForWrite(pWidget, pData, iIndex, &bCurrent);
 	if ( !bCurrent || iOldFocus == iIndex ||
 	     pData->iFocus != iOldFocus ) return iRet;
-	iRet = __xuiListViewInvalidateHoverRows(pWidget, pData, iOldFocus, iIndex);
+	iRet = xuiFixedRowInvalidatePair(pWidget, pData->pViewport, pData->pFrame,
+		pData->iItemCount, pData->metrics.height, iOldFocus, iIndex);
 	if ( iRet != XUI_OK || !__xuiListViewSourceCurrent(pWidget, pData, iVersion) ) return iRet;
 	pData->iFocus = iIndex;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
@@ -888,30 +877,11 @@ static int __xuiListViewHitWorld(xui_widget pWidget, xui_list_view_data_t* pData
 
 static int __xuiListViewSetHover(xui_widget pWidget, xui_list_view_data_t* pData, int iHover)
 {
-	int iOldHover;
-	int iRet;
-
-	if ( (pData == NULL) || (pData->iHover == iHover) ) {
-		return XUI_OK;
-	}
-	iOldHover = pData->iHover;
-	iRet = __xuiListViewInvalidateHoverRows(pWidget, pData, iOldHover, iHover);
-	if ( iRet != XUI_OK ) return iRet;
-	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
-	pData->iHover = iHover;
-	return XUI_OK;
-}
-
-static int __xuiListViewPointerMove(xui_widget pWidget, xui_list_view_data_t* pData, const xui_event_t* pEvent)
-{
-	int iHover;
-
-	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) {
-		return XUI_OK;
-	}
-	iHover = xuiWidgetGetEffectiveEnabled(pWidget) ?
-		__xuiListViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1;
-	return __xuiListViewSetHover(pWidget, pData, iHover);
+	if ( !pData || pData->iHover == iHover ) return XUI_OK;
+	int result = xuiFixedRowInvalidatePair(pWidget, pData->pViewport, pData->pFrame,
+		pData->iItemCount, pData->metrics.height, pData->iHover, iHover);
+	if ( result == XUI_OK && __xuiListViewWidgetAlive(pWidget, pData) ) pData->iHover = iHover;
+	return result;
 }
 
 static int __xuiListViewPointerDown(xui_widget pWidget, xui_list_view_data_t* pData, const xui_event_t* pEvent)
@@ -1177,7 +1147,9 @@ static int __xuiListViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( pEvent->iPointerType != XUI_POINTER_TYPE_MOUSE ) return XUI_OK;
 		/* fall through */
 	case XUI_EVENT_POINTER_MOVE:
-		return __xuiListViewPointerMove(pWidget, pData, pEvent);
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
+		return __xuiListViewSetHover(pWidget, pData, xuiWidgetGetEffectiveEnabled(pWidget) ?
+			__xuiListViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1);
 	case XUI_EVENT_POINTER_LEAVE:
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		return __xuiListViewSetHover(pWidget, pData, -1);

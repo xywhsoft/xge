@@ -118,21 +118,28 @@ static inline int xuiFixedRowHitWorld(xui_widget pFrame, xui_widget pViewport, i
 	return xuiFixedRowHit(pFrame, iCount, fHeight, fY - tView.fY);
 }
 
-static inline int xuiFixedRowInvalidatePair(xui_widget pViewport, xui_widget pFrame,
+static inline int xuiFixedRowInvalidatePair(xui_widget pWidget, xui_widget pViewport, xui_widget pFrame,
 	int iCount, float fHeight, int iOld, int iNew)
 {
+	if ( !pViewport ) return xuiCollectionInvalidate(pWidget, NULL, 0);
 	xui_rect_t tView = xuiWidgetGetRect(pViewport);
 	float fOffset = 0;
 	if ( fHeight <= 0 || tView.fW <= 0 || tView.fH <= 0 ) return XUI_OK;
 	(void)xuiScrollFrameGetOffset(pFrame, NULL, &fOffset);
-	tView.fX = tView.fY = 0;
-	for ( int j = 0; j < 2; ++j ) {
+	/* Neighbours share a snapped edge. Keep distant rows as separate damage. */
+	bool adjacent = iOld >= 0 && iOld < iCount && iNew >= 0 && iNew < iCount &&
+		(iOld + 1 == iNew || iNew + 1 == iOld);
+	if ( adjacent && iNew < iOld ) iOld = iNew;
+	for ( int j = 0; j < (adjacent ? 1 : 2); ++j ) {
 		int i = j ? iNew : iOld;
 		if ( i < 0 || i >= iCount ) continue;
-		xui_rect_t tRow = xuiFixedRowRect(0, 0, tView.fW, fHeight, i, fOffset);
-		tRow = xuiInternalRectIntersect(tRow, tView);
-		if ( tRow.fH <= 0 ) continue;
-		int iRet = xuiWidgetInvalidateRect(pViewport, tRow, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		int top = xuiFixedRowEdge(i, fHeight, fOffset);
+		int bottom = xuiFixedRowEdge(i + (adjacent ? 2 : 1), fHeight, fOffset);
+		if ( top < 0 ) top = 0;
+		if ( bottom > tView.fH ) bottom = tView.fH;
+		if ( bottom <= top ) continue;
+		int iRet = xuiWidgetInvalidateRect(pViewport, (xui_rect_t){0, top, tView.fW, bottom - top},
+			XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;

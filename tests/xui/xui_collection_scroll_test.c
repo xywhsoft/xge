@@ -147,6 +147,21 @@ static void check_scroll(int kind)
 		PIXEL_CHECK(xuiInputPointerMove(c, x - 40, y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
 		PIXEL_CHECK(closes == 2 && xuiWidgetGetChildCount(f.root) == 0);
 	} else {
+		/* The first row is clipped by six pixels. Adjacent moves in both
+		 * directions touch 34 pixels, a jump must not repaint intervening rows. */
+		PIXEL_CHECK((kind == LIST ? xuiListViewSetScroll(w, 5.75f) : xuiTreeViewSetScroll(w, 5.75f)) == XUI_OK);
+		PIXEL_CHECK(xuiInputPointerMove(c, x, y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+		const int targets[] = {1, 0, 3, 3};
+		for (int i = 0; i < 4; ++i) {
+			PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+			xuiClearDamage(c);
+			PIXEL_CHECK(xuiInputPointerMove(c, x, y + targets[i] * HEIGHT, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+			PIXEL_CHECK(hovered(w, kind) == targets[i]);
+			xui_rect_i_t damage[2] = {0};
+			PIXEL_CHECK(xuiGetDamageRects(c, damage, 2) == (i < 2 ? 1 : i == 2 ? 2 : 0));
+			if (i < 2) PIXEL_CHECK(damage[0].iY == view.fY && damage[0].iH == 34);
+			if (i == 2) PIXEL_CHECK(damage[0].iH + damage[1].iH == 34);
+		}
 		/* A compact row's selection and keyboard outline must not spill into the next row. */
 		PIXEL_CHECK(xuiSetFocusWidget(c, w) == XUI_OK);
 		PIXEL_CHECK((kind == LIST ? xuiListViewSetMetrics(w, 2, 4, 1) :

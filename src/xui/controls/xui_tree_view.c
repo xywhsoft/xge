@@ -823,18 +823,6 @@ static int __xuiTreeViewInvalidateLayoutRows(xui_widget pWidget,
 	return xuiCollectionInvalidate(pWidget, pData->pViewport, XUI_WIDGET_DIRTY_LAYOUT);
 }
 
-static int __xuiTreeViewInvalidateHoverRows(xui_widget pWidget, xui_tree_view_data_t* pData, int iOldHover, int iNewHover)
-{
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->pViewport == NULL ) {
-		return __xuiTreeViewInvalidateRows(pWidget, pData);
-	}
-	return xuiFixedRowInvalidatePair(pData->pViewport, pData->pFrame,
-		pData->iVisibleCount, pData->fItemHeight, iOldHover, iNewHover);
-}
-
 /* Thread through parent/sibling indices instead of recursing on tree depth. */
 static int __xuiTreeViewNextVisibleNode(const xui_tree_view_data_t* pData, int iNode, int iStopParent)
 {
@@ -1316,17 +1304,11 @@ static int __xuiTreeViewHitWorld(xui_widget pWidget, xui_tree_view_data_t* pData
 
 static int __xuiTreeViewSetHover(xui_widget pWidget, xui_tree_view_data_t* pData, int iHover)
 {
-	int iOldHover;
-	int iRet;
-
-	if ( (pData == NULL) || (pData->iHoverVisible == iHover) ) {
-		return XUI_OK;
-	}
-	iOldHover = pData->iHoverVisible;
-	iRet = __xuiTreeViewInvalidateHoverRows(pWidget, pData, iOldHover, iHover);
-	if ( iRet != XUI_OK || !__xuiTreeViewWidgetAlive(pWidget, pData) ) return iRet;
-	pData->iHoverVisible = iHover;
-	return XUI_OK;
+	if ( !pData || pData->iHoverVisible == iHover ) return XUI_OK;
+	int result = xuiFixedRowInvalidatePair(pWidget, pData->pViewport, pData->pFrame,
+		pData->iVisibleCount, pData->fItemHeight, pData->iHoverVisible, iHover);
+	if ( result == XUI_OK && __xuiTreeViewWidgetAlive(pWidget, pData) ) pData->iHoverVisible = iHover;
+	return result;
 }
 
 static xui_rect_t __xuiTreeViewExpanderRect(const xui_tree_view_data_t* pData, const xui_tree_view_node_t* pNode, xui_rect_t tRow)
@@ -1462,18 +1444,6 @@ static void __xuiTreeViewCancelPointer(xui_widget pWidget,
 	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pWidget ) {
 		(void)xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pWidget);
 	}
-}
-
-static int __xuiTreeViewPointerMove(xui_widget pWidget, xui_tree_view_data_t* pData, const xui_event_t* pEvent)
-{
-	int iHover;
-
-	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) {
-		return XUI_OK;
-	}
-	iHover = xuiWidgetGetEffectiveEnabled(pWidget) ?
-		__xuiTreeViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1;
-	return __xuiTreeViewSetHover(pWidget, pData, iHover);
 }
 
 static int __xuiTreeViewPointerDown(xui_widget pWidget, xui_tree_view_data_t* pData, const xui_event_t* pEvent)
@@ -1800,7 +1770,9 @@ static int __xuiTreeViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( pEvent->iPointerType != XUI_POINTER_TYPE_MOUSE ) return XUI_OK;
 		/* fall through */
 	case XUI_EVENT_POINTER_MOVE:
-		return __xuiTreeViewPointerMove(pWidget, pData, pEvent);
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
+		return __xuiTreeViewSetHover(pWidget, pData, xuiWidgetGetEffectiveEnabled(pWidget) ?
+			__xuiTreeViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1);
 	case XUI_EVENT_POINTER_LEAVE:
 		return __xuiTreeViewSetHover(pWidget, pData, -1);
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
