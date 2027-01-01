@@ -12,7 +12,12 @@ typedef struct hotkey_input_data_t {
 	float radius;
 	xui_font font;
 	uint32_t background, text, border, focus, error;
-	char display[96], reason[192];
+	/* Four modifiers, four separators and at most nine bytes for the key name. */
+	char display[48], reason[192];
+	uint8_t count, ends[5];
+	xui_font measuredFont;
+	uint32_t dpi;
+	xui_vec2_t sizes[6]; /* Five keycaps and the full text. */
 	xui_hotkey_input_validator_proc validate;
 	xui_hotkey_input_change_proc changed;
 	void *validateUser, *changedUser;
@@ -38,31 +43,32 @@ static const char* keyName(int key, char buf[8])
 	return buf;
 }
 
-static int parts(xui_hotkey_value_t v, const char** out, char buf[8])
-{
-	int count = 0;
-	if (v.iModifiers & XUI_MOD_CTRL) out[count++] = "Ctrl";
-	if (v.iModifiers & XUI_MOD_ALT) out[count++] = "Alt";
-	if (v.iModifiers & XUI_MOD_SHIFT) out[count++] = "Shift";
-	if (v.iModifiers & XUI_MOD_SUPER) out[count++] = "Super";
-	if (v.iKey) out[count++] = keyName(v.iKey, buf);
-	return count;
-}
-
 static void format(hotkey_input_data_t* d)
 {
+	xui_hotkey_value_t v = d->recording ? d->candidate : d->value;
 	char buf[8];
 	const char* tokens[5];
-	int count = parts(d->recording ? d->candidate : d->value, tokens, buf);
+	int count = 0;
+	if (v.iModifiers & XUI_MOD_CTRL) tokens[count++] = "Ctrl";
+	if (v.iModifiers & XUI_MOD_ALT) tokens[count++] = "Alt";
+	if (v.iModifiers & XUI_MOD_SHIFT) tokens[count++] = "Shift";
+	if (v.iModifiers & XUI_MOD_SUPER) tokens[count++] = "Super";
+	if (v.iKey) tokens[count++] = keyName(v.iKey, buf);
+	d->measuredFont = NULL;
+	d->count = count;
 	if (!count) {
 		strcpy(d->display, d->recording ? "Press shortcut..." : "Unassigned");
 		return;
 	}
-	d->display[0] = 0;
+	char* p = d->display;
 	for (int i = 0; i < count; ++i) {
-		if (i) strcat(d->display, " + ");
-		strcat(d->display, tokens[i]);
+		if (i) { memcpy(p, " + ", 3); p += 3; }
+		size_t n = strlen(tokens[i]);
+		memcpy(p, tokens[i], n);
+		p += n;
+		d->ends[i] = (uint8_t)(p - d->display);
 	}
+	*p = 0;
 }
 
 static int event(xui_widget, const xui_event_t*, void*);
@@ -209,7 +215,7 @@ static int propose(xui_widget w, hotkey_input_data_t* d, xui_hotkey_value_t next
 
 static float clearWidth(hotkey_input_data_t* d, xui_rect_t rect)
 {
-	return d->clear && !d->readOnly && d->value.iKey && rect.fW >= 56 ? fminf(28, rect.fH) : 0;
+	return d->clear && !d->readOnly && d->value.iKey && rect.fW >= 56 && rect.fH >= 10 ? fminf(28, rect.fH) : 0;
 }
 
 static int event(xui_widget w, const xui_event_t* e, void* user)
@@ -228,11 +234,12 @@ static int event(xui_widget w, const xui_event_t* e, void* user)
 		return stop(w, d);
 	case XUI_EVENT_POINTER_DOWN: {
 		if (e->iButton != XUI_POINTER_BUTTON_LEFT || !active(w, d)) return XUI_OK;
-		xui_rect_t r = xuiWidgetGetContentRect(w);
-		float x = e->fX - xuiWidgetGetWorldRect(w).fX;
-		bool clear = x >= r.fX + r.fW - clearWidth(d, r) && x < r.fX + r.fW;
 		rc = xuiHotKeyInputBeginCapture(w);
-		if (rc == XUI_OK && clear) rc = propose(w, d, (xui_hotkey_value_t){0});
+		if (rc != XUI_OK) return rc;
+		xui_rect_t r = xuiWidgetGetContentRect(w), world = xuiWidgetGetWorldRect(w);
+		float x = e->fX - world.fX, y = e->fY - world.fY;
+		if (x >= r.fX + r.fW - clearWidth(d, r) && x < r.fX + r.fW && y >= r.fY && y < r.fY + r.fH)
+			rc = propose(w, d, (xui_hotkey_value_t){0});
 		break;
 	}
 	case XUI_EVENT_KEY_UP:
@@ -289,24 +296,32 @@ static int measure(xui_widget w, xui_vec2_t limit, xui_vec2_t* out, void* user)
 	return xuiLeafMeasure(limit, out, 184, 30);
 }
 
-static int drawCaps(xui_draw_context draw, hotkey_input_data_t* d, xui_font font, xui_rect_t area,
+static xui_text_item_t capText(hotkey_input_data_t* d, int i)
+{
+	int start = i ? d->ends[i-1] + 3 : 0;
+	xui_text_item_t text = xuiLeafText(d->measuredFont, d->display + start);
+	text.iTextSize = d->ends[i] - start;
+	return text;
+}
+
+static int drawCaps(xui_draw_context draw, hotkey_input_data_t* d, xui_rect_t area,
 	uint32_t ink, uint32_t border)
 {
-	const char* tokens[5];
-	char buf[8];
-	int count = parts(d->recording ? d->candidate : d->value, tokens, buf);
+	int count = d->count;
 	float right = area.fX + area.fW;
 	/* Lay out from the main key backwards so narrow fields retain the main key. */
 	float widths[5], total = 0;
 	int height = 0;
 	int first = count;
 	for (int i = count - 1; i >= 0; --i) {
-		xui_text_item_t item = xuiLeafText(font, tokens[i]);
-		xui_vec2_t size;
-		int rc = xuiTextMeasure(&item, &size);
-		if (rc != XUI_OK) return rc;
-		widths[i] = fmaxf(20, ceilf(size.fX) + 12);
-		height = (int)fmaxf(height, ceilf(size.fY) + 8);
+		xui_vec2_t* size = &d->sizes[i];
+		if (!size->fX) {
+			xui_text_item_t item = capText(d, i);
+			int rc = xuiInternalXgeTextMeasure(&item, size);
+			if (rc != XUI_OK) return rc;
+		}
+		widths[i] = fmaxf(20, ceilf(size->fX) + 12);
+		height = (int)fmaxf(height, ceilf(size->fY) + 8);
 		if (total + widths[i] > area.fW && first < count) break;
 		total += widths[i] + 15;
 		first = i;
@@ -319,7 +334,7 @@ static int drawCaps(xui_draw_context draw, hotkey_input_data_t* d, xui_font font
 		area.fW = fminf(widths[i], right - area.fX);
 		int rc = xuiInternalDrawBox(draw, area, 0, (border & ~255u) | 28u, 1, border);
 		if (rc != XUI_OK) return rc;
-		xui_text_item_t item = xuiLeafText(font, tokens[i]);
+		xui_text_item_t item = capText(d, i);
 		rc = xuiInternalDrawText(draw, &item, area, ink, XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if (rc != XUI_OK) return rc;
 		if (i + 1 < count) {
@@ -360,7 +375,11 @@ static int paint(xui_widget w, xui_draw_context draw, uint32_t state, void* user
 	area.fH -= 8;
 	xui_font font = xuiLeafFont(w, d->font);
 	if (!font || area.fW <= 0 || area.fH <= 0) return XUI_OK;
-	xui_hotkey_value_t v = d->recording ? d->candidate : d->value;
+	if (d->measuredFont != font || d->dpi != w->pContext->iDpiGeneration) {
+		d->measuredFont = font;
+		d->dpi = w->pContext->iDpiGeneration;
+		memset(d->sizes, 0, sizeof(d->sizes));
+	}
 	if (d->reason[0]) {
 		xui_rect_t reason = area;
 		reason.fW = floorf(area.fW * 0.48f);
@@ -371,14 +390,13 @@ static int paint(xui_widget w, xui_draw_context draw, uint32_t state, void* user
 			XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 		if (rc != XUI_OK || area.fW <= 0) return rc;
 	}
-	if (d->mode == XUI_HOTKEY_INPUT_KEYCAPS && (v.iKey || v.iModifiers))
-		return drawCaps(draw, d, font, area, ink, d->border);
+	if (d->mode == XUI_HOTKEY_INPUT_KEYCAPS && d->count)
+		return drawCaps(draw, d, area, ink, d->border);
 	xui_text_item_t item = xuiLeafText(font, d->display);
-	xui_vec2_t size;
-	rc = xuiTextMeasure(&item, &size);
-	if (rc != XUI_OK) return rc;
+	xui_vec2_t* size = &d->sizes[5];
+	if (!size->fX && (rc = xuiInternalXgeTextMeasure(&item, size)) != XUI_OK) return rc;
 	return xuiInternalDrawText(draw, &item, area, ink, XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP |
-		(size.fX > area.fW ? XUI_TEXT_ALIGN_RIGHT : XUI_TEXT_ALIGN_LEFT));
+		(size->fX > area.fW ? XUI_TEXT_ALIGN_RIGHT : XUI_TEXT_ALIGN_LEFT));
 }
 
 static int accessible(xui_widget w, xui_accessible_node_t* node)
@@ -462,11 +480,7 @@ XUI_API xui_font xuiHotKeyInputGetFont(xui_widget w)
 XUI_API int xuiHotKeyInputSetDisplayMode(xui_widget widget, int value)
 {
 	hotkey_input_data_t* d = getData(widget);
-	if (!d || !((unsigned)value <= 1)) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->mode == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->mode = value;
-	return rc;
+	return xuiLeafSetInt(widget, d && (unsigned)value <= 1 ? &d->mode : NULL, value);
 }
 
 XUI_API int xuiHotKeyInputGetDisplayMode(xui_widget widget)
@@ -478,11 +492,7 @@ XUI_API int xuiHotKeyInputGetDisplayMode(xui_widget widget)
 XUI_API int xuiHotKeyInputSetRadius(xui_widget widget, float value)
 {
 	hotkey_input_data_t* d = getData(widget);
-	if (!d || !(xuiInternalRadiusValid(value))) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->radius == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->radius = value;
-	return rc;
+	return xuiInternalSetRadius(widget, d ? &d->radius : NULL, value);
 }
 
 XUI_API float xuiHotKeyInputGetRadius(xui_widget widget)
@@ -494,11 +504,7 @@ XUI_API float xuiHotKeyInputGetRadius(xui_widget widget)
 XUI_API int xuiHotKeyInputSetAllowClear(xui_widget widget, int value)
 {
 	hotkey_input_data_t* d = getData(widget);
-	if (!d) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->clear == !!value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->clear = !!value;
-	return rc;
+	return xuiLeafSetInt(widget, d ? &d->clear : NULL, !!value);
 }
 
 XUI_API int xuiHotKeyInputGetAllowClear(xui_widget widget)
@@ -510,11 +516,7 @@ XUI_API int xuiHotKeyInputGetAllowClear(xui_widget widget)
 XUI_API int xuiHotKeyInputSetRequireModifier(xui_widget widget, int value)
 {
 	hotkey_input_data_t* d = getData(widget);
-	if (!d) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->requireModifier == !!value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->requireModifier = !!value;
-	return rc;
+	return xuiLeafSetInt(widget, d ? &d->requireModifier : NULL, !!value);
 }
 
 XUI_API int xuiHotKeyInputGetRequireModifier(xui_widget widget)
