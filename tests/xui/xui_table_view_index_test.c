@@ -369,11 +369,17 @@ static int row_index_case(void)
 			fHeight = arrRows[i].fHeight > 0.0f ? arrRows[i].fHeight : fDefault;
 			CHECK(__xuiTableViewRowTop(pData, i) == (float)fTop);
 			CHECK(__xuiTableViewRowAtContentY(pData, (float)fTop) == i);
+			xui_rect_t tRow;
+			__xuiTableViewSetRowRect(pData, i, 1, &tRow);
+			CHECK(tRow.fY == (int)(fTop + 0.5));
 			CHECK(__xuiTableViewRowAtContentY(pData, (float)(fTop + fHeight - 0.5)) == i);
 			fTop += fHeight;
+			CHECK(tRow.fY + tRow.fH == (int)(fTop + 0.5));
 		}
 		CHECK(__xuiTableViewContentHeight(pTable, pData) == (float)fTop);
-		CHECK(__xuiTableViewSpanHeight(pData, 0, INT_MAX) == (float)fTop);
+		xui_rect_t tAll;
+		__xuiTableViewSetRowRect(pData, 0, INT_MAX, &tAll);
+		CHECK(tAll.fY == 0 && tAll.fH == (int)(fTop + 0.5));
 		CHECK(__xuiTableViewRowAtContentY(pData, (float)fTop) == -1);
 		CHECK(__xuiTableViewRowAtContentY(pData, -0.5f) == -1);
 		CHECK(arrSteps[ROW_READ] == 0);
@@ -398,10 +404,13 @@ static int row_index_case(void)
 	CHECK(xuiTableViewSetRows(pTable, NULL, 0) == XUI_OK);
 	CHECK(pData->arrRowPrefix == NULL);
 	memset(arrSteps, 0, sizeof(arrSteps));
-	CHECK(__xuiTableViewPaintRowBound(pData, 999999 * 27.5f, 8, 1) == 1000000 && arrSteps[ROW_PROBE] <= 2);
-	/* The second row starts at pixel 26 after both truncations. */
-	CHECK(__xuiTableViewPaintRowBound(pData, 0.5f, 25.75f, 1) == 1);
-	CHECK(__xuiTableViewPaintRowBound(pData, 0.5f, 26, 1) == 2);
+	/* These rounded edges are no longer all representable as float. */
+	CHECK(__xuiTableViewPaintRowAt(pData, 27499972) == 999998);
+	CHECK(__xuiTableViewPaintRowAt(pData, 27499973) == 999999);
+	CHECK(__xuiTableViewPaintRowAt(pData, 27500000) == 1000000);
+	CHECK(arrSteps[ROW_PROBE] <= 2);
+	CHECK(__xuiTableViewPaintRowAt(pData, 27) == 0);
+	CHECK(__xuiTableViewPaintRowAt(pData, 28) == 1);
 	memset(arrSteps, 0, sizeof(arrSteps));
 	CHECK(__xuiTableViewMergeOwner(pTable, pData, 999999, 0, NULL, NULL) == 0);
 	CHECK(pData->arrMerges == NULL && pData->iMergeIndexedRows == 0);
@@ -411,7 +420,7 @@ static int row_index_case(void)
 	iReadBegins = iReadEnds = iProjections = 0;
 	xui_rect_t tRect;
 	CHECK(xuiTableViewGetCellContentRect(pTable, 65535, 0, &tRect) == XUI_OK);
-	CHECK(tRect.fY == (int)(65535 * 27.5f) && tRect.fH == 27);
+	CHECK(tRect.fY == (int)(65535 * 27.5 + 0.5) && tRect.fH == 27);
 	printf("owned count-only: indexed_rows=%d read_begins=%llu read_ends=%llu projections=%llu\n",
 		pData->iMergeIndexedRows, iReadBegins, iReadEnds, iProjections);
 	CHECK(pData->arrMerges == NULL && pData->iMergeIndexedRows == 0);

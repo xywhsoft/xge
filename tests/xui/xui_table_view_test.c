@@ -309,9 +309,8 @@ static int __xuiTableTestAuditInteraction(xui_context pContext, xui_widget pRoot
 			"record the first adapter-only row's paint bounds");
 		tBefore = pData->tRowOnePaintRect;
 		XUI_TEST_CHECK(xuiTableViewGetViewportRect(pTable).fH == tView.fH &&
-			tBefore.fY == tView.fH - 11 && tBefore.fH == 22,
-			"painted adapter-only row starts 11 pixels above the bottom and extends 11 past it");
-		/* The logical bottom is 12.5 past the viewport, but paint stops at 11. */
+			tBefore.fY == tView.fH - 10 && tBefore.fH == 23,
+			"adapter row spans rounded edges 10 pixels above and 13 below the viewport bottom");
 		iBefore = xuiTableViewGetSelectCount(pTable);
 		XUI_TEST_CHECK(__xuiTableTestKey(pContext, XUI_KEY_DOWN) == XUI_OK &&
 			xuiTableViewGetSelectedRow(pTable) == 1 && xuiTableViewGetSelectCount(pTable) == iBefore + 1 &&

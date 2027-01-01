@@ -24,7 +24,6 @@ typedef struct {
 	xui_rect_t body, cell;
 	POINT origin;
 	POINT in_body, in_header, covered;
-	LONG cell_left_on_screen;
 } geometry_t;
 
 static xui_context context;
@@ -115,7 +114,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		}
 		geometry_t* g = (geometry_t*)lp;
 		xui_rect_t world, content;
-		float offset_x;
+		float offset_x, offset_y;
 		xui_table_view_column_t arranged[COLS] = {columns[0], columns[1], columns[2], columns[3], columns[4]};
 		if (wp == CLIP_BOTTOM_RIGHT) {
 			arranged[0] = columns[4];
@@ -133,15 +132,16 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM
 		g->body = xuiTableViewGetViewportRect(table);
 		OK(xuiTableViewGetCellRect(table, ANCHOR_ROW, ANCHOR_COL, &g->cell));
 		OK(xuiTableViewGetCellContentRect(table, ANCHOR_ROW, ANCHOR_COL, &content));
-		OK(xuiTableViewGetOffset(table, &offset_x, NULL));
-		/* GetCellRect truncates in table-local coordinates, which can be negative. */
-		g->cell_left_on_screen = g->origin.x - world.fX +
-			(LONG)(world.fX + g->body.fX + content.fX - offset_x);
+		OK(xuiTableViewGetOffset(table, &offset_x, &offset_y));
+		/* Rows [9, 11) at 24.75 px share the rounded edges 223 and 272. */
+		CHECK(content.fY == 223 && content.fH == 49);
+		CHECK(g->cell.fX == g->body.fX + content.fX - (int)(offset_x + 0.5));
+		CHECK(g->cell.fY == g->body.fY + content.fY - (int)(offset_y + 0.5));
 		if (wp == CLIP_TOP_LEFT) {
 			CHECK(g->cell.fX < g->body.fX && g->cell.fY < g->body.fY);
 			g->in_body = body_hit(g, g->body.fX + 8, g->body.fY + 5, ANCHOR_ROW, ANCHOR_COL);
 			g->in_header = body_hit(g, g->body.fX + 8, g->body.fY - 4, -1, -1);
-			g->covered = body_hit(g, g->cell_left_on_screen - g->origin.x + columns[ANCHOR_COL].fWidth + 8,
+			g->covered = body_hit(g, g->cell.fX + columns[ANCHOR_COL].fWidth + 8,
 				g->body.fY + 24, ANCHOR_ROW, ANCHOR_COL);
 		} else if (wp == CLIP_BOTTOM_RIGHT) {
 			CHECK(g->cell.fX + g->cell.fW > g->body.fX + g->body.fW &&
@@ -279,9 +279,9 @@ static int check_visible(IUIAutomationElement* anchor, const geometry_t* g, cons
 	RECT bounds;
 	BOOL offscreen;
 	RECT expected = {
-		max(g->cell_left_on_screen, g->origin.x + g->body.fX),
+		g->origin.x + max(g->cell.fX, g->body.fX),
 		g->origin.y + max(g->cell.fY, g->body.fY),
-		min(g->cell_left_on_screen + g->cell.fW, g->origin.x + g->body.fX + g->body.fW),
+		g->origin.x + min(g->cell.fX + g->cell.fW, g->body.fX + g->body.fW),
 		g->origin.y + min(g->cell.fY + g->cell.fH, g->body.fY + g->body.fH),
 	};
 	HR(IUIAutomationElement_get_CurrentBoundingRectangle(anchor, &bounds));

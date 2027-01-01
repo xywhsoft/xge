@@ -54,6 +54,14 @@ static int run(void* u) {
     printf("table_view_pixel: body=%dpx header=%dpx antialiased-line-calls=%d\n",horizontal,vertical,lines);
     if(strict)CHECK(horizontal==1 && vertical==1 && lines==0);
 
+    /* Read back both shared edges. A separately truncated height loses a pixel per row. */
+    CHECK(xuiTableViewSetDefaultMetrics(table,0,24.75f,24)==XUI_OK && xuiLayout(context)==XUI_OK);
+    CHECK(xuiRender(context,target,&clip,1)==XUI_OK && xuiSurfaceReadRGBA(target,pixels,WIDTH*4)==XUI_OK);
+    xui_rect_t bodyView=xuiTableViewGetViewportRect(table);
+    CHECK(bodyView.fH>=50 && bodyView.fY>=0 && bodyView.fY+50<=HEIGHT);
+    for(int y=0;y<50;++y)CHECK(occupied(pixels,20,bodyView.fY+y,0x30)==(y==24 || y==49));
+    CHECK(xuiTableViewSetDefaultMetrics(table,0,24,24)==XUI_OK);
+
     columns[1].fWidth=140;
     CHECK(xuiTableViewSetColumns(table,columns,2)==XUI_OK &&
         xuiTableViewSetScrollbarMode(table,XUI_SCROLLBAR_MODE_FULL)==XUI_OK &&

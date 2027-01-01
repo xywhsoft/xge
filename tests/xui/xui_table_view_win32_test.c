@@ -451,14 +451,15 @@ static void fractional_rows(void)
 	OK(xuiTableViewSetAdapter(table, adapter_rows, adapter_cell, NULL));
 	OK(xuiTableViewSetDefaultMetrics(table, 0, 24.75f, 24));
 	OK(xuiLayout(ui));
-	fractional_row_hit("last pixel of stored row", 0, 0, 0, 23, 0);
-	fractional_row_hit("first pixel of virtual row", 0, 1, 0, 24, 1);
+	fractional_row_hit("last pixel of stored row", 0, 0, 0, 24, 0);
+	fractional_row_hit("first pixel of virtual row", 0, 1, 0, 25, 1);
 	fractional_row_hit("first pixel at fractional scroll", 0.5f, 1, 0, 24, 1);
-	fractional_row_hit("unpainted pixel between virtual rows", 0, 1, 0, 48, -1);
-	fractional_row_hit("last pixel after fractional top clipping", 24.5f, 1, 0, 23, 1);
+	fractional_row_hit("virtual row fills the former gap", 0, 1, 0, 48, 1);
+	fractional_row_hit("last pixel after fractional top clipping", 24.5f, 1, 0, 24, 1);
+	fractional_row_hit("next virtual row after clipping", 24.5f, 2, 0, 25, 2);
 
 	xui_rect_t view = xuiTableViewGetViewportRect(table);
-	float offset = 6 * 24.75f - view.fH;
+	float offset = 6 * 24.75f - view.fH + 1;
 	OK(xuiTableViewSetOffset(table, 0, offset));
 	OK(xuiTableViewSetCellRenderer(table, record_row_paint, &paint));
 	OK(xuiSurfaceCreate(ui, &target, &surface));
@@ -472,9 +473,13 @@ static void fractional_rows(void)
 	fractional_row_hit("last viewport pixel", offset, 6, 0, view.fH - 1, 6);
 
 	OK(xuiTableViewSetAdapter(table, adapter_rows, adapter_cell, &merged));
-	fractional_row_hit("merged cell fills the gap", 0, 1, 0, 48, 1);
-	fractional_row_hit("merged cell owns first pixel of covered row", 0, 2, 0, 49, 1);
-	fractional_row_hit("unpainted pixel below a merge", 0, 2, 0, 73, -1);
+	fractional_row_hit("merged cell owns last pixel of anchor row", 0, 1, 0, 49, 1);
+	fractional_row_hit("merged cell owns first pixel of covered row", 0, 2, 0, 50, 1);
+	fractional_row_hit("last pixel of merged cell", 0, 2, 0, 73, 1);
+	fractional_row_hit("first pixel below a merge", 0, 3, 0, 74, 3);
+	OK(xuiTableViewSetAdapter(table, NULL, NULL, NULL));
+	OK(xuiLayout(ui));
+	fractional_row_hit("blank space below the last row", 0, 0, 0, 25, -1);
 }
 
 static void sort_header(const char* label, int x, int y, int col, int descending)
