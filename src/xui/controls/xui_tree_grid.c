@@ -20,6 +20,7 @@ typedef struct tree_grid_index {
 
 typedef struct tree_grid_model {
 	tree_grid_node* nodes;
+	char** cells;
 	tree_grid_index* ids;
 	int* visible;
 	int count, columns, root, rows;
@@ -45,9 +46,8 @@ static int treeGridInit(xui_widget widget, void* data, const void* desc, void* u
 
 static tree_grid* treeGridData(xui_widget widget)
 {
-	if (!xuiInternalWidgetIsValid(widget)) return NULL;
 	xui_widget_type type = xuiWidgetGetType(widget);
-	return type && type->onInit == treeGridInit ? xuiWidgetGetTypeData(widget) : NULL;
+	return type && type->onInit == treeGridInit ? widget->pTypeData : NULL;
 }
 
 #include "xui_tree_grid_model.inl"
@@ -123,17 +123,33 @@ static int treeGridSelectRow(tree_grid* g, int row, int col)
 	return xuiTableViewSetSelectedCell(g->view, row, row < 0 ? -1 : col);
 }
 
-/* Only touch the old and new projections. A collapsed subtree costs one
- * link traversal regardless of its size. Preserve identity across reorders. */
-static int treeGridProject(tree_grid* g, int id, int col)
+/* A branch occupies a contiguous range in preorder. Its children are all
+ * hidden before expansion, so the unused end of visible can hold the suffix. */
+static int treeGridProject(tree_grid* g, int id, int col, int parent)
 {
 	tree_grid_model* m = &g->model;
-	for (int row = 0; row < m->rows; ++row) m->nodes[m->visible[row]].row = -1;
-	m->rows = 0;
-	for (int i = m->root; i >= 0; i = treeGridNext(m, i, false)) {
-		m->nodes[i].row = m->rows;
-		m->visible[m->rows++] = i;
+	int row = 0, end = m->rows, first = m->root;
+	if (parent >= 0) {
+		tree_grid_node* p = &m->nodes[parent];
+		row = end = p->row + 1;
+		first = p->expanded ? p->first : -1;
+		if (!p->expanded)
+			while (end < m->rows && m->nodes[m->visible[end]].depth > p->depth) ++end;
 	}
+	for (int j = row; j < end; ++j) m->nodes[m->visible[j]].row = -1;
+	int tail = m->rows - end;
+	if (tail && first >= 0) {
+		memmove(m->visible + m->count - tail, m->visible + end, (size_t)tail * sizeof(int));
+		end = m->count - tail;
+	}
+	for (int i = first; i >= 0; i = treeGridNext(m, i, parent, false)) {
+		m->nodes[i].row = row;
+		m->visible[row++] = i;
+		if (row == m->count - tail) break;
+	}
+	if (tail && end != row) memmove(m->visible + row, m->visible + end, (size_t)tail * sizeof(int));
+	m->rows = row + tail;
+	for (; row < m->rows; ++row) m->nodes[m->visible[row]].row = row;
 	int i = treeGridFind(m, id);
 	while (i >= 0 && (m->nodes[i].row < 0 || m->nodes[i].disabled)) i = m->nodes[i].parent;
 	int rc = xuiTableViewRefresh(g->view);
@@ -141,11 +157,11 @@ static int treeGridProject(tree_grid* g, int id, int col)
 	return rc;
 }
 
-static int treeGridReproject(tree_grid* g)
+static int treeGridReproject(tree_grid* g, int parent)
 {
 	int col = -1;
 	int id = xuiTreeGridGetSelected(g->widget, &col);
-	return treeGridProject(g, id, col);
+	return treeGridProject(g, id, col, parent);
 }
 
 static int treeGridOrder(tree_grid* g, tree_grid_model* m, int col, bool desc)
@@ -167,13 +183,13 @@ static int treeGridReplace(tree_grid* g, const xui_tree_grid_node_t* nodes, int 
 		int id = xuiTreeGridGetSelected(g->widget, &col);
 		tree_grid_model old = g->model;
 		g->model = next;
-		rc = treeGridProject(g, id, col);
+		rc = treeGridProject(g, id, col, -1);
 		if (rc == XUI_OK) {
 			treeGridFree(&old);
 			return XUI_OK;
 		}
 		g->model = old;
-		if (treeGridData(g->widget) == g) (void)treeGridProject(g, id, col);
+		if (treeGridData(g->widget) == g) (void)treeGridProject(g, id, col, -1);
 	}
 	treeGridFree(&next);
 	return rc;
@@ -198,10 +214,7 @@ static int treeGridSplice(tree_grid* g, const xui_tree_grid_node_t* add, int rem
 	if (!records) return XUI_ERROR_OUT_OF_MEMORY;
 	if (remove >= 0) {
 		/* Mark in preorder, then emit in insertion order even after sorting. */
-		for (int i = remove; i >= 0; i = treeGridNext(m, i, true)) {
-			if (i != remove && m->nodes[i].depth <= m->nodes[remove].depth) break;
-			records[i].iId = -1;
-		}
+		for (int i = remove; i >= 0; i = treeGridNext(m, i, remove, true)) records[i].iId = -1;
 	}
 	int count = 0;
 	for (int i = 0; i < m->count; ++i) {
@@ -302,7 +315,7 @@ XUI_API int xuiTreeGridSetExpanded(xui_widget w, int id, int expanded)
 		tree_grid_node* n = &g->model.nodes[i];
 		if (n->first >= 0 && n->expanded != !!expanded) {
 			n->expanded = expanded != 0;
-			if (n->row >= 0) rc = treeGridReproject(g);
+			if (n->row >= 0) rc = treeGridReproject(g, i);
 		}
 	}
 	return treeGridLeave(g, rc);
@@ -320,7 +333,7 @@ XUI_API int xuiTreeGridSetAllExpanded(xui_widget w, int expanded)
 		n->expanded = expanded != 0;
 		changed = true;
 	}
-	return treeGridLeave(g, changed ? treeGridReproject(g) : XUI_OK);
+	return treeGridLeave(g, changed ? treeGridReproject(g, -1) : XUI_OK);
 }
 
 static int treeGridReveal(tree_grid* g, int id, int col, bool select)
@@ -334,8 +347,13 @@ static int treeGridReveal(tree_grid* g, int id, int col, bool select)
 	tree_grid_node* n = &g->model.nodes[i];
 	if (select && n->disabled) return XUI_ERROR_INVALID_STATE;
 	if (n->row < 0) {
-		for (int p = n->parent; p >= 0; p = g->model.nodes[p].parent) g->model.nodes[p].expanded = true;
-		int rc = treeGridReproject(g);
+		int p = n->parent;
+		while (g->model.nodes[p].row < 0) {
+			g->model.nodes[p].expanded = true;
+			p = g->model.nodes[p].parent;
+		}
+		g->model.nodes[p].expanded = true;
+		int rc = treeGridReproject(g, p);
 		if (rc != XUI_OK) return rc;
 	}
 	int rc = select ? treeGridSelectRow(g, n->row, col) : XUI_OK;
@@ -366,7 +384,7 @@ static int treeGridSort(tree_grid* g, int col, bool desc)
 	if (rc == XUI_OK) {
 		g->sort = col;
 		g->descending = desc;
-		rc = treeGridReproject(g);
+		rc = treeGridReproject(g, -1);
 	}
 	if (rc == XUI_OK) rc = xuiInternalTableViewSetSortIndicator(g->view, col, desc);
 	return rc;

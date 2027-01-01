@@ -2,14 +2,9 @@
  * order are independent. Even a degenerate chain needs no recursive calls. */
 static void treeGridFree(tree_grid_model* m)
 {
-	if (m->nodes) {
-		for (int i = 0; i < m->count; ++i) {
-			char** cells = m->nodes[i].cells;
-			if (!cells) continue;
-			for (int c = 0; c < m->columns; ++c) xrtFree(cells[c]);
-			xrtFree(cells);
-		}
-	}
+	for (size_t i = 0; i < (size_t)m->count * m->columns; ++i)
+		if (m->cells[i]) xrtFree(m->cells[i]);
+	xrtFree(m->cells);
 	xrtFree(m->nodes);
 	xrtFree(m->ids);
 	xrtFree(m->visible);
@@ -43,12 +38,12 @@ static const char* treeGridText(const tree_grid_node* n, int col)
 	return n->cells[col] ? n->cells[col] : "";
 }
 
-static int treeGridNext(const tree_grid_model* m, int i, bool all)
+static int treeGridNext(const tree_grid_model* m, int i, int stop, bool all)
 {
 	const tree_grid_node* n = &m->nodes[i];
 	if (n->first >= 0 && (all || n->expanded)) return n->first;
-	while (i >= 0 && m->nodes[i].next < 0) i = m->nodes[i].parent;
-	return i < 0 ? -1 : m->nodes[i].next;
+	while (i != stop && m->nodes[i].next < 0) i = m->nodes[i].parent;
+	return i == stop ? -1 : m->nodes[i].next;
 }
 
 typedef struct tree_grid_key {
@@ -112,11 +107,13 @@ static int treeGridBuild(tree_grid_model* m, int columns, const xui_tree_grid_no
 	if (count < 0 || (count && (!src || columns <= 0))) return XUI_ERROR_INVALID_ARGUMENT;
 	if (!count) return XUI_OK;
 	if (count > (INT_MAX - 1) / columns || (size_t)count > SIZE_MAX / sizeof(tree_grid_node) ||
-		(size_t)count > SIZE_MAX / sizeof(tree_grid_key)) return XUI_ERROR_LIMIT_EXCEEDED;
+		(size_t)count > SIZE_MAX / sizeof(tree_grid_key) ||
+		(size_t)count * columns > SIZE_MAX / sizeof(*m->cells)) return XUI_ERROR_LIMIT_EXCEEDED;
 	m->nodes = xrtCalloc((size_t)count, sizeof(*m->nodes));
 	m->ids = xrtMalloc((size_t)count * sizeof(*m->ids));
 	m->visible = xrtMalloc((size_t)count * sizeof(*m->visible));
-	if (!m->nodes || !m->ids || !m->visible) return XUI_ERROR_OUT_OF_MEMORY;
+	m->cells = xrtCalloc((size_t)count * columns, sizeof(*m->cells));
+	if (!m->nodes || !m->ids || !m->visible || !m->cells) return XUI_ERROR_OUT_OF_MEMORY;
 	m->count = count;
 	for (int i = 0; i < count; ++i) {
 		const xui_tree_grid_node_t* s = src + i;
@@ -136,8 +133,7 @@ static int treeGridBuild(tree_grid_model* m, int columns, const xui_tree_grid_no
 		n->disabled = s->bDisabled != 0;
 		n->readOnly = s->bReadOnly != 0;
 		n->row = -1;
-		n->cells = xrtCalloc((size_t)columns, sizeof(*n->cells));
-		if (!n->cells) return XUI_ERROR_OUT_OF_MEMORY;
+		n->cells = m->cells + (size_t)i * columns;
 		for (int c = 0; c < s->iCellCount; ++c) {
 			if (!s->arrCells[c] || !s->arrCells[c][0]) continue;
 			n->cells[c] = xrtStrDup(s->arrCells[c]);
@@ -147,7 +143,7 @@ static int treeGridBuild(tree_grid_model* m, int columns, const xui_tree_grid_no
 	treeGridLink(m, -1, 0, false);
 	/* With one parent per node a cycle is necessarily unreachable from a root. */
 	int visited = 0;
-	for (int i = m->root; i >= 0; i = treeGridNext(m, i, true)) {
+	for (int i = m->root; i >= 0; i = treeGridNext(m, i, -1, true)) {
 		tree_grid_node* n = m->nodes + i;
 		n->depth = n->parent < 0 ? 0 : m->nodes[n->parent].depth + 1;
 		++visited;

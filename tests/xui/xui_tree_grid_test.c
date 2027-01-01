@@ -148,6 +148,42 @@ static void verifyInteraction(void)
 	CHECK(xuiTreeGridGetVisibleIndex(w, 70) == 3 && xuiTreeGridGetNodeCount(w) == 6);
 }
 
+/* Compare local branch changes with the complete preorder after every edit.
+ * Hidden descendants remember their own expansion state. */
+static void verifyBranches(void)
+{
+	enum { COUNT = 48 };
+	static const int parent[] = {-1, 0, 1, 1, 0, 4, 5, 0};
+	xui_tree_grid_node_t rows[COUNT] = {0};
+	for (int i = 0; i < COUNT; ++i) {
+		rows[i].iId = i;
+		rows[i].iParent = i % 8 ? i / 8 * 8 + parent[i % 8] : -1;
+	}
+	OK(xuiTreeGridSetNodes(w, rows, COUNT));
+	OK(xuiTreeGridSetSelected(w, COUNT - 8, 0));
+	unsigned seed = 73;
+	for (int step = 0; step < 240; ++step) {
+		seed = 1664525u * seed + 1013904223u;
+		int id = (seed >> 12) % COUNT;
+		if (step % 5) {
+			rows[id].bExpanded ^= 1;
+			OK(xuiTreeGridSetExpanded(w, id, rows[id].bExpanded));
+		} else {
+			OK(xuiTreeGridEnsureVisible(w, id));
+			for (int p = rows[id].iParent; p >= 0; p = rows[p].iParent) rows[p].bExpanded = 1;
+		}
+		int visible = 0;
+		for (int i = 0; i < COUNT; ++i) {
+			int p = rows[i].iParent;
+			while (p >= 0 && rows[p].bExpanded) p = rows[p].iParent;
+			CHECK(xuiTreeGridGetVisibleIndex(w, i) == (p < 0 ? visible : -1));
+			if (p < 0) CHECK(xuiTreeGridGetVisibleNode(w, visible++) == i);
+		}
+		CHECK(xuiTreeGridGetVisibleCount(w) == visible && xuiTableViewGetRowCount(view) == visible);
+		CHECK(xuiTreeGridGetSelected(w, NULL) == COUNT - 8);
+	}
+}
+
 static void verifyScale(void)
 {
 	enum { COUNT = 20000 };
@@ -274,6 +310,7 @@ int main(void)
 	draw(0);
 	verifyModel();
 	verifyInteraction();
+	verifyBranches();
 	verifyScale();
 	verifyColumn();
 	xuiWidgetDestroy(w);
