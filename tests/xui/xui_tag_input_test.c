@@ -389,10 +389,59 @@ static const char* tag_readonly(tag_fixture_t* p)
 	t.fY += w.fY + 2;
 	if ( xuiInputPointerDown(p->pContext, t.fX, t.fY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) != XUI_OK ||
 	     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiGetPointerCapture(p->pContext) != p->pTag ||
-	     xuiEditSetReadonly(p->pTag, 1) != XUI_OK ||
+	     xuiEditSetReadonly(p->pTag, 1) != XUI_OK || xuiGetPointerCapture(p->pContext) != NULL ||
+	     xuiEditSetReadonly(p->pTag, 0) != XUI_OK ||
 	     xuiInputPointerUp(p->pContext, t.fX, t.fY, XUI_POINTER_BUTTON_LEFT, 0) != XUI_OK ||
 	     xuiDispatchPendingEvents(p->pContext) != XUI_OK || xuiGetPointerCapture(p->pContext) != NULL ||
 	     xuiTagInputGetTagCount(p->pTag) != 1 ) return "switching to readonly during press still removes the tag";
+	return NULL;
+}
+
+static const char* tag_close_feedback(tag_fixture_t* p)
+{
+	xui_widget tag = p->pTag;
+	xui_context c = p->pContext;
+	const int left = XUI_POINTER_BUTTON_LEFT;
+	const char* labels[] = {"A", "B"};
+	uint32_t hot;
+	if ( xuiTagInputSetTags(tag, labels, 2) != XUI_OK || xuiRenderPrepare(c) != XUI_OK ||
+	     xuiTagInputGetExtendedColors(tag, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &hot, NULL, NULL) != XUI_OK )
+		return "close feedback setup";
+	xui_rect_t w = xuiWidgetGetWorldRect(tag), a = xuiTagInputGetCloseRect(tag, 0), b = xuiTagInputGetCloseRect(tag, 1);
+	int x = w.fX + a.fX + 2, y = w.fY + a.fY + 2, other = w.fX + b.fX + 2;
+	if ( xuiInputPointerDown(c, x, y, left, left) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiGetPointerCapture(c) != tag || xuiRenderPrepare(c) != XUI_OK ) return "close press";
+	xui_surface cache = xuiWidgetGetCacheSurface(tag, xuiWidgetGetStateId(tag));
+	if ( !cache || xuiTestSurfaceGetRectFillColorCount(cache, hot) != 1 ) return "missing press highlight";
+	xuiTestSurfaceReset(cache);
+	if ( xuiInputPointerMove(c, other, y, left) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiRenderPrepare(c) != XUI_OK ) return "move across close buttons";
+	cache = xuiWidgetGetCacheSurface(tag, xuiWidgetGetStateId(tag));
+	if ( !cache || xuiTestSurfaceGetRectFillColorCount(cache, hot) ) return "inactive close targets stayed highlighted";
+	if ( xuiInputPointerUp(c, other, y, left, 0) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiRenderPrepare(c) != XUI_OK || xuiTagInputGetTagCount(tag) != 2 ||
+	     xuiTestSurfaceGetLastRectFillColorRect(cache, hot).fX != xuiTagInputGetTagRect(tag, 1).fX )
+		return "release on sibling changed tags or missed hover";
+	return NULL;
+}
+
+static const char* tag_escape_close(tag_fixture_t* p)
+{
+	xui_context c = p->pContext;
+	const int left = XUI_POINTER_BUTTON_LEFT;
+	if ( xuiTagInputAddTag(p->pTag, "keep") != XUI_OK || xuiTagInputSetText(p->pTag, "draft") != XUI_OK ||
+	     xuiSetFocusWidget(c, p->pInput) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiInputSetSelection(p->pInput, 1, 4) != XUI_OK || xuiRenderPrepare(c) != XUI_OK ) return "Escape setup";
+	int start, end;
+	xui_rect_t w = xuiWidgetGetWorldRect(p->pTag), r = xuiTagInputGetCloseRect(p->pTag, 0);
+	int x = w.fX + r.fX + 2, y = w.fY + r.fY + 2;
+	if ( xuiInputPointerDown(c, x, y, left, left) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiGetPointerCapture(c) != p->pTag || xuiGetFocusWidget(c) != p->pInput ) return "press lost draft focus";
+	if ( !tag_key(p, XUI_KEY_ESCAPE) || xuiGetPointerCapture(c) ||
+	     xuiInputPointerUp(c, x, y, left, 0) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiGetFocusWidget(c) != p->pInput || xuiInputGetSelection(p->pInput, &start, &end) != XUI_OK ||
+	     start != 1 || end != 4 || xuiTagInputGetTagCount(p->pTag) != 1 || strcmp(xuiTagInputGetText(p->pTag), "draft") )
+		return "Escape failed to cancel close independently of the draft";
 	return NULL;
 }
 
@@ -807,6 +856,7 @@ static int tag_regressions(const char* sFilter)
 {
 	static const struct { const char* sName; const char* (*test)(tag_fixture_t*); } arr[] = {
 		{"paint", tag_paint}, {"ime", tag_ime}, {"geometry", tag_geometry}, {"virtual-dpi", tag_virtual_dpi}, {"accessibility", tag_accessibility},
+		{"close-feedback", tag_close_feedback}, {"escape-close", tag_escape_close},
 		{"readonly", tag_readonly}, {"missed-release", tag_missed_release}, {"commit-reentry", tag_commit_reentry},
 		{"capture-transfer", tag_capture_transfer}, {"close-reentry", tag_close_reentry}, {"remove-reentry", tag_remove_reentry},
 		{"clear-retired", tag_clear_retired}, {"set-retired", tag_set_retired}, {"limit-retired", tag_limit_retired},

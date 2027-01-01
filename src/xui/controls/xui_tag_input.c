@@ -40,7 +40,6 @@ typedef struct xui_tag_input_data_t {
 	int iMaxLength;
 	int iChangeCount;
 	int iHoverClose;
-	int iActiveClose;
 	uint64_t iActiveTagId;
 	int bPointerActive;
 	uint64_t iActivePointerId;
@@ -228,7 +227,6 @@ static void __xuiTagInputDefaults(xui_tag_input_data_t* pData)
 	pData->iMaxTags = XUI_TAG_INPUT_TAG_CAPACITY;
 	pData->iNextTagId = 2;
 	pData->iHoverClose = -1;
-	pData->iActiveClose = -1;
 	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
 	pData->iTextColor = XUI_COLOR_RGBA(31, 41, 55, 255);
 	pData->iPlaceholderColor = XUI_COLOR_RGBA(135, 148, 166, 255);
@@ -462,7 +460,6 @@ static int __xuiTagInputRemoveAt(xui_widget pWidget, xui_tag_input_data_t* pData
 	pData->iTagCount--;
 	pData->arrTags[pData->iTagCount] = NULL;
 	pData->iHoverClose = -1;
-	pData->iActiveClose = pData->bPointerActive ? __xuiTagInputFindTagId(pData, pData->iActiveTagId) : -1;
 	__xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, bNotify);
 done:
 	xuiInternalOperationLeave(pContext);
@@ -634,26 +631,10 @@ static uint32_t __xuiTagInputComputeState(xui_widget pWidget, xui_tag_input_data
 	return iState;
 }
 
-static uint32_t __xuiTagInputStateId(uint32_t iState)
-{
-	if ( (iState & XUI_WIDGET_STATE_DISABLED) != 0 ) {
-		return XUI_WIDGET_STATE_DISABLED;
-	}
-	if ( (iState & XUI_WIDGET_STATE_FOCUS) != 0 ) {
-		return XUI_WIDGET_STATE_FOCUS;
-	}
-	if ( (iState & XUI_WIDGET_STATE_HOVER) != 0 ) {
-		return XUI_WIDGET_STATE_HOVER;
-	}
-	return 0;
-}
-
 static int __xuiTagInputSyncState(xui_widget pWidget, xui_tag_input_data_t* pData)
 {
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	return xuiWidgetSetStateId(pWidget, __xuiTagInputStateId(__xuiTagInputComputeState(pWidget, pData)));
+	uint32_t iState = __xuiTagInputComputeState(pWidget, pData);
+	return xuiWidgetSetStateId(pWidget, (iState & XUI_WIDGET_STATE_FOCUS) ? XUI_WIDGET_STATE_FOCUS : iState);
 }
 
 static int __xuiTagInputPointInRect(xui_rect_t tRect, float fX, float fY)
@@ -662,23 +643,17 @@ static int __xuiTagInputPointInRect(xui_rect_t tRect, float fX, float fY)
 }
 
 static int __xuiTagInputHit(xui_widget pWidget, xui_tag_input_data_t* pData,
-	const xui_rect_t* pRects, float fWorldX, float fWorldY)
+	const xui_rect_t* pRects, const xui_event_t* pEvent, int* pInside)
 {
-	xui_rect_t tWorld;
-	float fX;
-	float fY;
-	int i;
-
-	if ( !pData->bRectsValid ) return -1;
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	if ( !__xuiTagInputPointInRect(xuiInternalWidgetVisibleWorldRect(pWidget, tWorld), fWorldX, fWorldY) )
-		return -1;
-	fX = fWorldX - tWorld.fX;
-	fY = fWorldY - tWorld.fY;
-	for ( i = 0; i < pData->iTagCount; i++ ) {
-		if ( __xuiTagInputPointInRect(pRects[i], fX, fY) ) {
-			return i;
-		}
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pWidget);
+	int bInside = __xuiTagInputPointInRect(xuiInternalWidgetVisibleWorldRect(pWidget, tWorld),
+		pEvent->fX, pEvent->fY);
+	if ( pInside ) *pInside = bInside;
+	if ( !bInside || !pData->bRectsValid ) return -1;
+	float fX = pEvent->fX - tWorld.fX;
+	float fY = pEvent->fY - tWorld.fY;
+	for ( int i = 0; i < pData->iTagCount && pRects[i].fY <= fY; ++i ) {
+		if ( __xuiTagInputPointInRect(pRects[i], fX, fY) ) return i;
 	}
 	return -1;
 }
@@ -701,24 +676,18 @@ static int __xuiTagInputInvalidateTag(xui_widget pWidget, xui_tag_input_data_t* 
 	return xuiWidgetInvalidateRect(pWidget, tRect, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
-static int __xuiTagInputSetHoverClose(xui_widget pWidget, xui_tag_input_data_t* pData, int iIndex)
+static int __xuiTagInputSetHover(xui_widget pWidget, xui_tag_input_data_t* pData, int bInside, int iIndex)
 {
-	int iOldHover;
-	int iRet;
-
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
+	if ( bInside != pData->bHover ) {
+		pData->bHover = bInside;
+		int iRet = __xuiTagInputSyncState(pWidget, pData);
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( pData->iHoverClose == iIndex ) {
-		return XUI_OK;
-	}
-	iOldHover = pData->iHoverClose;
+	int iOldHover = pData->iHoverClose;
+	if ( iOldHover == iIndex ) return XUI_OK;
 	pData->iHoverClose = iIndex;
-	iRet = __xuiTagInputInvalidateTag(pWidget, pData, iOldHover);
-	if ( iRet == XUI_OK ) {
-		iRet = __xuiTagInputInvalidateTag(pWidget, pData, iIndex);
-	}
-	return iRet;
+	int iRet = __xuiTagInputInvalidateTag(pWidget, pData, iOldHover);
+	return iRet == XUI_OK ? __xuiTagInputInvalidateTag(pWidget, pData, iIndex) : iRet;
 }
 
 static int __xuiTagInputCancelPointer(xui_widget pWidget,
@@ -735,7 +704,7 @@ static int __xuiTagInputCancelPointer(xui_widget pWidget,
 	iPointerId = pData->iActivePointerId;
 	iPointerType = pData->iActivePointerType;
 	bPointerActive = pData->bPointerActive;
-	pData->iActiveClose = -1;
+	if ( bInvalidate ) pData->iHoverClose = -1;
 	pData->iActiveTagId = 0;
 	pData->bPointerActive = 0;
 	pData->iActivePointerId = 0;
@@ -864,7 +833,7 @@ static int __xuiTagInputCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 		xui_rect_t tTag = pData->arrTagRect[i];
 		/* Wrapped rows have increasing y. Preserve a partially visible final row. */
 		if ( tTag.fY >= tRect.fH ) break;
-		int bHot = i == pData->iHoverClose || i == pData->iActiveClose;
+		int bHot = i == pData->iHoverClose;
 		iRet = xuiInternalDrawBox(pDraw, tTag, fTagRadius, bHot ? iHotTag : iTag, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
 		xui_rect_t tText = tTag;
@@ -883,18 +852,6 @@ static int __xuiTagInputCacheRender(xui_widget pWidget, xui_draw_context pDraw, 
 	return XUI_OK;
 }
 
-static int __xuiTagInputPointerInside(xui_widget pWidget, const xui_event_t* pEvent)
-{
-	xui_rect_t tWorld;
-
-	if ( (pWidget == NULL) || (pEvent == NULL) ) {
-		return 0;
-	}
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	return (pEvent->fX >= tWorld.fX) && (pEvent->fY >= tWorld.fY) &&
-	       (pEvent->fX < tWorld.fX + tWorld.fW) && (pEvent->fY < tWorld.fY + tWorld.fH);
-}
-
 static int __xuiTagInputContextMenu(xui_widget pWidget, xui_tag_input_data_t* pData,
 	const xui_event_t* pEvent)
 {
@@ -911,7 +868,7 @@ static int __xuiTagInputContextMenu(xui_widget pWidget, xui_tag_input_data_t* pD
 			tAnchor.fY += tWorld.fY;
 		}
 	} else {
-		iHit = __xuiTagInputHit(pWidget, pData, pData->arrTagRect, pEvent->fX, pEvent->fY);
+		iHit = __xuiTagInputHit(pWidget, pData, pData->arrTagRect, pEvent, NULL);
 	}
 	xuiInternalContextMenuPoint(pEvent, tAnchor, &fX, &fY);
 	return __xuiOwnedInvoke_xuiTagInputSetContextMenu(pWidget, pData, pData->onContext,
@@ -924,6 +881,7 @@ static int __xuiTagInputEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	xui_context pContext;
 	const char* sText;
 	int iHit;
+	int bInside;
 	int iRet;
 
 	(void)pUser;
@@ -938,30 +896,26 @@ static int __xuiTagInputEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
 	case XUI_EVENT_POINTER_MOVE:
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
 		if ( pData->bPointerActive && !__xuiTagInputPointerMatches(pData, pEvent) ) return XUI_OK;
 		if ( pData->bPointerActive && xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			iRet = __xuiTagInputCancelPointer(pWidget, pData, 1);
 			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}
-		pData->bHover = __xuiTagInputPointerInside(pWidget, pEvent);
-		iHit = __xuiTagInputHit(pWidget, pData, pData->arrCloseRect, pEvent->fX, pEvent->fY);
-		iRet = __xuiTagInputSetHoverClose(pWidget, pData, iHit);
-		if ( iRet != XUI_OK ) return iRet;
-		return __xuiTagInputSyncState(pWidget, pData);
+		iHit = __xuiTagInputHit(pWidget, pData, pData->arrCloseRect, pEvent, &bInside);
+		/* Only the original chip can be released during a close press. */
+		if ( iHit >= 0 && ((pData->bPointerActive && pData->arrTagIds[iHit] != pData->iActiveTagId) ||
+		     !pData->pInput || xuiInputIsReadonly(pData->pInput)) ) iHit = -1;
+		return __xuiTagInputSetHover(pWidget, pData, bInside, iHit);
 	case XUI_EVENT_POINTER_LEAVE:
 		if ( pData->bPointerActive && !__xuiTagInputPointerMatches(pData, pEvent) ) return XUI_OK;
-		pData->bHover = 0;
-		if ( pData->iActiveClose < 0 ) {
-			iRet = __xuiTagInputSetHoverClose(pWidget, pData, -1);
-			if ( iRet != XUI_OK ) return iRet;
-		}
-		return __xuiTagInputSyncState(pWidget, pData);
+		return __xuiTagInputSetHover(pWidget, pData, 0, -1);
 	case XUI_EVENT_POINTER_DOWN:
 		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT || pEvent->iButton == 0 ) {
 			if ( pData->bPointerActive ) {
 				return __xuiTagInputPointerMatches(pData, pEvent) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
 			}
-			iHit = __xuiTagInputHit(pWidget, pData, pData->arrCloseRect, pEvent->fX, pEvent->fY);
+			iHit = __xuiTagInputHit(pWidget, pData, pData->arrCloseRect, pEvent, NULL);
 			if ( iHit >= 0 && pData->pInput != NULL && !xuiInputIsReadonly(pData->pInput) ) {
 				uint64_t iTagId = pData->arrTagIds[iHit];
 				iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId,
@@ -971,17 +925,15 @@ static int __xuiTagInputEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 				     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != pWidget )
 					return XUI_EVENT_DISPATCH_STOP;
 				iHit = __xuiTagInputFindTagId(pData, iTagId);
-				if ( iHit < 0 ) {
+				if ( iHit < 0 || !pData->pInput || xuiInputIsReadonly(pData->pInput) ) {
 					iRet = xuiReleasePointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pWidget);
 					return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 				}
-				pData->iActiveClose = iHit;
 				pData->iActiveTagId = iTagId;
-				pData->iHoverClose = iHit;
 				pData->bPointerActive = 1;
 				pData->iActivePointerId = pEvent->iPointerId;
 				pData->iActivePointerType = pEvent->iPointerType;
-				iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+				iRet = __xuiTagInputSetHover(pWidget, pData, 1, iHit);
 				if ( iRet != XUI_OK ) {
 					(void)__xuiTagInputCancelPointer(pWidget, pData, 0);
 					return iRet;
@@ -1007,15 +959,14 @@ static int __xuiTagInputEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 				if ( !__xuiTagInputAlive(pContext, pWidget, pData) || pData->bPointerActive ||
 				     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) != NULL )
 					return XUI_EVENT_DISPATCH_STOP;
-				iHit = __xuiTagInputHit(pWidget, pData, pData->arrCloseRect, pEvent->fX, pEvent->fY);
-				iRet = __xuiTagInputSetHoverClose(pWidget, pData, iHit);
+				iHit = __xuiTagInputHit(pWidget, pData, pData->arrCloseRect, pEvent, &bInside);
+				if ( pEvent->iPointerType == XUI_POINTER_TYPE_TOUCH ) bInside = 0;
+				if ( !pData->pInput || xuiInputIsReadonly(pData->pInput) ) iHit = -1;
+				iRet = __xuiTagInputSetHover(pWidget, pData, bInside, bInside ? iHit : -1);
 				if ( iRet != XUI_OK ) return iRet;
 				if ( iHit >= 0 && pData->arrTagIds[iHit] == iTagId && xuiWidgetGetEffectiveEnabled(pWidget) &&
-				     xuiWidgetGetEffectiveVisible(pWidget) && pData->pInput != NULL &&
-				     !xuiInputIsReadonly(pData->pInput) ) {
+				     xuiWidgetGetEffectiveVisible(pWidget) ) {
 					iRet = __xuiTagInputRemoveAt(pWidget, pData, iHit, 1);
-				} else {
-					iRet = __xuiTagInputInvalidateTag(pWidget, pData, __xuiTagInputFindTagId(pData, iTagId));
 				}
 				return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 			}
@@ -1127,6 +1078,10 @@ static int __xuiTagInputChildEvent(xui_widget pInput, const xui_event_t* pEvent,
 	}
 	if ( pEvent->iType == XUI_EVENT_KEY_DOWN && pEvent->pTarget == pInput ) {
 		if ( pData->bImeComposing && pEvent->iKey != XUI_KEY_TAB ) return XUI_EVENT_DISPATCH_STOP;
+		if ( pEvent->iKey == XUI_KEY_ESCAPE && pData->bPointerActive ) {
+			iRet = __xuiTagInputCancelPointer(pTagInput, pData, 1);
+			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
+		}
 		if ( bReadonly && pEvent->iKey == XUI_KEY_ENTER ) return XUI_EVENT_DISPATCH_STOP;
 		if ( !bReadonly && pEvent->iKey == XUI_KEY_BACKSPACE &&
 		     xuiInputGetText(pInput)[0] == '\0' && pData->iTagCount > 0 ) {
@@ -1220,6 +1175,9 @@ static int __xuiTagInputEditSetReadonly(xui_widget pInput, int bReadonly)
 			pData->sPendingDelimited = NULL;
 		}
 		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+		if ( xuiInputIsReadonly(pInput) && (pData->bPointerActive || pData->iHoverClose >= 0) ) {
+			iRet = __xuiTagInputCancelPointer(pWidget, pData, 1);
+		}
 	}
 	xuiInternalOperationLeave(pContext);
 	return iRet;
@@ -1244,22 +1202,17 @@ static int __xuiTagInputInitCacheStates(xui_widget pWidget)
 
 static int __xuiTagInputInitEvents(xui_widget pWidget)
 {
-	int iRet;
-
-	iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_ENTER, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_UP, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_FOCUS, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_ENABLED_CHANGED, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_VISIBLE_CHANGED, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_DOWN, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_TEXT, __xuiTagInputEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_CONTEXT_MENU, __xuiTagInputEvent, NULL);
-	return iRet;
+	static const int events[] = {
+		XUI_EVENT_POINTER_ENTER, XUI_EVENT_POINTER_LEAVE, XUI_EVENT_POINTER_MOVE,
+		XUI_EVENT_POINTER_DOWN, XUI_EVENT_POINTER_UP, XUI_EVENT_POINTER_CAPTURE_LOST,
+		XUI_EVENT_FOCUS, XUI_EVENT_BLUR, XUI_EVENT_ENABLED_CHANGED, XUI_EVENT_VISIBLE_CHANGED,
+		XUI_EVENT_KEY_DOWN, XUI_EVENT_TEXT, XUI_EVENT_CONTEXT_MENU
+	};
+	for ( size_t i = 0; i < sizeof(events) / sizeof(events[0]); ++i ) {
+		int iRet = xuiWidgetSetEventHandler(pWidget, events[i], __xuiTagInputEvent, NULL);
+		if ( iRet != XUI_OK ) return iRet;
+	}
+	return XUI_OK;
 }
 
 static int __xuiTagInputSyncInputColors(xui_widget pWidget, const xui_tag_input_data_t* pData)
@@ -1633,6 +1586,8 @@ XUI_API xui_widget_type xuiTagInputGetType(xui_context pContext)
 	if ( iRet != XUI_OK ) {
 		return NULL;
 	}
+	/* Closing a chip must not blur the draft. Body presses focus the editor explicitly. */
+	pType->iFlags |= XUI_INTERNAL_WIDGET_TYPE_PRESERVE_POINTER_FOCUS;
 	__xuiTagInputRegisterStyleProperties(pContext, pType);
 	    static const size_t fontOffsets[]={offsetof(xui_tag_input_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
@@ -1775,7 +1730,6 @@ XUI_API int xuiTagInputClearTags(xui_widget pWidget)
 	}
 	pData->iTagCount = 0;
 	pData->iHoverClose = -1;
-	pData->iActiveClose = -1;
 	__xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
 done:
 	xuiInternalOperationLeave(pContext);
@@ -1845,7 +1799,6 @@ static int __xuiTagInputSetTags(xui_context pContext, xui_widget pWidget, xui_ta
 	}
 	pData->iTagCount = iNewCount;
 	pData->iHoverClose = -1;
-	pData->iActiveClose = -1;
 	__xuiTagInputTagsChanged(pWidget, pData, XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
 
 done:
@@ -2072,7 +2025,6 @@ XUI_API int xuiTagInputSetMaxLength(xui_widget pWidget, int iMaxLength)
 	pData->iTagCount = iNewTagCount;
 	if ( !bTagsChanged ) goto done;
 	pData->iHoverClose = -1;
-	pData->iActiveClose = -1;
 	__xuiTagInputTagsChanged(pWidget, pData,
 		iNewTagCount == iOldTagCount ? XUI_ACCESSIBLE_EVENT_NODE_CHANGED :
 		XUI_ACCESSIBLE_EVENT_TREE_CHANGED, 1);
