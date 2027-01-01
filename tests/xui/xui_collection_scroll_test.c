@@ -102,6 +102,35 @@ static void check_scroll(int kind)
 	if (kind == TREE) PIXEL_CHECK(xuiTreeViewGetScroll(w) == 0);
 	xui_rect_t view = xuiWidgetGetWorldRect(viewport);
 	int x = view.fX + 55, y = view.fY + HEIGHT / 2;
+	/* Restore the last dispatched position, not a later queued mouse move. */
+	PIXEL_CHECK(xuiInputPointerMove(c, x, y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerMoveEx(c, 7, XUI_POINTER_TYPE_PEN, x + 80, y + 2 * HEIGHT, 0) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(c) == XUI_OK && hovered(w, kind) == 2);
+	PIXEL_CHECK(xuiInputPointerCancelEx(c, 7, XUI_POINTER_TYPE_PEN) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerMove(c, x, y + HEIGHT, 0) == XUI_OK);
+	xui_event_t event;
+	PIXEL_CHECK(xuiPollEvent(c, &event) == 1 && event.iType == XUI_EVENT_POINTER_LEAVE);
+	PIXEL_CHECK(xuiDispatchEvent(c, &event) == XUI_OK && hovered(w, kind) == 0);
+	if (kind == TABLE) PIXEL_CHECK(log.calls == 3 && log.row == 0 && log.column == 0);
+	PIXEL_CHECK(xuiDispatchPendingEvents(c) == XUI_OK && hovered(w, kind) == 1);
+
+	/* Pointer identity includes the device type. Capture loss followed by
+	 * leave restores the touch once, even though the mouse also remains. */
+	PIXEL_CHECK(xuiInputPointerMoveEx(c, 7, XUI_POINTER_TYPE_TOUCH, x + 80, y + 2 * HEIGHT, 0) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerMoveEx(c, 7, XUI_POINTER_TYPE_PEN, x, y + 3 * HEIGHT, 0) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(c) == XUI_OK && hovered(w, kind) == 3);
+	PIXEL_CHECK(xuiSetPointerCaptureEx(c, 7, XUI_POINTER_TYPE_PEN, w) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerCancelEx(c, 7, XUI_POINTER_TYPE_PEN) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(c) == XUI_OK && hovered(w, kind) == 2);
+	if (kind == TABLE) PIXEL_CHECK(log.calls == 7 && log.row == 2 && log.column == 1);
+	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+	PIXEL_CHECK(xuiInputPointerLeave(c) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+	PIXEL_CHECK(hovered(w, kind) == 2 && !(xuiWidgetGetDirtyFlags(viewport) & XUI_WIDGET_DIRTY_CACHE));
+	PIXEL_CHECK(xuiInputPointerCancelEx(c, 7, XUI_POINTER_TYPE_TOUCH) == XUI_OK);
+	PIXEL_CHECK(xuiDispatchPendingEvents(c) == XUI_OK && hovered(w, kind) == -1);
+	if (kind == TABLE) PIXEL_CHECK(log.calls == 8 && log.row == -1 && log.column == -1);
+	log = (hover_log){0};
+
 	PIXEL_CHECK(xuiInputPointerMove(c, x, y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
 	PIXEL_CHECK(hovered(w, kind) == 0);
 	PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);

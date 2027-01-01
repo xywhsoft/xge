@@ -3,6 +3,22 @@
 
 #include "xui_internal.h"
 
+static inline int xuiCollectionInitEvents(xui_widget widget, xui_widget_event_proc handler, int skip)
+{
+	static const int events[] = {
+		XUI_EVENT_POINTER_MOVE, XUI_EVENT_POINTER_LEAVE, XUI_EVENT_POINTER_DOWN, XUI_EVENT_POINTER_UP,
+		XUI_EVENT_POINTER_DOUBLE_CLICK, XUI_EVENT_CONTEXT_MENU, XUI_EVENT_POINTER_WHEEL,
+		XUI_EVENT_POINTER_CAPTURE_LOST, XUI_EVENT_KEY_DOWN, XUI_EVENT_FOCUS, XUI_EVENT_BLUR,
+		XUI_EVENT_BOUNDS_CHANGED, XUI_EVENT_ENABLED_CHANGED, XUI_EVENT_VISIBLE_CHANGED
+	};
+	for ( size_t i = 0; i < sizeof(events) / sizeof(*events); ++i ) {
+		if ( events[i] == skip ) continue;
+		int result = xuiWidgetSetEventHandler(widget, events[i], handler, NULL);
+		if ( result != XUI_OK ) return result;
+	}
+	return XUI_OK;
+}
+
 /* ScrollFrame already sets up a clipped, absolute, non-focusable viewport.
  * The caller owns the part from creation through any control-specific setup. */
 static inline int xuiCollectionCreateFrame(xui_widget pOwner, xui_widget* ppFrame, xui_widget* ppViewport,
@@ -27,6 +43,23 @@ static inline int xuiCollectionCreateFrame(xui_widget pOwner, xui_widget* ppFram
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCachePolicy(*ppViewport, &tPolicy);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCacheRenderCallback(*ppViewport, onRender, pOwner);
 	return iRet;
+}
+
+/* A leave belongs to just one pointer. Restore the most recent position
+ * still over this viewport, except while the branch is being detached. */
+static inline const xui_pointer_state_t* xuiCollectionRemainingHover(xui_widget viewport, const xui_event_t* event)
+{
+	if ( !(xuiWidgetGetInputState(viewport) & XUI_WIDGET_STATE_HOVER) ||
+	     !xuiInternalWidgetFocusBranchEnabled(viewport, NULL) ) return NULL;
+	xui_context context = viewport->pContext;
+	const xui_pointer_state_t* latest = NULL;
+	for ( int i = 0; i < context->iPointerStateCount; ++i ) {
+		const xui_pointer_state_t* other = &context->arrPointerStates[i];
+		if ( other->pHoverWidget != viewport || !other->iHoverOrder ||
+		     (other->iPointerId == event->iPointerId && other->iPointerType == event->iPointerType) ) continue;
+		if ( !latest || other->iHoverOrder > latest->iHoverOrder ) latest = other;
+	}
+	return latest;
 }
 
 /* A scroll frame consumes the wheel before it bubbles to its owner. Use the

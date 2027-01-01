@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_LIST_VIEW
 #include "xui_fixed_rows.h"
+#include "xui_leaf.h"
 #include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
@@ -1150,9 +1151,13 @@ static int __xuiListViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
 		return __xuiListViewSetHover(pWidget, pData, xuiWidgetGetEffectiveEnabled(pWidget) ?
 			__xuiListViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1);
-	case XUI_EVENT_POINTER_LEAVE:
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		return __xuiListViewSetHover(pWidget, pData, -1);
+	case XUI_EVENT_POINTER_LEAVE: {
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
+		const xui_pointer_state_t* other = xuiCollectionRemainingHover(pData->pViewport, pEvent);
+		return __xuiListViewSetHover(pWidget, pData, other ?
+			__xuiListViewHitWorld(pWidget, pData, other->iHoverX, other->iHoverY) : -1);
+	}
 	case XUI_EVENT_POINTER_DOWN:
 		return __xuiListViewPointerDown(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_DOUBLE_CLICK:
@@ -1420,26 +1425,6 @@ static void __xuiListViewDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iPolicy = XUI_CACHE_POLICY_SELF;
 	pPolicy->iFlags = XUI_CACHE_CLEAR_ON_UPDATE;
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
-}
-
-static int __xuiListViewInitEvents(xui_widget pWidget)
-{
-	int iRet;
-
-	iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOUBLE_CLICK, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_CONTEXT_MENU, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_WHEEL, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_DOWN, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_FOCUS, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BOUNDS_CHANGED, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_ENABLED_CHANGED, __xuiListViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_VISIBLE_CHANGED, __xuiListViewEvent, NULL);
-	return iRet;
 }
 
 static uint64_t __xuiListViewAccessibleRowId(const xui_list_view_data_t* pData, int iRow)
@@ -1712,7 +1697,7 @@ static int __xuiListViewInit(xui_widget pWidget, void* pTypeData, const void* pC
 	}
 	if ( iRet == XUI_OK ) iRet = __xuiListViewCreateFrame(pWidget, pData, pDesc);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiListViewInitEvents(pWidget);
+	iRet = xuiCollectionInitEvents(pWidget, __xuiListViewEvent, XUI_EVENT_POINTER_UP);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetSetAccessibilityProvider(pWidget,
 		__xuiListViewAccessibleCount, __xuiListViewAccessibleGet,
@@ -1786,7 +1771,7 @@ static void __xuiListViewRegisterStyleProperties(xui_context pContext, xui_widge
 
 static XUI_NOINLINE xui_list_view_data_t* __xuiListViewGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "listview");
+	return xuiLeafNamedData(pWidget, __xuiListViewInit, "listview");
 }
 
 XUI_API xui_widget_type xuiListViewGetType(xui_context pContext)

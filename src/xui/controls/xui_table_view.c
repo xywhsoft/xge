@@ -2,6 +2,7 @@
 #if XUI_ENABLE_TABLE_VIEW
 #include "xui_collection_view.h"
 #include "xui_callback_hold_internal.h"
+#include "xui_leaf.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_table_view_paint.h"
 #if XUI_ENABLE_TREE_GRID
@@ -2581,15 +2582,16 @@ static int __xuiTableViewResizeAt(xui_widget pWidget, xui_table_view_data_t* pDa
 	return XUI_OK;
 }
 
+static int __xuiTableViewHoverAt(xui_widget pWidget, xui_table_view_data_t* pData, int x, int y)
+{
+	int row, column;
+	if ( __xuiTableViewHitCellWorld(pWidget, pData, x, y, &row, &column) < 0 ) return XUI_EVENT_DISPATCH_STOP;
+	return __xuiTableViewSetHover(pWidget, pData, row, column);
+}
+
 static int __xuiTableViewPointerMove(xui_widget pWidget, xui_table_view_data_t* pData, const xui_event_t* pEvent)
 {
-	int iRow;
-	int iColumn;
-	int iRet;
-
-	if ( (pEvent == NULL) || (pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE) ) {
-		return XUI_OK;
-	}
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
 	if ( __xuiTableViewHasActivePointer(pData) && !__xuiTableViewPointerMatches(pData, pEvent) ) return XUI_OK;
 	if ( (pData->iResizeColumn >= 0) &&
 	     (xuiGetPointerCaptureEx(xuiWidgetGetContext(pWidget), pEvent->iPointerId,
@@ -2598,15 +2600,10 @@ static int __xuiTableViewPointerMove(xui_widget pWidget, xui_table_view_data_t* 
 			__xuiTableViewCancelPointer(pWidget, pData, 1);
 			return XUI_EVENT_DISPATCH_STOP;
 		}
-		iRet = __xuiTableViewResizeAt(pWidget, pData, pData->iResizeColumn, pEvent->fX);
+		int iRet = __xuiTableViewResizeAt(pWidget, pData, pData->iResizeColumn, pEvent->fX);
 		return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
-	iRet = __xuiTableViewHitCellWorld(pWidget, pData, pEvent->fX, pEvent->fY, &iRow, &iColumn);
-	if ( iRet < 0 ) return XUI_EVENT_DISPATCH_STOP;
-	if ( iRet ) {
-		return __xuiTableViewSetHover(pWidget, pData, iRow, iColumn);
-	}
-	return __xuiTableViewSetHover(pWidget, pData, -1, -1);
+	return __xuiTableViewHoverAt(pWidget, pData, pEvent->fX, pEvent->fY);
 }
 
 static int __xuiTableViewPointerDown(xui_widget pWidget, xui_table_view_data_t* pData, const xui_event_t* pEvent)
@@ -3017,12 +3014,16 @@ static int __xuiTableViewEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		/* fall through */
 	case XUI_EVENT_POINTER_MOVE:
 		return __xuiTableViewPointerMove(pWidget, pData, pEvent);
-	case XUI_EVENT_POINTER_LEAVE:
-		if ( pData->iResizeColumn < 0 ) return __xuiTableViewSetHover(pWidget, pData, -1, -1);
-		return XUI_OK;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
 		if ( __xuiTableViewPointerMatches(pData, pEvent) ) __xuiTableViewCancelPointer(pWidget, pData, 0);
-		return __xuiTableViewSetHover(pWidget, pData, -1, -1);
+		/* fall through */
+	case XUI_EVENT_POINTER_LEAVE: {
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
+		if ( pData->iResizeColumn >= 0 ) return XUI_OK;
+		const xui_pointer_state_t* other = xuiCollectionRemainingHover(pData->pViewport, pEvent);
+		return other ? __xuiTableViewHoverAt(pWidget, pData, other->iHoverX, other->iHoverY) :
+			__xuiTableViewSetHover(pWidget, pData, -1, -1);
+	}
 	case XUI_EVENT_POINTER_DOWN:
 		return __xuiTableViewPointerDown(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_UP:
@@ -4035,26 +4036,6 @@ static void __xuiTableViewDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
 }
 
-static int __xuiTableViewInitEvents(xui_widget pWidget)
-{
-	int iRet;
-
-	iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_UP, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_CONTEXT_MENU, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_WHEEL, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_DOWN, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_FOCUS, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BOUNDS_CHANGED, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_ENABLED_CHANGED, __xuiTableViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_VISIBLE_CHANGED, __xuiTableViewEvent, NULL);
-	return iRet;
-}
-
 static int __xuiTableViewCreateFrame(xui_widget pWidget, xui_table_view_data_t* pData, const xui_table_view_desc_t* pDesc)
 {
 	xui_scroll_frame_desc_t tFrameDesc;
@@ -4113,7 +4094,7 @@ static int __xuiTableViewInit(xui_widget pWidget, void* pTypeData, const void* p
 		(xui_thickness_t){0.0f, 0.0f, 0.0f, 0.0f});
 	if ( iRet == XUI_OK ) iRet = __xuiTableViewCreateFrame(pWidget, pData, pDesc);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTableViewInitEvents(pWidget);
+	iRet = xuiCollectionInitEvents(pWidget, __xuiTableViewEvent, XUI_EVENT_POINTER_DOUBLE_CLICK);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetSetAccessibilityProvider(pWidget,
 		__xuiTableViewAccessibleCount, __xuiTableViewAccessibleGet,
@@ -4213,7 +4194,7 @@ static void __xuiTableViewRegisterStyleProperties(xui_context pContext, xui_widg
 
 static XUI_NOINLINE xui_table_view_data_t* __xuiTableViewGetData(xui_widget pWidget)
 {
-	xui_table_view_data_t* data = xuiInternalWidgetDataAs(pWidget, "tableview");
+	xui_table_view_data_t* data = xuiLeafNamedData(pWidget, __xuiTableViewInit, "tableview");
 	return data && !xuiInternalContextDestroyPending(pWidget->pContext) ? data : NULL;
 }
 

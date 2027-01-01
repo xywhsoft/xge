@@ -2456,6 +2456,17 @@ static int __xuiInputDispatchEventWithFlags(xui_context pContext, const xui_even
 			return XUI_ERROR_OUT_OF_MEMORY;
 		}
 		__xuiInputPointerStateLoad(pContext, pPointerState);
+		/* Raw positions may already include later queued moves. Remember only
+		 * positions dispatched over the current hover target. */
+		if ( tEvent.iType == XUI_EVENT_POINTER_LEAVE ) pPointerState->iHoverOrder = 0;
+		else if ( (tEvent.iType == XUI_EVENT_POINTER_MOVE || tEvent.iType == XUI_EVENT_POINTER_DOWN ||
+		           tEvent.iType == XUI_EVENT_POINTER_WHEEL) &&
+		          (pPointerState->pHoverWidget == pTarget ||
+		           (tEvent.pRelated && pPointerState->pHoverWidget == tEvent.pRelated)) ) {
+			pPointerState->iHoverX = tEvent.fX;
+			pPointerState->iHoverY = tEvent.fY;
+			pPointerState->iHoverOrder = ++pContext->iHoverOrder;
+		}
 	}
 	/* Freeze the route before any callback. Common paths fit in one walk. */
 	int capacity = (int)(sizeof(arrInlinePath) / sizeof(arrInlinePath[0]));

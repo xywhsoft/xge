@@ -420,6 +420,8 @@ typedef struct xui_pointer_press_state_t {
 } xui_pointer_press_state_t;
 
 struct xui_pointer_state_t {
+	uint64_t iHoverOrder;
+	int iHoverX, iHoverY;
 	uint64_t iPointerId;
 	int iPointerType;
 	uint32_t iPointerButtons;
@@ -560,6 +562,7 @@ struct xui_context_t {
 	int bContextPressMoved;
 	int bContextPressFired;
 	int bDragActive;
+	uint64_t iHoverOrder;
 	xui_pointer_state_t* pInputPointerState;
 	const xui_event_t* pInputDispatchEvent;
 	xui_data_object pTransferData;

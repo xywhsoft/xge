@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_TREE_VIEW
 #include "xui_fixed_rows.h"
+#include "xui_leaf.h"
 #if defined(_WIN32)
 #include "xui_native_accessibility_internal.h"
 #endif
@@ -1773,13 +1774,15 @@ static int __xuiTreeViewEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
 		return __xuiTreeViewSetHover(pWidget, pData, xuiWidgetGetEffectiveEnabled(pWidget) ?
 			__xuiTreeViewHitWorld(pWidget, pData, pEvent->fX, pEvent->fY) : -1);
-	case XUI_EVENT_POINTER_LEAVE:
-		return __xuiTreeViewSetHover(pWidget, pData, -1);
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( __xuiTreeViewPointerMatches(pData, pEvent) ) {
-			__xuiTreeViewCancelPointer(pWidget, pData, 0);
-		}
-		return __xuiTreeViewSetHover(pWidget, pData, -1);
+		if ( __xuiTreeViewPointerMatches(pData, pEvent) ) __xuiTreeViewCancelPointer(pWidget, pData, 0);
+		/* fall through */
+	case XUI_EVENT_POINTER_LEAVE: {
+		if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
+		const xui_pointer_state_t* other = xuiCollectionRemainingHover(pData->pViewport, pEvent);
+		return __xuiTreeViewSetHover(pWidget, pData, other ?
+			__xuiTreeViewHitWorld(pWidget, pData, other->iHoverX, other->iHoverY) : -1);
+	}
 	case XUI_EVENT_POINTER_DOWN:
 		return __xuiTreeViewPointerDown(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_UP:
@@ -2182,27 +2185,6 @@ static void __xuiTreeViewDefaultCachePolicy(xui_cache_policy_t* pPolicy)
 	pPolicy->iPolicy = XUI_CACHE_POLICY_SELF;
 	pPolicy->iFlags = XUI_CACHE_CLEAR_ON_UPDATE;
 	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
-}
-
-static int __xuiTreeViewInitEvents(xui_widget pWidget)
-{
-	int iRet;
-
-	iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_MOVE, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_LEAVE, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOWN, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_UP, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_DOUBLE_CLICK, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_CONTEXT_MENU, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_WHEEL, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_POINTER_CAPTURE_LOST, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_KEY_DOWN, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_FOCUS, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BLUR, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_BOUNDS_CHANGED, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_ENABLED_CHANGED, __xuiTreeViewEvent, NULL);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pWidget, XUI_EVENT_VISIBLE_CHANGED, __xuiTreeViewEvent, NULL);
-	return iRet;
 }
 
 enum {
@@ -2614,7 +2596,7 @@ static int __xuiTreeViewInit(xui_widget pWidget, void* pTypeData, const void* pC
 	}
 	if ( iRet == XUI_OK ) iRet = __xuiTreeViewCreateFrame(pWidget, pData, pDesc);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiTreeViewInitEvents(pWidget);
+	iRet = xuiCollectionInitEvents(pWidget, __xuiTreeViewEvent, XUI_EVENT_NONE);
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiWidgetSetAccessibilityProvider(pWidget,
 		__xuiTreeViewAccessibleCount, __xuiTreeViewAccessibleGet,
@@ -2729,7 +2711,7 @@ static void __xuiTreeViewRegisterStyleProperties(xui_context pContext, xui_widge
 
 static XUI_NOINLINE xui_tree_view_data_t* __xuiTreeViewGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "treeview");
+	return xuiLeafNamedData(pWidget, __xuiTreeViewInit, "treeview");
 }
 
 XUI_API xui_widget_type xuiTreeViewGetType(xui_context pContext)
