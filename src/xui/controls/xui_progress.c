@@ -1264,113 +1264,51 @@ XUI_API const char* xuiProgressGetDisplayText(xui_widget pWidget)
 
 XUI_API int xuiProgressSetFont(xui_widget pWidget, xui_font pFont)
 {
-	xui_progress_data_t* pData;
-	int iRet;
-
-	pData = __xuiProgressGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-    xui_font_slot_update_t fontUpdate={0};
-    int fontStatus=xuiInternalFontSlotPrepare(pWidget->pContext,&pData->pFont,pFont,pWidget->bTypeInitialized!=0,false,&fontUpdate);
-    if(fontStatus!=XUI_OK)return fontStatus;
-    fontUpdate.widget=pWidget;
-	if ( pData->pFont == pFont ) {
-		return xuiInternalFontSlotEnd(&fontUpdate,true,XUI_OK);
-	}
-	iRet = xuiLeafDirty(pWidget);
-	if ( iRet != XUI_OK ) return xuiInternalFontSlotEnd(&fontUpdate,true,iRet);
-	fontStatus=xuiInternalFontSlotPublish(&fontUpdate);
-    if(fontStatus!=XUI_OK)return xuiInternalFontSlotEnd(&fontUpdate,true,fontStatus);
-	return xuiInternalFontSlotEnd(&fontUpdate,true,XUI_OK);
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return xuiLeafSetFont(pWidget, pData ? &pData->pFont : NULL, pFont);
 }
 
 XUI_API xui_font xuiProgressGetFont(xui_widget pWidget)
 {
-	xui_progress_data_t* pData;
-
-	pData = __xuiProgressGetData(pWidget);
-	if ( pData == NULL ) return NULL;
-	return pData->pFont != NULL ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	if ( !pData ) return NULL;
+	return pData->pFont ? pData->pFont : xuiGetDefaultFont(pWidget->pContext);
 }
 
 XUI_API int xuiProgressSetTextColor(xui_widget pWidget, uint32_t iColor)
 {
-	xui_progress_data_t* pData;
-	int iRet;
-
-	pData = __xuiProgressGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->iTextColor == iColor ) {
-		return XUI_OK;
-	}
-	iRet = xuiLeafDirty(pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->iTextColor = iColor;
-	return XUI_OK;
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return xuiLeafSetU32(pWidget, pData ? &pData->iTextColor : NULL, iColor);
 }
 
 XUI_API uint32_t xuiProgressGetTextColor(xui_widget pWidget)
 {
-	xui_progress_data_t* pData;
-
-	pData = __xuiProgressGetData(pWidget);
-	return (pData != NULL) ? pData->iTextColor : 0;
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return pData ? pData->iTextColor : 0;
 }
 
 XUI_API int xuiProgressSetFillTextColor(xui_widget pWidget, uint32_t iColor)
 {
-	xui_progress_data_t* pData;
-	int iRet;
-
-	pData = __xuiProgressGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->iFillTextColor == iColor ) {
-		return XUI_OK;
-	}
-	iRet = xuiLeafDirty(pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->iFillTextColor = iColor;
-	return XUI_OK;
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return xuiLeafSetU32(pWidget, pData ? &pData->iFillTextColor : NULL, iColor);
 }
 
 XUI_API uint32_t xuiProgressGetFillTextColor(xui_widget pWidget)
 {
-	xui_progress_data_t* pData;
-
-	pData = __xuiProgressGetData(pWidget);
-	return (pData != NULL) ? pData->iFillTextColor : 0;
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return pData ? pData->iFillTextColor : 0;
 }
 
 XUI_API int xuiProgressSetTextFlags(xui_widget pWidget, uint32_t iTextFlags)
 {
-	xui_progress_data_t* pData;
-	int iRet;
-
-	pData = __xuiProgressGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	iTextFlags |= XUI_TEXT_CLIP;
-	if ( pData->iTextFlags == iTextFlags ) {
-		return XUI_OK;
-	}
-	iRet = xuiLeafDirty(pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->iTextFlags = iTextFlags;
-	return XUI_OK;
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return xuiLeafSetU32(pWidget, pData ? &pData->iTextFlags : NULL, iTextFlags | XUI_TEXT_CLIP);
 }
 
 XUI_API uint32_t xuiProgressGetTextFlags(xui_widget pWidget)
 {
-	xui_progress_data_t* pData;
-
-	pData = __xuiProgressGetData(pWidget);
-	return (pData != NULL) ? pData->iTextFlags : 0;
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return pData ? pData->iTextFlags : 0;
 }
 
 XUI_API int xuiProgressSetTrackRadius(xui_widget pWidget, float fRadius)
@@ -1597,23 +1535,9 @@ XUI_API int xuiProgressGetFillPatch(xui_widget pWidget, xui_nine_patch_t* pPatch
 
 XUI_API int xuiProgressSetFillPatchMode(xui_widget pWidget, int iMode)
 {
-	xui_progress_data_t* pData;
-	int iRet;
-
-	if ( !__xuiProgressPatchModeValid(iMode) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	pData = __xuiProgressGetData(pWidget);
-	if ( pData == NULL ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->iFillPatchMode == iMode ) {
-		return XUI_OK;
-	}
-	iRet = xuiLeafDirty(pWidget);
-	if ( iRet != XUI_OK ) return iRet;
-	pData->iFillPatchMode = iMode;
-	return XUI_OK;
+	if ( !__xuiProgressPatchModeValid(iMode) ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_progress_data_t* pData = __xuiProgressGetData(pWidget);
+	return xuiLeafSetInt(pWidget, pData ? &pData->iFillPatchMode : NULL, iMode);
 }
 
 XUI_API int xuiProgressGetFillPatchMode(xui_widget pWidget)

@@ -44,15 +44,43 @@ static inline void* xuiLeafNamedData(xui_widget widget, xui_widget_type_init_pro
 
 static inline void* xuiLeafData(xui_widget widget, xui_widget_type_init_proc init)
 {
-	if (!xuiInternalWidgetIsValid(widget)) return NULL;
+	/* GetType already rejects invalid and pending-destroy widgets. */
 	xui_widget_type type = xuiWidgetGetType(widget);
 	while (type && !type->onInit) type = type->pParent;
-	return type && type->onInit == init ? xuiWidgetGetTypeData(widget) : NULL;
+	return type && type->onInit == init ? widget->pTypeData : NULL;
 }
 
 static inline int xuiLeafDirty(xui_widget widget)
 {
 	return xuiWidgetInvalidate(widget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+}
+
+/* Paint-only properties publish the new value after invalidation succeeds. */
+static inline int xuiLeafSetInt(xui_widget w, int* slot, int value)
+{
+	if (!slot) return XUI_ERROR_INVALID_ARGUMENT;
+	if (*slot == value) return XUI_OK;
+	int rc = xuiLeafDirty(w);
+	if (rc == XUI_OK) *slot = value;
+	return rc;
+}
+
+static inline int xuiLeafSetFloat(xui_widget w, float* slot, float value)
+{
+	if (!slot || !isfinite(value)) return XUI_ERROR_INVALID_ARGUMENT;
+	if (*slot == value) return XUI_OK;
+	int rc = xuiLeafDirty(w);
+	if (rc == XUI_OK) *slot = value;
+	return rc;
+}
+
+static inline int xuiLeafSetU32(xui_widget w, uint32_t* slot, uint32_t value)
+{
+	if (!slot) return XUI_ERROR_INVALID_ARGUMENT;
+	if (*slot == value) return XUI_OK;
+	int rc = xuiLeafDirty(w);
+	if (rc == XUI_OK) *slot = value;
+	return rc;
 }
 
 static inline bool xuiLeafHasAncestorPainter(xui_widget pWidget)

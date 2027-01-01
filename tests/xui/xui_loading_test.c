@@ -20,6 +20,10 @@ int main(void)
 	CHECK(xuiLoadingSetThickness(w, -1) == XUI_ERROR_INVALID_ARGUMENT);
 	CHECK(xuiLoadingSetMode(w, 3) == XUI_ERROR_INVALID_ARGUMENT);
 	draw(0);
+	CHECK(xuiLoadingSetRunning(NULL, 1) == XUI_ERROR_INVALID_ARGUMENT);
+	CHECK(xuiLoadingSetRunning(root, 1) == XUI_ERROR_INVALID_ARGUMENT);
+	CHECK(xuiLoadingSetPeriod(w, INFINITY) == XUI_ERROR_INVALID_ARGUMENT && xuiLoadingGetPeriod(w) == 1);
+	OK(xuiLoadingSetThickness(w, xuiLoadingGetThickness(w)));
 	CHECK(!changed(0.2f));
 	OK(xuiLoadingSetRunning(w, 1));
 	CHECK(!changed(0.01f));

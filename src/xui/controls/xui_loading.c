@@ -162,11 +162,7 @@ XUI_API uint32_t xuiLoadingGetFillColor(xui_widget w)
 XUI_API int xuiLoadingSetRunning(xui_widget widget, int value)
 {
 	loading_data_t* d = getData(widget);
-	if (!d) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->running == !!value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->running = !!value;
-	return rc;
+	return xuiLeafSetInt(widget, d ? &d->running : NULL, !!value);
 }
 
 XUI_API int xuiLoadingGetRunning(xui_widget widget)
@@ -195,11 +191,7 @@ XUI_API int xuiLoadingGetMode(xui_widget widget)
 XUI_API int xuiLoadingSetPeriod(xui_widget widget, float value)
 {
 	loading_data_t* d = getData(widget);
-	if (!d || !(isfinite(value) && value > 0)) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->period == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->period = value;
-	return rc;
+	return xuiLeafSetFloat(widget, d && value > 0 ? &d->period : NULL, value);
 }
 
 XUI_API float xuiLoadingGetPeriod(xui_widget widget)
@@ -211,11 +203,7 @@ XUI_API float xuiLoadingGetPeriod(xui_widget widget)
 XUI_API int xuiLoadingSetThickness(xui_widget widget, float value)
 {
 	loading_data_t* d = getData(widget);
-	if (!d || !(isfinite(value) && value > 0)) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->width == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->width = value;
-	return rc;
+	return xuiLeafSetFloat(widget, d && value > 0 ? &d->width : NULL, value);
 }
 
 XUI_API float xuiLoadingGetThickness(xui_widget widget)
