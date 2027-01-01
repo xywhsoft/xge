@@ -88,6 +88,17 @@ static int __xuiVirtualJoystickCountRender(
 		pWidget, pDraw, iState, g_xuiVirtualJoystickOriginalRenderUser);
 }
 
+static float g_xuiParentValue;
+static int __xuiVirtualJoystickParentRender(xui_widget pWidget, xui_draw_context pDraw,
+	uint32_t iState, void* pUser)
+{
+	(void)pWidget;
+	(void)pDraw;
+	(void)iState;
+	g_xuiParentValue = xuiVirtualJoystickGetX((xui_widget)pUser);
+	return XUI_OK;
+}
+
 static int __xuiVirtualJoystickRender(xui_context pContext, xui_surface pTarget)
 {
 	xui_rect_i_t tFullRect;
@@ -693,6 +704,19 @@ int main(int argc, char** argv)
 		XUI_TEST_EXPECT(xuiWidgetSetInlineStyle(pJoystick, NULL, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
 			xuiVirtualJoystickGetX(pJoystick) == 0.2802f && iChanged == 2,
 			"clearing the style restores the latest raw sample, including filtered motion");
+	}
+	{
+		xui_cache_policy_t tSaved = xuiWidgetGetCachePolicy(pRoot);
+		xui_cache_policy_t tPolicy = {.iSize = sizeof(tPolicy), .iPolicy = XUI_CACHE_POLICY_SUBTREE};
+		XUI_TEST_CHECK(xuiWidgetSetCacheRenderCallback(pRoot, __xuiVirtualJoystickParentRender, pJoystick) == XUI_OK &&
+			xuiWidgetSetCachePolicy(pRoot, &tPolicy) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+			g_xuiParentValue == 0.2802f, "parent reads the initial vector");
+		xuiClearDamage(pContext);
+		XUI_TEST_EXPECT(xuiVirtualJoystickSetChannel(pJoystick, XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT, 1, 0.279f, 0) == XUI_OK &&
+			xuiHasDamage(pContext) && xuiRenderPrepare(pContext) == XUI_OK && g_xuiParentValue == 0.279f,
+			"ancestor subtree painter observes changes within a pixel");
+		XUI_TEST_CHECK(xuiWidgetSetCacheRenderCallback(pRoot, NULL, NULL) == XUI_OK &&
+			xuiWidgetSetCachePolicy(pRoot, &tSaved) == XUI_OK, "restore root painter");
 	}
 	iRet = xuiWidgetSetCacheRenderCallback(pJoystick, __xuiVirtualJoystickCountRender, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK, "install cache renderer probe");

@@ -1,6 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_VIRTUAL_JOYSTICK
-#include "xui_internal.h"
+#include "xui_leaf.h"
 
 #include <limits.h>
 #include <math.h>
@@ -163,9 +163,11 @@ static int __xuiVirtualJoystickRectValid(xui_rect_t tRect)
 	return (tRect.fW > 0.0f) && (tRect.fH > 0.0f);
 }
 
+static int __xuiVirtualJoystickInit(xui_widget, void*, const void*, void*);
+
 static XUI_NOINLINE xui_virtual_joystick_data_t* __xuiVirtualJoystickGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "virtual_joystick");
+	return xuiLeafNamedData(pWidget, __xuiVirtualJoystickInit, "virtual_joystick");
 }
 
 static int __xuiVirtualJoystickWidgetAlive(xui_widget pWidget, xui_virtual_joystick_data_t* pData)
@@ -330,7 +332,8 @@ static int __xuiVirtualJoystickNeedsPaint(xui_widget pWidget,
 	if ( pWidget->onCacheRender != __xuiVirtualJoystickCacheRender ||
 	     pData->tState.bActive != pState->bActive || pData->tKnobRect.fW <= 0 ) return 1;
 	return __xuiVirtualJoystickKnobOffset(pState->fX, iSpan) != pData->tKnobRect.fX - pData->tBaseRect.fX ||
-	       __xuiVirtualJoystickKnobOffset(pState->fY, iSpan) != pData->tKnobRect.fY - pData->tBaseRect.fY;
+	       __xuiVirtualJoystickKnobOffset(pState->fY, iSpan) != pData->tKnobRect.fY - pData->tBaseRect.fY ||
+	       xuiLeafHasAncestorPainter(pWidget);
 }
 
 static int __xuiVirtualJoystickSetStateInternal(
