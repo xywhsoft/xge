@@ -1,5 +1,6 @@
 #include "xui_config.h"
 #if XUI_ENABLE_PAGE
+#include "xui_collection_view.h"
 #include "xui_leaf.h"
 #include "xui_pointer_press_internal.h"
 
@@ -189,9 +190,11 @@ static void __xuiPageDefaultMetrics(xui_page_metrics_t* pMetrics)
 	if ( pMetrics->fEllipsisWidth <= 0 ) pMetrics->fEllipsisWidth = 32;
 }
 
+static int __xuiPageInit(xui_widget pWidget, void* pTypeData, const void* pCreateData, void* pUser);
+
 static XUI_NOINLINE xui_page_data_t* __xuiPageGetData(xui_widget pWidget)
 {
-	return xuiInternalWidgetDataAs(pWidget, "page");
+	return xuiLeafNamedData(pWidget, __xuiPageInit, "page");
 }
 
 static int __xuiPageWidgetAlive(xui_widget pWidget, xui_page_data_t* pData)
@@ -268,16 +271,6 @@ static int __xuiPageUpdateState(xui_widget pWidget, xui_page_data_t* pData)
 	return iRet == XUI_OK ? xuiLeafDirty(pWidget) : iRet;
 }
 
-static int __xuiPageRectContains(xui_rect_t tRect, float fX, float fY)
-{
-	return (tRect.fW > 0.0f) &&
-	       (tRect.fH > 0.0f) &&
-	       (fX >= tRect.fX) &&
-	       (fY >= tRect.fY) &&
-	       (fX < (tRect.fX + tRect.fW)) &&
-	       (fY < (tRect.fY + tRect.fH));
-}
-
 static xui_rect_t __xuiPageContentClip(xui_widget pWidget, xui_rect_t tWorld, xui_rect_t tClip)
 {
 	xui_rect_t tContent = xuiWidgetGetContentRect(pWidget);
@@ -346,11 +339,15 @@ static void __xuiPageRefreshItems(xui_widget pWidget, xui_page_data_t* pData)
 		__xuiPageNextPage(pData), pData->tLabels.sNext, iCurrent < iCount);
 }
 
-static int __xuiPageHitTest(xui_widget pWidget, xui_page_data_t* pData, float fLocalX, float fLocalY)
+static int __xuiPageHitTest(xui_widget pWidget, xui_page_data_t* pData, int x, int y)
 {
+	xui_rect_t world = xuiWidgetGetWorldRect(pWidget);
+	xui_rect_t clip = __xuiPageContentClip(pWidget, world, xuiInternalWidgetVisibleWorldRect(pWidget, world));
+	if ( !xuiCollectionContains(clip, x, y) ) return -1;
 	__xuiPageRefreshItems(pWidget, pData);
-	for ( int i = 0; i < pData->iItemCount; i++ ) {
-		if ( __xuiPageRectContains(pData->arrItems[i].tRect, fLocalX, fLocalY) ) return i;
+	for ( int i = 0; i < pData->iItemCount; ++i ) {
+		const xui_page_item_t* item = &pData->arrItems[i];
+		if ( item->bEnabled && xuiCollectionContains(item->tRect, x - world.fX, y - world.fY) ) return i;
 	}
 	return -1;
 }
@@ -448,49 +445,21 @@ static uint32_t __xuiPageItemTextColor(const xui_page_data_t* pData,
 	return pItem->bEnabled ? pStyle->iTextColor : pStyle->iDisabledTextColor;
 }
 
-static int __xuiPagePointerInside(xui_widget pWidget, const xui_event_t* pEvent, float* pLocalX, float* pLocalY)
-{
-	xui_rect_t tWorld;
-	xui_rect_t tClip;
-
-	if ( (pWidget == NULL) || (pEvent == NULL) ) return 0;
-	tWorld = xuiWidgetGetWorldRect(pWidget);
-	tClip = __xuiPageContentClip(pWidget, tWorld, xuiInternalWidgetVisibleWorldRect(pWidget, tWorld));
-	*pLocalX = pEvent->fX - tWorld.fX;
-	*pLocalY = pEvent->fY - tWorld.fY;
-	return __xuiPageRectContains(tClip, pEvent->fX, pEvent->fY);
-}
-
 static int __xuiPageCancelCapture(xui_widget pWidget, xui_page_data_t* pData);
 
 static int __xuiPagePointerMove(xui_widget pWidget, xui_page_data_t* pData, const xui_event_t* pEvent)
 {
-	float fLocalX;
-	float fLocalY;
-	int bInside;
-	int iHit;
-	int iHover;
-	int iActive;
-
 	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ||
 	     !xuiWidgetGetEffectiveVisible(pWidget) ) {
 		return __xuiPageClearInteraction(pWidget, pData, 1, 0);
 	}
 
-	if ( pData->tPointerOwner.bActive &&
-	     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-		return XUI_OK;
+	if ( pData->tPointerOwner.bActive ) {
+		if ( !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return XUI_OK;
+		if ( xuiInternalPointerMissedMouseRelease(pEvent) ) return __xuiPageCancelCapture(pWidget, pData);
 	}
-	if ( pData->tPointerOwner.bActive &&
-	     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
-		return __xuiPageCancelCapture(pWidget, pData);
-	}
-
-	bInside = __xuiPagePointerInside(pWidget, pEvent, &fLocalX, &fLocalY);
-	iHit = bInside ? __xuiPageHitTest(pWidget, pData, fLocalX, fLocalY) : -1;
-	iHover = (iHit >= 0 && pData->arrItems[iHit].bEnabled) ? iHit : -1;
-	iActive = __xuiPagePressedMatches(pData, iHit) &&
-		pData->arrItems[iHit].bEnabled ? iHit : -1;
+	int iHover = __xuiPageHitTest(pWidget, pData, pEvent->fX, pEvent->fY);
+	int iActive = __xuiPagePressedMatches(pData, iHover) ? iHover : -1;
 	if ( pData->iHover == iHover && pData->iActive == iActive ) return XUI_OK;
 	pData->iHover = iHover;
 	pData->iActive = iActive;
@@ -500,8 +469,6 @@ static int __xuiPagePointerMove(xui_widget pWidget, xui_page_data_t* pData, cons
 static int __xuiPagePointerDown(xui_widget pWidget, xui_page_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
-	float fLocalX;
-	float fLocalY;
 	int iHit;
 	int iRet;
 
@@ -510,10 +477,9 @@ static int __xuiPagePointerDown(xui_widget pWidget, xui_page_data_t* pData, cons
 		return xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ?
 			XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	}
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ||
-	     !__xuiPagePointerInside(pWidget, pEvent, &fLocalX, &fLocalY) ) return XUI_OK;
-	iHit = __xuiPageHitTest(pWidget, pData, fLocalX, fLocalY);
-	if ( (iHit < 0) || (pData->arrItems[iHit].bEnabled == 0) ) return XUI_OK;
+	if ( !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_OK;
+	iHit = __xuiPageHitTest(pWidget, pData, pEvent->fX, pEvent->fY);
+	if ( iHit < 0 ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pWidget);
 	iRet = xuiSetFocusWidget(pContext, pWidget);
 	if ( iRet != XUI_OK || !__xuiPageWidgetAlive(pWidget, pData) ) return iRet;
@@ -537,8 +503,6 @@ static int __xuiPagePointerDown(xui_widget pWidget, xui_page_data_t* pData, cons
 static int __xuiPagePointerUp(xui_widget pWidget, xui_page_data_t* pData, const xui_event_t* pEvent)
 {
 	xui_context pContext;
-	float fLocalX;
-	float fLocalY;
 	int iHit = -1;
 	int iPressedType;
 	int iPressedPage;
@@ -565,10 +529,9 @@ static int __xuiPagePointerUp(xui_widget pWidget, xui_page_data_t* pData, const 
 	if ( !__xuiPageWidgetAlive(pWidget, pData) ) return iReleaseRet;
 	if ( iReleaseRet == XUI_OK && pData->iPressRevision == iRevision &&
 	     xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == NULL &&
-	     xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) &&
-	     __xuiPagePointerInside(pWidget, pEvent, &fLocalX, &fLocalY) ) {
-		iHit = __xuiPageHitTest(pWidget, pData, fLocalX, fLocalY);
-		if ( iHit >= 0 && pData->arrItems[iHit].bEnabled ) {
+	     xuiWidgetGetEffectiveEnabled(pWidget) && xuiWidgetGetEffectiveVisible(pWidget) ) {
+		iHit = __xuiPageHitTest(pWidget, pData, pEvent->fX, pEvent->fY);
+		if ( iHit >= 0 ) {
 			pData->iHover = iHit;
 			bActivate = pData->arrItems[iHit].iType == iPressedType &&
 				pData->arrItems[iHit].iPage == iPressedPage;
@@ -645,12 +608,14 @@ static int __xuiPageEvent(xui_widget pWidget, const xui_event_t* pEvent, void* p
 	case XUI_EVENT_POINTER_ENTER:
 	case XUI_EVENT_POINTER_MOVE:
 		return __xuiPagePointerMove(pWidget, pData, pEvent);
-	case XUI_EVENT_POINTER_LEAVE:
-		if ( pData->iActive < 0 && pData->iHover >= 0 ) {
-			pData->iHover = -1;
-			return __xuiPageUpdateState(pWidget, pData);
-		}
-		break;
+	case XUI_EVENT_POINTER_LEAVE: {
+		if ( pData->tPointerOwner.bActive ) return XUI_OK;
+		const xui_pointer_state_t* other = xuiCollectionRemainingHover(pWidget, pEvent);
+		int hover = other ? __xuiPageHitTest(pWidget, pData, other->iHoverX, other->iHoverY) : -1;
+		if ( hover == pData->iHover ) return XUI_OK;
+		pData->iHover = hover;
+		return __xuiPageUpdateState(pWidget, pData);
+	}
 	case XUI_EVENT_POINTER_DOWN:
 		return __xuiPagePointerDown(pWidget, pData, pEvent);
 	case XUI_EVENT_POINTER_UP:

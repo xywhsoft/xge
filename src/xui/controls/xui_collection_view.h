@@ -3,6 +3,17 @@
 
 #include "xui_internal.h"
 
+static inline int xuiCollectionBindEvents(xui_widget widget, xui_widget_event_proc handler, const int* events,
+	size_t count, int skip)
+{
+	for ( size_t i = 0; i < count; ++i ) {
+		if ( events[i] == skip ) continue;
+		int result = xuiWidgetSetEventHandler(widget, events[i], handler, NULL);
+		if ( result != XUI_OK ) return result;
+	}
+	return XUI_OK;
+}
+
 static inline int xuiCollectionInitEvents(xui_widget widget, xui_widget_event_proc handler, int skip)
 {
 	static const int events[] = {
@@ -11,12 +22,18 @@ static inline int xuiCollectionInitEvents(xui_widget widget, xui_widget_event_pr
 		XUI_EVENT_POINTER_CAPTURE_LOST, XUI_EVENT_KEY_DOWN, XUI_EVENT_FOCUS, XUI_EVENT_BLUR,
 		XUI_EVENT_BOUNDS_CHANGED, XUI_EVENT_ENABLED_CHANGED, XUI_EVENT_VISIBLE_CHANGED
 	};
-	for ( size_t i = 0; i < sizeof(events) / sizeof(*events); ++i ) {
-		if ( events[i] == skip ) continue;
-		int result = xuiWidgetSetEventHandler(widget, events[i], handler, NULL);
-		if ( result != XUI_OK ) return result;
-	}
-	return XUI_OK;
+	return xuiCollectionBindEvents(widget, handler, events, sizeof(events) / sizeof(*events), skip);
+}
+
+static inline int xuiCollectionInitBarEvents(xui_widget widget, xui_widget_event_proc handler, bool bounds)
+{
+	static const int events[] = {
+		XUI_EVENT_POINTER_MOVE, XUI_EVENT_POINTER_LEAVE, XUI_EVENT_POINTER_DOWN, XUI_EVENT_POINTER_UP,
+		XUI_EVENT_POINTER_CAPTURE_LOST, XUI_EVENT_KEY_DOWN, XUI_EVENT_FOCUS, XUI_EVENT_BLUR,
+		XUI_EVENT_ENABLED_CHANGED, XUI_EVENT_VISIBLE_CHANGED, XUI_EVENT_BOUNDS_CHANGED, XUI_EVENT_CONTEXT_MENU
+	};
+	return xuiCollectionBindEvents(widget, handler, events, sizeof(events) / sizeof(*events),
+		bounds ? XUI_EVENT_NONE : XUI_EVENT_BOUNDS_CHANGED);
 }
 
 /* ScrollFrame already sets up a clipped, absolute, non-focusable viewport.
@@ -88,6 +105,21 @@ static inline xui_rect_t xuiCollectionViewport(xui_widget pFrame, xui_rect_t tVi
 	tViewport.fX += tFrame.fX;
 	tViewport.fY += tFrame.fY;
 	return tViewport;
+}
+
+/* Include the two-pixel border around a highlighted item, within the widget. */
+static inline int xuiCollectionInvalidateItem(xui_widget widget, xui_rect_t rect)
+{
+	if ( !widget ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( rect.fW <= 0 || rect.fH <= 0 ) return XUI_OK;
+	xui_rect_t bounds = xuiWidgetGetRect(widget);
+	int left = rect.fX > 2 ? rect.fX - 2 : 0, top = rect.fY > 2 ? rect.fY - 2 : 0;
+	int64_t right = (int64_t)rect.fX + rect.fW + 2, bottom = (int64_t)rect.fY + rect.fH + 2;
+	if ( right > bounds.fW ) right = bounds.fW;
+	if ( bottom > bounds.fH ) bottom = bounds.fH;
+	if ( right <= left || bottom <= top ) return XUI_OK;
+	return xuiWidgetInvalidateRect(widget, (xui_rect_t){left, top, (int)right - left, (int)bottom - top},
+		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
 static inline int xuiCollectionInvalidate(xui_widget pWidget, xui_widget pViewport, uint32_t iExtra)
