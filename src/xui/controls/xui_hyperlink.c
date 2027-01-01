@@ -2,16 +2,13 @@
 #if XUI_ENABLE_HYPERLINK
 #include "xui_internal.h"
 #include "xui_choice_press.h"
+#include "xui_leaf.h"
 #include "xui_text_internal.h"
 
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
-#define XUI_HYPERLINK_VISUAL_NORMAL	0
-#define XUI_HYPERLINK_VISUAL_HOVER	1
-#define XUI_HYPERLINK_VISUAL_ACTIVE	2
-#define XUI_HYPERLINK_VISUAL_FOCUS	3
 #define XUI_HYPERLINK_VISUAL_COUNT	6
 
 typedef struct xui_hyperlink_data_t {
@@ -119,20 +116,6 @@ static int __xuiHyperlinkQueryCursor(xui_widget pWidget, int iX, int iY, void* p
 	return xuiWidgetGetEffectiveEnabled(pWidget) ? XUI_CURSOR_HAND : XUI_CURSOR_NOT_ALLOWED;
 }
 
-static int __xuiHyperlinkVisualIndexFromStateId(uint32_t iStateId)
-{
-	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) {
-		return XUI_HYPERLINK_VISUAL_ACTIVE;
-	}
-	if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0 ) {
-		return XUI_HYPERLINK_VISUAL_HOVER;
-	}
-	if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) {
-		return XUI_HYPERLINK_VISUAL_FOCUS;
-	}
-	return XUI_HYPERLINK_VISUAL_NORMAL;
-}
-
 static uint32_t __xuiHyperlinkComputeState(xui_widget pWidget, xui_hyperlink_data_t* pData)
 {
 	return xuiInternalChoiceInputState(pWidget, &pData->tPress);
@@ -149,99 +132,59 @@ static int __xuiHyperlinkSyncState(xui_widget pWidget, xui_hyperlink_data_t* pDa
 	return xuiWidgetSetStateId(pWidget, (iState & XUI_WIDGET_STATE_DISABLED) ? 0 : xuiInternalChoiceStateId(iState, 0));
 }
 
-static void __xuiHyperlinkResolve(xui_widget pWidget, xui_hyperlink_data_t* pData, uint32_t iStateId, xui_text_layout_desc_t* pDesc, uint32_t* pTextColor)
+/* Color and underline do not affect wrapping or glyph positions. */
+static void __xuiHyperlinkLayoutDesc(xui_widget w, const xui_hyperlink_data_t* data, xui_text_layout_desc_t* desc)
 {
-	uint32_t iTextColor;
-	uint32_t iHoverTextColor;
-	uint32_t iActiveTextColor;
-	uint32_t iDisabledTextColor;
-	uint32_t iTextFlags;
-	int iWrapMode;
-	int iStyleTextFlags;
-	int bUnderline;
-	int bHoverUnderline;
-	int bActiveUnderline;
-	int iVisual;
-	float fLineGap;
-	float fParagraphGap;
-	xui_font pFont;
+	*desc = (xui_text_layout_desc_t){
+		.iSize = sizeof(*desc), .sText = data->sText ? data->sText : "", .iTextSize = data->iTextSize,
+		.pFont = xuiLeafFont(w, data->pFont), .iWrapMode = data->iWrapMode,
+		.iFlags = data->iTextFlags | XUI_TEXT_CLIP,
+		.fLineGap = data->fLineGap, .fParagraphGap = data->fParagraphGap
+	};
+	if ( !w->iResolvedStyleCount ) return;
+	int flags;
+	if ( xuiInternalStyleInt(w, "text.flags", &flags) ) desc->iFlags = (uint32_t)flags | XUI_TEXT_CLIP;
+	if ( xuiInternalStyleInt(w, "text.wrap", &desc->iWrapMode) && !__xuiHyperlinkWrapModeValid(desc->iWrapMode) )
+		desc->iWrapMode = XUI_TEXT_WRAP_NONE;
+	xuiInternalStyleMetric(w, "text.line_gap", &desc->fLineGap);
+	xuiInternalStyleMetric(w, "text.paragraph_gap", &desc->fParagraphGap);
+}
 
-	iTextColor = pData->iTextColor;
-	iHoverTextColor = pData->iHoverTextColor;
-	iActiveTextColor = pData->iActiveTextColor;
-	iDisabledTextColor = pData->iDisabledTextColor;
-	iTextFlags = pData->iTextFlags | XUI_TEXT_CLIP;
-	iWrapMode = pData->iWrapMode;
-	iStyleTextFlags = (int)iTextFlags;
-	bUnderline = pData->bUnderline;
-	bHoverUnderline = pData->bHoverUnderline;
-	bActiveUnderline = pData->bActiveUnderline;
-	fLineGap = pData->fLineGap;
-	fParagraphGap = pData->fParagraphGap;
-	pFont = (pData->pFont != NULL) ? pData->pFont : xuiGetDefaultFont(xuiWidgetGetContext(pWidget));
-
-	(void)xuiInternalStyleColor(pWidget, "text.color", &iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "text.disabled_color", &iDisabledTextColor);
-	if ( xuiInternalStyleInt(pWidget, "text.flags", &iStyleTextFlags) ) {
-		iTextFlags = (uint32_t)iStyleTextFlags;
+static uint32_t __xuiHyperlinkPaintStyle(xui_widget w, const xui_hyperlink_data_t* data, uint32_t state, uint32_t* flags)
+{
+	uint32_t color;
+	int underline;
+	if ( !xuiWidgetGetEffectiveEnabled(w) ) {
+		color = data->iDisabledTextColor;
+		if ( w->iResolvedStyleCount && !xuiInternalStyleColor(w, "hyperlink.text.disabled_color", &color) )
+			xuiInternalStyleColor(w, "text.disabled_color", &color);
+		return color;
 	}
-	(void)xuiInternalStyleInt(pWidget, "text.wrap", &iWrapMode);
-	(void)xuiInternalStyleInt(pWidget, "text.underline", &bUnderline);
-	(void)xuiInternalStyleMetric(pWidget, "text.line_gap", &fLineGap);
-	(void)xuiInternalStyleMetric(pWidget, "text.paragraph_gap", &fParagraphGap);
-
-	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.color", &iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.hover_color", &iHoverTextColor);
-	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.active_color", &iActiveTextColor);
-	(void)xuiInternalStyleColor(pWidget, "hyperlink.text.disabled_color", &iDisabledTextColor);
-	(void)xuiInternalStyleInt(pWidget, "hyperlink.text.hover_underline", &bHoverUnderline);
-	(void)xuiInternalStyleInt(pWidget, "hyperlink.text.active_underline", &bActiveUnderline);
-	pFont = xuiInternalStyleFont(pWidget, pFont);
-
-	if ( !__xuiHyperlinkWrapModeValid(iWrapMode) ) {
-		iWrapMode = XUI_TEXT_WRAP_NONE;
-	}
-	if ( !__xuiHyperlinkNonNegativeFloatValid(fLineGap) ) {
-		fLineGap = 0.0f;
-	}
-	if ( !__xuiHyperlinkNonNegativeFloatValid(fParagraphGap) ) {
-		fParagraphGap = 0.0f;
-	}
-	iVisual = __xuiHyperlinkVisualIndexFromStateId(iStateId);
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		*pTextColor = iDisabledTextColor;
-	} else if ( iVisual == XUI_HYPERLINK_VISUAL_ACTIVE ) {
-		*pTextColor = iActiveTextColor;
-		if ( bActiveUnderline ) {
-			iTextFlags |= XUI_TEXT_UNDERLINE;
-		}
-	} else if ( iVisual == XUI_HYPERLINK_VISUAL_HOVER ) {
-		*pTextColor = iHoverTextColor;
-		if ( bHoverUnderline ) {
-			iTextFlags |= XUI_TEXT_UNDERLINE;
-		}
+	if ( state & XUI_WIDGET_STATE_ACTIVE ) {
+		color = xuiLeafColor(w, "hyperlink.text.active_color", data->iActiveTextColor);
+		underline = data->bActiveUnderline;
+		if ( w->iResolvedStyleCount ) xuiInternalStyleInt(w, "hyperlink.text.active_underline", &underline);
+	} else if ( state & XUI_WIDGET_STATE_HOVER ) {
+		color = xuiLeafColor(w, "hyperlink.text.hover_color", data->iHoverTextColor);
+		underline = data->bHoverUnderline;
+		if ( w->iResolvedStyleCount ) xuiInternalStyleInt(w, "hyperlink.text.hover_underline", &underline);
 	} else {
-		*pTextColor = iTextColor;
-		if ( bUnderline ) {
-			iTextFlags |= XUI_TEXT_UNDERLINE;
+		color = data->iTextColor;
+		underline = data->bUnderline;
+		if ( w->iResolvedStyleCount ) {
+			if ( !xuiInternalStyleColor(w, "hyperlink.text.color", &color) )
+				xuiInternalStyleColor(w, "text.color", &color);
+			xuiInternalStyleInt(w, "text.underline", &underline);
 		}
 	}
-	memset(pDesc, 0, sizeof(*pDesc));
-	pDesc->iSize = sizeof(*pDesc);
-	pDesc->sText = (pData->sText != NULL) ? pData->sText : "";
-	pDesc->iTextSize = pData->iTextSize;
-	pDesc->pFont = pFont;
-	pDesc->iWrapMode = iWrapMode;
-	pDesc->iFlags = iTextFlags | XUI_TEXT_CLIP;
-	pDesc->fLineGap = fLineGap;
-	pDesc->fParagraphGap = fParagraphGap;
+	if ( underline ) *flags |= XUI_TEXT_UNDERLINE;
+	return color;
 }
 
 static int __xuiHyperlinkContentMeasureImpl(xui_widget pWidget, xui_vec2_t tConstraint, xui_vec2_t* pSize, void* pUser)
 {
 	xui_hyperlink_data_t* pData;
 	xui_text_layout_desc_t tDesc;
-	uint32_t iTextColor;
 	int iRet;
 
 	(void)pUser;
@@ -255,7 +198,7 @@ static int __xuiHyperlinkContentMeasureImpl(xui_widget pWidget, xui_vec2_t tCons
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( tConstraint.fX == 0.0f && tConstraint.fY == 0.0f ) return XUI_OK;
-	__xuiHyperlinkResolve(pWidget, pData, 0, &tDesc, &iTextColor);
+	__xuiHyperlinkLayoutDesc(pWidget, pData, &tDesc);
 	tDesc.iFlags &= ~XUI_TEXT_UNDERLINE;
 	if ( tDesc.pFont == NULL ) {
 		return XUI_OK;
@@ -319,7 +262,8 @@ static int __xuiHyperlinkCacheRenderImpl(xui_widget pWidget, xui_draw_context pD
 	if ( (tContent.fW <= 0.0f) || (tContent.fH <= 0.0f) ) {
 		return XUI_OK;
 	}
-	__xuiHyperlinkResolve(pWidget, pData, iStateId, &tDesc, &iTextColor);
+	__xuiHyperlinkLayoutDesc(pWidget, pData, &tDesc);
+	iTextColor = __xuiHyperlinkPaintStyle(pWidget, pData, iStateId, &tDesc.iFlags);
 	if ( tDesc.pFont != NULL && (iTextColor & 0xffu) != 0u &&
 	     tDesc.iTextSize > 0 ) {
 		uint32_t iPaintFlags = tDesc.iFlags & XUI_TEXT_UNDERLINE;

@@ -491,6 +491,20 @@ int main(void)
 	pNormalCache = xuiWidgetGetCacheSurface(pLink, 0);
 	XUI_TEST_CHECK(xuiTestSurfaceGetLastTextColor(pNormalCache) == XUI_COLOR_RGBA(30, 170, 100, 255), "style color");
 
+	arrProps[0] = __xuiHyperlinkTestProp("hyperlink.text.hover_color", __xuiHyperlinkTestColor(0x923443ffu));
+	xui_state_style_desc_t hover = {.iSize = sizeof(hover), .sClass = "green-link",
+		.iStateMask = XUI_WIDGET_STATE_HOVER, .pProperties = arrProps, .iPropertyCount = 1};
+	XUI_TEST_CHECK(xuiStyleSetStateClass(pContext, &hover) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+		"warm the hyperlink before its hover rule matches");
+	for ( int i = 0; i < 2; ++i ) {
+		XUI_TEST_CHECK(xuiInputPointerMove(pContext, i ? 220 : 30, 30, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(pContext) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK,
+			"enter and leave styled hyperlink");
+		pHoverCache = xuiWidgetGetCacheSurface(pLink, XUI_WIDGET_STATE_HOVER);
+		XUI_TEST_CHECK(pHoverCache && xuiTestSurfaceGetLastTextColor(pHoverCache) ==
+			(i ? tDesc.iHoverTextColor : arrProps[0].tValue.iColor), "refresh cached color when hover rule changes");
+	}
+
 	tDestroyState.ppWidget = &pDestroyLink;
 	tDesc.sText = "Destroying link";
 	iRet = xuiHyperlinkCreate(pContext, &pDestroyLink, &tDesc);
