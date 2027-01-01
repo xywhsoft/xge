@@ -2,6 +2,7 @@
 #if XUI_ENABLE_CHECK_CARD
 #include "xui_internal.h"
 #include "xui_box.h"
+#include "xui_leaf.h"
 #include "xui_native_accessibility_internal.h"
 #include "xui_choice_press.h"
 
@@ -67,11 +68,6 @@ static int __xuiCheckCardDescValid(const xui_check_card_desc_t* pDesc)
 	return 1;
 }
 
-static int __xuiCheckCardAlpha(uint32_t iColor)
-{
-	return (int)(iColor & 0xffu);
-}
-
 static XUI_NOINLINE xui_check_card_data_t* __xuiCheckCardGetData(xui_widget pWidget)
 {
 	return xuiInternalWidgetDataAs(pWidget, "checkcard");
@@ -92,26 +88,6 @@ static xui_widget __xuiCheckCardResolveRadioGroup(xui_widget pWidget)
 {
 	xui_widget pParent = xuiWidgetGetParent(pWidget);
 	return __xuiCheckCardIsRadioGroup(pWidget, pParent) ? pParent : NULL;
-}
-
-static void __xuiCheckCardResolve(xui_widget pWidget, const xui_check_card_data_t* pData, xui_check_card_data_t* pResolved)
-{
-	*pResolved = *pData;
-	(void)xuiInternalStyleColor(pWidget, "checkcard.background.color", &pResolved->iBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.background.active_color", &pResolved->iActiveBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.background.checked_color", &pResolved->iCheckedBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.border.color", &pResolved->iBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.border.checked_color", &pResolved->iCheckedBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.border.disabled_color", &pResolved->iDisabledBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.corner.color", &pResolved->iCornerColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.check.color", &pResolved->iCheckColor);
-	(void)xuiInternalStyleColor(pWidget, "checkcard.focus.color", &pResolved->iFocusColor);
-	(void)xuiInternalStyleMetric(pWidget, "checkcard.border.width", &pResolved->fBorderWidth);
-	(void)xuiInternalStyleMetric(pWidget, "checkcard.border.checked_width", &pResolved->fCheckedBorderWidth);
-	(void)xuiInternalStyleMetric(pWidget, "checkcard.corner.size", &pResolved->fCornerSize);
-	(void)xuiInternalStyleMetric(pWidget, "checkcard.focus.width", &pResolved->fFocusWidth);
 }
 
 static uint32_t __xuiCheckCardComputeState(xui_widget pWidget, const xui_check_card_data_t* pData)
@@ -224,18 +200,6 @@ static int __xuiCheckCardEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 	return iResult;
 }
 
-static int __xuiCheckCardDrawRectFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( __xuiCheckCardAlpha(iColor) == 0 ) return XUI_OK;
-	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
-}
-
-static int __xuiCheckCardDrawRectStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( fWidth <= 0.0f || __xuiCheckCardAlpha(iColor) == 0 ) return XUI_OK;
-	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
-}
-
 static xui_rect_t __xuiCheckCardLocalRect(xui_widget pWidget)
 {
 	xui_rect_t tRect = xuiWidgetGetRect(pWidget);
@@ -244,102 +208,91 @@ static xui_rect_t __xuiCheckCardLocalRect(xui_widget pWidget)
 	return xuiInternalSnapRect(tRect);
 }
 
-static float __xuiCheckCardClampBorderWidth(xui_rect_t tRect, float fWidth)
+static float __xuiCheckCardBorderWidth(xui_widget w, const xui_check_card_data_t* data, xui_rect_t rect, bool checked)
 {
-	float fLimit = (tRect.fW < tRect.fH) ? tRect.fW : tRect.fH;
-	if ( fLimit <= 0.0f ) return 0.0f;
-	return (fWidth < fLimit) ? fWidth : fLimit;
+	float width = checked ? data->fCheckedBorderWidth : data->fBorderWidth;
+	if ( w->iResolvedStyleCount )
+		xuiInternalStyleMetric(w, checked ? "checkcard.border.checked_width" : "checkcard.border.width", &width);
+	float limit = rect.fW < rect.fH ? rect.fW : rect.fH;
+	return width < limit ? width : limit;
 }
 
-static xui_rect_t __xuiCheckCardCornerRect(xui_rect_t tRect, float fBorderWidth, float fCornerSize, float fRadius)
+static xui_rect_t __xuiCheckCardCornerRect(xui_widget w, const xui_check_card_data_t* data,
+	xui_rect_t rect, float border, float radius)
 {
-	float fLimit;
-	float fCorner;
-
-	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return (xui_rect_t){0};
+	if ( rect.fW <= 0 || rect.fH <= 0 ) return (xui_rect_t){0};
 	/* Leave the 45-degree diagonal of the outer arc clear. */
-	if ( fRadius > fBorderWidth ) fBorderWidth += ceilf((fRadius - fBorderWidth) * 0.29289322f);
-	fLimit = ((tRect.fW < tRect.fH) ? tRect.fW : tRect.fH) - 2.0f * fBorderWidth;
-	if ( fLimit < 0.0f ) fLimit = 0.0f;
-	fCorner = (fCornerSize < fLimit) ? fCornerSize : fLimit;
-	return (xui_rect_t){tRect.fW - fCorner - fBorderWidth, fBorderWidth, fCorner, fCorner};
+	if ( radius > border ) border += ceilf((radius - border) * 0.29289322f);
+	float limit = (rect.fW < rect.fH ? rect.fW : rect.fH) - 2 * border;
+	float size = xuiInternalStyleMetricOr(w, "checkcard.corner.size", data->fCornerSize);
+	if ( size > limit ) size = limit > 0 ? limit : 0;
+	return (xui_rect_t){rect.fW - size - border, border, size, size};
 }
 
-static int __xuiCheckCardCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
+static int __xuiCheckCardDrawMark(xui_widget w, xui_draw_context draw, const xui_check_card_data_t* data,
+	xui_rect_t corner, bool round)
 {
-	xui_check_card_data_t* pData;
-	xui_check_card_data_t tResolved;
-	xui_rect_t tRect;
-	xui_rect_t tCorner;
-	xui_vec2_t tA;
-	xui_vec2_t tB;
-	xui_vec2_t tC;
-	uint32_t iBg;
-	uint32_t iBorder;
-	float fBorderWidth;
-	float fCorner;
-	float fCornerRight;
-	float fCornerTop;
-	float fFocusWidth;
-	float fMetricMax;
-	xui_rect_t tFocusRect;
-	int bChecked;
-	int iRet;
+	float x = corner.fX, y = corner.fY, size = corner.fW;
+	uint32_t fill = xuiLeafColor(w, "checkcard.corner.color", data->iCornerColor);
+	int result = XUI_OK;
+	if ( fill & 0xffu ) {
+		if ( round ) result = xuiInternalDrawBox(draw, corner, XUI_RADIUS_CAPSULE, fill, 0, 0);
+		else result = xuiInternalDrawTriangleFill(draw, (xui_vec2_t){x, y},
+			(xui_vec2_t){x + size, y}, (xui_vec2_t){x + size, y + size}, fill);
+		if ( result != XUI_OK ) return result;
+	}
+	uint32_t check = xuiLeafColor(w, "checkcard.check.color", data->iCheckColor);
+	if ( !(check & 0xffu) ) return XUI_OK;
+	float midX = round ? x + size * 0.42f : x + size - size * 0.28f;
+	float midY = y + size * (round ? 0.70f : 0.46f);
+	result = xuiInternalDrawLine(draw, round ? x + size * 0.23f : x + size - size * 0.40f,
+		y + size * (round ? 0.51f : 0.32f), midX, midY, 1.7f, check);
+	if ( result != XUI_OK ) return result;
+	return xuiInternalDrawLine(draw, midX, midY, round ? x + size * 0.77f : x + size - size * 0.12f,
+		y + size * (round ? 0.32f : 0.24f), 1.7f, check);
+}
 
-	(void)pUser;
-	pData = __xuiCheckCardGetData(pWidget);
-	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	tRect = __xuiCheckCardLocalRect(pWidget);
-	if ( tRect.fW <= 0.0f || tRect.fH <= 0.0f ) return XUI_OK;
-	__xuiCheckCardResolve(pWidget, pData, &tResolved);
-	bChecked = ((iStateId & XUI_CHECKCARD_STATE_CHECKED) != 0);
-	iBg = bChecked ? tResolved.iCheckedBackgroundColor : tResolved.iBackgroundColor;
-	if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0 ) iBg = tResolved.iActiveBackgroundColor;
-	else if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0 ) iBg = tResolved.iHoverBackgroundColor;
-	iBorder = bChecked ? tResolved.iCheckedBorderColor : tResolved.iBorderColor;
-	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0 ) iBorder = tResolved.iDisabledBorderColor;
-	else if ( !bChecked && ((iStateId & XUI_WIDGET_STATE_HOVER) != 0) ) iBorder = tResolved.iHoverBorderColor;
-	fBorderWidth = __xuiCheckCardClampBorderWidth(tRect,
-		bChecked ? tResolved.fCheckedBorderWidth : tResolved.fBorderWidth);
-	float fRadius = xuiInternalBoxRadius(tRect, xuiInternalStyleRadius(pWidget, "checkcard.radius", pData->fRadius));
-	if ( fRadius == 0 ) {
-		iRet = __xuiCheckCardDrawRectFill(pDraw, tRect, iBg);
-		if ( iRet == XUI_OK ) iRet = __xuiCheckCardDrawRectStroke(pDraw,
-			xuiInternalInsetRect(tRect, fBorderWidth * 0.5f), fBorderWidth, iBorder);
-	} else {
-		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBg, fBorderWidth, iBorder);
-	}
-	if ( iRet != XUI_OK ) return iRet;
-	if ( bChecked && (tCorner = __xuiCheckCardCornerRect(tRect, fBorderWidth, tResolved.fCornerSize, fRadius)).fW > 0.0f ) {
-		fCorner = tCorner.fW;
-		if ( fRadius != 0 ) {
-			iRet = xuiInternalDrawBox(pDraw, tCorner, XUI_RADIUS_CAPSULE, tResolved.iCornerColor, 0, 0);
-			if ( iRet == XUI_OK ) iRet = xuiInternalDrawLine(pDraw, tCorner.fX + fCorner * 0.23f,
-				tCorner.fY + fCorner * 0.51f, tCorner.fX + fCorner * 0.42f, tCorner.fY + fCorner * 0.70f, 1.7f, tResolved.iCheckColor);
-			if ( iRet == XUI_OK ) iRet = xuiInternalDrawLine(pDraw, tCorner.fX + fCorner * 0.42f,
-				tCorner.fY + fCorner * 0.70f, tCorner.fX + fCorner * 0.77f, tCorner.fY + fCorner * 0.32f, 1.7f, tResolved.iCheckColor);
-		} else {
-			fCornerRight = tCorner.fX + fCorner;
-			fCornerTop = tCorner.fY;
-			tA = (xui_vec2_t){tCorner.fX, fCornerTop};
-			tB = (xui_vec2_t){fCornerRight, fCornerTop};
-			tC = (xui_vec2_t){fCornerRight, fCornerTop + fCorner};
-			iRet = xuiInternalDrawTriangleFill(pDraw, tA, tB, tC, tResolved.iCornerColor);
-			if ( iRet != XUI_OK ) return iRet;
-			iRet = xuiInternalDrawLine(pDraw, fCornerRight - fCorner * 0.40f, fCornerTop + fCorner * 0.32f, fCornerRight - fCorner * 0.28f, fCornerTop + fCorner * 0.46f, 1.7f, tResolved.iCheckColor);
-			if ( iRet == XUI_OK ) iRet = xuiInternalDrawLine(pDraw, fCornerRight - fCorner * 0.28f, fCornerTop + fCorner * 0.46f, fCornerRight - fCorner * 0.12f, fCornerTop + fCorner * 0.24f, 1.7f, tResolved.iCheckColor);
+static int __xuiCheckCardCacheRender(xui_widget w, xui_draw_context draw, uint32_t state, void* user)
+{
+	(void)user;
+	const xui_check_card_data_t* data = __xuiCheckCardGetData(w);
+	if ( !data ) return XUI_ERROR_INVALID_ARGUMENT;
+	xui_rect_t rect = __xuiCheckCardLocalRect(w);
+	if ( rect.fW <= 0 || rect.fH <= 0 ) return XUI_OK;
+	bool checked = (state & XUI_CHECKCARD_STATE_CHECKED) != 0;
+	bool hover = (state & XUI_WIDGET_STATE_HOVER) != 0;
+	bool disabled = (state & XUI_WIDGET_STATE_DISABLED) != 0;
+	uint32_t fill, border;
+	if ( state & XUI_WIDGET_STATE_ACTIVE )
+		fill = xuiLeafColor(w, "checkcard.background.active_color", data->iActiveBackgroundColor);
+	else if ( hover ) fill = xuiLeafColor(w, "checkcard.background.hover_color", data->iHoverBackgroundColor);
+	else if ( checked ) fill = xuiLeafColor(w, "checkcard.background.checked_color", data->iCheckedBackgroundColor);
+	else fill = xuiLeafColor(w, "checkcard.background.color", data->iBackgroundColor);
+	if ( disabled ) border = xuiLeafColor(w, "checkcard.border.disabled_color", data->iDisabledBorderColor);
+	else if ( checked ) border = xuiLeafColor(w, "checkcard.border.checked_color", data->iCheckedBorderColor);
+	else if ( hover ) border = xuiLeafColor(w, "checkcard.border.hover_color", data->iHoverBorderColor);
+	else border = xuiLeafColor(w, "checkcard.border.color", data->iBorderColor);
+
+	float width = __xuiCheckCardBorderWidth(w, data, rect, checked);
+	float radius = xuiInternalBoxRadius(rect, xuiInternalStyleRadius(w, "checkcard.radius", data->fRadius));
+	int result = xuiInternalDrawBox(draw, rect, radius, fill, width, border);
+	if ( result != XUI_OK ) return result;
+	if ( checked ) {
+		xui_rect_t corner = __xuiCheckCardCornerRect(w, data, rect, width, radius);
+		if ( corner.fW > 0 ) {
+			result = __xuiCheckCardDrawMark(w, draw, data, corner, radius > 0);
+			if ( result != XUI_OK ) return result;
 		}
-		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
-		tFocusRect = xuiInternalInsetRect(tRect, 2.0f);
-		fMetricMax = (tFocusRect.fW < tFocusRect.fH) ? tFocusRect.fW : tFocusRect.fH;
-		if ( fMetricMax < 0.0f ) fMetricMax = 0.0f;
-		fFocusWidth = (tResolved.fFocusWidth < fMetricMax) ? tResolved.fFocusWidth : fMetricMax;
-		iRet = xuiInternalDrawBox(pDraw, tFocusRect, xuiInternalInsetRadius(tRect, fRadius, 2),
-			0, fFocusWidth, tResolved.iFocusColor);
+	if ( (state & XUI_WIDGET_STATE_FOCUS) && !disabled ) {
+		xui_rect_t focus = xuiInternalInsetRect(rect, 2.0f);
+		float stroke = xuiInternalStyleMetricOr(w, "checkcard.focus.width", data->fFocusWidth);
+		float limit = focus.fW < focus.fH ? focus.fW : focus.fH;
+		if ( stroke > 0 && limit > 0 )
+			return xuiInternalDrawBox(draw, focus, xuiInternalInsetRadius(rect, radius, 2), 0,
+				stroke < limit ? stroke : limit, xuiLeafColor(w, "checkcard.focus.color", data->iFocusColor));
 	}
-	return iRet;
+	return XUI_OK;
 }
 
 static void __xuiCheckCardDefaultLayout(xui_layout_t* pLayout)
@@ -796,22 +749,14 @@ XUI_API int xuiCheckCardGetStateColors(xui_widget pWidget, uint32_t* pDisabledBo
 	return XUI_OK;
 }
 
-XUI_API xui_rect_t xuiCheckCardGetCornerRect(xui_widget pWidget)
+XUI_API xui_rect_t xuiCheckCardGetCornerRect(xui_widget w)
 {
-	xui_check_card_data_t* pData = __xuiCheckCardGetData(pWidget);
-	xui_rect_t tRect;
-	float fBorderWidth;
-	float fCornerSize;
-
-	if ( pData == NULL ) return (xui_rect_t){0};
-	tRect = __xuiCheckCardLocalRect(pWidget);
-	fBorderWidth = pData->bChecked ? pData->fCheckedBorderWidth : pData->fBorderWidth;
-	fCornerSize = pData->fCornerSize;
-	(void)xuiInternalStyleMetric(pWidget,
-		pData->bChecked ? "checkcard.border.checked_width" : "checkcard.border.width", &fBorderWidth);
-	(void)xuiInternalStyleMetric(pWidget, "checkcard.corner.size", &fCornerSize);
-	float fRadius = xuiInternalBoxRadius(tRect, xuiInternalStyleRadius(pWidget, "checkcard.radius", pData->fRadius));
-	return __xuiCheckCardCornerRect(tRect, __xuiCheckCardClampBorderWidth(tRect, fBorderWidth), fCornerSize, fRadius);
+	const xui_check_card_data_t* data = __xuiCheckCardGetData(w);
+	if ( !data ) return (xui_rect_t){0};
+	xui_rect_t rect = __xuiCheckCardLocalRect(w);
+	float width = __xuiCheckCardBorderWidth(w, data, rect, data->bChecked);
+	float radius = xuiInternalBoxRadius(rect, xuiInternalStyleRadius(w, "checkcard.radius", data->fRadius));
+	return __xuiCheckCardCornerRect(w, data, rect, width, radius);
 }
 
 XUI_API uint32_t xuiCheckCardGetState(xui_widget pWidget)

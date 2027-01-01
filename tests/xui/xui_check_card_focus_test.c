@@ -6,6 +6,7 @@
 
 enum { WIDTH = 184, HEIGHT = 96 };
 
+static const uint32_t border = XUI_COLOR_RGBA(110, 130, 150, 255);
 static const uint32_t normal = XUI_COLOR_RGBA(32, 48, 64, 255);
 static const uint32_t hover = XUI_COLOR_RGBA(48, 80, 120, 255);
 static const uint32_t active = XUI_COLOR_RGBA(80, 104, 136, 255);
@@ -37,6 +38,16 @@ static void sample(xui_context ui, xui_surface target, const char* phase,
 	edge = rgba(pixels[42][14]);
 	center = rgba(pixels[42][80]);
 	++samples;
+	/* The stroke sits inside the outer edge even when the card has square corners. */
+	if ( !strcmp(phase, "idle") ) {
+		if ( rgba(pixels[42][12]) != border || rgba(pixels[42][155]) != border ||
+		     rgba(pixels[12][80]) != border || rgba(pixels[75][80]) != border ||
+		     rgba(pixels[42][13]) != fill || rgba(pixels[42][154]) != fill ) {
+			fprintf(stderr, "checked=%d: outer edge %08x, adjacent pixel %08x\n",
+				is_checked, rgba(pixels[42][12]), rgba(pixels[42][13]));
+			++failures;
+		}
+	}
 	if (edge != (show_ring ? ring : fill) || center != fill) {
 		fprintf(stderr, "checked=%d %s: ring probe %08x (expected %08x), fill %08x (expected %08x)\n",
 			is_checked, phase, edge, show_ring ? ring : fill, center, fill);
@@ -55,6 +66,7 @@ static void focus_cases(void)
 	const xui_surface_desc_t surface_desc = {XUI_SURFACE_KIND_TEXTURE, XUI_SURFACE_FORMAT_RGBA8,
 		WIDTH, HEIGHT, XUI_SURFACE_USAGE_TARGET | XUI_SURFACE_ALPHA_PREMULTIPLIED};
 	const xui_check_card_desc_t card_desc = {.iSize = sizeof(card_desc), .fFocusWidth = 3,
+		.iBorderColor = border, .iCheckedBorderColor = border,
 		.iFocusColor = ring, .iBackgroundColor = normal, .iHoverBackgroundColor = hover,
 		.iActiveBackgroundColor = active, .iCheckedBackgroundColor = checked};
 

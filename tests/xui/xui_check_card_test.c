@@ -363,8 +363,8 @@ int main(void)
 	pCache = xuiWidgetGetCacheSurface(pStandalone, 0);
 	XUI_TEST_CHECK(pCache != NULL, "standalone cache surface");
 	tCardRect = xuiTestSurfaceGetLastRect(pCache);
-	XUI_TEST_CHECK(tCardRect.fX == 1 && tCardRect.fY == 1 &&
-		tCardRect.fW == 178 && tCardRect.fH == 54,
+	XUI_TEST_CHECK(tCardRect.fX == 0 && tCardRect.fY == 0 &&
+		tCardRect.fW == 180 && tCardRect.fH == 56,
 		"check card border covers full bounds independent of content padding");
 	tLabelWorld = xuiWidgetGetWorldRect(pLabel);
 	XUI_TEST_CHECK(xuiWidgetGetHitTestVisible(pLabel) == 0, "label hit transparent by default");
