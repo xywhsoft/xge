@@ -1096,6 +1096,23 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK && strstr(tState.sInput, "\x1b[<0;1;1M") != NULL &&
 		strstr(tState.sInput, "\x1b[<32;2;1M") != NULL &&
 		strstr(tState.sInput, "\x1b[<0;2;1m") != NULL, "terminal SGR mouse protocol");
+
+	memset(tState.sInput, 0, sizeof(tState.sInput));
+	tState.iInputSize = 0;
+	int iPenX = (int)(tWorld.fX + tContent.fX + 5.0f);
+	int iPenY = (int)(tWorld.fY + tContent.fY + 5.0f);
+	iRet = xuiInputPointerDownEx(pContext, 99u, XUI_POINTER_TYPE_PEN, iPenX, iPenY,
+		XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerMoveEx(pContext, 99u, XUI_POINTER_TYPE_PEN, iPenX + 8, iPenY, 0u);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCaptureEx(pContext, 99u, XUI_POINTER_TYPE_PEN) == pTerminal &&
+		strstr(tState.sInput, "\x1b[<32;2;1M") && !strstr(tState.sInput, "\x1b[<0;2;1m"),
+		"pen drag without mouse buttons reports motion until pen up");
+	iRet = xuiInputPointerUpEx(pContext, 99u, XUI_POINTER_TYPE_PEN, iPenX + 8, iPenY, XUI_POINTER_BUTTON_LEFT, 0u);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiGetPointerCaptureEx(pContext, 99u, XUI_POINTER_TYPE_PEN) == NULL &&
+		strstr(tState.sInput, "\x1b[<0;2;1m"), "pen up reports application release");
+
 	memset(tState.sInput, 0, sizeof(tState.sInput));
 	tState.iInputSize = 0;
 	iRet = xuiInputPointerDown(pContext,
@@ -1718,6 +1735,15 @@ int main(void)
 	iRet = xuiTerminalGetSelectionRange(pTerminal, &iLine, &iColumn, &iCursorX, &iCursorY);
 	XUI_TEST_CHECK(iRet == XUI_OK && iLine == iCursorX && iColumn == 0 && iCursorY == 4,
 		"terminal multipointer selection range");
+	tPointer.iButtons = 0;
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK && xuiDispatchEvent(pContext, &tPointer) == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 1001, XUI_POINTER_TYPE_TOUCH) == pTerminal &&
+		!(xuiWidgetGetDirtyFlags(pTerminal) & XUI_WIDGET_DIRTY_CACHE), "same cell keeps selection cache clean");
+	tPointer.fX = tWorld.fX + 28.5f;
+	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tPointer) == XUI_OK &&
+		xuiTerminalGetSelectionRange(pTerminal, &iLine, &iColumn, &iCursorX, &iCursorY) == XUI_OK &&
+		iCursorY == 3, "touch move without mouse buttons updates selection");
+	tPointer.iButtons = XUI_POINTER_BUTTON_LEFT;
 	iRet = xuiReleasePointerCaptureEx(pContext, 1001, XUI_POINTER_TYPE_TOUCH, pTerminal);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiDispatchPendingEvents(pContext) == XUI_OK,
 		"matching terminal capture loss cancels selection gesture");

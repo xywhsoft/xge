@@ -86,6 +86,9 @@ int main(void)
 		CHECK(theme(terminal,fg,bg,red)==XUI_OK);
 		count=0; CHECK(xuiRenderPrepare(ctx)==XUI_OK);
 		CHECK(has(fg) && has(red) && has(oldred) && has(oldfg));
+		uint32_t indexed = ligatures ? 0x123456ff : 0xfedcbaff;
+		CHECK(xuiTerminalSetPalette(terminal,42,indexed)==XUI_OK);
+		count=0; CHECK(xuiRenderPrepare(ctx)==XUI_OK && has(indexed));
 		CHECK(theme(terminal,oldfg,oldbg,oldred)==XUI_OK);
 		count=0; CHECK(xuiRenderPrepare(ctx)==XUI_OK);
 		CHECK(has(oldfg) && has(oldred));

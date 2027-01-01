@@ -10,6 +10,7 @@
 #endif
 
 #include "xui_internal.h"
+#include "xui_pointer_press_internal.h"
 #include "xui_accessibility_text_internal.h"
 #include "xui_native_accessibility_internal.h"
 #include "xge_data_lifetime_internal.h"
@@ -32,6 +33,7 @@
 #include <windows.h>
 #endif
 
+#define XUI_TERMINAL_ANSI_COLORS 16
 #define XUI_TERMINAL_DEFAULT_COLS 80
 #define XUI_TERMINAL_DEFAULT_ROWS 24
 #define XUI_TERMINAL_DEFAULT_SCROLLBACK 1000
@@ -341,7 +343,8 @@ typedef struct xui_terminal_data_t {
 	int iLinkCapacity;
 	uint16_t iCurrentLinkId;
 	uint32_t iLastCodepoint;
-	uint32_t arrBasePalette[256];
+	/* Only the ANSI entries have style overrides. */
+	uint32_t arrBasePalette[XUI_TERMINAL_ANSI_COLORS];
 	uint32_t arrPalette[256];
 	uint32_t iBaseBackgroundColor;
 	uint32_t iBaseForegroundColor;
@@ -1132,7 +1135,7 @@ static bool __xuiTerminalStringAppend(xui_terminal_parser_t* pParser, uint8_t b)
 
 static void __xuiTerminalDefaultPalette(xui_terminal_data_t* pData)
 {
-	static const uint32_t arrBase[16] = {
+	static const uint32_t arrBase[XUI_TERMINAL_ANSI_COLORS] = {
 		XUI_COLOR_RGBA(0, 0, 0, 255),
 		XUI_COLOR_RGBA(205, 49, 49, 255),
 		XUI_COLOR_RGBA(13, 188, 121, 255),
@@ -1161,22 +1164,20 @@ static void __xuiTerminalDefaultPalette(xui_terminal_data_t* pData)
 	if ( pData == NULL ) {
 		return;
 	}
-	for ( i = 0; i < 16; i++ ) {
-		pData->arrBasePalette[i] = arrBase[i];
-	}
-	idx = 16;
+	memcpy(pData->arrBasePalette, arrBase, sizeof(arrBase));
+	idx = XUI_TERMINAL_ANSI_COLORS;
 	for ( r = 0; r < 6; r++ ) {
 		for ( g = 0; g < 6; g++ ) {
 			for ( b = 0; b < 6; b++ ) {
-				pData->arrBasePalette[idx++] = XUI_COLOR_RGBA(arrCube[r], arrCube[g], arrCube[b], 255);
+				pData->arrPalette[idx++] = XUI_COLOR_RGBA(arrCube[r], arrCube[g], arrCube[b], 255);
 			}
 		}
 	}
 	for ( i = 0; i < 24; i++ ) {
 		v = 8 + i * 10;
-		pData->arrBasePalette[232 + i] = XUI_COLOR_RGBA(v, v, v, 255);
+		pData->arrPalette[232 + i] = XUI_COLOR_RGBA(v, v, v, 255);
 	}
-	memcpy(pData->arrPalette, pData->arrBasePalette, sizeof(pData->arrPalette));
+	memcpy(pData->arrPalette, pData->arrBasePalette, sizeof(pData->arrBasePalette));
 }
 
 static void __xuiTerminalHistoryLineDestroy(xui_terminal_history_line_t* pLine)
@@ -5248,6 +5249,14 @@ static int __xuiTerminalResetSelection(xui_widget pWidget, xui_terminal_data_t* 
 	return iRet;
 }
 
+static bool __xuiTerminalSetSelectionEnd(xui_terminal_data_t* pData, int iLine, int iColumn)
+{
+	if ( pData->iSelectEndLine == iLine && pData->iSelectEndColumn == iColumn ) return false;
+	pData->iSelectEndLine = iLine;
+	pData->iSelectEndColumn = iColumn;
+	return true;
+}
+
 static int __xuiTerminalUpdateDragSelection(xui_widget pWidget, xui_terminal_data_t* pData,
 	float fPointerX, float fPointerY, float fDelta, bool bRelease)
 {
@@ -5292,11 +5301,7 @@ static int __xuiTerminalUpdateDragSelection(xui_widget pWidget, xui_terminal_dat
 			if ( iLine < iTop ) iLine = __xuiTerminalClampLine(pData, iTop);
 			else if ( iLine - iTop >= iRows ) iLine = iTop + iRows - 1;
 		}
-		bEndpointChanged = pData->iSelectEndLine != iLine || pData->iSelectEndColumn != iColumn;
-		if ( bEndpointChanged ) {
-			pData->iSelectEndLine = iLine;
-			pData->iSelectEndColumn = iColumn;
-		}
+		bEndpointChanged = __xuiTerminalSetSelectionEnd(pData, iLine, iColumn);
 	}
 	if ( !bRelease && (bEndpointChanged || pData->tScroll.fScrollY != fOldOffset) ) {
 		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -5358,6 +5363,24 @@ static int __xuiTerminalPointerDown(xui_widget pWidget, xui_terminal_data_t* pDa
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
+static int __xuiTerminalReleaseMouse(xui_widget pWidget, xui_terminal_data_t* pData, const xui_event_t* pEvent)
+{
+	int iColumn;
+	int iRow;
+	int iRet = XUI_OK;
+
+	if ( __xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, true, &iColumn, &iRow) ) {
+		iRet = __xuiTerminalEmitMouse(pWidget, pData,
+			__xuiTerminalMouseButtonCode(pData->iMouseButton), iColumn, iRow, 1, 0,
+			pEvent->iModifiers);
+	}
+	if ( __xuiTerminalDataAlive(pWidget, pData) ) {
+		int iCancelRet = __xuiTerminalCancelPointer(pWidget, pData, 1);
+		if ( iCancelRet != XUI_OK ) return iCancelRet;
+	}
+	return iRet | XUI_EVENT_DISPATCH_STOP;
+}
+
 static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pData, const xui_event_t* pEvent)
 {
 	int iLine;
@@ -5376,18 +5399,9 @@ static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pDa
 	}
 	if ( (pData->bSelecting || pData->bMouseCaptured) &&
 	     !__xuiTerminalPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
-	if ( pData->bMouseCaptured && (pEvent->iButtons & (uint32_t)pData->iMouseButton) == 0u ) {
-		int iRet = XUI_OK;
-		if ( __xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, true, &iColumn, &iRow) ) {
-			iRet = __xuiTerminalEmitMouse(pWidget, pData,
-				__xuiTerminalMouseButtonCode(pData->iMouseButton), iColumn, iRow, 1, 0,
-				pEvent->iModifiers);
-		}
-		if ( __xuiTerminalDataAlive(pWidget, pData) ) {
-			int iCancelRet = __xuiTerminalCancelPointer(pWidget, pData, 1);
-			if ( iCancelRet != XUI_OK ) return iCancelRet;
-		}
-		return iRet | XUI_EVENT_DISPATCH_STOP;
+	if ( pData->bMouseCaptured && pEvent->iPointerType == XUI_POINTER_TYPE_MOUSE &&
+	     (pEvent->iButtons & (uint32_t)pData->iMouseButton) == 0u ) {
+		return __xuiTerminalReleaseMouse(pWidget, pData, pEvent);
 	}
 	if ( pData->bMouseCaptured ||
 	     (!pData->bSelecting && __xuiTerminalApplicationMouseEnabled(pData, pEvent)) ) {
@@ -5402,7 +5416,7 @@ static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pDa
 	if ( !pData->bSelecting ) {
 		return __xuiTerminalUpdateHoverLink(pWidget, pData, pEvent);
 	}
-	if ( (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
+	if ( xuiInternalPointerMissedMouseRelease(pEvent) ) {
 		int iRet = __xuiTerminalCancelPointer(pWidget, pData, 1);
 		if ( iRet != XUI_OK ) return iRet;
 		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
@@ -5413,9 +5427,8 @@ static int __xuiTerminalPointerMove(xui_widget pWidget, xui_terminal_data_t* pDa
 		(void)__xuiTerminalUpdateDragSelection(pWidget, pData, pEvent->fX, pEvent->fY, 0.0f, false);
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, true, &iLine, &iColumn) == XUI_OK ) {
-		pData->iSelectEndLine = iLine;
-		pData->iSelectEndColumn = iColumn;
+	if ( __xuiTerminalPointerToCell(pWidget, pData, pEvent, true, &iLine, &iColumn) == XUI_OK &&
+	     __xuiTerminalSetSelectionEnd(pData, iLine, iColumn) ) {
 		__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	}
 	return XUI_EVENT_DISPATCH_STOP;
@@ -5425,7 +5438,6 @@ static int __xuiTerminalPointerUp(xui_widget pWidget, xui_terminal_data_t* pData
 {
 	int iLine;
 	int iColumn;
-	int iRow;
 
 	if ( pWidget == NULL || pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_CAPTURE ) return XUI_OK;
@@ -5439,19 +5451,8 @@ static int __xuiTerminalPointerUp(xui_widget pWidget, xui_terminal_data_t* pData
 	if ( (pData->bSelecting || pData->bMouseCaptured) &&
 	     !__xuiTerminalPointerMatches(pData, pEvent) ) return XUI_EVENT_DISPATCH_STOP;
 	if ( pData->bMouseCaptured ) {
-		int iRet = XUI_OK;
 		if ( pEvent->iButton != pData->iMouseButton ) return XUI_EVENT_DISPATCH_STOP;
-		if ( __xuiTerminalPointerToApplicationCell(pWidget, pData, pEvent, true, &iColumn, &iRow) ) {
-			iRet = __xuiTerminalEmitMouse(pWidget, pData,
-				__xuiTerminalMouseButtonCode(pEvent->iButton), iColumn, iRow, 1, 0,
-				pEvent->iModifiers);
-		}
-		if ( !__xuiTerminalDataAlive(pWidget, pData) ) return iRet | XUI_EVENT_DISPATCH_STOP;
-		{
-			int iCancelRet = __xuiTerminalCancelPointer(pWidget, pData, 1);
-			if ( iCancelRet != XUI_OK ) return iCancelRet;
-		}
-		return iRet | XUI_EVENT_DISPATCH_STOP;
+		return __xuiTerminalReleaseMouse(pWidget, pData, pEvent);
 	}
 	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
 	if ( !pData->bSelecting ) {
@@ -6344,27 +6345,18 @@ static xui_font __xuiTerminalBaseFont(xui_widget pWidget, const xui_terminal_dat
 	return pData->pBaseFont != NULL ? pData->pBaseFont : xuiGetDefaultFont(pWidget->pContext);
 }
 
-static xui_font __xuiTerminalStyleFont(xui_widget pWidget)
-{
-	xui_style_property_t tProperty;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		return xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-	}
-	return NULL;
-}
+static const char __xuiTerminalPaletteNames[XUI_TERMINAL_ANSI_COLORS][sizeof("terminal.palette.15")] = {
+	"terminal.palette.0", "terminal.palette.1", "terminal.palette.2", "terminal.palette.3",
+	"terminal.palette.4", "terminal.palette.5", "terminal.palette.6", "terminal.palette.7",
+	"terminal.palette.8", "terminal.palette.9", "terminal.palette.10", "terminal.palette.11",
+	"terminal.palette.12", "terminal.palette.13", "terminal.palette.14", "terminal.palette.15"
+};
 
 static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* pData)
 {
 	xui_vec2_t tSize;
 	xui_font_metrics_t tMetrics;
-	uint32_t arrOldPalette[256];
+	uint32_t arrOldPalette[XUI_TERMINAL_ANSI_COLORS];
 	uint32_t iOldBackground;
 	uint32_t iOldForeground;
 	uint32_t iOldCursor;
@@ -6383,7 +6375,7 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	float fOldCellHeight;
 	float fOldCursorHeight;
 	float fOldPadding;
-	char sName[64];
+	bool bHaveMetrics;
 	int iMenuFontMode;
 	int iRet;
 	int i;
@@ -6405,7 +6397,7 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	fOldCursorHeight = pData->fCursorHeight;
 	fOldPadding = pData->fPadding;
 
-	pStyleFont = __xuiTerminalStyleFont(pWidget);
+	pStyleFont = xuiInternalStyleFont(pWidget, NULL);
 	pMenuFont = pStyleFont != NULL ? pStyleFont : pData->pBaseFont;
 	pSelectedFont = pStyleFont != NULL ? pStyleFont : __xuiTerminalBaseFont(pWidget, pData);
 	if ( pSelectedFont != pOldFont ) {
@@ -6428,24 +6420,25 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	pData->fCellWidth = pData->fBaseCellWidth;
 	pData->fCellHeight = pData->fBaseCellHeight;
 	pData->fPadding = pData->fBasePadding;
-	memcpy(pData->arrPalette, pData->arrBasePalette, sizeof(pData->arrPalette));
+	memcpy(pData->arrPalette, pData->arrBasePalette, sizeof(pData->arrBasePalette));
 
-	(void)xuiInternalStyleColor(pWidget, "terminal.background.color", &pData->iBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.foreground.color", &pData->iForegroundColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.cursor.color", &pData->iCursorColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.selection.color", &pData->iSelectionColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.selection.text_color", &pData->iSelectionTextColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.search.highlight_color", &pData->iSearchHighlightColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.focus.color", &pData->iFocusColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.focus.disabled_color", &pData->iDisabledFocusColor);
-	(void)xuiInternalStyleColor(pWidget, "terminal.link.hover_color", &pData->iLinkHoverColor);
-	for ( i = 0; i < 16; i++ ) {
-		snprintf(sName, sizeof(sName), "terminal.palette.%d", i);
-		(void)xuiInternalStyleColor(pWidget, sName, &pData->arrPalette[i]);
+	if ( pWidget->iResolvedStyleCount > 0 ) {
+		(void)xuiInternalStyleColor(pWidget, "terminal.background.color", &pData->iBackgroundColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.foreground.color", &pData->iForegroundColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.cursor.color", &pData->iCursorColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.selection.color", &pData->iSelectionColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.selection.text_color", &pData->iSelectionTextColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.search.highlight_color", &pData->iSearchHighlightColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.focus.color", &pData->iFocusColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.focus.disabled_color", &pData->iDisabledFocusColor);
+		(void)xuiInternalStyleColor(pWidget, "terminal.link.hover_color", &pData->iLinkHoverColor);
+		for ( i = 0; i < XUI_TERMINAL_ANSI_COLORS; i++ ) {
+			(void)xuiInternalStyleColor(pWidget, __xuiTerminalPaletteNames[i], &pData->arrPalette[i]);
+		}
+		(void)xuiInternalStyleMetric(pWidget, "terminal.cell.width", &pData->fCellWidth);
+		(void)xuiInternalStyleMetric(pWidget, "terminal.cell.height", &pData->fCellHeight);
+		(void)xuiInternalStyleMetric(pWidget, "terminal.padding", &pData->fPadding);
 	}
-	(void)xuiInternalStyleMetric(pWidget, "terminal.cell.width", &pData->fCellWidth);
-	(void)xuiInternalStyleMetric(pWidget, "terminal.cell.height", &pData->fCellHeight);
-	(void)xuiInternalStyleMetric(pWidget, "terminal.padding", &pData->fPadding);
 
 	if (pData->fCellWidth <= 0.0f) {
 		if ( xuiInternalXgeTextMeasure(&(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=pData->pFont, .sText="M", .iTextSize=-1, .iFlags=XUI_TEXT_SHAPE_DEFAULT}, &tSize) == XUI_OK && tSize.fX > 0.0f ) {
@@ -6455,12 +6448,9 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 			pData->fCellWidth = tSize.fX;
 		}
 	}
-	if (pData->fCellHeight <= 0.0f) {
-		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( xuiInternalXgeFontGetMetrics(pData->pFont, &tMetrics) == XUI_OK && tMetrics.fLineHeight > 0.0f ) {
-			pData->fCellHeight = tMetrics.fLineHeight;
-		}
-	}
+	memset(&tMetrics, 0, sizeof(tMetrics));
+	bHaveMetrics = pData->pFont != NULL && xuiInternalXgeFontGetMetrics(pData->pFont, &tMetrics) == XUI_OK;
+	if ( pData->fCellHeight <= 0.0f && bHaveMetrics && tMetrics.fLineHeight > 0.0f ) pData->fCellHeight = tMetrics.fLineHeight;
 	if ( pData->fCellWidth <= 0.0f ) pData->fCellWidth = 8.0f;
 	if ( pData->fCellHeight <= 0.0f ) pData->fCellHeight = 16.0f;
 	if ( pData->fPadding < 0.0f ) pData->fPadding = 0.0f;
@@ -6470,12 +6460,9 @@ static void __xuiTerminalResolveStyle(xui_widget pWidget, xui_terminal_data_t* p
 	/* The terminal grid may deliberately use extra leading. Keep the cursor aligned
 	 * with the font's typographic box instead of stretching it across that leading. */
 	pData->fCursorHeight = pData->fCellHeight;
-	if (pData->pFont != NULL) {
-		memset(&tMetrics, 0, sizeof(tMetrics));
-		if ( xuiInternalXgeFontGetMetrics(pData->pFont, &tMetrics) == XUI_OK ) {
-			float fGlyphHeight = tMetrics.fAscent + ((tMetrics.fDescent < 0.0f) ? -tMetrics.fDescent : tMetrics.fDescent);
-			if ( fGlyphHeight > 0.0f && fGlyphHeight < pData->fCursorHeight ) pData->fCursorHeight = fGlyphHeight;
-		}
+	if ( bHaveMetrics ) {
+		float fGlyphHeight = tMetrics.fAscent + fabsf(tMetrics.fDescent);
+		if ( fGlyphHeight > 0.0f && fGlyphHeight < pData->fCursorHeight ) pData->fCursorHeight = fGlyphHeight;
 	}
 	if ( pData->fCursorHeight < 1.0f ) pData->fCursorHeight = 1.0f;
 	pData->fCursorHeight = (float)xuiInternalSnapSize(pData->fCursorHeight);
@@ -7323,22 +7310,12 @@ static void __xuiTerminalRegisterStyleProperties(xui_context pContext, xui_widge
 		{"terminal.cell.width", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
 		{"terminal.cell.height", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
 		{"terminal.padding", XUI_STYLE_VALUE_FLOAT, XUI_STYLE_DIRTY_LAYOUT, 0},
-		{"terminal.palette.0", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.1", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.2", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.3", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.4", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.5", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.6", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.7", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.8", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.9", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.10", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.11", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.12", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.13", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.14", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
-		{"terminal.palette.15", XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0},
+#define PALETTE_ENTRY(n) {__xuiTerminalPaletteNames[n], XUI_STYLE_VALUE_COLOR, XUI_STYLE_DIRTY_PAINT, 0}
+		PALETTE_ENTRY(0), PALETTE_ENTRY(1), PALETTE_ENTRY(2), PALETTE_ENTRY(3),
+		PALETTE_ENTRY(4), PALETTE_ENTRY(5), PALETTE_ENTRY(6), PALETTE_ENTRY(7),
+		PALETTE_ENTRY(8), PALETTE_ENTRY(9), PALETTE_ENTRY(10), PALETTE_ENTRY(11),
+		PALETTE_ENTRY(12), PALETTE_ENTRY(13), PALETTE_ENTRY(14), PALETTE_ENTRY(15),
+#undef PALETTE_ENTRY
 		{"font.name", XUI_STYLE_VALUE_STRING, XUI_STYLE_DIRTY_LAYOUT, XUI_STYLE_PROPERTY_INHERITED},
 	};
 	xuiInternalRegisterControlStyles(pContext, pType, properties, sizeof(properties) / sizeof(properties[0]));
@@ -7988,8 +7965,10 @@ XUI_API int xuiTerminalSetPalette(xui_widget pWidget, int iIndex, uint32_t iColo
 {
 	xui_terminal_data_t* pData = __xuiTerminalGetData(pWidget);
 	if ( pData == NULL || iIndex < 0 || iIndex >= 256 ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( pData->arrBasePalette[iIndex] == iColor ) return XUI_OK;
-	pData->arrBasePalette[iIndex] = iColor;
+	uint32_t* pColor = iIndex < XUI_TERMINAL_ANSI_COLORS ?
+		&pData->arrBasePalette[iIndex] : &pData->arrPalette[iIndex];
+	if ( *pColor == iColor ) return XUI_OK;
+	*pColor = iColor;
 	__xuiTerminalResolveStyle(pWidget, pData);
 	__xuiTerminalInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	return XUI_OK;
