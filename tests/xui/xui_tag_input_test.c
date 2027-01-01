@@ -217,6 +217,34 @@ static const char* tag_ime(tag_fixture_t* p)
 	return NULL;
 }
 
+static const char* tag_paint(tag_fixture_t* p)
+{
+	xui_widget tag = p->pTag;
+	xui_context c = p->pContext;
+	const char* labels[] = {"A", "B", "C"};
+	if ( xuiWidgetSetRect(tag, (xui_rect_t){12, 14, 86, 32}) != XUI_OK ||
+	     xuiTagInputSetTags(tag, labels, 3) != XUI_OK || xuiRenderPrepare(c) != XUI_OK )
+		return "initial chip paint";
+	xui_surface normal = xuiWidgetGetCacheSurface(tag, 0);
+	if ( !normal || xuiTagInputGetTagRect(tag, 1).fY < 32 ||
+	     xuiTestSurfaceGetTextDrawCount(normal) != 1 || strcmp(xuiTestSurfaceGetLastText(normal), "A") )
+		return "paint visited a fully clipped row";
+	if ( xuiWidgetGetCacheStateCount(tag) != 4 || xuiWidgetGetCacheSurface(tag, XUI_WIDGET_STATE_FOCUS) )
+		return "unused focus state was painted eagerly";
+	if ( xuiSetFocusWidget(c, p->pInput) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiRenderPrepare(c) != XUI_OK || xuiWidgetGetStateId(tag) != XUI_WIDGET_STATE_FOCUS ||
+	     !xuiWidgetGetCacheSurface(tag, XUI_WIDGET_STATE_FOCUS) ) return "focus cache not selected";
+	if ( xuiTagInputSetTags(tag, labels + 1, 2) != XUI_OK || xuiRenderPrepare(c) != XUI_OK ||
+	     xuiSetFocusWidget(c, NULL) != XUI_OK || xuiDispatchPendingEvents(c) != XUI_OK ||
+	     xuiRenderPrepare(c) != XUI_OK || xuiWidgetGetStateId(tag) != 0 ) return "focus cache transition";
+	normal = xuiWidgetGetCacheSurface(tag, 0);
+	if ( !normal || strcmp(xuiTestSurfaceGetLastText(normal), "B") ) return "normal cache retained an old label";
+	if ( xuiWidgetSetRect(tag, (xui_rect_t){12, 14, 86, 45}) != XUI_OK || xuiRenderPrepare(c) != XUI_OK )
+		return "partial row resize";
+	normal = xuiWidgetGetCacheSurface(tag, 0);
+	return normal && !strcmp(xuiTestSurfaceGetLastText(normal), "C") ? NULL : "partly visible row omitted";
+}
+
 static const char* tag_geometry(tag_fixture_t* p)
 {
 	const char* sLong = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -778,7 +806,7 @@ static const char* tag_owned_lifetime(tag_fixture_t* p)
 static int tag_regressions(const char* sFilter)
 {
 	static const struct { const char* sName; const char* (*test)(tag_fixture_t*); } arr[] = {
-		{"ime", tag_ime}, {"geometry", tag_geometry}, {"virtual-dpi", tag_virtual_dpi}, {"accessibility", tag_accessibility},
+		{"paint", tag_paint}, {"ime", tag_ime}, {"geometry", tag_geometry}, {"virtual-dpi", tag_virtual_dpi}, {"accessibility", tag_accessibility},
 		{"readonly", tag_readonly}, {"missed-release", tag_missed_release}, {"commit-reentry", tag_commit_reentry},
 		{"capture-transfer", tag_capture_transfer}, {"close-reentry", tag_close_reentry}, {"remove-reentry", tag_remove_reentry},
 		{"clear-retired", tag_clear_retired}, {"set-retired", tag_set_retired}, {"limit-retired", tag_limit_retired},

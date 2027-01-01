@@ -8,11 +8,6 @@
 #include <math.h>
 #include <string.h>
 
-#define XUI_TAG_INPUT_STATE_NORMAL	0
-#define XUI_TAG_INPUT_STATE_HOVER	XUI_WIDGET_STATE_HOVER
-#define XUI_TAG_INPUT_STATE_FOCUS	XUI_WIDGET_STATE_FOCUS
-#define XUI_TAG_INPUT_STATE_DISABLED	XUI_WIDGET_STATE_DISABLED
-#define XUI_TAG_INPUT_CACHE_COUNT	4
 #define XUI_TAG_INPUT_DEFAULT_WIDTH	320.0f
 #define XUI_TAG_INPUT_MIN_INPUT_WIDTH	72.0f
 
@@ -286,55 +281,15 @@ static void __xuiTagInputApplyDesc(xui_tag_input_data_t* pData, const xui_tag_in
 	if ( pDesc->fTagHeight > 0.0f ) pData->fTagHeight = pDesc->fTagHeight;
 }
 
-static xui_font __xuiTagInputResolveFontOverride(xui_widget pWidget, xui_tag_input_data_t* pData)
-{
-	xui_style_property_t tProperty;
-	xui_font pFont;
-	int iRet;
-
-	memset(&tProperty, 0, sizeof(tProperty));
-	tProperty.iSize = sizeof(tProperty);
-	iRet = xuiWidgetGetResolvedStyleProperty(pWidget, "font.name", &tProperty);
-	if ( (iRet == XUI_OK) &&
-	     (tProperty.tValue.iType == XUI_STYLE_VALUE_STRING) &&
-	     (tProperty.tValue.sText != NULL) ) {
-		pFont = xuiFindFont(xuiWidgetGetContext(pWidget), tProperty.tValue.sText);
-		if ( pFont != NULL ) {
-			return pFont;
-		}
-	}
-	return pData->pFont;
-}
-
 static xui_font __xuiTagInputResolveFont(xui_widget pWidget, xui_tag_input_data_t* pData)
 {
-	return __xuiTagInputEffectiveFont(pWidget, __xuiTagInputResolveFontOverride(pWidget, pData));
+	return __xuiTagInputEffectiveFont(pWidget, xuiInternalStyleFont(pWidget, pData->pFont));
 }
 
-static void __xuiTagInputResolve(xui_widget pWidget, xui_tag_input_data_t* pData, xui_tag_input_data_t* pResolved)
+static uint32_t __xuiTagInputColor(xui_widget pWidget, const char* sName, uint32_t iColor)
 {
-	if ( (pWidget == NULL) || (pData == NULL) || (pResolved == NULL) ) {
-		return;
-	}
-	*pResolved = *pData;
-	pResolved->pFont = __xuiTagInputResolveFontOverride(pWidget, pData);
-	(void)xuiInternalStyleColor(pWidget, "taginput.text.color", &pResolved->iTextColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.placeholder.color", &pResolved->iPlaceholderColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.text.disabled_color", &pResolved->iDisabledTextColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.background.color", &pResolved->iBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.background.hover_color", &pResolved->iHoverBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.background.focus_color", &pResolved->iFocusBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.background.disabled_color", &pResolved->iDisabledBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.border.color", &pResolved->iBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.border.hover_color", &pResolved->iHoverBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.border.focus_color", &pResolved->iFocusBorderColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.tag.background_color", &pResolved->iTagBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.tag.hover_background_color", &pResolved->iTagHoverBackgroundColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.tag.text_color", &pResolved->iTagTextColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.tag.close_color", &pResolved->iTagCloseColor);
-	(void)xuiInternalStyleColor(pWidget, "taginput.tag.close_hover_color", &pResolved->iTagCloseHoverColor);
-	(void)xuiInternalStyleMetric(pWidget, "taginput.border.width", &pResolved->fBorderWidth);
-	(void)xuiInternalStyleMetric(pWidget, "taginput.tag.height", &pResolved->fTagHeight);
+	if ( pWidget->iResolvedStyleCount ) (void)xuiInternalStyleColor(pWidget, sName, &iColor);
+	return iColor;
 }
 
 static void __xuiTagInputNotify(xui_widget pWidget, xui_tag_input_data_t* pData)
@@ -796,23 +751,6 @@ static int __xuiTagInputCancelPointer(xui_widget pWidget,
 	return XUI_OK;
 }
 
-static int __xuiTagInputDrawFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	if ( __xuiTagInputAlpha(iColor) == 0 ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawRectFill(pDraw, tRect, iColor);
-}
-
-static int __xuiTagInputDrawStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	if ( (fWidth <= 0.0f) || (__xuiTagInputAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	tRect = xuiInternalStrokeCenterRectInside(tRect, fWidth, NULL);
-	return xuiInternalDrawRectStroke(pDraw, tRect, fWidth, iColor);
-}
-
 static int __xuiTagInputDrawClose(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
 {
 	float fX0;
@@ -849,8 +787,7 @@ static int __xuiTagInputContentMeasure(xui_widget pWidget, xui_vec2_t tConstrain
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	pFont = __xuiTagInputResolveFont(pWidget, pData);
-	fTagHeight = pData->fTagHeight;
-	(void)xuiInternalStyleMetric(pWidget, "taginput.tag.height", &fTagHeight);
+	fTagHeight = xuiInternalStyleMetricOr(pWidget, "taginput.tag.height", pData->fTagHeight);
 	fWidth = tConstraint.fX;
 	if ( (fWidth <= 0.0f) || (fWidth > XUI_LAYOUT_UNBOUNDED) ) {
 		fWidth = XUI_TAG_INPUT_DEFAULT_WIDTH;
@@ -884,8 +821,7 @@ static int __xuiTagInputLayoutChildren(xui_widget pWidget, xui_rect_t tContentRe
 		return XUI_OK;
 	}
 	pFont = __xuiTagInputResolveFont(pWidget, pData);
-	fTagHeight = pData->fTagHeight;
-	(void)xuiInternalStyleMetric(pWidget, "taginput.tag.height", &fTagHeight);
+	fTagHeight = xuiInternalStyleMetricOr(pWidget, "taginput.tag.height", pData->fTagHeight);
 	__xuiTagInputLayoutRects(pWidget, pData, pFont, fTagHeight, tContentRect, 1);
 	pData->bRectsValid = 1;
 	return xuiLayoutArrangeChild(pWidget, pData->pInput, pData->tInputRect);
@@ -893,64 +829,55 @@ static int __xuiTagInputLayoutChildren(xui_widget pWidget, xui_rect_t tContentRe
 
 static int __xuiTagInputCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_tag_input_data_t* pData;
-	xui_tag_input_data_t tResolved;
-	xui_rect_t tRect;
-	xui_rect_t tTag;
-	xui_rect_t tText;
-	uint32_t iBackground;
-	uint32_t iBorder;
-	uint32_t iTagBackground;
-	uint32_t iCloseColor;
-	int i;
-	int iRet;
+	xui_tag_input_data_t* pData = (xui_tag_input_data_t*)pUser;
+	if ( !pWidget || !pDraw || !pData ) return XUI_ERROR_INVALID_ARGUMENT;
 
-	(void)iStateId;
-	pData = (xui_tag_input_data_t*)pUser;
-	if ( (pWidget == NULL) || (pDraw == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiTagInputResolve(pWidget, pData, &tResolved);
-	tResolved.pFont = __xuiTagInputEffectiveFont(pWidget, tResolved.pFont);
-	tRect = xuiWidgetGetRect(pWidget);
-	tRect.fX = 0.0f;
-	tRect.fY = 0.0f;
-	tRect = xuiInternalSnapRect(tRect);
-	iBackground = tResolved.iBackgroundColor;
-	iBorder = tResolved.iBorderColor;
-	if ( !xuiWidgetGetEffectiveEnabled(pWidget) ) {
-		iBackground = tResolved.iDisabledBackgroundColor;
-		iBorder = tResolved.iBorderColor;
-	} else if ( (iStateId & XUI_WIDGET_STATE_FOCUS) != 0 ) {
-		iBackground = tResolved.iFocusBackgroundColor;
-		iBorder = tResolved.iFocusBorderColor;
-	} else if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0 ) {
-		iBackground = tResolved.iHoverBackgroundColor;
-		iBorder = tResolved.iHoverBorderColor;
+	xui_rect_t tRect = xuiWidgetGetRect(pWidget);
+	tRect.fX = tRect.fY = 0;
+	uint32_t iBackground, iBorder;
+	if ( !xuiWidgetGetEffectiveEnabled(pWidget) || (iStateId & XUI_WIDGET_STATE_DISABLED) ) {
+		iBackground = __xuiTagInputColor(pWidget, "taginput.background.disabled_color", pData->iDisabledBackgroundColor);
+		iBorder = __xuiTagInputColor(pWidget, "taginput.border.color", pData->iBorderColor);
+	} else if ( iStateId & XUI_WIDGET_STATE_FOCUS ) {
+		iBackground = __xuiTagInputColor(pWidget, "taginput.background.focus_color", pData->iFocusBackgroundColor);
+		iBorder = __xuiTagInputColor(pWidget, "taginput.border.focus_color", pData->iFocusBorderColor);
+	} else if ( iStateId & XUI_WIDGET_STATE_HOVER ) {
+		iBackground = __xuiTagInputColor(pWidget, "taginput.background.hover_color", pData->iHoverBackgroundColor);
+		iBorder = __xuiTagInputColor(pWidget, "taginput.border.hover_color", pData->iHoverBorderColor);
+	} else {
+		iBackground = __xuiTagInputColor(pWidget, "taginput.background.color", pData->iBackgroundColor);
+		iBorder = __xuiTagInputColor(pWidget, "taginput.border.color", pData->iBorderColor);
 	}
 	float fRadius = xuiInternalStyleRadius(pWidget, "taginput.radius", pData->fRadius);
+	float fBorder = xuiInternalStyleMetricOr(pWidget, "taginput.border.width", pData->fBorderWidth);
+	int iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBackground, fBorder, iBorder);
+	if ( iRet != XUI_OK || !pData->bRectsValid || !pData->iTagCount ) return iRet;
+
+	xui_font pFont = __xuiTagInputResolveFont(pWidget, pData);
 	float fTagRadius = xuiInternalStyleRadius(pWidget, "taginput.tag.radius", pData->fTagRadius);
-	if ( fRadius == 0 ) {
-		iRet = __xuiTagInputDrawFill(pDraw, tRect, iBackground);
-		if ( iRet == XUI_OK ) iRet = __xuiTagInputDrawStroke(pDraw, tRect, tResolved.fBorderWidth, iBorder);
-	} else {
-		iRet = xuiInternalDrawBox(pDraw, tRect, fRadius, iBackground, tResolved.fBorderWidth, iBorder);
-	}
-	if ( iRet != XUI_OK ) return iRet;
-	for ( i = 0; tResolved.bRectsValid && i < tResolved.iTagCount; i++ ) {
-		tTag = xuiInternalSnapRect(tResolved.arrTagRect[i]);
-		iTagBackground = (i == pData->iHoverClose || i == pData->iActiveClose) ? tResolved.iTagHoverBackgroundColor : tResolved.iTagBackgroundColor;
-		iRet = xuiInternalDrawBox(pDraw, tTag, fTagRadius, iTagBackground, 0, 0);
+	uint32_t iTag = __xuiTagInputColor(pWidget, "taginput.tag.background_color", pData->iTagBackgroundColor);
+	uint32_t iHotTag = __xuiTagInputColor(pWidget, "taginput.tag.hover_background_color", pData->iTagHoverBackgroundColor);
+	uint32_t iText = __xuiTagInputColor(pWidget, "taginput.tag.text_color", pData->iTagTextColor);
+	uint32_t iClose = __xuiTagInputColor(pWidget, "taginput.tag.close_color", pData->iTagCloseColor);
+	uint32_t iHotClose = __xuiTagInputColor(pWidget, "taginput.tag.close_hover_color", pData->iTagCloseHoverColor);
+	for ( int i = 0; i < pData->iTagCount; ++i ) {
+		xui_rect_t tTag = pData->arrTagRect[i];
+		/* Wrapped rows have increasing y. Preserve a partially visible final row. */
+		if ( tTag.fY >= tRect.fH ) break;
+		int bHot = i == pData->iHoverClose || i == pData->iActiveClose;
+		iRet = xuiInternalDrawBox(pDraw, tTag, fTagRadius, bHot ? iHotTag : iTag, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
-		tText = tTag;
-		tText.fX += tResolved.fTagPaddingX;
-		tText.fW -= tResolved.fTagPaddingX * 2.0f + 18.0f;
-		if ( tText.fW > 0.0f && tResolved.pFont != NULL ) {
-			iRet = xuiInternalDrawText(pDraw, &(xui_text_item_t){.iSize=sizeof(xui_text_item_t), .pFont=tResolved.pFont, .sText=tResolved.arrTags[i], .iTextSize=(int)strlen(tResolved.arrTags[i]), .iFlags=XUI_TEXT_SHAPE_DEFAULT}, tText, tResolved.iTagTextColor, XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
+		xui_rect_t tText = tTag;
+		tText.fX += pData->fTagPaddingX;
+		tText.fW -= pData->fTagPaddingX * 2.0f + 18.0f;
+		if ( tText.fW > 0 && pFont && __xuiTagInputAlpha(iText) ) {
+			xui_text_item_t item = {.iSize = sizeof(item), .pFont = pFont, .sText = pData->arrTags[i],
+				.iTextSize = (int)strlen(pData->arrTags[i]), .iFlags = XUI_TEXT_SHAPE_DEFAULT};
+			iRet = xuiInternalDrawText(pDraw, &item, tText, iText,
+				XUI_TEXT_ALIGN_LEFT | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 			if ( iRet != XUI_OK ) return iRet;
 		}
-		iCloseColor = (i == pData->iHoverClose || i == pData->iActiveClose) ? tResolved.iTagCloseHoverColor : tResolved.iTagCloseColor;
-		iRet = __xuiTagInputDrawClose(pDraw, tResolved.arrCloseRect[i], iCloseColor);
+		iRet = __xuiTagInputDrawClose(pDraw, pData->arrCloseRect[i], bHot ? iHotClose : iClose);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	return XUI_OK;
@@ -1309,57 +1236,10 @@ static int __xuiTagInputUpdate(xui_widget pWidget, float fDelta, void* pUser)
 	return pData == NULL ? XUI_OK : __xuiTagInputFlushDelimited(pWidget, pData);
 }
 
-static void __xuiTagInputDefaultLayout(xui_layout_t* pLayout)
-{
-	memset(pLayout, 0, sizeof(*pLayout));
-	pLayout->iLayoutType = XUI_LAYOUT_OVERLAY;
-	pLayout->iWidthMode = XUI_SIZE_FIXED;
-	pLayout->iHeightMode = XUI_SIZE_CONTENT;
-	pLayout->iFlowMode = XUI_FLOW_BLOCK;
-	pLayout->iDock = XUI_DOCK_FILL;
-	pLayout->iOverflow = XUI_OVERFLOW_CLIP;
-	pLayout->iAlignX = XUI_ALIGN_START;
-	pLayout->iAlignY = XUI_ALIGN_START;
-	pLayout->iTableRowSpan = 1;
-	pLayout->iTableColumnSpan = 1;
-	pLayout->iGridColumnCount = 1;
-	pLayout->fPreferredWidth = XUI_TAG_INPUT_DEFAULT_WIDTH;
-	pLayout->fMaxWidth = XUI_LAYOUT_UNBOUNDED;
-	pLayout->fMaxHeight = XUI_LAYOUT_UNBOUNDED;
-	pLayout->fShrink = 1.0f;
-}
-
-static void __xuiTagInputDefaultCachePolicy(xui_cache_policy_t* pPolicy)
-{
-	memset(pPolicy, 0, sizeof(*pPolicy));
-	pPolicy->iSize = sizeof(*pPolicy);
-	pPolicy->iPolicy = XUI_CACHE_POLICY_SELF;
-	pPolicy->iFlags = XUI_CACHE_CLEAR_ON_UPDATE | XUI_CACHE_UPDATE_ALL_STATES;
-	pPolicy->iClearColor = XUI_COLOR_RGBA(0, 0, 0, 0);
-}
-
 static int __xuiTagInputInitCacheStates(xui_widget pWidget)
 {
-	static const uint32_t arrState[XUI_TAG_INPUT_CACHE_COUNT] = {
-		XUI_TAG_INPUT_STATE_NORMAL,
-		XUI_TAG_INPUT_STATE_HOVER,
-		XUI_TAG_INPUT_STATE_FOCUS,
-		XUI_TAG_INPUT_STATE_DISABLED
-	};
-	int i;
-	int iRet;
-
-	iRet = xuiWidgetSetCacheStateCount(pWidget, XUI_TAG_INPUT_CACHE_COUNT);
-	if ( iRet != XUI_OK ) {
-		return iRet;
-	}
-	for ( i = 0; i < XUI_TAG_INPUT_CACHE_COUNT; i++ ) {
-		iRet = xuiWidgetSetCacheStateId(pWidget, i, arrState[i]);
-		if ( iRet != XUI_OK ) {
-			return iRet;
-		}
-	}
-	return XUI_OK;
+	static const uint32_t states[] = {0, XUI_WIDGET_STATE_HOVER, XUI_WIDGET_STATE_FOCUS, XUI_WIDGET_STATE_DISABLED};
+	return xuiInternalWidgetInitCacheStates(pWidget, states, (int)(sizeof(states) / sizeof(states[0])));
 }
 
 static int __xuiTagInputInitEvents(xui_widget pWidget)
@@ -1382,15 +1262,19 @@ static int __xuiTagInputInitEvents(xui_widget pWidget)
 	return iRet;
 }
 
-static int __xuiTagInputSyncInputColors(xui_widget pInput, const xui_tag_input_data_t* pResolved)
+static int __xuiTagInputSyncInputColors(xui_widget pWidget, const xui_tag_input_data_t* pData)
 {
+	xui_widget pInput = pData->pInput;
+	uint32_t iText = __xuiTagInputColor(pWidget, "taginput.text.color", pData->iTextColor);
+	uint32_t iPlaceholder = __xuiTagInputColor(pWidget, "taginput.placeholder.color", pData->iPlaceholderColor);
+	uint32_t iDisabled = __xuiTagInputColor(pWidget, "taginput.text.disabled_color", pData->iDisabledTextColor);
 	uint32_t arrColors[7];
 	int iRet;
 
 	iRet = xuiInputGetColors(pInput, &arrColors[0], &arrColors[1], &arrColors[2], &arrColors[3]);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( arrColors[0] != 0 || arrColors[1] != pResolved->iTextColor || arrColors[2] != 0 || arrColors[3] != 0 ) {
-		iRet = xuiInputSetColors(pInput, 0, pResolved->iTextColor, 0, 0);
+	if ( arrColors[0] != 0 || arrColors[1] != iText || arrColors[2] != 0 || arrColors[3] != 0 ) {
+		iRet = xuiInputSetColors(pInput, 0, iText, 0, 0);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	iRet = xuiInputGetErrorColors(pInput, &arrColors[0], &arrColors[1]);
@@ -1402,11 +1286,11 @@ static int __xuiTagInputSyncInputColors(xui_widget pInput, const xui_tag_input_d
 	iRet = xuiInputGetExtendedColors(pInput, &arrColors[0], &arrColors[1], &arrColors[2],
 		&arrColors[3], &arrColors[4], &arrColors[5], &arrColors[6]);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( arrColors[0] != pResolved->iPlaceholderColor || arrColors[1] != pResolved->iDisabledTextColor ||
-	     arrColors[2] != 0 || arrColors[3] != 0 || arrColors[4] != 0 || arrColors[6] != pResolved->iTextColor ) {
+	if ( arrColors[0] != iPlaceholder || arrColors[1] != iDisabled ||
+	     arrColors[2] != 0 || arrColors[3] != 0 || arrColors[4] != 0 || arrColors[6] != iText ) {
 		/* Selection belongs to the child Input, including its API base color. */
-		return xuiInputSetExtendedColors(pInput, pResolved->iPlaceholderColor, pResolved->iDisabledTextColor,
-			0, 0, 0, arrColors[5], pResolved->iTextColor);
+		return xuiInputSetExtendedColors(pInput, iPlaceholder, iDisabled,
+			0, 0, 0, arrColors[5], iText);
 	}
 	return XUI_OK;
 }
@@ -1414,26 +1298,22 @@ static int __xuiTagInputSyncInputColors(xui_widget pInput, const xui_tag_input_d
 static int __xuiTagInputPreparePaint(xui_widget pWidget)
 {
 	xui_tag_input_data_t* pData = __xuiTagInputGetData(pWidget);
-	xui_tag_input_data_t tResolved;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	if ( pData->pInput == NULL ) return XUI_OK;
-	__xuiTagInputResolve(pWidget, pData, &tResolved);
-	return __xuiTagInputSyncInputColors(pData->pInput, &tResolved);
+	return __xuiTagInputSyncInputColors(pWidget, pData);
 }
 
 static int __xuiTagInputSyncInputStyle(xui_widget pWidget, xui_tag_input_data_t* pData)
 {
-	xui_tag_input_data_t tResolved;
 	int bEnabled;
 	int iRet;
 
 	if ( (pWidget == NULL) || (pData == NULL) || (pData->pInput == NULL) ) {
 		return (pWidget != NULL && pData != NULL) ? XUI_OK : XUI_ERROR_INVALID_ARGUMENT;
 	}
-	__xuiTagInputResolve(pWidget, pData, &tResolved);
 	bEnabled = xuiWidgetGetEffectiveEnabled(pWidget) &&
 		xuiWidgetGetEffectiveVisible(pWidget);
-	iRet = __xuiTagInputSyncInputColors(pData->pInput, &tResolved);
+	iRet = __xuiTagInputSyncInputColors(pWidget, pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( xuiInputGetBorderWidth(pData->pInput) != 0.0f ) {
 		iRet = xuiInputSetBorderWidth(pData->pInput, 0.0f);
@@ -1445,8 +1325,9 @@ static int __xuiTagInputSyncInputStyle(xui_widget pWidget, xui_tag_input_data_t*
 			(pData->sPlaceholder != NULL) ? pData->sPlaceholder : "");
 		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( xuiInternalInputGetFontOverride(pData->pInput) != tResolved.pFont ) {
-		iRet = xuiInputSetFont(pData->pInput, tResolved.pFont);
+	xui_font pFont = xuiInternalStyleFont(pWidget, pData->pFont);
+	if ( xuiInternalInputGetFontOverride(pData->pInput) != pFont ) {
+		iRet = xuiInputSetFont(pData->pInput, pFont);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( xuiInputGetMaxLength(pData->pInput) != pData->iMaxLength ) {
@@ -1727,8 +1608,6 @@ XUI_API xui_widget_type xuiTagInputGetType(xui_context pContext)
 {
 	xui_widget_type_desc_t tDesc;
 	xui_widget_type pType;
-	xui_layout_t tLayout;
-	xui_cache_policy_t tPolicy;
 	int iRet;
 
 	if ( !xuiInternalContextIsValid(pContext) ) {
@@ -1750,10 +1629,6 @@ XUI_API xui_widget_type xuiTagInputGetType(xui_context pContext)
 	tDesc.onLayoutChildren = __xuiTagInputLayoutChildren;
 	tDesc.onCacheRender = __xuiTagInputCacheRender;
 	tDesc.onUpdate = __xuiTagInputUpdate;
-	__xuiTagInputDefaultLayout(&tLayout);
-	__xuiTagInputDefaultCachePolicy(&tPolicy);
-	tDesc.tLayout = tLayout;
-	tDesc.tCachePolicy = tPolicy;
 	iRet = xuiWidgetRegisterType(pContext, &pType, &tDesc);
 	if ( iRet != XUI_OK ) {
 		return NULL;
