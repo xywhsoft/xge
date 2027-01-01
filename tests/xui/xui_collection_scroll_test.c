@@ -169,8 +169,64 @@ cleanup:
 	pixel_cleanup(&f);
 }
 
+static int merged_cell(xui_widget w, int row, int column, xui_table_view_cell_t* cell, void* user)
+{
+	++*(int*)user;
+	if (!row && column == 1) {
+		cell->iRowSpan = 3;
+		cell->iColSpan = 2;
+	}
+	return XUI_OK;
+}
+
+static void check_hover_damage(int mode)
+{
+	pixel_fixture_t f;
+	xui_widget table;
+	hover_log log = {0};
+	int reads = 0;
+	xui_table_view_column_t columns[3] = {{.fWidth=60}, {.fWidth=60}, {.fWidth=60}};
+	xui_table_view_desc_t desc = {.iSize=sizeof(desc), .arrColumns=columns, .iColumnCount=3,
+		.iRowCount=12, .fDefaultRowHeight=20.25f, .iSelectionMode=mode, .iSelectedRow=-1,
+		.iSelectedColumn=-1, .onCell=merged_cell, .pAdapterUser=&reads};
+	if (!pixel_init(&f)) { PIXEL_CHECK(0); goto cleanup; }
+	xui_context c = f.context;
+	PIXEL_CHECK(xuiTableViewCreate(c, &table, &desc) == XUI_OK && xuiWidgetAddChild(f.root, table) == XUI_OK);
+	PIXEL_CHECK(xuiTableViewSetHover(table, hover, &log) == XUI_OK);
+	PIXEL_CHECK(xuiWidgetSetRect(table, (xui_rect_t){30, 25, 220, 176}) == XUI_OK && xuiLayout(c) == XUI_OK);
+	xui_widget viewport = xuiTableViewGetViewportWidget(table);
+	/* Isolate damage from the separate tooltip lookup on each pointer move. */
+	PIXEL_CHECK(xuiWidgetSetTooltipResolver(viewport, NULL, NULL) == XUI_OK);
+	xui_rect_t v = xuiWidgetGetWorldRect(viewport);
+	int whole = mode == XUI_TABLE_VIEW_SELECTION_ROW;
+	PIXEL_CHECK(xuiInputPointerMove(c, v.fX + 5, v.fY + 110, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+	for (int enter = 1; enter >= 0; --enter) {
+		PIXEL_CHECK(xuiRenderPrepare(c) == XUI_OK);
+		xuiClearDamage(c);
+		reads = 0;
+		/* Enter the row through an ordinary cell, or the merge through its covered corner. */
+		int x = enter && !whole ? 150 : 5, y = enter ? (whole ? 5 : 55) : 110;
+		PIXEL_CHECK(xuiInputPointerMove(c, v.fX + x, v.fY + y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+		PIXEL_CHECK(reads == 0 && log.row == (enter ? 0 : 5) && log.column == (enter && !whole));
+		xui_rect_i_t damage[2] = {0};
+		PIXEL_CHECK(xuiGetDamageRects(c, damage, 2) == 2);
+		xui_rect_i_t top = damage[damage[0].iY != v.fY];
+		PIXEL_CHECK(top.iX == v.fX + (whole ? 0 : 60) && top.iW == (whole ? v.fW : 120));
+		PIXEL_CHECK(top.iY == v.fY && top.iH == 61);
+		if (enter) {
+			PIXEL_CHECK(xuiInputPointerMove(c, v.fX + 70, v.fY + 5, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+			PIXEL_CHECK(reads == 0 && log.calls == 2 + whole && log.row == 0 && log.column == 1);
+		}
+	}
+	PIXEL_CHECK(log.calls == 3 + whole);
+cleanup:
+	pixel_cleanup(&f);
+}
+
 int main(void)
 {
 	for (int kind = LIST; kind <= TABLE; ++kind) check_scroll(kind);
+	check_hover_damage(XUI_TABLE_VIEW_SELECTION_ROW);
+	check_hover_damage(XUI_TABLE_VIEW_SELECTION_CELL);
 	return pixel_result("xui_collection_scroll_test");
 }

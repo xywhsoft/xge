@@ -42,10 +42,11 @@ typedef struct xui_table_view_merge_column_t {
 	int iCapacity;
 } xui_table_view_merge_column_t;
 
+_Static_assert(XUI_TABLE_VIEW_COLUMN_CAPACITY <= UINT8_MAX, "merge column range");
 typedef struct xui_table_view_merge_t {
-	int iRow;
-	int iColumn;
-	int bPaintable;
+	int iRow, iRowSpan;
+	uint8_t iColumn, iColSpan;
+	bool bPaintable;
 	uint64_t iPaintSerial;
 } xui_table_view_merge_t;
 
@@ -327,11 +328,6 @@ static void __xuiTableViewRetireAccessibleEpoch(xui_widget pWidget, uint32_t iEp
 #endif
 static void __xuiTableViewCancelPointer(xui_widget pWidget,
 	xui_table_view_data_t* pData, int bReleaseCapture);
-static void __xuiTableViewSetRowRect(const xui_table_view_data_t* pData, int iRow, int iRowSpan, xui_rect_t* pRect);
-static void __xuiTableViewLeaseOutcome(int next,int* result,xerror** first);
-static int __xuiTableViewLeaseEnd(xui_table_view_cell_lease_t* lease, int result);
-static int __xuiTableViewGetCell(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn, xui_table_view_cell_t* pCell, xui_table_view_cell_lease_t* pLease);
-static xui_rect_t __xuiTableViewCellContentRectData(xui_table_view_data_t* pData, int iRow, int iColumn, int iRowSpan, int iColSpan);
 static int __xuiTableViewCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser);
 static int __xuiTableViewViewportRender(xui_widget pViewport, xui_draw_context pDraw, uint32_t iStateId, void* pUser);
 
@@ -709,53 +705,6 @@ int xuiInternalTableViewSetSortIndicator(xui_widget view, int column, int descen
 static int __xuiTableViewScrollPixel(float fOffset)
 {
 	return (int)((double)fOffset + 0.5);
-}
-
-static int __xuiTableViewInvalidateHoverCell(xui_widget pWidget, xui_table_view_data_t* pData, int iRow, int iColumn)
-{
-	xui_rect_t tViewport, tLocal;
-	float fOffsetX = 0.0f, fOffsetY = 0.0f;
-
-	if ( !pWidget || !pData || !pData->pViewport ) return XUI_ERROR_INVALID_ARGUMENT;
-	if ( iRow < 0 || iRow >= pData->iRowCount ) return XUI_OK;
-	tViewport = xuiWidgetGetRect(pData->pViewport);
-	tViewport.fX = tViewport.fY = 0;
-	(void)xuiScrollFrameGetOffset(pData->pFrame, &fOffsetX, &fOffsetY);
-	if ( pData->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW ) {
-		tLocal = tViewport;
-		__xuiTableViewSetRowRect(pData, iRow, 1, &tLocal);
-	} else {
-		xui_table_view_cell_t tCell;
-		xui_table_view_cell_lease_t lease = {0};
-		if ( iColumn < 0 || iColumn >= pData->iColumnCount ) return XUI_OK;
-		if ( __xuiTableViewGetCell(pWidget, pData, iRow, iColumn, &tCell, &lease) != XUI_OK ) return XUI_ERROR_INVALID_STATE;
-		tLocal = __xuiTableViewCellContentRectData(pData, iRow, iColumn, tCell.iRowSpan, tCell.iColSpan);
-		tLocal.fX -= __xuiTableViewScrollPixel(fOffsetX);
-		int ended = __xuiTableViewLeaseEnd(&lease, XUI_OK);
-		if ( ended != XUI_OK ) return ended;
-		if ( !__xuiTableViewWidgetAlive(pWidget, pData) ) return XUI_ERROR_INVALID_STATE;
-	}
-	tLocal.fY -= __xuiTableViewScrollPixel(fOffsetY);
-	tLocal = xuiInternalRectIntersect(tLocal, tViewport);
-	if ( tLocal.fW <= 0 || tLocal.fH <= 0 ) return XUI_OK;
-	return xuiWidgetInvalidateRect(pData->pViewport, tLocal, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-}
-
-static int __xuiTableViewInvalidateHoverCells(xui_widget pWidget, xui_table_view_data_t* pData, int iOldRow, int iOldColumn, int iNewRow, int iNewColumn)
-{
-	int iRet;
-
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	if ( pData->pViewport == NULL ) {
-		return __xuiTableViewInvalidate(pWidget, pData, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
-	}
-	iRet = __xuiTableViewInvalidateHoverCell(pWidget, pData, iOldRow, iOldColumn);
-	if ( iRet == XUI_OK ) {
-		iRet = __xuiTableViewInvalidateHoverCell(pWidget, pData, iNewRow, iNewColumn);
-	}
-	return iRet;
 }
 
 static void __xuiTableViewInvalidateMerges(xui_table_view_data_t* pData)
@@ -1314,7 +1263,7 @@ static int __xuiTableViewIndexMergeSpan(xui_table_view_data_t* data,
 		data->iMergeCount, sizeof(*merges));
 	if ( !merges ) return XUI_ERROR_OUT_OF_MEMORY;
 	data->arrMerges = merges;
-	merges[data->iMergeCount] = (xui_table_view_merge_t){row, column, paintable, 0};
+	merges[data->iMergeCount] = (xui_table_view_merge_t){row, rowSpan, (uint8_t)column, (uint8_t)columnSpan, paintable, 0};
 	/* Row-major discovery preserves first-owner overlap precedence. */
 	for ( ; j < stop; ++j ) {
 		xui_table_view_merge_column_t* bands = &data->arrMergeColumns[j];
@@ -2100,36 +2049,71 @@ static int __xuiTableViewFindSelectableCell(xui_widget pWidget, xui_table_view_d
 	return 0;
 }
 
+/* Hit testing already indexed the spans. Damage must not invoke a provider again.
+ * A row highlight also covers the full height of every merge anchored on it. */
+static xui_rect_t __xuiTableViewHoverRect(xui_table_view_data_t* data, int row, int column,
+	xui_rect_t view, int scrollX, int scrollY)
+{
+	bool whole = data->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW;
+	int rows = 1, columns = 1;
+	int low = 0, high = data->iMergeCount;
+	while ( low < high ) {
+		int mid = low + (high - low) / 2;
+		if ( data->arrMerges[mid].iRow < row ) low = mid + 1;
+		else high = mid;
+	}
+	for ( int i = low; i < data->iMergeCount && data->arrMerges[i].iRow == row; ++i ) {
+		const xui_table_view_merge_t* merge = &data->arrMerges[i];
+		if ( !merge->bPaintable || (!whole && merge->iColumn != column) ) continue;
+		if ( merge->iRowSpan > rows ) rows = merge->iRowSpan;
+		columns = merge->iColSpan;
+		if ( !whole ) break;
+	}
+	xui_rect_t rect = view;
+	if ( whole ) {
+		__xuiTableViewSetRowRect(data, row, rows, &rect);
+	} else {
+		rect = __xuiTableViewCellContentRectData(data, row, column, rows, columns);
+		rect.fX -= scrollX;
+	}
+	rect.fY -= scrollY;
+	return xuiInternalRectIntersect(rect, view);
+}
+
+static int __xuiTableViewInvalidateHover(xui_widget widget, xui_table_view_data_t* data, int row, int column)
+{
+	const uint32_t flags = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	if ( !data->pViewport ) return __xuiTableViewInvalidate(widget, data, flags);
+	xui_rect_t view = xuiWidgetGetRect(data->pViewport);
+	view.fX = view.fY = 0;
+	float x = 0, y = 0;
+	(void)xuiScrollFrameGetOffset(data->pFrame, &x, &y);
+	int scrollX = __xuiTableViewScrollPixel(x), scrollY = __xuiTableViewScrollPixel(y);
+	/* A custom renderer can inspect the column even in row mode. Repaint that row once. */
+	bool sameRow = data->iSelectionMode == XUI_TABLE_VIEW_SELECTION_ROW && row == data->iHoverRow;
+	for ( int pass = sameRow ? 1 : 0; pass < 2; ++pass ) {
+		int r = pass ? row : data->iHoverRow;
+		if ( r < 0 || r >= data->iRowCount ) continue;
+		xui_rect_t rect = __xuiTableViewHoverRect(data, r, pass ? column : data->iHoverColumn, view, scrollX, scrollY);
+		if ( rect.fW <= 0 || rect.fH <= 0 ) continue;
+		int result = xuiWidgetInvalidateRect(data->pViewport, rect, flags);
+		if ( result != XUI_OK ) return result;
+	}
+	return XUI_OK;
+}
+
 static int __xuiTableViewUpdateHover(xui_widget pWidget, xui_table_view_data_t* pData,
 	int iRow, int iColumn, bool bScrolled)
 {
-	int iOldRow;
-	int iOldColumn;
-	int iRet;
-	xui_table_view_hover_proc onHover;
-
-	if ( pData == NULL ) {
-		return XUI_OK;
+	if ( !pData || (pData->iHoverRow == iRow && pData->iHoverColumn == iColumn) ) return XUI_OK;
+	if ( !bScrolled ) {
+		int result = __xuiTableViewInvalidateHover(pWidget, pData, iRow, iColumn);
+		if ( result != XUI_OK ) return result;
 	}
-	if ( (pData->iHoverRow == iRow) && (pData->iHoverColumn == iColumn) ) {
-		return XUI_OK;
-	}
-	iOldRow = pData->iHoverRow;
-	iOldColumn = pData->iHoverColumn;
 	pData->iHoverRow = iRow;
 	pData->iHoverColumn = iColumn;
 	pData->iHoverCount++;
-	/* A scroll already repaints the whole body. Avoid redundant cell provider calls. */
-	iRet = bScrolled ? XUI_OK :
-		__xuiTableViewInvalidateHoverCells(pWidget, pData, iOldRow, iOldColumn, iRow, iColumn);
-	if ( iRet != XUI_OK ) {
-		pData->iHoverRow = iOldRow;
-		pData->iHoverColumn = iOldColumn;
-		pData->iHoverCount--;
-		return iRet;
-	}
-	onHover = pData->onHover;
-	if ( onHover != NULL ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onHover, xui_table_view_hover_proc, pData->pHoverUser, pWidget, iRow, iColumn, pData->iSelectionMode);
+	if ( pData->onHover ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onHover, xui_table_view_hover_proc, pData->pHoverUser, pWidget, iRow, iColumn, pData->iSelectionMode);
 	return XUI_OK;
 }
 
