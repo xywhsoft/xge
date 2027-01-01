@@ -30,8 +30,15 @@ int main(void)
 	CHECK(xuiTreeSelectSetSelected(w,3)==XUI_ERROR_INVALID_STATE);
 	CHECK(xuiTreeSelectSetSelected(w,8)==XUI_ERROR_NOT_FOUND);
 	draw(0);
-	OK(xuiTreeSelectSetOpen(w,1));
+	OK(xuiSetFocusWidget(ui,w));
+	key(XUI_KEY_F4,XUI_MOD_ALT);
+	CHECK(!xuiTreeSelectIsOpen(w) && xuiGetFocusWidget(ui)==w);
+	key(XUI_KEY_DOWN,XUI_MOD_ALT);
+	CHECK(xuiTreeSelectIsOpen(w));
 #if XUI_ENABLE_INPUT
+	key(XUI_KEY_DOWN,XUI_MOD_CTRL|XUI_MOD_ALT);
+	CHECK(xuiGetFocusWidget(ui)==xuiTreeSelectGetSearchInput(w));
+	OK(xuiInputSetModifiers(ui,0));
 	typeQuery(xuiTreeSelectGetSearchInput(w),"sHap");
 #else
 	OK(xuiTreeSelectSetFilter(w,"sHap"));
@@ -58,10 +65,17 @@ int main(void)
 	key(XUI_KEY_END,0);
 	key(XUI_KEY_ESCAPE,0);
 	CHECK(!xuiTreeSelectIsOpen(w) && xuiTreeSelectGetSelected(w)==2 && changed==1);
+	key(XUI_KEY_DOWN,XUI_MOD_ALT);
+	draw(0);
+	OK(xuiSetFocusWidget(ui,tree));
+	key(XUI_KEY_UP,XUI_MOD_ALT);
+	CHECK(!xuiTreeSelectIsOpen(w) && xuiGetFocusWidget(ui)==w);
 	OK(xuiTreeSelectSetOpen(w,1));
 	draw(0);
 	OK(xuiSetFocusWidget(ui,tree));
 	key(XUI_KEY_END,0);
+	key(XUI_KEY_ENTER,XUI_MOD_CTRL);
+	CHECK(xuiTreeSelectIsOpen(w) && xuiTreeSelectGetSelected(w)==2 && changed==1);
 	key(XUI_KEY_ENTER,0);
 	CHECK(!xuiTreeSelectIsOpen(w) && xuiTreeSelectGetSelected(w)==4 && changed==2);
 	OK(xuiTreeSelectClear(w));

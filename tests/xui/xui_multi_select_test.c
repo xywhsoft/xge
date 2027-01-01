@@ -75,6 +75,9 @@ int main(void)
 	key(XUI_KEY_ESCAPE,0);
 	CHECK(!xuiMultiSelectIsOpen(w));
 	OK(xuiSetFocusWidget(ui,w));
+	key(XUI_KEY_DELETE,XUI_MOD_ALT);
+	key(XUI_KEY_BACKSPACE,XUI_MOD_CTRL);
+	CHECK(xuiMultiSelectGetSelectedCount(w)==2 && xuiMultiSelectIsSelected(w,0));
 	key(XUI_KEY_BACKSPACE,0);
 	CHECK(xuiMultiSelectGetSelectedCount(w)==1 && xuiMultiSelectIsSelected(w,2));
 	OK(xuiMultiSelectSelectAllVisible(w,1));
@@ -84,6 +87,13 @@ int main(void)
 	CHECK(xuiMultiSelectIsSelected(w,2));
 	items[1].iId=0;
 	CHECK(xuiMultiSelectSetItems(w,items,4)==XUI_ERROR_INVALID_ARGUMENT);
+	key(XUI_KEY_F4,0);
+	draw(0);
+	CHECK(xuiMultiSelectIsOpen(w));
+	key(XUI_KEY_F4,XUI_MOD_ALT);
+	CHECK(xuiMultiSelectIsOpen(w));
+	key(XUI_KEY_F4,0);
+	CHECK(!xuiMultiSelectIsOpen(w) && xuiGetFocusWidget(ui)==w);
 	OK(xuiMultiSelectSetOpen(w,1));
 	draw(0);
 	click(310,180);

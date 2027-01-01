@@ -68,10 +68,17 @@ static int dispatch(xui_widget widget, const xui_event_t* e, void* user)
 	choice_popup* p = user;
 	bool input = widget == p->input;
 	if (e->iPhase == XUI_EVENT_PHASE_TARGET && openNow(p)) {
-		if (e->iKey == XUI_KEY_ESCAPE) {
-			(void)choiceOpen(p, false);
-			return XUI_EVENT_DISPATCH_STOP;
+		if ((!e->iModifiers && e->iKey == XUI_KEY_F4) ||
+		    (e->iModifiers == XUI_MOD_ALT && e->iKey == XUI_KEY_UP) ||
+		    (!(e->iModifiers & ~XUI_MOD_SHIFT) && e->iKey == XUI_KEY_ESCAPE)) {
+			if (e->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) return XUI_EVENT_DISPATCH_STOP;
+			int rc = choiceOpen(p, false);
+			return rc == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : rc;
 		}
+		if (e->iModifiers == XUI_MOD_ALT && e->iKey == XUI_KEY_DOWN) return XUI_EVENT_DISPATCH_STOP;
+		/* Leave application shortcuts alone without disabling list selection or text editing. */
+		if ((e->iModifiers & ~XUI_MOD_SHIFT) && (e->iKey == XUI_KEY_ENTER ||
+		    (input && e->iKey == XUI_KEY_DOWN))) return XUI_OK;
 		if (input && (e->iKey == XUI_KEY_DOWN || e->iKey == XUI_KEY_ENTER)) {
 			if (xuiSetFocusWidget(widget->pContext, p->view) == XUI_OK && p->nextKey) {
 				xui_event_t down = *e;
@@ -99,21 +106,15 @@ static int ownerEvent(xui_widget w, const xui_event_t* e, void* user)
 	if (e->iType == XUI_EVENT_BOUNDS_CHANGED) return openNow(p) && !p->base.busy ? resizePanel(p) : XUI_OK;
 	if (p->base.busy || !xuiWidgetGetEffectiveEnabled(w)) return XUI_OK;
 	if (e->iType == XUI_EVENT_KEY_DOWN) {
+		bool remove = e->iKey == XUI_KEY_BACKSPACE || e->iKey == XUI_KEY_DELETE;
+		bool plain = !(e->iModifiers & ~XUI_MOD_SHIFT);
+		bool toggle = (!e->iModifiers && e->iKey == XUI_KEY_F4) ||
+			(e->iModifiers == XUI_MOD_ALT && e->iKey == XUI_KEY_DOWN) ||
+			(plain && (e->iKey == XUI_KEY_SPACE || e->iKey == XUI_KEY_ENTER || e->iKey == XUI_KEY_DOWN));
+		if (!toggle && !(plain && remove)) return XUI_OK;
 		if (e->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) return XUI_EVENT_DISPATCH_STOP;
-		switch (e->iKey) {
-		case XUI_KEY_BACKSPACE:
-		case XUI_KEY_DELETE:
-			(void)p->remove(p, e->iKey == XUI_KEY_BACKSPACE);
-			break;
-		case XUI_KEY_SPACE:
-		case XUI_KEY_ENTER:
-		case XUI_KEY_DOWN:
-		case XUI_KEY_F4:
-			(void)choiceOpen(p, !openNow(p));
-			break;
-		default: return XUI_OK;
-		}
-		return XUI_EVENT_DISPATCH_STOP;
+		int rc = toggle ? choiceOpen(p, !openNow(p)) : p->remove(p, e->iKey == XUI_KEY_BACKSPACE);
+		return rc == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : rc;
 	}
 	if (e->iType != XUI_EVENT_POINTER_DOWN || e->iButton != XUI_POINTER_BUTTON_LEFT) return XUI_OK;
 	xui_rect_t r = xuiWidgetGetWorldRect(w);
