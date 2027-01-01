@@ -669,8 +669,39 @@ int main(int argc, char** argv)
 		&g_xuiVirtualJoystickOriginalRender, &g_xuiVirtualJoystickOriginalRenderUser);
 	XUI_TEST_CHECK(iRet == XUI_OK && g_xuiVirtualJoystickOriginalRender != NULL,
 		"get cache renderer");
+	{
+		const int iRight = XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT;
+		xui_style_property_t tZone = { .iSize = sizeof(tZone), .sName = "virtual_joystick.deadzone",
+			.tValue = { .iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = 0.6f } };
+
+		XUI_TEST_CHECK(xuiVirtualJoystickSetChannel(pJoystick, iRight, 1, 0.25f, 1) == XUI_OK &&
+			xuiRenderPrepare(pContext) == XUI_OK, "paint held channel");
+		tKnob = xuiVirtualJoystickGetKnobRect(pJoystick);
+		iChanged = 0;
+		XUI_TEST_EXPECT(xuiVirtualJoystickSetChannel(pJoystick, iRight, 1, 0.251f, 1) == XUI_OK &&
+			iChanged == 1 && xuiVirtualJoystickGetX(pJoystick) == 0.251f &&
+			!(xuiWidgetGetDirtyFlags(pJoystick) & XUI_WIDGET_DIRTY_CACHE),
+			"same pixel updates the vector and notifies without repainting");
+		XUI_TEST_CHECK(xuiVirtualJoystickSetChannel(pJoystick, iRight, 1, 0.28f, 1) == XUI_OK &&
+			iChanged == 2 && xuiRenderPrepare(pContext) == XUI_OK &&
+			xuiVirtualJoystickGetKnobRect(pJoystick).fX > tKnob.fX, "crossing a pixel moves the knob");
+		XUI_TEST_EXPECT(xuiVirtualJoystickSetChannel(pJoystick, iRight, 1, 0.2802f, 1) == XUI_OK &&
+			xuiWidgetSetInlineStyle(pJoystick, &tZone, 1) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+			xuiVirtualJoystickGetState(pJoystick, &tJoyState) == XUI_OK && tJoyState.bActive &&
+			tJoyState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_CHANNEL && tJoyState.fMagnitude == 0.0f &&
+			iChanged == 2, "live deadzone centers the held channel without a new input event");
+		XUI_TEST_EXPECT(xuiWidgetSetInlineStyle(pJoystick, NULL, 0) == XUI_OK && xuiRenderPrepare(pContext) == XUI_OK &&
+			xuiVirtualJoystickGetX(pJoystick) == 0.2802f && iChanged == 2,
+			"clearing the style restores the latest raw sample, including filtered motion");
+	}
 	iRet = xuiWidgetSetCacheRenderCallback(pJoystick, __xuiVirtualJoystickCountRender, NULL);
 	XUI_TEST_CHECK(iRet == XUI_OK, "install cache renderer probe");
+	XUI_TEST_CHECK(xuiRenderPrepare(pContext) == XUI_OK, "warm custom joystick renderer");
+	g_xuiVirtualJoystickRenderCount = 0;
+	XUI_TEST_CHECK(xuiVirtualJoystickSetValue(pJoystick, 0.281f, 0.0f, 1) == XUI_OK &&
+		xuiRenderPrepare(pContext) == XUI_OK && g_xuiVirtualJoystickRenderCount == 1,
+		"custom renderer sees continuous changes within one pixel");
+	XUI_TEST_CHECK(xuiVirtualJoystickReset(pJoystick, 0) == XUI_OK, "reset channel and value");
 	XUI_TEST_CHECK(xuiWidgetGetFocusable(pJoystick) == 1, "focusable");
 	XUI_TEST_CHECK(xuiVirtualJoystickGetUseBuiltinAtlas(pJoystick) == 1, "builtin atlas enabled");
 	{

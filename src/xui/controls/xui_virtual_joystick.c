@@ -24,6 +24,7 @@ typedef struct xui_virtual_joystick_data_t {
 	float fRadius;
 	float fKnobSize;
 	float fDeadZone;
+	float fEffectiveDeadZone;
 	float fRawX;
 	float fRawY;
 	int bRawForceActive;
@@ -36,6 +37,7 @@ typedef struct xui_virtual_joystick_data_t {
 	int iActivePointerType;
 	uint64_t iInputRevision;
 	int iChangeCount;
+	uint32_t iDeadZoneStyleVersion;
 	xui_surface pBaseSurface;
 	xui_surface pBaseActiveSurface;
 	xui_surface pKnobSurface;
@@ -51,7 +53,6 @@ typedef struct xui_virtual_joystick_data_t {
 	uint32_t iBaseColor;
 	uint32_t iBaseActiveColor;
 	uint32_t iKnobColor;
-	uint32_t iKnobBorderColor;
 	uint32_t iKnobActiveColor;
 	uint32_t iRippleColor;
 	uint32_t iFocusColor;
@@ -243,29 +244,21 @@ static void __xuiVirtualJoystickResolve(xui_widget pWidget, const xui_virtual_jo
 	}
 }
 
-static void __xuiVirtualJoystickNormalize(float* pX, float* pY, float* pMagnitude, float* pAngle, float fDeadZone)
+static void __xuiVirtualJoystickNormalize(float fX, float fY, float fDeadZone,
+	xui_virtual_joystick_state_t* pState)
 {
-	float fX;
-	float fY;
-	float fMag;
+	float fMag = sqrtf(fX * fX + fY * fY);
 
-	fX = (pX != NULL) ? *pX : 0.0f;
-	fY = (pY != NULL) ? *pY : 0.0f;
-	fMag = sqrtf(fX * fX + fY * fY);
 	if ( fMag > 1.0f ) {
 		fX /= fMag;
 		fY /= fMag;
 		fMag = 1.0f;
 	}
-	if ( fMag < fDeadZone ) {
-		fX = 0.0f;
-		fY = 0.0f;
-		fMag = 0.0f;
-	}
-	if ( pX != NULL ) *pX = fX;
-	if ( pY != NULL ) *pY = fY;
-	if ( pMagnitude != NULL ) *pMagnitude = fMag;
-	if ( pAngle != NULL ) *pAngle = (fMag > 0.0f) ? atan2f(fY, fX) : 0.0f;
+	if ( fMag < fDeadZone ) fX = fY = fMag = 0.0f;
+	pState->fX = fX;
+	pState->fY = fY;
+	pState->fMagnitude = fMag;
+	pState->fAngle = (fMag > 0.0f) ? atan2f(fY, fX) : 0.0f;
 }
 
 static int __xuiVirtualJoystickStateChanged(const xui_virtual_joystick_state_t* pA, const xui_virtual_joystick_state_t* pB)
@@ -287,7 +280,7 @@ static int __xuiVirtualJoystickStateChanged(const xui_virtual_joystick_state_t* 
 	return fAngleDelta > 0.0005f;
 }
 
-static uint32_t __xuiVirtualJoystickVisualStateId(xui_widget pWidget, const xui_virtual_joystick_data_t* pData)
+static uint32_t __xuiVirtualJoystickVisualStateId(xui_widget pWidget, int bActive)
 {
 	uint32_t iState;
 
@@ -295,7 +288,7 @@ static uint32_t __xuiVirtualJoystickVisualStateId(xui_widget pWidget, const xui_
 		return XUI_WIDGET_STATE_DISABLED;
 	}
 	iState = xuiWidgetGetInputState(pWidget);
-	if ( (pData != NULL) && (pData->tState.bActive != 0) ) {
+	if ( bActive ) {
 		return XUI_WIDGET_STATE_ACTIVE;
 	}
 	if ( (iState & XUI_WIDGET_STATE_FOCUS) != 0 ) {
@@ -309,7 +302,35 @@ static uint32_t __xuiVirtualJoystickVisualStateId(xui_widget pWidget, const xui_
 
 static int __xuiVirtualJoystickSyncState(xui_widget pWidget, xui_virtual_joystick_data_t* pData)
 {
-	return xuiWidgetSetStateId(pWidget, __xuiVirtualJoystickVisualStateId(pWidget, pData));
+	return xuiWidgetSetStateId(pWidget, __xuiVirtualJoystickVisualStateId(pWidget, pData->tState.bActive));
+}
+
+static int __xuiVirtualJoystickNeutralOffset(int iSpan)
+{
+	/* Use the painted neutral pixel even when the two sides differ by one pixel. */
+	return (iSpan + 1) / 2;
+}
+
+static int __xuiVirtualJoystickKnobOffset(float fValue, int iSpan)
+{
+	int iNeutral = __xuiVirtualJoystickNeutralOffset(iSpan);
+	int iTravel = (fValue < 0.0f) ? iNeutral : iSpan - iNeutral;
+
+	return (int)(iNeutral + (double)fValue * iTravel + 0.5);
+}
+
+static int __xuiVirtualJoystickCacheRender(xui_widget, xui_draw_context, uint32_t, void*);
+
+static int __xuiVirtualJoystickNeedsPaint(xui_widget pWidget,
+	const xui_virtual_joystick_data_t* pData, const xui_virtual_joystick_state_t* pState)
+{
+	int iSpan = pData->tBaseRect.fW - pData->tKnobRect.fW;
+
+	/* Only the built-in renderer depends on the snapped position alone while active. */
+	if ( pWidget->onCacheRender != __xuiVirtualJoystickCacheRender ||
+	     pData->tState.bActive != pState->bActive || pData->tKnobRect.fW <= 0 ) return 1;
+	return __xuiVirtualJoystickKnobOffset(pState->fX, iSpan) != pData->tKnobRect.fX - pData->tBaseRect.fX ||
+	       __xuiVirtualJoystickKnobOffset(pState->fY, iSpan) != pData->tKnobRect.fY - pData->tBaseRect.fY;
 }
 
 static int __xuiVirtualJoystickSetStateInternal(
@@ -325,19 +346,8 @@ static int __xuiVirtualJoystickSetStateInternal(
 	int bRecordInput)
 {
 	xui_virtual_joystick_state_t tState;
-	xui_virtual_joystick_state_t tOldState;
-	xui_virtual_joystick_change_proc onChange;
 	xui_context pContext;
 	float fDeadZone;
-	float fRawX;
-	float fRawY;
-	float fOldRawX;
-	float fOldRawY;
-	int bOldRawForceActive;
-	int iOldRawSource;
-	uint64_t iOldRawPointerId;
-	int iOldRawPointerType;
-	int iOldChangeCount;
 	int bChanged;
 	int iRet;
 
@@ -345,128 +355,69 @@ static int __xuiVirtualJoystickSetStateInternal(
 	     !__xuiVirtualJoystickFloatValid(fX) || !__xuiVirtualJoystickFloatValid(fY) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
+	fDeadZone = pData->fEffectiveDeadZone;
+	if ( !bRecordInput || pData->iDeadZoneStyleVersion != pWidget->iStyleVersion ) {
+		fDeadZone = pData->fDeadZone;
+		(void)xuiInternalStyleBoundedMetric(pWidget, "virtual_joystick.deadzone", 1.0f, &fDeadZone);
+		if ( !bRecordInput && fDeadZone == pData->fEffectiveDeadZone ) {
+			pData->iDeadZoneStyleVersion = pWidget->iStyleVersion;
+			return XUI_OK;
+		}
+	}
 	pContext = xuiWidgetGetContext(pWidget);
 	xuiInternalOperationEnter(pContext);
-	fRawX = fX;
-	fRawY = fY;
-	fOldRawX = pData->fRawX;
-	fOldRawY = pData->fRawY;
-	bOldRawForceActive = pData->bRawForceActive;
-	iOldRawSource = pData->iRawSource;
-	iOldRawPointerId = pData->iRawPointerId;
-	iOldRawPointerType = pData->iRawPointerType;
-	fDeadZone = pData->fDeadZone;
-	(void)xuiInternalStyleBoundedMetric(pWidget, "virtual_joystick.deadzone", 1.0f, &fDeadZone);
-	__xuiVirtualJoystickNormalize(&fX, &fY, &tState.fMagnitude, &tState.fAngle, fDeadZone);
+	__xuiVirtualJoystickNormalize(fX, fY, fDeadZone, &tState);
 	tState.iSize = sizeof(tState);
-	tState.fX = fX;
-	tState.fY = fY;
 	tState.bActive = (bForceActive || (tState.fMagnitude > 0.0f)) ? 1 : 0;
 	tState.iSource = tState.bActive ? iSource : XUI_VIRTUAL_JOYSTICK_SOURCE_NONE;
 	tState.iPointerId = tState.bActive ? iPointerId : 0;
 	tState.iPointerType = tState.bActive ? iPointerType : XUI_POINTER_TYPE_MOUSE;
 	bChanged = __xuiVirtualJoystickStateChanged(&pData->tState, &tState);
-	if ( !bChanged ) {
-		pData->fRawX = fRawX;
-		pData->fRawY = fRawY;
-		pData->bRawForceActive = bForceActive ? 1 : 0;
-		pData->iRawSource = iSource;
-		pData->iRawPointerId = iPointerId;
-		pData->iRawPointerType = iPointerType;
-		iRet = __xuiVirtualJoystickSyncState(pWidget, pData);
-		if ( iRet != XUI_OK ) {
-			pData->fRawX = fOldRawX;
-			pData->fRawY = fOldRawY;
-			pData->bRawForceActive = bOldRawForceActive;
-			pData->iRawSource = iOldRawSource;
-			pData->iRawPointerId = iOldRawPointerId;
-			pData->iRawPointerType = iOldRawPointerType;
-		} else if ( bRecordInput ) {
-			pData->iInputRevision++;
-		}
-		xuiInternalOperationLeave(pContext);
-		return iRet;
-	}
-	tOldState = pData->tState;
-	iOldChangeCount = pData->iChangeCount;
-	pData->tState = tState;
-	pData->fRawX = fRawX;
-	pData->fRawY = fRawY;
-	pData->bRawForceActive = bForceActive ? 1 : 0;
-	pData->iRawSource = iSource;
-	pData->iRawPointerId = iPointerId;
-	pData->iRawPointerType = iPointerType;
-	if ( pData->iChangeCount < INT_MAX ) pData->iChangeCount++;
-	iRet = __xuiVirtualJoystickSyncState(pWidget, pData);
-	if ( iRet == XUI_OK ) {
-		iRet = xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	iRet = xuiWidgetSetStateId(pWidget, __xuiVirtualJoystickVisualStateId(pWidget, tState.bActive));
+	if ( iRet == XUI_OK && bChanged && __xuiVirtualJoystickNeedsPaint(pWidget, pData, &tState) ) {
+		iRet = xuiInternalWidgetInvalidatePaintIfNeeded(pWidget);
 	}
 	if ( iRet != XUI_OK ) {
-		pData->tState = tOldState;
-		pData->fRawX = fOldRawX;
-		pData->fRawY = fOldRawY;
-		pData->bRawForceActive = bOldRawForceActive;
-		pData->iRawSource = iOldRawSource;
-		pData->iRawPointerId = iOldRawPointerId;
-		pData->iRawPointerType = iOldRawPointerType;
-		pData->iChangeCount = iOldChangeCount;
 		(void)__xuiVirtualJoystickSyncState(pWidget, pData);
 		xuiInternalOperationLeave(pContext);
 		return iRet;
 	}
-	if ( bRecordInput ) pData->iInputRevision++;
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
-	onChange = pData->onChange;
-	if ( bNotify && (onChange != NULL) ) XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_virtual_joystick_change_proc, pData->pChangeUser, pWidget, &tState);
+	/* Retain even filtered samples for a later deadzone change. */
+	pData->fEffectiveDeadZone = fDeadZone;
+	pData->iDeadZoneStyleVersion = pWidget->iStyleVersion;
+	if ( bRecordInput ) {
+		pData->fRawX = fX;
+		pData->fRawY = fY;
+		pData->bRawForceActive = bForceActive;
+		pData->iRawSource = iSource;
+		pData->iRawPointerId = iPointerId;
+		pData->iRawPointerType = iPointerType;
+		pData->iInputRevision++;
+	}
+	if ( bChanged ) {
+		pData->tState = tState;
+		if ( pData->iChangeCount < INT_MAX ) pData->iChangeCount++;
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
+		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_STATE_CHANGED);
+		if ( bNotify && pData->onChange != NULL )
+			XUI_INTERNAL_CALLBACK_VOID(pWidget, pData->onChange, xui_virtual_joystick_change_proc, pData->pChangeUser, pWidget, &tState);
+	}
 	xuiInternalOperationLeave(pContext);
 	return XUI_OK;
 }
 
-static int __xuiVirtualJoystickChannelActive(const xui_virtual_joystick_data_t* pData)
-{
-	int i;
-
-	if ( pData == NULL ) return 0;
-	for ( i = 0; i < XUI_VIRTUAL_JOYSTICK_CHANNEL_COUNT; i++ ) {
-		if ( pData->arrChannels[i].bPressed && pData->arrChannels[i].fValue > 0.0f ) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 static int __xuiVirtualJoystickApplyChannels(xui_widget pWidget, xui_virtual_joystick_data_t* pData, int bNotify)
 {
-	float fLeft;
-	float fRight;
-	float fUp;
-	float fDown;
-	float fX;
-	float fY;
-	int bActive;
+	const xui_virtual_joystick_channel_t* pChannels = pData->arrChannels;
+	float fLeft = pChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_LEFT].fValue;
+	float fRight = pChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT].fValue;
+	float fUp = pChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_UP].fValue;
+	float fDown = pChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_DOWN].fValue;
+	/* Released channels store zero. Opposing presses still hold the joystick active. */
+	int bActive = fLeft > 0.0f || fRight > 0.0f || fUp > 0.0f || fDown > 0.0f;
 
-	if ( (pWidget == NULL) || (pData == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	fLeft = pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_LEFT].bPressed ? pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_LEFT].fValue : 0.0f;
-	fRight = pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT].bPressed ? pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_RIGHT].fValue : 0.0f;
-	fUp = pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_UP].bPressed ? pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_UP].fValue : 0.0f;
-	fDown = pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_DOWN].bPressed ? pData->arrChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_DOWN].fValue : 0.0f;
-	fX = fRight - fLeft;
-	fY = fDown - fUp;
-	bActive = __xuiVirtualJoystickChannelActive(pData);
-	return __xuiVirtualJoystickSetStateInternal(
-		pWidget,
-		pData,
-		fX,
-		fY,
-		bActive,
-		bActive ? XUI_VIRTUAL_JOYSTICK_SOURCE_CHANNEL : XUI_VIRTUAL_JOYSTICK_SOURCE_NONE,
-		0,
-		XUI_POINTER_TYPE_MOUSE,
-		bNotify,
-		1);
+	return __xuiVirtualJoystickSetStateInternal(pWidget, pData, fRight - fLeft, fDown - fUp,
+		bActive, XUI_VIRTUAL_JOYSTICK_SOURCE_CHANNEL, 0, XUI_POINTER_TYPE_MOUSE, bNotify, 1);
 }
 
 static int __xuiVirtualJoystickReapplyState(xui_widget pWidget,
@@ -508,20 +459,6 @@ static xui_rect_t __xuiVirtualJoystickFitGeometry(xui_rect_t tContent, float fRa
 	*pKnobSize = iKnobSize;
 	return (xui_rect_t){tContent.fX + (tContent.fW - iBaseSize) / 2,
 		tContent.fY + (tContent.fH - iBaseSize) / 2, iBaseSize, iBaseSize};
-}
-
-static int __xuiVirtualJoystickNeutralOffset(int iSpan)
-{
-	/* Use the painted neutral pixel even when the two sides differ by one pixel. */
-	return (iSpan + 1) / 2;
-}
-
-static int __xuiVirtualJoystickKnobOffset(float fValue, int iSpan)
-{
-	int iNeutral = __xuiVirtualJoystickNeutralOffset(iSpan);
-	int iTravel = (fValue < 0.0f) ? iNeutral : iSpan - iNeutral;
-
-	return (int)(iNeutral + (double)fValue * iTravel + 0.5);
 }
 
 static float __xuiVirtualJoystickAxisValue(int64_t iPosition, int iSpan)
@@ -1177,6 +1114,7 @@ static int __xuiVirtualJoystickInit(xui_widget pWidget, void* pTypeData, const v
 	pData->fRadius = (pDesc != NULL && pDesc->fRadius > 0.0f) ? pDesc->fRadius : 84.0f;
 	pData->fKnobSize = (pDesc != NULL && pDesc->fKnobSize > 0.0f) ? pDesc->fKnobSize : 54.0f;
 	pData->fDeadZone = (pDesc != NULL && pDesc->fDeadZone >= 0.0f) ? pDesc->fDeadZone : 0.08f;
+	pData->fEffectiveDeadZone = pData->fDeadZone;
 	pData->bUseBuiltinAtlas = (pDesc == NULL || pDesc->iSize == 0 || pDesc->bUseBuiltinAtlas != 0) ? 1 : 0;
 	pData->pBaseSurface = (pDesc != NULL) ? pDesc->pBaseSurface : NULL;
 	pData->pBaseActiveSurface = (pDesc != NULL) ? pDesc->pBaseActiveSurface : NULL;
@@ -1249,6 +1187,10 @@ static int __xuiVirtualJoystickPreparePaint(xui_widget pWidget)
 
 	pData = __xuiVirtualJoystickGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pData->iDeadZoneStyleVersion != pWidget->iStyleVersion ) {
+		int iRet = __xuiVirtualJoystickReapplyState(pWidget, pData);
+		if ( iRet != XUI_OK ) return iRet;
+	}
 	bChanged = xuiInternalSurfaceDependencySync(pData->pBaseSurface,
 		pData->arrSurfaceDependencies, 0);
 	bChanged |= xuiInternalSurfaceDependencySync(pData->pBaseActiveSurface,
@@ -1374,7 +1316,6 @@ XUI_API int xuiVirtualJoystickReset(xui_widget pWidget, int bNotify)
 	xui_virtual_joystick_channel_t arrOldChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_COUNT];
 	xui_context pContext;
 	uint64_t iRevision;
-	int i;
 	int iRet;
 
 	pData = __xuiVirtualJoystickGetData(pWidget);
@@ -1388,10 +1329,7 @@ XUI_API int xuiVirtualJoystickReset(xui_widget pWidget, int bNotify)
 		return iRet;
 	}
 	memcpy(arrOldChannels, pData->arrChannels, sizeof(arrOldChannels));
-	for ( i = 0; i < XUI_VIRTUAL_JOYSTICK_CHANNEL_COUNT; i++ ) {
-		pData->arrChannels[i].bPressed = 0;
-		pData->arrChannels[i].fValue = 0.0f;
-	}
+	memset(pData->arrChannels, 0, sizeof(pData->arrChannels));
 	iRet = __xuiVirtualJoystickSetStateInternal(
 		pWidget,
 		pData,
@@ -1465,14 +1403,12 @@ XUI_API int xuiVirtualJoystickSetChannel(xui_widget pWidget, int iChannel, int b
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
 	if ( !__xuiVirtualJoystickFloatValid(fValue) ) return XUI_ERROR_INVALID_ARGUMENT;
-	fValue = __xuiVirtualJoystickClamp(fValue, 0.0f, 1.0f);
 	bPressed = bPressed ? 1 : 0;
-	if ( (pData->arrChannels[iChannel].bPressed == bPressed) &&
-	     (pData->arrChannels[iChannel].fValue == (bPressed ? fValue : 0.0f)) &&
-	     (pData->bPointerActive || pData->tState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_CHANNEL) ) return XUI_OK;
+	fValue = bPressed ? __xuiVirtualJoystickClamp(fValue, 0.0f, 1.0f) : 0.0f;
 	tOldChannel = pData->arrChannels[iChannel];
-	pData->arrChannels[iChannel].bPressed = bPressed;
-	pData->arrChannels[iChannel].fValue = pData->arrChannels[iChannel].bPressed ? fValue : 0.0f;
+	if ( tOldChannel.bPressed == bPressed && tOldChannel.fValue == fValue &&
+	     (pData->bPointerActive || pData->tState.iSource == XUI_VIRTUAL_JOYSTICK_SOURCE_CHANNEL) ) return XUI_OK;
+	pData->arrChannels[iChannel] = (xui_virtual_joystick_channel_t){bPressed, fValue};
 	if ( pData->bPointerActive ) {
 		return XUI_OK;
 	}
@@ -1500,16 +1436,12 @@ XUI_API int xuiVirtualJoystickClearChannels(xui_widget pWidget, int bNotify)
 {
 	xui_virtual_joystick_data_t* pData;
 	xui_virtual_joystick_channel_t arrOldChannels[XUI_VIRTUAL_JOYSTICK_CHANNEL_COUNT];
-	int i;
 	int iRet;
 
 	pData = __xuiVirtualJoystickGetData(pWidget);
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 	memcpy(arrOldChannels, pData->arrChannels, sizeof(arrOldChannels));
-	for ( i = 0; i < XUI_VIRTUAL_JOYSTICK_CHANNEL_COUNT; i++ ) {
-		pData->arrChannels[i].bPressed = 0;
-		pData->arrChannels[i].fValue = 0.0f;
-	}
+	memset(pData->arrChannels, 0, sizeof(pData->arrChannels));
 	if ( pData->bPointerActive ) {
 		return XUI_OK;
 	}
@@ -1524,12 +1456,8 @@ XUI_API int xuiVirtualJoystickClearChannels(xui_widget pWidget, int bNotify)
 XUI_API int xuiVirtualJoystickSetMetrics(xui_widget pWidget, float fRadius, float fKnobSize, float fDeadZone)
 {
 	xui_virtual_joystick_data_t* pData;
-	xui_virtual_joystick_state_t tOldState;
-	float fOldRadius;
-	float fOldKnobSize;
 	float fOldDeadZone;
 	uint32_t iDirtyFlags;
-	int iOldChangeCount;
 	int iRet;
 
 	pData = __xuiVirtualJoystickGetData(pWidget);
@@ -1542,33 +1470,20 @@ XUI_API int xuiVirtualJoystickSetMetrics(xui_widget pWidget, float fRadius, floa
 	}
 	if ( (pData->fRadius == fRadius) && (pData->fKnobSize == fKnobSize) &&
 	     (pData->fDeadZone == fDeadZone) ) return XUI_OK;
-	fOldRadius = pData->fRadius;
-	fOldKnobSize = pData->fKnobSize;
+	iDirtyFlags = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	if ( pData->fRadius != fRadius ) iDirtyFlags |= XUI_WIDGET_DIRTY_LAYOUT;
+	iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
+	if ( iRet != XUI_OK ) return iRet;
 	fOldDeadZone = pData->fDeadZone;
-	tOldState = pData->tState;
-	iOldChangeCount = pData->iChangeCount;
-	pData->fRadius = fRadius;
-	pData->fKnobSize = fKnobSize;
 	pData->fDeadZone = fDeadZone;
 	iRet = __xuiVirtualJoystickReapplyState(pWidget, pData);
 	if ( iRet != XUI_OK ) {
-		pData->fRadius = fOldRadius;
-		pData->fKnobSize = fOldKnobSize;
 		pData->fDeadZone = fOldDeadZone;
 		return iRet;
 	}
-	iDirtyFlags = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
-	if ( fOldRadius != fRadius ) iDirtyFlags |= XUI_WIDGET_DIRTY_LAYOUT;
-	iRet = xuiWidgetInvalidate(pWidget, iDirtyFlags);
-	if ( iRet != XUI_OK ) {
-		pData->fRadius = fOldRadius;
-		pData->fKnobSize = fOldKnobSize;
-		pData->fDeadZone = fOldDeadZone;
-		pData->tState = tOldState;
-		pData->iChangeCount = iOldChangeCount;
-		(void)__xuiVirtualJoystickSyncState(pWidget, pData);
-	}
-	return iRet;
+	pData->fRadius = fRadius;
+	pData->fKnobSize = fKnobSize;
+	return XUI_OK;
 }
 
 XUI_API int xuiVirtualJoystickGetMetrics(xui_widget pWidget, float* pRadius, float* pKnobSize, float* pDeadZone)
