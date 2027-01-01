@@ -1367,6 +1367,9 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(iRet == XUI_OK, "cancel action set failed");
 	iRet = xuiSetFocusWidget(pContext, pB);
 	XUI_TEST_CHECK(iRet == XUI_OK, "focus B before action failed");
+	XUI_TEST_CHECK(xuiInputKeyDownEx(pContext, XUI_KEY_ENTER, XUI_MOD_ALT, &iResult) == XUI_OK && !iResult &&
+		xuiInputKeyDownEx(pContext, XUI_KEY_ESCAPE, XUI_MOD_SUPER, &iResult) == XUI_OK && !iResult &&
+		!tExt.iDefaultCount && !tExt.iCancelCount, "unbound shortcuts do not run dialog actions");
 	iRet = xuiInputKeyDown(pContext, XUI_KEY_ENTER, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "enter action key failed");
 	iRet = xuiInputKeyDown(pContext, XUI_KEY_ESCAPE, 0);

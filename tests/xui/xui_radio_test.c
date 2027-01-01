@@ -449,6 +449,10 @@ int main(void)
 		xuiWidgetGetTabStop(pRadio[2]) == 0, "disabled selection falls back to first eligible tab stop");
 	iRet = xuiSetFocusWidget(pContext, pRadio[0]);
 	XUI_TEST_CHECK(iRet == XUI_OK, "focus option 0 for arrow navigation");
+	uint32_t shortcut = 0;
+	XUI_TEST_CHECK(xuiInputKeyDownEx(pContext, XUI_KEY_RIGHT, XUI_MOD_CTRL, &shortcut) == XUI_OK && !shortcut &&
+		xuiGetFocusWidget(pContext) == pRadio[0] && xuiRadioGroupGetSelectedWidget(pGroup) == pRadio[1],
+		"modified arrow leaves focus and selection unchanged");
 	iRet = xuiInputKeyDown(pContext, XUI_KEY_RIGHT, 0);
 	XUI_TEST_CHECK(iRet == XUI_OK, "right key down");
 	iRet = xuiDispatchPendingEvents(pContext);

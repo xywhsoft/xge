@@ -1908,9 +1908,8 @@ static int __xuiInputHotkeyMatches(const xui_hotkey_t* pHotkey, int iKey, uint32
 }
 
 /*
- * Hotkeys are part of the synchronous key routing contract: handlers must be
- * able to consume a key before it reaches the focused control. Do not queue
- * this event, otherwise its result is only known on a later frame.
+ * Dispatch synchronously after the focused target. A hotkey can consume
+ * the key before ancestor handlers and default actions run.
  */
 static int __xuiInputDispatchHotkeyEvent(xui_context pContext, const xui_hotkey_t* pHotkey, int* pFlags)
 {
@@ -2142,24 +2141,10 @@ static int __xuiInputKeyDownExOperation(xui_context pContext, int iKey, uint32_t
 		iRet = xuiFocusNext(pContext, (iModifiers & XUI_MOD_SHIFT) == 0);
 		if ( iRet == XUI_OK && pResult ) *pResult |= XUI_INPUT_RESULT_CONSUMED;
 		return iRet;
-	} else if ( iKey == XUI_KEY_ENTER ) {
-		iRet=__xuiInputInvokeAction(pContext->pFocusWidget,1);
-		if(iRet<0)return iRet;
-		if ( iRet ) {
-			if ( pResult != NULL ) {
-				*pResult |= XUI_INPUT_RESULT_CONSUMED;
-			}
-			return XUI_OK;
-		}
-	} else if ( iKey == XUI_KEY_ESCAPE ) {
-		iRet=__xuiInputInvokeAction(pContext->pFocusWidget,0);
-		if(iRet<0)return iRet;
-		if ( iRet ) {
-			if ( pResult != NULL ) {
-				*pResult |= XUI_INPUT_RESULT_CONSUMED;
-			}
-			return XUI_OK;
-		}
+	} else if ( (iKey == XUI_KEY_ENTER || iKey == XUI_KEY_ESCAPE) && !(iModifiers & ~XUI_MOD_SHIFT) ) {
+		iRet = __xuiInputInvokeAction(pContext->pFocusWidget, iKey == XUI_KEY_ENTER);
+		if ( iRet < 0 ) return iRet;
+		if ( iRet && pResult ) *pResult |= XUI_INPUT_RESULT_CONSUMED;
 	} else if ( iKey == XUI_KEY_CONTEXT_MENU || (iKey == XUI_KEY_F10 && iModifiers == XUI_MOD_SHIFT) ) {
 		/* Preserve the physical key for handlers, but give the menu event one keyboard identity. */
 		if ( !bRepeat && pKeyTarget == pContext->pFocusWidget && xuiInternalInputFocusAllowed(pContext, pKeyTarget) ) {

@@ -271,6 +271,14 @@ done:
 	pixel_cleanup(&fixture);
 }
 
+static int shortcut(xui_widget w, const xui_event_t* e, void* user)
+{
+	(void)w;
+	PIXEL_CHECK(e->iType == XUI_EVENT_HOTKEY && e->iModifiers == XUI_MOD_CTRL);
+	++*(int*)user;
+	return XUI_EVENT_DISPATCH_STOP;
+}
+
 static void keyboard_focus(const control_t* control)
 {
 	pixel_fixture_t fixture;
@@ -289,6 +297,16 @@ static void keyboard_focus(const control_t* control)
 		xuiDispatchPendingEvents(ctx) == XUI_OK && xuiGetFocusWidget(ctx) == widget);
 	PIXEL_CHECK(xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER));
 	PIXEL_CHECK(xuiRenderPrepare(ctx) == XUI_OK && xuiWidgetGetCacheStateCount(widget) == count + lazy);
+	int calls = 0;
+	const int keys[] = {XUI_KEY_SPACE, XUI_KEY_ENTER};
+	for (int i = 0; i < 2; ++i) {
+		uint32_t down = 0, up = 0;
+		PIXEL_CHECK(xuiHotKeyRegister(ctx, fixture.root, keys[i], XUI_MOD_CTRL, shortcut, &calls) == XUI_OK);
+		PIXEL_CHECK(xuiInputKeyDownEx(ctx, keys[i], XUI_MOD_CTRL, &down) == XUI_OK &&
+			down == (XUI_INPUT_RESULT_CONSUMED | XUI_INPUT_RESULT_HOTKEY) && calls == i + 1);
+		PIXEL_CHECK(xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER));
+		PIXEL_CHECK(xuiInputKeyUpEx(ctx, keys[i], XUI_MOD_CTRL, &up) == XUI_OK && up == 0 && !activation.count);
+	}
 	PIXEL_CHECK(xuiInputKeyDown(ctx, XUI_KEY_SPACE, 0) == XUI_OK &&
 		xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_ACTIVE));
 	PIXEL_CHECK(xuiRenderPrepare(ctx) == XUI_OK && xuiWidgetGetCacheStateCount(widget) == count + 2 * lazy);

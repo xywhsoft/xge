@@ -125,7 +125,7 @@ static inline int xuiInternalChoicePressEvent(xui_widget pWidget, const xui_even
 		*pSync = true;
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_KEY_DOWN:
-		if ( pEvent->pTarget != pWidget ) return XUI_OK;
+		if ( pEvent->pTarget != pWidget || (pEvent->iModifiers & ~XUI_MOD_SHIFT) ) return XUI_OK;
 		if ( pEvent->iKey == XUI_KEY_SPACE || (bCard && pEvent->iKey == XUI_KEY_ENTER) ) {
 			if ( !pPress->iActivationKey && !(pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT) ) {
 				pPress->bPointerFocus = false;
@@ -158,7 +158,7 @@ static inline int xuiInternalChoicePressEvent(xui_widget pWidget, const xui_even
 		if ( pEvent->pTarget != pWidget ) return XUI_OK;
 		if ( !pPress->iActivationKey || (pEvent->iKey != pPress->iActivationKey &&
 		     pEvent->iKey != -pPress->iActivationKey) )
-			return !bCard && pEvent->iKey == XUI_KEY_SPACE ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+			return XUI_OK;
 		*pSync = *pActivate = pPress->iActivationKey > 0;
 		pPress->iActivationKey = 0;
 		return XUI_EVENT_DISPATCH_STOP;
