@@ -404,6 +404,7 @@ static int __xuiSplitLayoutConfigureDivider(xui_widget pSplit, xui_widget pDivid
 	iRet = xuiWidgetSetCachePolicy(pDivider, &tPolicy);
 	if ( iRet == XUI_OK ) iRet = __xuiSplitLayoutInitCacheStates(pDivider);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetCacheRenderCallback(pDivider, __xuiSplitLayoutDividerRender, pSplit);
+	if ( iRet == XUI_OK ) pDivider->bCachedPartInputStates = true;
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetLayoutType(pDivider, XUI_LAYOUT_MANUAL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetSizeMode(pDivider, XUI_SIZE_FILL, XUI_SIZE_FILL);
 	if ( iRet == XUI_OK ) iRet = xuiWidgetSetOverflow(pDivider, XUI_OVERFLOW_VISIBLE);
@@ -1275,7 +1276,7 @@ static int __xuiSplitLayoutDividerEvent(xui_widget pDivider, const xui_event_t* 
 			__xuiSplitLayoutCancelActiveDrag(pSplit, pData, 1);
 		}
 		__xuiSplitLayoutSyncDividerState(pSplit, pData, iDivider);
-		return xuiWidgetInvalidate(pDivider, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		return XUI_OK;
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
 		if ( !xuiWidgetGetEffectiveEnabled(pDivider) ||

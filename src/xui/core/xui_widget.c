@@ -9057,6 +9057,7 @@ XUI_API int xuiWidgetSetCacheRenderCallbackOwned(xui_widget pWidget,xui_widget_c
     int result=xuiInternalCallbackUpdateBegin(pWidget,&pWidget->onCacheRender,onRender!=NULL,pUser,pOwner,&update);
     if(result!=XUI_OK)return result;
     int bUsedTransientPaint=xuiInternalWidgetUsesTransientPaint(pWidget);
+    pWidget->bCachedPartInputStates=false;
     pWidget->onCacheRender=onRender;pWidget->pCacheRenderUser=pUser;
     if(bUsedTransientPaint!=xuiInternalWidgetUsesTransientPaint(pWidget))__xuiWidgetRepairPrepareFlagsToRoot(pWidget);
     xuiInternalCallbackUpdatePublish(&update);
@@ -9075,6 +9076,7 @@ XUI_API int xuiWidgetSetCacheRenderCallback(xui_widget pWidget, xui_widget_cache
 		return XUI_OK;
 	}
 	int bUsedTransientPaint = xuiInternalWidgetUsesTransientPaint(pWidget);
+	pWidget->bCachedPartInputStates = false;
 	pWidget->onCacheRender = onRender;
 	pWidget->pCacheRenderUser = pUser;
 	if ( bUsedTransientPaint != xuiInternalWidgetUsesTransientPaint(pWidget) ) {

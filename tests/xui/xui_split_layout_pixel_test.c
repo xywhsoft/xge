@@ -30,6 +30,13 @@ static int copy_capture(xui_test_hooks p, xui_surface target, xui_surface source
     if (source == tracked) { srcSeen = src; dstSeen = dst; ++copies; }
     return copyOriginal(p, target, source, src, dst, color, flags);
 }
+static int live_input(xui_widget w, xui_draw_context draw, uint32_t state, void* user)
+{
+    (void)draw;
+    (void)state;
+    *(uint32_t*)user = xuiWidgetGetInputState(w);
+    return XUI_OK;
+}
 static void geometry(int vertical, int odd, int offset)
 {
     xui_test_recorder_t p;
@@ -126,6 +133,21 @@ static void geometry(int vertical, int odd, int offset)
     tracked = xuiWidgetGetCacheSurface(divider, 0);
     CHECK(tracked != NULL && same(xuiTestSurfaceGetLastRect(tracked),
         (xui_rect_t){visual.fX - layout.fX, visual.fY - layout.fY, visual.fW, visual.fH}));
+    /* Built-in divider states are prepainted. A replacement may sample live input. */
+    world = xuiWidgetGetWorldRect(divider);
+    x = world.fX + world.fW / 2;
+    y = world.fY + world.fH / 2;
+    CHECK(xuiInputPointerMove(c, 1, 1, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiRenderPrepare(c) == XUI_OK);
+    CHECK(xuiInputPointerMove(c, x, y, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK((xuiWidgetGetStateId(divider) & XUI_WIDGET_STATE_HOVER) &&
+        !(xuiWidgetGetDirtyFlags(divider) & XUI_WIDGET_DIRTY_CACHE));
+    uint32_t input = 0;
+    CHECK((odd ? xuiWidgetSetCacheRenderCallback(divider, live_input, &input) :
+        xuiWidgetSetCacheRenderCallbackOwned(divider, live_input, &input, NULL)) == XUI_OK);
+    CHECK(xuiRenderPrepare(c) == XUI_OK && (input & XUI_WIDGET_STATE_HOVER));
+    CHECK(xuiInputPointerMove(c, 1, 1, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiRenderPrepare(c) == XUI_OK && !(input & XUI_WIDGET_STATE_HOVER));
     tracked = NULL;
     p.hooks.surfaceDestroy(&p.hooks, target);
     xuiDestroy(c);

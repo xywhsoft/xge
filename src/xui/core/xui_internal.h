@@ -840,6 +840,7 @@ struct xui_widget_t {
 	int iStackingChildCapacity;
 	int bStackingChildrenDirty;
 	bool bUsesCaretBlink; /* Current cache paint sampled the blink phase. */
+	bool bCachedPartInputStates; /* A part painter uses slot IDs only. Replacing it clears this flag. */
 	xui_widget pDeferredDestroyNext;
 	xui_widget pStateChangeNext;
 	int iChildCount;
