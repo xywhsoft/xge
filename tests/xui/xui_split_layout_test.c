@@ -78,7 +78,7 @@ static void __xuiSplitDestroyContextOnChange(xui_widget pWidget, int iDivider, v
 	}
 }
 
-static int __xuiSplitPointerDown(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
+static int __xuiSplitObserveModifiers(xui_widget pWidget, const xui_event_t* pEvent, void* pUser)
 {
 	uint32_t* pModifiers;
 
@@ -553,7 +553,7 @@ int main(void)
 	iRet = xuiWidgetSetRect(pNestedSplit, (xui_rect_t){31.0f, 37.0f, 320.0f, 128.0f});
 	XUI_TEST_CHECK(iRet == XUI_OK, "nested split rect");
 	iRet = xuiWidgetSetEventHandler(pNestedSplit, XUI_EVENT_POINTER_DOWN,
-		__xuiSplitPointerDown, &iPointerModifiers);
+		__xuiSplitObserveModifiers, &iPointerModifiers);
 	XUI_TEST_CHECK(iRet == XUI_OK, "nested split pointer observer");
 	iRet = xuiSplitLayoutSetPaneMode(pNestedSplit, 0, XUI_SPLIT_PANE_FIXED);
 	if ( iRet == XUI_OK ) iRet = xuiSplitLayoutSetPaneFixedSize(pNestedSplit, 0, 110.0f);
@@ -711,6 +711,16 @@ int main(void)
 	iRet = xuiInputPointerMoveEx(pContext, 702u, XUI_POINTER_TYPE_TOUCH,
 		(int)(fX + 70.0f), (int)fY, XUI_POINTER_BUTTON_LEFT);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	xui_widget pSecondPane = xuiSplitLayoutGetPaneWidget(pMultiSplit, 1);
+	iPointerModifiers = 0u;
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetEventHandler(pSecondPane, XUI_EVENT_POINTER_DOUBLE_CLICK,
+		__xuiSplitObserveModifiers, &iPointerModifiers);
+	tEvent = (xui_event_t){.iSize = sizeof(tEvent), .iType = XUI_EVENT_POINTER_DOUBLE_CLICK,
+		.pTarget = pSecondPane, .iPointerId = 702u, .iPointerType = XUI_POINTER_TYPE_TOUCH,
+		.fX = (int)fX + 70, .fY = (int)fY, .iButton = XUI_POINTER_BUTTON_LEFT, .iModifiers = XUI_MOD_SHIFT};
+	if ( iRet == XUI_OK ) iRet = xuiDispatchEvent(pContext, &tEvent);
+	XUI_TEST_CHECK(iRet == XUI_OK && iPointerModifiers == XUI_MOD_SHIFT && iMultiChanged == 0 &&
+		xuiSplitLayoutGetActiveDivider(pMultiSplit) == 0, "second touch reaches pane without equalizing active divider");
 	iRet = (iRet == XUI_OK) ? xuiInputPointerUpEx(pContext, 702u, XUI_POINTER_TYPE_TOUCH,
 		(int)(fX + 70.0f), (int)fY, XUI_POINTER_BUTTON_LEFT, 0u) : iRet;
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
@@ -722,6 +732,7 @@ int main(void)
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && iMultiChanged == 1 &&
 		xuiSplitLayoutGetActiveDivider(pMultiSplit) == -1 &&
+		xuiSplitLayoutGetHoverDivider(pMultiSplit) == -1 &&
 		xuiGetPointerCaptureEx(pContext, 701u, XUI_POINTER_TYPE_TOUCH) == NULL &&
 		__xuiSplitNear(xuiSplitLayoutGetPaneFixedSize(pMultiSplit, 0), 124.0f),
 		"owning touch commits the preview position exactly once");

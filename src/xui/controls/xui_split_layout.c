@@ -13,25 +13,16 @@ typedef struct xui_split_layout_pane_t {
 	xui_widget pWidget;
 	float fWeight;
 	float fFixedSize;
-	float fResolvedSize;
 	float fMinSize;
 	float fMaxSize;
 	int iMode;
 } xui_split_layout_pane_t;
 
-typedef struct xui_split_layout_divider_t {
-	xui_widget pWidget;
-	xui_rect_t tLayoutRect;
-	xui_rect_t tVisualRect;
-	xui_rect_t tHitRect;
-} xui_split_layout_divider_t;
-
 typedef struct xui_split_layout_data_t {
 	xui_split_layout_change_proc onChange;
 	void* pChangeUser;
 	xui_split_layout_pane_t arrPanes[XUI_SPLIT_LAYOUT_MAX_PANES];
-	xui_split_layout_divider_t arrDividers[XUI_SPLIT_LAYOUT_MAX_PANES - 1];
-	xui_rect_t tContentRect;
+	xui_widget arrDividers[XUI_SPLIT_LAYOUT_MAX_PANES - 1];
 	xui_rect_t tShadowRect;
 	int iOrientation;
 	int iPaneCount;
@@ -53,8 +44,9 @@ typedef struct xui_split_layout_data_t {
 	uint32_t iDividerHoverColor;
 	uint32_t iDividerActiveColor;
 	uint32_t iShadowColor;
-	uint32_t arrPaintColors[4];
-	int bPaintColorsReady;
+	uint32_t arrPaintColors[3];
+	float fPaintVisualSize;
+	int iPaintOrientation;
 } xui_split_layout_data_t;
 
 static int __xuiSplitLayoutFloatValid(float fValue)
@@ -183,16 +175,11 @@ static void __xuiSplitLayoutResolve(xui_widget pWidget, xui_split_layout_data_t*
 	}
 }
 
-static void __xuiSplitLayoutResolveColors(xui_widget pWidget, const xui_split_layout_data_t* pData, uint32_t* pDivider, uint32_t* pHover, uint32_t* pActive, uint32_t* pShadow)
+static uint32_t __xuiSplitLayoutShadowColor(xui_widget pWidget, const xui_split_layout_data_t* pData)
 {
-	*pDivider = pData->iDividerColor;
-	*pHover = pData->iDividerHoverColor;
-	*pActive = pData->iDividerActiveColor;
-	*pShadow = pData->iShadowColor;
-	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.color", pDivider);
-	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.hover_color", pHover);
-	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.active_color", pActive);
-	(void)xuiInternalStyleColor(pWidget, "splitlayout.shadow.color", pShadow);
+	uint32_t iColor = pData->iShadowColor;
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.shadow.color", &iColor);
+	return iColor;
 }
 
 static float __xuiSplitLayoutAxisSize(const xui_split_layout_data_t* pData, xui_rect_t tRect)
@@ -257,7 +244,7 @@ static int __xuiSplitLayoutDividerIndex(xui_split_layout_data_t* pData, xui_widg
 		return -1;
 	}
 	for ( i = 0; i < pData->iPaneCount - 1; i++ ) {
-		if ( pData->arrDividers[i].pWidget == pDivider ) {
+		if ( pData->arrDividers[i] == pDivider ) {
 			return i;
 		}
 	}
@@ -275,24 +262,10 @@ static xui_rect_t __xuiSplitLayoutCenteredRect(const xui_split_layout_data_t* pD
 		tLayout.fY + (tLayout.fH - fSize) * 0.5f, tLayout.fW, fSize);
 }
 
-static void __xuiSplitLayoutRefreshGeometry(xui_widget pSplit, xui_split_layout_data_t* pData)
+static xui_rect_t __xuiSplitLayoutHitRect(const xui_split_layout_data_t* pData, int iDivider)
 {
-	int i;
-	if ( pSplit == NULL || pData == NULL ) return;
-	__xuiSplitLayoutResolve(pSplit, pData);
-	pData->tContentRect = xuiWidgetGetContentRect(pSplit);
-	for ( i = 0; i < pData->iPaneCount; ++i ) {
-		if ( pData->arrPanes[i].pWidget != NULL ) {
-			pData->arrPanes[i].fResolvedSize = __xuiSplitLayoutAxisSize(pData,
-				xuiWidgetGetRect(pData->arrPanes[i].pWidget));
-		}
-		if ( i + 1 < pData->iPaneCount && pData->arrDividers[i].pWidget != NULL ) {
-			xui_rect_t tLayout = xuiWidgetGetRect(pData->arrDividers[i].pWidget);
-			pData->arrDividers[i].tLayoutRect = tLayout;
-			pData->arrDividers[i].tVisualRect = __xuiSplitLayoutCenteredRect(pData, tLayout, pData->fResolvedDividerVisualSize);
-			pData->arrDividers[i].tHitRect = __xuiSplitLayoutCenteredRect(pData, tLayout, pData->fResolvedDividerHitSize);
-		}
-	}
+	return __xuiSplitLayoutCenteredRect(pData, xuiWidgetGetRect(pData->arrDividers[iDivider]),
+		pData->fResolvedDividerHitSize);
 }
 
 static uint32_t __xuiSplitLayoutDividerState(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider)
@@ -305,7 +278,7 @@ static uint32_t __xuiSplitLayoutDividerState(xui_widget pSplit, xui_split_layout
 		return XUI_WIDGET_STATE_DISABLED;
 	}
 	if ( (iDivider >= 0) && (iDivider < pData->iPaneCount - 1) ) {
-		pDivider = pData->arrDividers[iDivider].pWidget;
+		pDivider = pData->arrDividers[iDivider];
 		if ( xuiGetFocusWidget(xuiWidgetGetContext(pSplit)) == pDivider ) {
 			iState |= XUI_WIDGET_STATE_FOCUS;
 		}
@@ -326,7 +299,7 @@ static void __xuiSplitLayoutSyncDividerState(xui_widget pSplit, xui_split_layout
 	if ( (iDivider < 0) || (iDivider >= pData->iPaneCount - 1) ) {
 		return;
 	}
-	pDivider = pData->arrDividers[iDivider].pWidget;
+	pDivider = pData->arrDividers[iDivider];
 	if ( pDivider == NULL ) {
 		return;
 	}
@@ -353,41 +326,22 @@ static int __xuiSplitLayoutDrawRect(xui_draw_context pDraw, xui_rect_t tRect, ui
 
 static int __xuiSplitLayoutDividerRender(xui_widget pDivider, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
-	xui_widget pSplit;
-	xui_split_layout_data_t* pData;
-	xui_rect_t tRect;
-	xui_rect_t tHit;
-	uint32_t iDivider;
-	uint32_t iHover;
-	uint32_t iActive;
-	uint32_t iShadow;
-	uint32_t iColor;
-	int iIndex;
+	xui_split_layout_data_t* pData = __xuiSplitLayoutGetData((xui_widget)pUser);
+	if ( pData == NULL || pDivider == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
 
-	pSplit = (xui_widget)pUser;
-	pData = __xuiSplitLayoutGetData(pSplit);
-	if ( (pData == NULL) || (pDivider == NULL) ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	iIndex = __xuiSplitLayoutDividerIndex(pData, pDivider);
-	if ( iIndex < 0 ) {
-		return XUI_ERROR_INVALID_ARGUMENT;
-	}
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	__xuiSplitLayoutResolveColors(pSplit, pData, &iDivider, &iHover, &iActive, &iShadow);
-	(void)iShadow;
-	iColor = iDivider;
+	/* The split resolves the paint inputs once before its divider caches. */
+	uint32_t iColor = pData->arrPaintColors[0];
 	if ( (iStateId & XUI_WIDGET_STATE_DISABLED) != 0u ) {
-		iColor = (iDivider & 0xffffff00u) | ((iDivider & 0xffu) / 2u);
+		iColor = (iColor & 0xffffff00u) | ((iColor & 0xffu) / 2u);
 	} else if ( (iStateId & XUI_WIDGET_STATE_ACTIVE) != 0u ) {
-		iColor = iActive;
+		iColor = pData->arrPaintColors[2];
 	} else if ( (iStateId & XUI_WIDGET_STATE_HOVER) != 0u ) {
-		iColor = iHover;
+		iColor = pData->arrPaintColors[1];
 	}
-	tRect = pData->arrDividers[iIndex].tVisualRect;
-	tHit = pData->arrDividers[iIndex].tLayoutRect;
-	tRect.fX -= tHit.fX;
-	tRect.fY -= tHit.fY;
+	xui_rect_t tLayout = xuiWidgetGetRect(pDivider);
+	xui_rect_t tRect = __xuiSplitLayoutCenteredRect(pData, tLayout, pData->fPaintVisualSize);
+	tRect.fX -= tLayout.fX;
+	tRect.fY -= tLayout.fY;
 	return __xuiSplitLayoutDrawRect(pDraw, tRect, iColor);
 }
 
@@ -564,8 +518,8 @@ static int __xuiSplitLayoutPrepare(xui_widget pWidget, void* pUser)
 				0.0f, XUI_LAYOUT_UNBOUNDED, 0.0f);
 			iRet = __xuiSplitLayoutSetTrack(pWidget, pData->iOrientation != XUI_ORIENTATION_VERTICAL, i * 2 + 1, &tTrack);
 			if ( iRet != XUI_OK ) return iRet;
-			if ( pData->arrDividers[i].pWidget != NULL ) {
-				iRet = __xuiSplitLayoutSetCell(pData->arrDividers[i].pWidget,
+			if ( pData->arrDividers[i] != NULL ) {
+				iRet = __xuiSplitLayoutSetCell(pData->arrDividers[i],
 					pData->iOrientation == XUI_ORIENTATION_VERTICAL ? 0 : i * 2 + 1,
 					pData->iOrientation == XUI_ORIENTATION_VERTICAL ? i * 2 + 1 : 0);
 				if ( iRet != XUI_OK ) return iRet;
@@ -623,7 +577,7 @@ static int __xuiSplitLayoutCreateDivider(xui_widget pSplit, xui_split_layout_dat
 	xui_widget pDivider;
 	int iRet;
 
-	if ( pData->arrDividers[iIndex].pWidget != NULL ) {
+	if ( pData->arrDividers[iIndex] != NULL ) {
 		return XUI_OK;
 	}
 	iRet = xuiInternalWidgetCreatePart(pSplit,NULL,&pDivider,NULL);
@@ -637,8 +591,8 @@ static int __xuiSplitLayoutCreateDivider(xui_widget pSplit, xui_split_layout_dat
 		(void)xuiInternalWidgetDestroyPart(pSplit,pDivider);
 		return iRet;
 	}
-	pData->arrDividers[iIndex].pWidget = pDivider;
-	(void)xuiInternalWidgetBindPartSlot(pSplit,pDivider,&pData->arrDividers[iIndex].pWidget);
+	pData->arrDividers[iIndex] = pDivider;
+	(void)xuiInternalWidgetBindPartSlot(pSplit,pDivider,&pData->arrDividers[iIndex]);
 	return XUI_OK;
 }
 
@@ -651,7 +605,6 @@ static void __xuiSplitLayoutDefaultPane(xui_split_layout_pane_t* pPane)
 	pPane->pWidget = pWidget;
 	pPane->fWeight = 1.0f;
 	pPane->fFixedSize = 160.0f;
-	pPane->fResolvedSize = 0.0f;
 	pPane->fMinSize = 64.0f;
 	pPane->fMaxSize = 0.0f;
 	pPane->iMode = XUI_SPLIT_PANE_GROW;
@@ -682,11 +635,10 @@ static int __xuiSplitLayoutSetPaneCountInternal(xui_widget pWidget, xui_split_la
 			__xuiSplitLayoutDefaultPane(&pData->arrPanes[i]);
 		}
 		for ( i = iPaneCount - 1; i < pData->iPaneCount - 1; i++ ) {
-			if ( (i >= 0) && (pData->arrDividers[i].pWidget != NULL) ) {
-				(void)xuiInternalWidgetDestroyPart(pWidget,pData->arrDividers[i].pWidget);
-				pData->arrDividers[i].pWidget = NULL;
+			if ( pData->arrDividers[i] != NULL ) {
+				(void)xuiInternalWidgetDestroyPart(pWidget,pData->arrDividers[i]);
+				pData->arrDividers[i] = NULL;
 			}
-			if ( i >= 0 ) memset(&pData->arrDividers[i], 0, sizeof(pData->arrDividers[i]));
 		}
 	}
 	for ( i = 0; i < iPaneCount; i++ ) {
@@ -717,11 +669,10 @@ rollback_growth:
 		}
 		iFirstNewDivider = (iOldPaneCount > 0) ? iOldPaneCount - 1 : 0;
 		for ( i = iFirstNewDivider; i < iPaneCount - 1; i++ ) {
-			if ( pData->arrDividers[i].pWidget != NULL ) {
-				(void)xuiInternalWidgetDestroyPart(pWidget,pData->arrDividers[i].pWidget);
-				pData->arrDividers[i].pWidget = NULL;
+			if ( pData->arrDividers[i] != NULL ) {
+				(void)xuiInternalWidgetDestroyPart(pWidget,pData->arrDividers[i]);
+				pData->arrDividers[i] = NULL;
 			}
-			memset(&pData->arrDividers[i], 0, sizeof(pData->arrDividers[i]));
 		}
 	}
 	return iRet;
@@ -757,14 +708,14 @@ static void __xuiSplitLayoutCancelActiveDrag(xui_widget pSplit,
 	pContext = xuiWidgetGetContext(pSplit);
 	iDivider = pData->iActiveDivider;
 	pDivider = (iDivider >= 0 && iDivider < pData->iPaneCount - 1) ?
-		pData->arrDividers[iDivider].pWidget : NULL;
+		pData->arrDividers[iDivider] : NULL;
 	iPointerId = pData->iActivePointerId;
 	iPointerType = pData->iActivePointerType;
 	pData->iActiveDivider = -1;
 	pData->iActivePointerId = 0;
 	pData->iActivePointerType = XUI_POINTER_TYPE_MOUSE;
 	__xuiSplitLayoutHideShadow(pSplit, pData);
-	__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
+	__xuiSplitLayoutSyncDividerState(pSplit, pData, iDivider);
 	if ( bReleaseCapture && xuiInternalContextIsValid(pContext) && pDivider != NULL &&
 	     xuiGetPointerCaptureEx(pContext, iPointerId, iPointerType) == pDivider ) {
 		(void)xuiReleasePointerCaptureEx(pContext, iPointerId, iPointerType, pDivider);
@@ -819,41 +770,38 @@ static float __xuiSplitLayoutClampDragAxis(xui_split_layout_data_t* pData, int i
 	return fAxis;
 }
 
+/* The preview and release hit test use the same constrained pixel track. */
+static xui_rect_t __xuiSplitLayoutDragRect(xui_widget pSplit, xui_split_layout_data_t* pData)
+{
+	xui_rect_t tContent = xuiWidgetGetContentRect(pSplit);
+	__xuiSplitLayoutResolve(pSplit, pData);
+	float fAxis = __xuiSplitLayoutClampDragAxis(pData, pData->iActiveDivider, __xuiSplitLayoutDragAxis(pData));
+	if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL ) {
+		return xuiInternalRectFromFloatNearest(fAxis, tContent.fY, pData->fResolvedDividerSize, tContent.fH);
+	}
+	return xuiInternalRectFromFloatNearest(tContent.fX, fAxis, tContent.fW, pData->fResolvedDividerSize);
+}
+
 static int __xuiSplitLayoutUpdateShadow(xui_widget pSplit, xui_split_layout_data_t* pData)
 {
 	xui_drag_adorner_primitive_t tPrimitive;
 	xui_rect_t tWorld;
 	xui_rect_t tShadow;
-	uint32_t iDivider;
-	uint32_t iHover;
-	uint32_t iActive;
-	uint32_t iShadow;
-	float fAxis;
 
 	if ( (pData->iActiveDivider < 0) || (pData->iActiveDivider >= pData->iPaneCount - 1) ) {
 		__xuiSplitLayoutHideShadow(pSplit, pData);
 		return XUI_OK;
 	}
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	fAxis = __xuiSplitLayoutClampDragAxis(pData, pData->iActiveDivider, __xuiSplitLayoutDragAxis(pData));
+	tShadow = __xuiSplitLayoutDragRect(pSplit, pData);
 	tWorld = xuiWidgetGetWorldRect(pSplit);
-	/* Center on the pixel track just as the committed layout does. */
-	if ( pData->iOrientation == XUI_ORIENTATION_VERTICAL ) {
-		tShadow = xuiInternalRectFromFloatNearest(fAxis, pData->tContentRect.fY,
-			pData->fResolvedDividerSize, pData->tContentRect.fH);
-	} else {
-		tShadow = xuiInternalRectFromFloatNearest(pData->tContentRect.fX, fAxis,
-			pData->tContentRect.fW, pData->fResolvedDividerSize);
-	}
 	tShadow = __xuiSplitLayoutCenteredRect(pData, tShadow, pData->fResolvedDividerVisualSize);
 	tShadow.fX += tWorld.fX;
 	tShadow.fY += tWorld.fY;
 	pData->tShadowRect = tShadow;
-	__xuiSplitLayoutResolveColors(pSplit, pData, &iDivider, &iHover, &iActive, &iShadow);
-	memset(&tPrimitive, 0, sizeof(tPrimitive));
-	tPrimitive.iType = XUI_DRAG_ADORNER_RECT_FILL;
-	tPrimitive.tRect = tShadow;
-	tPrimitive.iColor = iShadow;
+	tPrimitive = (xui_drag_adorner_primitive_t){
+		.iType = XUI_DRAG_ADORNER_RECT_FILL, .tRect = tShadow,
+		.iColor = __xuiSplitLayoutShadowColor(pSplit, pData)
+	};
 	return xuiInternalDragAdornerSet(xuiWidgetGetContext(pSplit), pSplit, &tPrimitive, 1);
 }
 
@@ -892,7 +840,7 @@ static int __xuiSplitLayoutCommitAxis(xui_widget pSplit, xui_split_layout_data_t
 	}
 	fAxis = __xuiSplitLayoutClampDragAxis(pData, iDivider, fAxis);
 	if ( bKeepConfiguration ) {
-		xui_widget pDivider = pData->arrDividers[iDivider].pWidget;
+		xui_widget pDivider = pData->arrDividers[iDivider];
 		/* A user action that does not move the divider must not rewrite pane settings. */
 		if ( pDivider != NULL && xuiInternalSnapPixel(fAxis) ==
 		     __xuiSplitLayoutAxisStart(pData, xuiWidgetGetRect(pDivider)) ) return XUI_OK;
@@ -969,8 +917,8 @@ static int __xuiSplitLayoutCommitAxis(xui_widget pSplit, xui_split_layout_data_t
 	pBefore->fWeight = fCommittedBeforeWeight;
 	pAfter->fWeight = fCommittedAfterWeight;
 	__xuiSplitLayoutIncrementCounter(&pData->iChangeCount);
-	if ( pData->arrDividers[iDivider].pWidget != NULL ) {
-		xuiInternalAccessibilityQueue(pData->arrDividers[iDivider].pWidget,
+	if ( pData->arrDividers[iDivider] != NULL ) {
+		xuiInternalAccessibilityQueue(pData->arrDividers[iDivider],
 			XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	}
 	if ( pData->onChange != NULL ) {
@@ -998,7 +946,7 @@ static int __xuiSplitLayoutApplyDividerAxis(xui_widget pSplit, xui_split_layout_
 		pData = __xuiSplitLayoutGetData(pSplit);
 		if ( pData == NULL || iDivider >= pData->iPaneCount - 1 ) return XUI_ERROR_INVALID_STATE;
 	}
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
+	__xuiSplitLayoutResolve(pSplit, pData);
 	return __xuiSplitLayoutCommitAxis(pSplit, pData, iDivider, fAxis, bKeepConfiguration);
 }
 
@@ -1012,7 +960,7 @@ XUI_API int xuiSplitLayoutGetDividerLimits(xui_widget widget, int divider, float
 	xui_split_layout_data_t* data = __xuiSplitLayoutGetData(widget);
 	if ( data == NULL || divider < 0 || divider >= data->iPaneCount - 1 ||
 	     (minimum == NULL && maximum == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiSplitLayoutRefreshGeometry(widget, data);
+	__xuiSplitLayoutResolve(widget, data);
 	if ( minimum != NULL ) *minimum = __xuiSplitLayoutClampDragAxis(data, divider, -XUI_LAYOUT_UNBOUNDED);
 	if ( maximum != NULL ) *maximum = __xuiSplitLayoutClampDragAxis(data, divider, XUI_LAYOUT_UNBOUNDED);
 	return XUI_OK;
@@ -1032,12 +980,11 @@ static int __xuiSplitLayoutEqualizeDivider(xui_widget pSplit, xui_split_layout_d
 	float fCombined;
 
 	if ( (pSplit == NULL) || (pData == NULL) || (iDivider < 0) || (iDivider >= pData->iPaneCount - 1) ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
 	tBefore = xuiWidgetGetRect(pData->arrPanes[iDivider].pWidget);
 	tAfter = xuiWidgetGetRect(pData->arrPanes[iDivider + 1].pWidget);
 	fStart = __xuiSplitLayoutAxisStart(pData, tBefore);
-	fCombined = __xuiSplitLayoutAxisSize(pData, tBefore) + pData->fResolvedDividerSize + __xuiSplitLayoutAxisSize(pData, tAfter);
-	return __xuiSplitLayoutSetDividerAxis(pSplit, pData, iDivider, fStart + (fCombined - pData->fResolvedDividerSize) * 0.5f);
+	fCombined = __xuiSplitLayoutAxisSize(pData, tBefore) + __xuiSplitLayoutAxisSize(pData, tAfter);
+	return __xuiSplitLayoutSetDividerAxis(pSplit, pData, iDivider, fStart + fCombined * 0.5f);
 }
 
 static int __xuiSplitLayoutDividerAccessibleCount(xui_widget pDivider, void* pUser)
@@ -1056,7 +1003,7 @@ static xui_accessible_range_t __xuiSplitLayoutAccessibleRange(xui_split_layout_d
 	 * same coordinate system, then clamp actual writes to the pane constraints. */
 	return (xui_accessible_range_t){
 		.iSize = sizeof(xui_accessible_range_t),
-		.fValue = __xuiSplitLayoutAxisStart(pData, pData->arrDividers[iDivider].tLayoutRect),
+		.fValue = __xuiSplitLayoutAxisStart(pData, xuiWidgetGetRect(pData->arrDividers[iDivider])),
 		.fMin = xuiInternalSnapPixel(__xuiSplitLayoutClampDragAxis(pData, iDivider, -XUI_LAYOUT_UNBOUNDED)),
 		.fMax = xuiInternalSnapPixel(__xuiSplitLayoutClampDragAxis(pData, iDivider, XUI_LAYOUT_UNBOUNDED)),
 		.fStep = XUI_SPLIT_LAYOUT_SMALL_STEP,
@@ -1081,9 +1028,9 @@ static int __xuiSplitLayoutDividerAccessibleGet(xui_widget pDivider, int iIndex,
 	if ( pData == NULL || pNode == NULL || iIndex != 0 ) return XUI_ERROR_INVALID_ARGUMENT;
 	iDivider = __xuiSplitLayoutDividerIndex(pData, pDivider);
 	if ( iDivider < 0 ) return XUI_ERROR_NOT_FOUND;
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
+	__xuiSplitLayoutResolve(pSplit, pData);
 	tWorld = xuiWidgetGetWorldRect(pSplit);
-	tHit = pData->arrDividers[iDivider].tHitRect;
+	tHit = __xuiSplitLayoutHitRect(pData, iDivider);
 	pNode->iId = 1;
 	pNode->iRole = XUI_ACCESSIBLE_ROLE_SEPARATOR;
 	pNode->sName = xuiWidgetGetAccessibleName(pDivider) != NULL ?
@@ -1134,7 +1081,7 @@ static int __xuiSplitLayoutDividerAccessibleAction(xui_widget pDivider, uint64_t
 	if ( iAction == XUI_ACCESSIBLE_ACTION_FOCUS ) {
 		return xuiSetFocusWidget(xuiWidgetGetContext(pDivider), pDivider);
 	}
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
+	__xuiSplitLayoutResolve(pSplit, pData);
 	const xui_accessible_range_t tRange = __xuiSplitLayoutAccessibleRange(pData, iDivider);
 	fAxis = (float)tRange.fValue;
 	if ( iAction == XUI_ACCESSIBLE_ACTION_SET_VALUE ) {
@@ -1155,22 +1102,29 @@ static int __xuiSplitLayoutDividerAccessibleAction(xui_widget pDivider, uint64_t
 	return __xuiSplitLayoutApplyDividerAxis(pSplit, pData, iDivider, fAxis, 1);
 }
 
-static int __xuiSplitLayoutPointerInside(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, const xui_event_t* pEvent)
+static int __xuiSplitLayoutContains(xui_rect_t tHit, float fX, float fY)
 {
-	xui_rect_t tWorld;
-	xui_rect_t tHit;
-	float fX;
-	float fY;
+	return fX >= tHit.fX && fX < tHit.fX + tHit.fW && fY >= tHit.fY && fY < tHit.fY + tHit.fH;
+}
 
-	if ( (iDivider < 0) || (iDivider >= pData->iPaneCount - 1) ) {
-		return 0;
+static int __xuiSplitLayoutDividerAt(xui_widget pSplit, xui_split_layout_data_t* pData, float fX, float fY)
+{
+	if ( pData->iActiveDivider >= 0 ) return pData->iActiveDivider;
+	xui_rect_t tWorld = xuiWidgetGetWorldRect(pSplit);
+	__xuiSplitLayoutResolve(pSplit, pData);
+	for ( int i = 0; i + 1 < pData->iPaneCount; ++i ) {
+		if ( __xuiSplitLayoutContains(__xuiSplitLayoutHitRect(pData, i), fX - tWorld.fX, fY - tWorld.fY) ) return i;
 	}
-	tWorld = xuiWidgetGetWorldRect(pSplit);
-	tHit = pData->arrDividers[iDivider].tHitRect;
-	fX = pEvent->fX - tWorld.fX;
-	fY = pEvent->fY - tWorld.fY;
-	return (fX >= tHit.fX) && (fX <= tHit.fX + tHit.fW) &&
-	       (fY >= tHit.fY) && (fY <= tHit.fY + tHit.fH);
+	return -1;
+}
+
+static void __xuiSplitLayoutSetHover(xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider)
+{
+	int iOld = pData->iHoverDivider;
+	if ( iOld == iDivider ) return;
+	pData->iHoverDivider = iDivider;
+	__xuiSplitLayoutSyncDividerState(pSplit, pData, iOld);
+	__xuiSplitLayoutSyncDividerState(pSplit, pData, iDivider);
 }
 
 static int __xuiSplitLayoutDividerPointerDown(xui_widget pDivider, xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, const xui_event_t* pEvent)
@@ -1180,14 +1134,8 @@ static int __xuiSplitLayoutDividerPointerDown(xui_widget pDivider, xui_widget pS
 	float fLayoutStart;
 	int iRet;
 
-	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) {
-		return XUI_OK;
-	}
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	if ( !xuiWidgetGetEffectiveEnabled(pSplit) || !__xuiSplitLayoutPointerInside(pSplit, pData, iDivider, pEvent) ) {
-		return XUI_OK;
-	}
 	if ( pData->iActiveDivider >= 0 ) return XUI_EVENT_DISPATCH_STOP;
+	if ( !xuiWidgetGetEffectiveEnabled(pSplit) ) return XUI_OK;
 	pContext = xuiWidgetGetContext(pSplit);
 	if ( xuiWidgetGetEffectiveFocusable(pDivider) ) {
 		iRet = xuiSetFocusWidget(pContext, pDivider);
@@ -1196,7 +1144,8 @@ static int __xuiSplitLayoutDividerPointerDown(xui_widget pDivider, xui_widget pS
 	iRet = xuiSetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType, pDivider);
 	if ( iRet != XUI_OK || !__xuiSplitLayoutWidgetAlive(pSplit) ) return iRet;
 	fMouse = __xuiSplitLayoutEventAxis(pSplit, pData, pEvent);
-	fLayoutStart = __xuiSplitLayoutAxisStart(pData, pData->arrDividers[iDivider].tLayoutRect);
+	fLayoutStart = __xuiSplitLayoutAxisStart(pData, xuiWidgetGetRect(pDivider));
+	int iOld = pData->iHoverDivider;
 	pData->iActiveDivider = iDivider;
 	pData->iHoverDivider = iDivider;
 	pData->iActivePointerId = pEvent->iPointerId;
@@ -1204,7 +1153,8 @@ static int __xuiSplitLayoutDividerPointerDown(xui_widget pDivider, xui_widget pS
 	pData->fDragStartMouse = fMouse;
 	pData->fDragCurrentMouse = fMouse;
 	pData->fDragOffset = fMouse - fLayoutStart;
-	__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
+	if ( iOld != iDivider ) __xuiSplitLayoutSyncDividerState(pSplit, pData, iOld);
+	__xuiSplitLayoutSyncDividerState(pSplit, pData, iDivider);
 	iRet = __xuiSplitLayoutUpdateShadow(pSplit, pData);
 	if ( iRet != XUI_OK ) {
 		__xuiSplitLayoutCancelActiveDrag(pSplit, pData, 1);
@@ -1213,15 +1163,28 @@ static int __xuiSplitLayoutDividerPointerDown(xui_widget pDivider, xui_widget pS
 	return XUI_EVENT_DISPATCH_STOP;
 }
 
-static int __xuiSplitLayoutDividerPointerMove(xui_widget pDivider, xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, const xui_event_t* pEvent)
+static int __xuiSplitLayoutRootEvent(xui_widget pSplit, const xui_event_t* pEvent, void* pUser)
 {
+	xui_split_layout_data_t* pData = (xui_split_layout_data_t*)pUser;
 	int iRet;
 
-	if ( pData->iActiveDivider >= 0 && !__xuiSplitLayoutPointerMatches(pData, pEvent) ) {
-		return XUI_EVENT_DISPATCH_STOP;
+	if ( pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
+	if ( pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE ) return XUI_OK;
+	if ( pEvent->iType == XUI_EVENT_POINTER_LEAVE ) {
+		if ( pData->iActiveDivider < 0 ) __xuiSplitLayoutSetHover(pSplit, pData, -1);
+		return XUI_OK;
 	}
-	if ( (pData->iActiveDivider == iDivider) &&
-	     (xuiGetPointerCaptureEx(xuiWidgetGetContext(pSplit), pEvent->iPointerId, pEvent->iPointerType) == pDivider) ) {
+	/* Other pointers still belong to their own pane controls. */
+	if ( pData->iActiveDivider >= 0 && !__xuiSplitLayoutPointerMatches(pData, pEvent) ) return XUI_OK;
+	int iDivider = __xuiSplitLayoutDividerAt(pSplit, pData, pEvent->fX, pEvent->fY);
+	if ( pEvent->iType == XUI_EVENT_POINTER_MOVE || pEvent->iType == XUI_EVENT_POINTER_ENTER ) {
+		if ( pData->iActiveDivider < 0 ) {
+			__xuiSplitLayoutSetHover(pSplit, pData, iDivider);
+			return XUI_OK;
+		}
+		if ( pEvent->iType == XUI_EVENT_POINTER_ENTER ||
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pSplit), pEvent->iPointerId,
+		                            pEvent->iPointerType) != pData->arrDividers[iDivider] ) return XUI_OK;
 		pData->fDragCurrentMouse = __xuiSplitLayoutEventAxis(pSplit, pData, pEvent);
 		iRet = __xuiSplitLayoutUpdateShadow(pSplit, pData);
 		if ( iRet != XUI_OK ) {
@@ -1230,37 +1193,29 @@ static int __xuiSplitLayoutDividerPointerMove(xui_widget pDivider, xui_widget pS
 		}
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	if ( pData->iHoverDivider != iDivider ) {
-		pData->iHoverDivider = iDivider;
-		__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
+	if ( iDivider < 0 || pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) return XUI_OK;
+	if ( pEvent->iType == XUI_EVENT_POINTER_DOWN ) {
+		return __xuiSplitLayoutDividerPointerDown(pData->arrDividers[iDivider], pSplit, pData, iDivider, pEvent);
 	}
-	return XUI_OK;
-}
-
-static int __xuiSplitLayoutDividerPointerUp(xui_widget pDivider, xui_widget pSplit, xui_split_layout_data_t* pData, int iDivider, const xui_event_t* pEvent)
-{
-	xui_context pContext;
-	int bWasActive;
-	int iRet;
-
-	if ( pEvent->iButton != XUI_POINTER_BUTTON_LEFT ) {
-		return XUI_OK;
+	if ( pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK ) {
+		return (__xuiSplitLayoutEqualizeDivider(pSplit, pData, iDivider) == XUI_OK) ?
+			XUI_EVENT_DISPATCH_STOP : XUI_OK;
 	}
-	pContext = xuiWidgetGetContext(pSplit);
-	if ( pData->iActiveDivider >= 0 && !__xuiSplitLayoutPointerMatches(pData, pEvent) ) {
-		return XUI_EVENT_DISPATCH_STOP;
-	}
-	bWasActive = (pData->iActiveDivider == iDivider) ||
-		(xuiGetPointerCaptureEx(pContext, pEvent->iPointerId, pEvent->iPointerType) == pDivider);
-	if ( bWasActive ) {
+	if ( pEvent->iType == XUI_EVENT_POINTER_UP && pData->iActiveDivider >= 0 ) {
 		pData->fDragCurrentMouse = __xuiSplitLayoutEventAxis(pSplit, pData, pEvent);
+		xui_rect_t tWorld = xuiWidgetGetWorldRect(pSplit);
+		xui_rect_t tTrack = __xuiSplitLayoutDragRect(pSplit, pData);
+		xui_rect_t tHit = __xuiSplitLayoutCenteredRect(pData, tTrack, pData->fResolvedDividerHitSize);
+		if ( pEvent->iPointerType == XUI_POINTER_TYPE_TOUCH ||
+		     !__xuiSplitLayoutContains(tHit, pEvent->fX - tWorld.fX, pEvent->fY - tWorld.fY) ) {
+			pData->iHoverDivider = -1;
+		}
 		iRet = __xuiSplitLayoutCommitDrag(pSplit, pData);
 		if ( !__xuiSplitLayoutWidgetAlive(pSplit) ) return XUI_EVENT_DISPATCH_STOP;
 		__xuiSplitLayoutCancelActiveDrag(pSplit, pData, 1);
 		if ( iRet != XUI_OK ) return iRet;
 		return XUI_EVENT_DISPATCH_STOP;
 	}
-	__xuiSplitLayoutCancelActiveDrag(pSplit, pData, 1);
 	return XUI_OK;
 }
 
@@ -1294,44 +1249,32 @@ static int __xuiSplitLayoutDividerEvent(xui_widget pDivider, const xui_event_t* 
 	}
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_POINTER_ENTER:
-		pData->iHoverDivider = iDivider;
-		__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
-		return XUI_OK;
 	case XUI_EVENT_POINTER_MOVE:
-		return __xuiSplitLayoutDividerPointerMove(pDivider, pSplit, pData, iDivider, pEvent);
 	case XUI_EVENT_POINTER_LEAVE:
-		if ( pData->iActiveDivider < 0 ) {
-			pData->iHoverDivider = -1;
-			__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
-		}
-		return XUI_OK;
 	case XUI_EVENT_POINTER_DOWN:
-		return __xuiSplitLayoutDividerPointerDown(pDivider, pSplit, pData, iDivider, pEvent);
 	case XUI_EVENT_POINTER_DOUBLE_CLICK:
-		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT ) {
-			return (__xuiSplitLayoutEqualizeDivider(pSplit, pData, iDivider) == XUI_OK) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
-		}
-		break;
 	case XUI_EVENT_POINTER_UP:
-		return __xuiSplitLayoutDividerPointerUp(pDivider, pSplit, pData, iDivider, pEvent);
+		/* Handle enter locally, and other events only if the caller replaced our capture handler. */
+		if ( pSplit->arrEventHandlers[pEvent->iType] == __xuiSplitLayoutRootEvent ) return XUI_OK;
+		return __xuiSplitLayoutRootEvent(pSplit, pEvent, pData);
 	case XUI_EVENT_POINTER_CLICK:
 		if ( pEvent->iButton == XUI_POINTER_BUTTON_LEFT ) {
 			return XUI_EVENT_DISPATCH_STOP;
 		}
 		break;
 	case XUI_EVENT_POINTER_CAPTURE_LOST:
-		if ( __xuiSplitLayoutPointerMatches(pData, pEvent) ) {
+		/* A queued loss may arrive after the same pointer has started a new drag. */
+		if ( pData->iActiveDivider == iDivider && __xuiSplitLayoutPointerMatches(pData, pEvent) &&
+		     xuiGetPointerCaptureEx(xuiWidgetGetContext(pSplit), pEvent->iPointerId, pEvent->iPointerType) != pDivider ) {
 			__xuiSplitLayoutCancelActiveDrag(pSplit, pData, 0);
 		}
 		return XUI_OK;
 	case XUI_EVENT_FOCUS:
-		__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
-		return xuiWidgetInvalidate(pDivider, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	case XUI_EVENT_BLUR:
-		if ( pData->iActiveDivider == iDivider ) {
+		if ( pEvent->iType == XUI_EVENT_BLUR && pData->iActiveDivider == iDivider ) {
 			__xuiSplitLayoutCancelActiveDrag(pSplit, pData, 1);
 		}
-		__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
+		__xuiSplitLayoutSyncDividerState(pSplit, pData, iDivider);
 		return xuiWidgetInvalidate(pDivider, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 	case XUI_EVENT_ENABLED_CHANGED:
 	case XUI_EVENT_VISIBLE_CHANGED:
@@ -1354,69 +1297,9 @@ static int __xuiSplitLayoutDividerEvent(xui_widget pDivider, const xui_event_t* 
 			xui_rect_t tDivider = xuiWidgetGetRect(pDivider);
 			float fDelta = ((pEvent->iModifiers & XUI_MOD_SHIFT) != 0u) ?
 				XUI_SPLIT_LAYOUT_LARGE_STEP : XUI_SPLIT_LAYOUT_SMALL_STEP;
-			int bHorizontal = (pData->iOrientation == XUI_ORIENTATION_HORIZONTAL);
-			if ( (bHorizontal && ((pEvent->iKey == XUI_KEY_UP) || (pEvent->iKey == XUI_KEY_LEFT))) ||
-			     (!bHorizontal && ((pEvent->iKey == XUI_KEY_LEFT) || (pEvent->iKey == XUI_KEY_UP))) ) fDelta = -fDelta;
+			if ( pEvent->iKey == XUI_KEY_LEFT || pEvent->iKey == XUI_KEY_UP ) fDelta = -fDelta;
 			return (__xuiSplitLayoutApplyDividerAxis(pSplit, pData, iDivider,
 				__xuiSplitLayoutAxisStart(pData, tDivider) + fDelta, 1) == XUI_OK) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
-		}
-		break;
-	default:
-		break;
-	}
-	return XUI_OK;
-}
-
-static int __xuiSplitLayoutRootEvent(xui_widget pSplit, const xui_event_t* pEvent, void* pUser)
-{
-	xui_split_layout_data_t* pData = (xui_split_layout_data_t*)pUser;
-	int iDivider = -1;
-	int i;
-	if ( pData == NULL || pEvent == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	if ( pData->iActiveDivider >= 0 ) {
-		iDivider = pData->iActiveDivider;
-	} else {
-		for ( i = 0; i + 1 < pData->iPaneCount; ++i ) {
-			if ( __xuiSplitLayoutPointerInside(pSplit, pData, i, pEvent) ) {
-				iDivider = i;
-				break;
-			}
-		}
-	}
-	switch ( pEvent->iType ) {
-	case XUI_EVENT_POINTER_MOVE:
-		if ( iDivider >= 0 ) {
-			return __xuiSplitLayoutDividerPointerMove(pData->arrDividers[iDivider].pWidget,
-				pSplit, pData, iDivider, pEvent);
-		}
-		if ( pData->iHoverDivider >= 0 ) {
-			pData->iHoverDivider = -1;
-			__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
-		}
-		break;
-	case XUI_EVENT_POINTER_DOWN:
-		if ( iDivider >= 0 ) {
-			return __xuiSplitLayoutDividerPointerDown(pData->arrDividers[iDivider].pWidget,
-				pSplit, pData, iDivider, pEvent);
-		}
-		break;
-	case XUI_EVENT_POINTER_DOUBLE_CLICK:
-		if ( iDivider >= 0 && pEvent->iButton == XUI_POINTER_BUTTON_LEFT ) {
-			return (__xuiSplitLayoutEqualizeDivider(pSplit, pData, iDivider) == XUI_OK) ?
-				XUI_EVENT_DISPATCH_STOP : XUI_OK;
-		}
-		break;
-	case XUI_EVENT_POINTER_UP:
-		if ( iDivider >= 0 ) {
-			return __xuiSplitLayoutDividerPointerUp(pData->arrDividers[iDivider].pWidget,
-				pSplit, pData, iDivider, pEvent);
-		}
-		break;
-	case XUI_EVENT_POINTER_LEAVE:
-		if ( pData->iActiveDivider < 0 && pData->iHoverDivider >= 0 ) {
-			pData->iHoverDivider = -1;
-			__xuiSplitLayoutSyncAllDividerStates(pSplit, pData);
 		}
 		break;
 	default:
@@ -1428,25 +1311,9 @@ static int __xuiSplitLayoutRootEvent(xui_widget pSplit, const xui_event_t* pEven
 static int __xuiSplitLayoutQueryCursor(xui_widget pSplit, int iX, int iY, void* pUser)
 {
 	xui_split_layout_data_t* pData = (xui_split_layout_data_t*)pUser;
-	xui_event_t tEvent;
-	int i;
-
-	if ( (pData == NULL) || !xuiWidgetGetEffectiveEnabled(pSplit) ) {
-		return XUI_CURSOR_NOT_ALLOWED;
-	}
-	if ( pData->iActiveDivider >= 0 ) {
-		return (pData->iOrientation == XUI_ORIENTATION_VERTICAL) ? XUI_CURSOR_RESIZE_EW : XUI_CURSOR_RESIZE_NS;
-	}
-	memset(&tEvent, 0, sizeof(tEvent));
-	tEvent.fX = iX;
-	tEvent.fY = iY;
-	__xuiSplitLayoutRefreshGeometry(pSplit, pData);
-	for ( i = 0; i + 1 < pData->iPaneCount; i++ ) {
-		if ( __xuiSplitLayoutPointerInside(pSplit, pData, i, &tEvent) ) {
-			return (pData->iOrientation == XUI_ORIENTATION_VERTICAL) ? XUI_CURSOR_RESIZE_EW : XUI_CURSOR_RESIZE_NS;
-		}
-	}
-	return XUI_CURSOR_INHERIT;
+	if ( pData == NULL || !xuiWidgetGetEffectiveEnabled(pSplit) ) return XUI_CURSOR_NOT_ALLOWED;
+	if ( __xuiSplitLayoutDividerAt(pSplit, pData, iX, iY) < 0 ) return XUI_CURSOR_INHERIT;
+	return (pData->iOrientation == XUI_ORIENTATION_VERTICAL) ? XUI_CURSOR_RESIZE_EW : XUI_CURSOR_RESIZE_NS;
 }
 
 static int __xuiSplitLayoutInitRootEvents(xui_widget pSplit, xui_split_layout_data_t* pData)
@@ -1579,20 +1446,24 @@ static int __xuiSplitLayoutPreparePaint(xui_widget pWidget)
 {
 	xui_split_layout_data_t* pData = __xuiSplitLayoutGetData(pWidget);
 	xui_context pContext = xuiWidgetGetContext(pWidget);
-	uint32_t arrColors[4];
-	int i;
 	if ( pData == NULL ) return XUI_ERROR_INVALID_ARGUMENT;
-	__xuiSplitLayoutResolveColors(pWidget, pData, &arrColors[0], &arrColors[1], &arrColors[2], &arrColors[3]);
-	if ( pData->bPaintColorsReady && memcmp(arrColors, pData->arrPaintColors, sizeof(arrColors)) == 0 ) return XUI_OK;
-	memcpy(pData->arrPaintColors, arrColors, sizeof(arrColors));
-	pData->bPaintColorsReady = 1;
-	for ( i = 0; i + 1 < pData->iPaneCount; ++i ) {
-		(void)xuiWidgetInvalidate(pData->arrDividers[i].pWidget, XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+	uint32_t arrColors[] = {pData->iDividerColor, pData->iDividerHoverColor, pData->iDividerActiveColor};
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.color", &arrColors[0]);
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.hover_color", &arrColors[1]);
+	(void)xuiInternalStyleColor(pWidget, "splitlayout.divider.active_color", &arrColors[2]);
+	__xuiSplitLayoutResolve(pWidget, pData);
+	if ( pData->fPaintVisualSize != pData->fResolvedDividerVisualSize ||
+	     pData->iPaintOrientation != pData->iOrientation ||
+	     memcmp(arrColors, pData->arrPaintColors, sizeof(arrColors)) != 0 ) {
+		memcpy(pData->arrPaintColors, arrColors, sizeof(arrColors));
+		pData->fPaintVisualSize = pData->fResolvedDividerVisualSize;
+		pData->iPaintOrientation = pData->iOrientation;
+		for ( int i = 0; i + 1 < pData->iPaneCount; ++i ) {
+			(void)xuiWidgetInvalidate(pData->arrDividers[i], XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
+		}
 	}
-	/* Retain the drag's constrained geometry; a palette change only replaces ink. */
-	if ( pContext->pDragAdornerOwner == pWidget && pContext->iDragAdornerPrimitiveCount == 1 &&
-		pContext->arrDragAdornerPrimitives[0].iColor != arrColors[3] ) {
-		return xuiInternalDragAdornerSetColor(pContext, pWidget, 0, arrColors[3]);
+	if ( pContext->pDragAdornerOwner == pWidget && pContext->iDragAdornerPrimitiveCount == 1 ) {
+		return xuiInternalDragAdornerSetColor(pContext, pWidget, 0, __xuiSplitLayoutShadowColor(pWidget, pData));
 	}
 	return XUI_OK;
 }
@@ -1864,8 +1735,7 @@ XUI_API float xuiSplitLayoutGetPaneSize(xui_widget pWidget, int iIndex)
 {
 	xui_split_layout_data_t* pData = __xuiSplitLayoutGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPaneCount) ) return 0.0f;
-	__xuiSplitLayoutRefreshGeometry(pWidget, pData);
-	return pData->arrPanes[iIndex].fResolvedSize;
+	return __xuiSplitLayoutAxisSize(pData, xuiWidgetGetRect(pData->arrPanes[iIndex].pWidget));
 }
 
 XUI_API int xuiSplitLayoutSetDividerMetrics(xui_widget pWidget, float fLayoutSize, float fVisualSize, float fHitSize)
@@ -1981,24 +1851,24 @@ XUI_API xui_rect_t xuiSplitLayoutGetDividerLayoutRect(xui_widget pWidget, int iI
 {
 	xui_split_layout_data_t* pData = __xuiSplitLayoutGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPaneCount - 1) ) return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	__xuiSplitLayoutRefreshGeometry(pWidget, pData);
-	return pData->arrDividers[iIndex].tLayoutRect;
+	return xuiWidgetGetRect(pData->arrDividers[iIndex]);
 }
 
 XUI_API xui_rect_t xuiSplitLayoutGetDividerVisualRect(xui_widget pWidget, int iIndex)
 {
 	xui_split_layout_data_t* pData = __xuiSplitLayoutGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPaneCount - 1) ) return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	__xuiSplitLayoutRefreshGeometry(pWidget, pData);
-	return pData->arrDividers[iIndex].tVisualRect;
+	__xuiSplitLayoutResolve(pWidget, pData);
+	return __xuiSplitLayoutCenteredRect(pData, xuiWidgetGetRect(pData->arrDividers[iIndex]),
+		pData->fResolvedDividerVisualSize);
 }
 
 XUI_API xui_rect_t xuiSplitLayoutGetDividerHitRect(xui_widget pWidget, int iIndex)
 {
 	xui_split_layout_data_t* pData = __xuiSplitLayoutGetData(pWidget);
 	if ( (pData == NULL) || (iIndex < 0) || (iIndex >= pData->iPaneCount - 1) ) return (xui_rect_t){0.0f, 0.0f, 0.0f, 0.0f};
-	__xuiSplitLayoutRefreshGeometry(pWidget, pData);
-	return pData->arrDividers[iIndex].tHitRect;
+	__xuiSplitLayoutResolve(pWidget, pData);
+	return __xuiSplitLayoutHitRect(pData, iIndex);
 }
 
 XUI_API xui_rect_t xuiSplitLayoutGetShadowRect(xui_widget pWidget)

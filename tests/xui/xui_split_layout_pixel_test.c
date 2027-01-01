@@ -90,6 +90,17 @@ static void geometry(int vertical, int odd, int offset)
     CHECK(xuiHitTest(c, -1, 100, XUI_WIDGET_HIT_DEFAULT) == NULL);
     x = world.fX + world.fW / 2;
     y = world.fY + world.fH / 2;
+    /* The first pixel beyond the expanded hit rectangle belongs to the pane. */
+    int edgeX = vertical ? world.fX - layout.fX + hit.fX + hit.fW : x;
+    int edgeY = vertical ? y : world.fY - layout.fY + hit.fY + hit.fH;
+    int cursor = vertical ? XUI_CURSOR_RESIZE_EW : XUI_CURSOR_RESIZE_NS;
+    CHECK(xuiQueryCursor(c, edgeX - vertical, edgeY - !vertical) == cursor);
+    CHECK(xuiQueryCursor(c, edgeX, edgeY) != cursor);
+    CHECK(xuiInputPointerMove(c, edgeX, edgeY, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiSplitLayoutGetHoverDivider(split) == -1);
+    CHECK(xuiInputPointerDown(c, edgeX, edgeY, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK && !xuiGetPointerCapture(c));
+    CHECK(xuiInputPointerUp(c, edgeX, edgeY, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
     CHECK(xuiInputPointerDown(c, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
     CHECK(xuiDispatchPendingEvents(c) == XUI_OK);
     CHECK(xuiSplitLayoutGetActiveDivider(split) == 0);
@@ -106,6 +117,15 @@ static void geometry(int vertical, int odd, int offset)
     CHECK(same(shadow, final));
     CHECK(fabsf(xuiSplitLayoutGetPaneFixedSize(split, 0) -
         fmaxf(80.75f, (vertical ? layout.fX + dx : layout.fY + dy))) < .001f);
+    CHECK(xuiRenderPrepare(c) == XUI_OK);
+    /* A new stroke width must repaint even when the layout track did not change. */
+    CHECK(xuiSplitLayoutSetDividerVisualSize(split, 4.25f) == XUI_OK);
+    CHECK(xuiLayout(c) == XUI_OK && xuiRenderPrepare(c) == XUI_OK);
+    layout = xuiSplitLayoutGetDividerLayoutRect(split, 0);
+    visual = centered(layout, vertical, 4.25f);
+    tracked = xuiWidgetGetCacheSurface(divider, 0);
+    CHECK(tracked != NULL && same(xuiTestSurfaceGetLastRect(tracked),
+        (xui_rect_t){visual.fX - layout.fX, visual.fY - layout.fY, visual.fW, visual.fH}));
     tracked = NULL;
     p.hooks.surfaceDestroy(&p.hooks, target);
     xuiDestroy(c);
@@ -177,6 +197,7 @@ static void constrained_noop_drag(int vertical, int at_max)
     CHECK(xuiLayout(c) == XUI_OK);
     CHECK(xuiSplitLayoutGetActiveDivider(split) == -1 && xuiGetPointerCapture(c) == NULL);
     CHECK(same((xui_rect_t){0}, xuiSplitLayoutGetShadowRect(split)));
+    CHECK(xuiSplitLayoutGetHoverDivider(split) == -1);
     CHECK(same(layout, xuiSplitLayoutGetDividerLayoutRect(split, 0)));
     CHECK(xuiSplitLayoutGetPaneFixedSize(split, 0) == configured);
     CHECK(callbacks == 0 && xuiSplitLayoutGetChangeCount(split) == 0);
@@ -204,6 +225,28 @@ static void constrained_noop_drag(int vertical, int at_max)
     CHECK(same(layout, xuiSplitLayoutGetDividerLayoutRect(split, 0)) &&
         xuiSplitLayoutGetPaneFixedSize(split, 0) == configured &&
         callbacks == 0 && xuiSplitLayoutGetChangeCount(split) == 0);
+
+    /* Losing the mouse button during capture cancels a deferred resize. */
+    CHECK(xuiInputPointerDown(c, x, y, XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT) == XUI_OK);
+    CHECK(xuiDispatchPendingEvents(c) == XUI_OK && xuiGetPointerCapture(c) == divider);
+    CHECK(xuiInputPointerMove(c, x - dx, y - dy, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(!xuiGetPointerCapture(c) && xuiSplitLayoutGetActiveDivider(split) == -1);
+    CHECK(same((xui_rect_t){0}, xuiSplitLayoutGetShadowRect(split)));
+    CHECK(xuiInputPointerUp(c, x - dx, y - dy, XUI_POINTER_BUTTON_LEFT, 0) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(callbacks == 0 && xuiSplitLayoutGetPaneFixedSize(split, 0) == configured);
+
+    /* Reacquire before the previous release notification is delivered. */
+    xui_event_t event = {.iSize = sizeof(event), .pTarget = divider, .iPointerType = XUI_POINTER_TYPE_MOUSE,
+        .iType = XUI_EVENT_POINTER_DOWN, .iButton = XUI_POINTER_BUTTON_LEFT, .fX = x, .fY = y};
+    CHECK(xuiDispatchEvent(c, &event) == XUI_OK && xuiGetPointerCapture(c) == divider);
+    event.iType = XUI_EVENT_POINTER_UP;
+    CHECK(xuiDispatchEvent(c, &event) == XUI_OK && !xuiGetPointerCapture(c));
+    event.iType = XUI_EVENT_POINTER_DOWN;
+    CHECK(xuiDispatchEvent(c, &event) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(xuiSplitLayoutGetActiveDivider(split) == 0 && xuiGetPointerCapture(c) == divider);
+    event.iType = XUI_EVENT_POINTER_UP;
+    CHECK(xuiDispatchEvent(c, &event) == XUI_OK && xuiDispatchPendingEvents(c) == XUI_OK);
+    CHECK(!xuiGetPointerCapture(c) && callbacks == 0);
 
     if (at_max) CHECK(xuiSplitLayoutSetPaneMaxSize(split, 0, 0.0f) == XUI_OK);
     else CHECK(xuiSplitLayoutSetPaneMinSize(split, 0, 0.0f) == XUI_OK);
