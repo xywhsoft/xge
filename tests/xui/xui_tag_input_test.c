@@ -245,6 +245,40 @@ static const char* tag_paint(tag_fixture_t* p)
 	return normal && !strcmp(xuiTestSurfaceGetLastText(normal), "C") ? NULL : "partly visible row omitted";
 }
 
+static const char* tag_reflow(tag_fixture_t* p)
+{
+	const char* tags[] = {"A long label", "B", "C"};
+	xui_widget w = p->pTag;
+	if ( xuiTagInputSetTags(w, tags, 3) != XUI_OK || xuiLayout(p->pContext) != XUI_OK ) return "initial tags";
+	xui_rect_t first = xuiTagInputGetTagRect(w, 0), second = xuiTagInputGetTagRect(w, 1);
+	xuiTestRecorderResetTextCounters(&p->hooks);
+	for ( int i = 0; i < 12; ++i ) {
+		int width = i % 2 ? 360 : 80;
+		if ( xuiWidgetSetRect(w, (xui_rect_t){12, 14, width, 120}) != XUI_OK ||
+		     xuiLayout(p->pContext) != XUI_OK ) return "tag resize";
+		xui_rect_t tag = xuiTagInputGetTagRect(w, 0), close = xuiTagInputGetCloseRect(w, 0);
+		if ( (i % 2 ? tag.fW != first.fW : tag.fW >= first.fW) ||
+		     close.fX < tag.fX || close.fX + close.fW > tag.fX + tag.fW ) return "clipped width reused";
+	}
+	if ( xuiTestRecorderGetTextMeasureCount(&p->hooks) ) return "resize remeasured unchanged tags";
+	if ( xuiTagInputRemoveTag(w, 0) != XUI_OK || xuiLayout(p->pContext) != XUI_OK ||
+	     xuiTagInputGetTagRect(w, 0).fW != second.fW ) return "remove shifted the wrong width";
+	if ( xuiTagInputSetTags(w, tags, 3) != XUI_OK || xuiLayout(p->pContext) != XUI_OK ||
+	     xuiTagInputGetTagRect(w, 0).fW != first.fW ) return "replacement reused an old width";
+	if ( xuiTagInputSetMaxLength(w, 1) != XUI_OK || xuiLayout(p->pContext) != XUI_OK ||
+	     xuiTagInputGetTagRect(w, 0).fW != second.fW ) return "truncated width";
+	xui_font font = NULL;
+	if ( p->hooks.hooks.fontLoadMemory(&p->hooks.hooks, &font, "font", 4, 28, XUI_FONT_FORMAT_TTF) != XUI_OK )
+		return "larger font";
+	int resized = xuiTagInputSetFont(w, font) == XUI_OK && xuiLayout(p->pContext) == XUI_OK &&
+		xuiTagInputGetTagRect(w, 0).fW > second.fW;
+	int restored = xuiTagInputSetFont(w, NULL) == XUI_OK && xuiLayout(p->pContext) == XUI_OK &&
+		xuiTagInputGetTagRect(w, 0).fW == second.fW;
+	p->hooks.hooks.fontDestroy(&p->hooks.hooks, font);
+	if ( !resized || !restored ) return "width after font change";
+	return NULL;
+}
+
 static const char* tag_geometry(tag_fixture_t* p)
 {
 	const char* sLong = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -855,7 +889,7 @@ static const char* tag_owned_lifetime(tag_fixture_t* p)
 static int tag_regressions(const char* sFilter)
 {
 	static const struct { const char* sName; const char* (*test)(tag_fixture_t*); } arr[] = {
-		{"paint", tag_paint}, {"ime", tag_ime}, {"geometry", tag_geometry}, {"virtual-dpi", tag_virtual_dpi}, {"accessibility", tag_accessibility},
+		{"paint", tag_paint}, {"ime", tag_ime}, {"geometry", tag_geometry}, {"reflow", tag_reflow}, {"virtual-dpi", tag_virtual_dpi}, {"accessibility", tag_accessibility},
 		{"close-feedback", tag_close_feedback}, {"escape-close", tag_escape_close},
 		{"readonly", tag_readonly}, {"missed-release", tag_missed_release}, {"commit-reentry", tag_commit_reentry},
 		{"capture-transfer", tag_capture_transfer}, {"close-reentry", tag_close_reentry}, {"remove-reentry", tag_remove_reentry},
