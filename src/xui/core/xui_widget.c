@@ -4678,6 +4678,13 @@ int xuiInternalDragAdornerSet(xui_context pContext, xui_widget pOwner,
 	}
 	iRet = __xuiDragAdornerEnsure(pContext);
 	if ( iRet != XUI_OK ) return iRet;
+	/* A stationary preview can still need to rise above a newer overlay. */
+	xui_widget overlay = pContext->pDragAdornerWidget;
+	if ( pContext->pDragAdornerOwner == pOwner && pContext->iDragAdornerPrimitiveCount == iPrimitiveCount &&
+	     xuiWidgetGetVisible(overlay) && overlay->pOverlayOwner == pOwner &&
+	     __xuiWidgetRectEqual(overlay->tRect, pContext->tDragAdornerBounds) &&
+	     memcmp(pContext->arrDragAdornerPrimitives, pPrimitives, (size_t)iPrimitiveCount * sizeof(*pPrimitives)) == 0 )
+		return xuiOverlayBringToFront(overlay);
 	fLeft = pPrimitives[0].tRect.fX;
 	fTop = pPrimitives[0].tRect.fY;
 	fRight = fLeft + pPrimitives[0].tRect.fW;
@@ -4696,12 +4703,12 @@ int xuiInternalDragAdornerSet(xui_context pContext, xui_widget pOwner,
 		(size_t)iPrimitiveCount * sizeof(pContext->arrDragAdornerPrimitives[0]));
 	pContext->iDragAdornerPrimitiveCount = iPrimitiveCount;
 	pContext->pDragAdornerOwner = pOwner;
-	pContext->pDragAdornerWidget->pOverlayOwner = pOwner;
+	overlay->pOverlayOwner = pOwner;
 	pContext->tDragAdornerBounds = tBounds;
-	iRet = xuiWidgetSetRect(pContext->pDragAdornerWidget, tBounds);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(pContext->pDragAdornerWidget, 1);
-	if ( iRet == XUI_OK ) iRet = xuiOverlayBringToFront(pContext->pDragAdornerWidget);
-	if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(pContext->pDragAdornerWidget,
+	iRet = xuiWidgetSetRect(overlay, tBounds);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetSetVisible(overlay, 1);
+	if ( iRet == XUI_OK ) iRet = xuiOverlayBringToFront(overlay);
+	if ( iRet == XUI_OK ) iRet = xuiWidgetInvalidate(overlay,
 		XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER | XUI_WIDGET_DIRTY_TREE);
 	return iRet;
 }

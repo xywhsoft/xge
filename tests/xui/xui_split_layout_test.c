@@ -397,6 +397,12 @@ int main(void)
 	pShadowCache = xuiWidgetGetCacheSurface(pShadowOverlay, xuiWidgetGetStateId(pShadowOverlay));
 	XUI_TEST_CHECK(pShadowCache != NULL && xuiTestSurfaceGetRectFillCount(pShadowCache) > 0,
 	               "shadow cache contains visible primitive");
+	iRet = xuiOverlayBringToFront(pCompetingOverlay);
+	if ( iRet == XUI_OK ) iRet = xuiInputPointerMove(pContext, fX + 30.0f, fY + 1.0f, XUI_POINTER_BUTTON_LEFT);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiOverlayTop(pContext) == pShadowOverlay &&
+	               !(xuiWidgetGetDirtyFlags(pShadowOverlay) & XUI_WIDGET_DIRTY_CACHE),
+	               "unchanged drag preview returns to front without repainting");
 	iRet = xuiInputPointerMove(pContext, fX + 36.0f, fY, XUI_POINTER_BUTTON_LEFT);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiOverlayTop(pContext) == pShadowOverlay,
