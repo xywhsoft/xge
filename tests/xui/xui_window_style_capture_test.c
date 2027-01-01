@@ -165,6 +165,7 @@ static int run(const gesture_t* gesture, const char* property, float value, tran
 	REQUIRE(status == (reject ? XUI_ERROR_OUT_OF_MEMORY : XUI_OK) && injected == reject);
 	if (reject) {
 		/* A late damage failure has already published the style in the shared resolver. */
+		CHECK((xuiWidgetGetInlineStyleProperty(window, property, &resolved) == XUI_OK) == reject_damage);
 		CHECK((xuiWidgetGetResolvedStyleProperty(window, property, &resolved) == XUI_OK) == reject_damage);
 		CHECK(xuiGetPointerCapture(context) == owner && xuiWindowGetActivePart(window) == gesture->part &&
 			same_rect(xuiWindowGetTitleBarRect(window), title) &&
@@ -266,10 +267,11 @@ int main(void)
 	fixtures += run(&move, "window.titlebar.color", 0, PAINT, 0);
 	fixtures += run(&resize, "window.border.active_color", 0, PAINT, 0);
 #ifdef XUI_WINDOW_STYLE_FAULTS
+	/* Registered keys are shared. Only the inline and resolved arrays precede damage. */
 	fixtures += run(&close, "window.button.size", 30, REJECT_COPY, 0);
-	fixtures += run(&resize, "window.resize_grip", 2, REJECT_RESOLVE, 2);
-	fixtures += run(&max, "window.titlebar.height", 46, REJECT_DAMAGE, 4);
-	fixtures += run(&max, "window.titlebar.height", 46, RESTORE_DAMAGE, 4);
+	fixtures += run(&resize, "window.resize_grip", 2, REJECT_RESOLVE, 1);
+	fixtures += run(&max, "window.titlebar.height", 46, REJECT_DAMAGE, 2);
+	fixtures += run(&max, "window.titlebar.height", 46, RESTORE_DAMAGE, 2);
 #endif
 	printf("Window style capture: %d mismatches, %d fixture failures\n", failures, fixtures);
 	return fixtures ? 1 : failures ? 2 : 0;

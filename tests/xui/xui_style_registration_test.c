@@ -26,6 +26,44 @@ int main(void){int checks=0,failed=0;xui_context context=NULL;xui_widget root=NU
     CHECK(xuiWidgetSetInlineStyle(child,&prop,1)==XUI_OK && xuiInternalStyleInt(child,prop.sName,&flag) && flag==0);
     CHECK(xuiInternalStyleMetricOr(child,prop.sName,9.0f)==9.0f && xuiWidgetSetInlineStyle(child,NULL,0)==XUI_OK);
  }
+ /* Automatic IDs must skip reservations without changing a stored inherited color. */
+ {
+    uint32_t reserved=context->iNextStylePropertyId,automatic=0;
+    xui_style_property_info_t a={.iSize=sizeof(a),.iPropertyId=reserved,.sName="reserved.fill",
+        .iValueType=XUI_STYLE_VALUE_COLOR,.iFlags=XUI_STYLE_PROPERTY_INHERITED};
+    xui_style_property_t color={.iSize=sizeof(color),.iPropertyId=reserved,
+        .tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_COLOR,.iColor=0x123456ff}};
+    CHECK(xuiStyleRegisterProperty(context,&a,NULL)==XUI_OK && xuiWidgetSetInlineStyle(root,&color,1)==XUI_OK);
+    a.iPropertyId=0; a.sName="automatic.fill"; a.iFlags=0;
+    CHECK(xuiStyleRegisterProperty(context,&a,&automatic)==XUI_OK);
+    uint32_t fill=0;
+    CHECK(xuiInternalStyleColor(child,"reserved.fill",&fill) && fill==color.tValue.iColor);
+    CHECK(automatic && automatic!=reserved && !xuiInternalStyleColor(child,"automatic.fill",&fill));
+    /* Rejecting a token of the wrong type must keep the previous inline value on refresh. */
+    xui_style_value_t metric={.iSize=sizeof(metric),.iType=XUI_STYLE_VALUE_INT,.iInt=7};
+    CHECK(xuiStyleSetToken(context,"test.metric.value",&metric)==XUI_OK);
+    color.tValue.iType=XUI_STYLE_VALUE_TOKEN; color.tValue.sText="test.metric.value";
+    CHECK(xuiWidgetSetInlineStyle(root,&color,1)==XUI_ERROR_INVALID_ARGUMENT && xuiStyleRefresh(context)==XUI_OK);
+    CHECK(xuiWidgetGetInlineStyleProperty(root,"reserved.fill",&color)==XUI_OK &&
+          color.tValue.iType==XUI_STYLE_VALUE_COLOR && color.tValue.iColor==fill);
+    CHECK(xuiInternalStyleColor(child,"reserved.fill",&fill) && fill==color.tValue.iColor);
+    CHECK(xuiWidgetSetInlineStyle(root,NULL,0)==XUI_OK);
+ }
+ /* A persisted style follows its name when a retired type's ID is reused. */
+ {
+    xui_widget_type type=NULL;
+    xui_widget_type_desc_t desc={.iSize=sizeof(desc),.sName="style.owner",.pParent=xuiWidgetGetBaseType()};
+    CHECK(xuiWidgetRegisterType(context,&type,&desc)==XUI_OK);
+    xui_style_property_info_t info={.iSize=sizeof(info),.sName="custom.caption",.pWidgetType=type,.iValueType=XUI_STYLE_VALUE_STRING};
+    xui_style_property_t p={.iSize=sizeof(p),.tValue={.iSize=sizeof(xui_style_value_t),.iType=XUI_STYLE_VALUE_STRING,.sText="kept"}};
+    CHECK(xuiStyleRegisterProperty(context,&info,&p.iPropertyId)==XUI_OK);
+    CHECK(xuiWidgetSetInlineStyle(child,&p,1)==XUI_OK && xuiWidgetUnregisterType(type)==XUI_OK);
+    CHECK(value(child,info.sName) && !strcmp(value(child,info.sName),"kept"));
+    info=(xui_style_property_info_t){.iSize=sizeof(info),.iPropertyId=p.iPropertyId,.sName="other.size",.iValueType=XUI_STYLE_VALUE_INT};
+    CHECK(xuiStyleRegisterProperty(context,&info,NULL)==XUI_OK && xuiWidgetResolveStyle(child)==XUI_OK);
+    CHECK(xuiWidgetGetResolvedStyleProperty(child,"custom.caption",&p)==XUI_OK && !p.iPropertyId && !strcmp(p.tValue.sText,"kept"));
+    CHECK(xuiWidgetSetInlineStyle(child,NULL,0)==XUI_OK);
+ }
  uint32_t g=xuiStyleGetGeneration(context);xui_widget_type window=xuiWindowGetType(context);CHECK(window && xuiStyleGetGeneration(context)==g+1);g=xuiStyleGetGeneration(context);
  for(int i=0;i<100;++i)CHECK(xuiWindowGetType(context)==window && xuiStyleGetGeneration(context)==g);
  CHECK(xuiStyleBeginUpdate(context)==XUI_OK);xui_widget_type picker=xuiIconPickerGetType(context);CHECK(picker && xuiStyleGetGeneration(context)==g);CHECK(xuiStyleEndUpdate(context)==XUI_OK && xuiStyleGetGeneration(context)==g+1);g=xuiStyleGetGeneration(context);
