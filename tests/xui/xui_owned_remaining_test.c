@@ -29,7 +29,18 @@ static bool count(const void* raw,size_t* result){const Owner* o=raw;*result=o->
 static bool trace(const void* raw,xrtownershipvisitor visitor,void* user){(void)raw;(void)visitor;(void)user;return true;}
 static const xrtownershipops ops={count,trace};
 static xui_callback_owner_t descriptor(Owner* owner){return(xui_callback_owner_t){{owner,&ops},hold,drop};}
-static bool visit(xrtownershipref edge,void* user){unsigned* n=user;assert(edge.Data && edge.Ops==&ops);++*n;return true;}
+typedef struct {const Owner* owner; unsigned hits;} OwnerTrace;
+static bool visit(xrtownershipref edge,void* user)
+{
+    OwnerTrace* expected=user;
+    assert(edge.Data && edge.Ops);
+    /* The context also enumerates resources unrelated to the published callback. */
+    if(edge.Ops==&ops || edge.Data==expected->owner){
+        assert(edge.Ops==&ops && edge.Data==expected->owner);
+        ++expected->hits;
+    }
+    return true;
+}
 static void body(xui_widget widget,void* raw)
 {(void)widget;User* u=raw;assert(u && u->marker==0xCE11);Owner* o=u->owner;assert(o->refs>=2 && !o->released);++o->calls;o->inCall=true;if(o->action==1)assert(clear(o->kind,o->widget)==XUI_OK);else if(o->action==2)xuiDestroy(o->context);assert(o->refs && !o->released);o->inCall=false;}
 static void callback_xui_accordion_select_proc(xui_widget_t* pWidget, int iIndex, int iId, void* pUser) {body(pWidget, pUser);}
@@ -248,7 +259,11 @@ static void publication(void)
         Owner o={.refs=1,.kind=k,.context=c,.widget=w};User user={0xCE11,&o};xui_callback_owner_t r=descriptor(&o);
         for(int point=0;point<2;++point){assert(xrtMemDebugFailAfter(point));assert(install(k,w,&user,&r)==XUI_ERROR_OUT_OF_MEMORY);assert(xrtMemDebugFailAfter(-1));xrtClearError();assert(o.refs==1);}
         assert(install(k,w,&user,&r)==XUI_OK && o.refs==2);
-        xrtownershipscope freeze={0};unsigned edges=0;assert(xrtOwnershipFreezeTryBegin(&freeze));assert(xuiContextTraceOwnership(c,visit,&edges) && edges==1);assert(xrtOwnershipScopeEnd(&freeze));
+        xrtownershipscope freeze={0};
+        OwnerTrace edges={&o,0};
+        assert(xrtOwnershipFreezeTryBegin(&freeze));
+        assert(xuiContextTraceOwnership(c,visit,&edges) && edges.hits==1);
+        assert(xrtOwnershipScopeEnd(&freeze));
         o.failHold=true;assert(install(k,w,&user,&r)==XUI_ERROR_CALLBACK_FAILED && o.refs==2);o.failHold=false;
         assert(clear(k,w)==XUI_OK && o.refs==1);
         Owner nested={.refs=1,.kind=k,.context=c,.widget=w};o.other=&nested;o.holdAction=1;
