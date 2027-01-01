@@ -959,7 +959,11 @@ static void __xuiPopupSubtreeUnavailable(xui_context pContext, xui_widget pWidge
 	/* Clear all weak references before any close callback can remove another ancestor. */
 	for ( pData = pContext->pPopupList; pData != NULL; pData = pData->pNext ) {
 		if ( __xuiPopupContainsPhysical(pWidget, pData->pFocusRestore) ) pData->pFocusRestore = pAncestor;
-		if ( __xuiPopupContainsPhysical(pWidget, pData->pCustomFocus) ) pData->pCustomFocus = NULL;
+		/* Hiding the popup itself on close keeps its configured focus child.
+		 * A separate detach or destruction of that child still clears the link. */
+		bool bClosing = pWidget == pData->pWidget && !pData->bOpen && pData->bFocusRestorePending;
+		if ( pData->pWidget->bDestroyPending || (!bClosing && __xuiPopupContainsPhysical(pWidget, pData->pCustomFocus)) )
+			pData->pCustomFocus = NULL;
 		if ( __xuiPopupContainsPhysical(pWidget, pData->pOwnerRestore) ) pData->pOwnerRestore = pAncestor;
 		bClose = __xuiPopupContainsPhysical(pWidget, pData->pOwner);
 		if ( bClose ) {

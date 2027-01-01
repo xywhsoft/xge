@@ -237,6 +237,10 @@ static int run_case(const char* sName)
 		(void)xuiWidgetSetFocusable(tState.pChild[0], 0);
 		(void)xuiWidgetSetFocusable(tState.pChild[1], 0);
 	}
+	if ( strcmp(sName, "custom_reopen") == 0 ) {
+		CHECK(&tState, xuiPopupSetFocusPolicy(pPopup, XUI_POPUP_FOCUS_CUSTOM, tState.pChild[1]) == XUI_OK,
+			"select second child as popup focus");
+	}
 	if ( strcmp(sName, "custom_background") == 0 ) {
 		(void)xuiPopupSetFocusPolicy(pPopup, XUI_POPUP_FOCUS_CUSTOM, tState.pBackground);
 	}
@@ -287,6 +291,15 @@ static int run_case(const char* sName)
 	} else if ( strcmp(sName, "none_initial") == 0 || strcmp(sName, "custom_background") == 0 ||
 		strcmp(sName, "initial_unattached") == 0 || strcmp(sName, "destroy_custom_closed") == 0 ) {
 		check_modal_focus(&tState, pPopup);
+	} else if ( strcmp(sName, "custom_reopen") == 0 ) {
+		for ( i = 0; i < 3; ++i ) {
+			CHECK(&tState, xuiGetFocusWidget(pContext) == tState.pChild[1], "reopen restores configured child");
+			CHECK(&tState, xuiPopupSetOpen(pPopup, 0) == XUI_OK &&
+				xuiGetFocusWidget(pContext) == tState.pOwner, "closing restores owner");
+			if ( i == 2 ) xuiWidgetDestroy(tState.pChild[1]);
+			CHECK(&tState, xuiPopupSetOpen(pPopup, 1) == XUI_OK, "reopen popup");
+		}
+		CHECK(&tState, xuiGetFocusWidget(pContext) == pPopup, "destroyed child falls back to popup");
 	} else if ( strcmp(sName, "nonmodal_none") == 0 ) {
 		CHECK(&tState, xuiGetFocusWidget(pContext) == tState.pOwner, "nonmodal NONE preserves focus");
 	} else if ( strcmp(sName, "destroy_restore_closed") == 0 ) {
@@ -537,7 +550,7 @@ int main(int argc, char** argv)
 {
 	static const char* const arrNames[] = {
 		"none_initial", "tab_no_focus", "shift_tab_no_focus", "explicit_background", "empty_fallback",
-		"custom_background", "set_modal_open", "hidden_target", "disabled_target", "nested_modal",
+		"custom_background", "custom_reopen", "set_modal_open", "hidden_target", "disabled_target", "nested_modal",
 		"owned_nonmodal", "unrelated_nonmodal", "restore_owner_ancestor", "restore_destroyed",
 		"owner_self_cycle", "owner_child_cycle", "owner_popup_cycle", "close_blur_reopen",
 		"close_blur_destroy_popup", "close_blur_destroy_context", "change_destroy_context",
