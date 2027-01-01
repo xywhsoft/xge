@@ -702,8 +702,7 @@ static int __xuiCarouselEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
 			return XUI_OK;
 		}
-		if ( pData->tPointerOwner.bActive &&
-		     ((pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u) ) {
+		if ( pData->tPointerOwner.bActive && xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			iRet = __xuiCarouselCancelPress(pWidget, pData, 0);
 			if ( iRet != XUI_OK || !__xuiCarouselWidgetAlive(pWidget, pData) ) return iRet;
 			iRet = __xuiCarouselUpdateHover(pWidget, pData, bInside, iHitIndicator, iHitArrow);

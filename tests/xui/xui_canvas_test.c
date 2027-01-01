@@ -670,6 +670,13 @@ static int __xuiCanvasBasics(void)
 		xuiGetPointerCaptureEx(pContext, 701u, XUI_POINTER_TYPE_TOUCH) == pViewport &&
 		xuiGetPointerCaptureEx(pContext, 702u, XUI_POINTER_TYPE_TOUCH) == NULL,
 		"second touch cannot steal or release pen capture");
+	iRet = xuiInputPointerMoveEx(pContext, 701u, XUI_POINTER_TYPE_TOUCH,
+		(int)(tViewportWorld.fX + tViewportContent.fX + 18.0f),
+		(int)(tViewportWorld.fY + tViewportContent.fY + 10.0f), 0u);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 701u, XUI_POINTER_TYPE_TOUCH) == pViewport,
+		"touch move without mouse buttons preserves canvas capture");
 	iRet = xuiInputPointerUpEx(pContext, 701u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tViewportWorld.fX + tViewportContent.fX + 10.0f),
 		(int)(tViewportWorld.fY + tViewportContent.fY + 10.0f),

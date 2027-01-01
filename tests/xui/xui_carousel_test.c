@@ -960,6 +960,12 @@ int main(void)
 		tState.iChanges == iChangeBefore &&
 		xuiGetPointerCaptureEx(pContext, 501u, XUI_POINTER_TYPE_TOUCH) == pCarousel,
 		"unrelated touch move and release preserve carousel press");
+	iRet = xuiInputPointerMoveEx(pContext, 501u, XUI_POINTER_TYPE_TOUCH,
+		(int)(tWorld.fX + 36), (int)(tWorld.fY + tWorld.fH / 2), 0u);
+	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
+	XUI_TEST_CHECK(iRet == XUI_OK &&
+		xuiGetPointerCaptureEx(pContext, 501u, XUI_POINTER_TYPE_TOUCH) == pCarousel,
+		"touch move without mouse buttons preserves carousel capture");
 	iRet = xuiInputPointerUpEx(pContext, 501u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tWorld.fX + 35), (int)(tWorld.fY + tWorld.fH / 2),
 		XUI_POINTER_BUTTON_LEFT, 0u);

@@ -635,7 +635,7 @@ int main(int argc, char** argv)
 	iRet = xuiInputPointerMoveEx(pContext, 1101u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tWorldRect.fX + tTextRect.fX - 22.0f),
 		(int)(tWorldRect.fY + tTextRect.fY + 24.0f),
-		XUI_POINTER_BUTTON_LEFT);
+		0u);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	if ( iRet == XUI_OK ) iRet = xuiTextEditGetSelection(pTextEdit, &iStart, &iEnd);
 	XUI_TEST_CHECK(iRet == XUI_OK && iStart == 0 && iEnd == 8,

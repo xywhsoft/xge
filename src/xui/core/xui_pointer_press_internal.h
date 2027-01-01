@@ -34,6 +34,16 @@ static int xuiInternalPointerOwnerMatches(const xui_pointer_owner_t* pOwner,
 		(pOwner->iPointerType == pEvent->iPointerType);
 }
 
+/* Keep wheel, keyboard menus and capture loss on their own dispatch paths. */
+static inline int xuiInternalPointerOwnerIgnores(const xui_pointer_owner_t* pOwner,
+	const xui_event_t* pEvent)
+{
+	if ( !pOwner->bActive || xuiInternalPointerOwnerMatches(pOwner, pEvent) ) return 0;
+	return (pEvent->iType >= XUI_EVENT_POINTER_ENTER && pEvent->iType <= XUI_EVENT_POINTER_CLICK) ||
+		pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK ||
+		(pEvent->iType == XUI_EVENT_CONTEXT_MENU && pEvent->iKey != XUI_KEY_CONTEXT_MENU);
+}
+
 static inline int xuiInternalPointerMissedMouseRelease(const xui_event_t* pEvent)
 {
 	return pEvent->iType == XUI_EVENT_POINTER_MOVE && pEvent->iPointerType == XUI_POINTER_TYPE_MOUSE &&

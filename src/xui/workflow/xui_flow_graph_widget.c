@@ -3536,8 +3536,7 @@ static int __xuiFlowGraphWidgetEvent(xui_widget pWidget, const xui_event_t* pEve
 	if ( pEvent->iType == XUI_EVENT_POINTER_MOVE ) {
 		if ( pData->tPointerOwner.bActive &&
 		     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) return 0;
-		if ( pData->tPointerOwner.bActive &&
-		     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
+		if ( pData->tPointerOwner.bActive && xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			iRet = __xuiFlowGraphWidgetCancelDrag(pWidget, pData);
 			return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}

@@ -7010,16 +7010,7 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		return XUI_OK;
 	}
 	pContext = xuiWidgetGetContext(pWidget);
-	if ( pData->tPointerOwner.bActive &&
-	     (pEvent->iType == XUI_EVENT_POINTER_DOWN ||
-	      pEvent->iType == XUI_EVENT_POINTER_MOVE ||
-	      pEvent->iType == XUI_EVENT_POINTER_LEAVE ||
-	      pEvent->iType == XUI_EVENT_POINTER_UP ||
-	      pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK ||
-	      (pEvent->iType == XUI_EVENT_CONTEXT_MENU && pEvent->iKey != XUI_KEY_CONTEXT_MENU)) &&
-	     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-		return XUI_OK;
-	}
+	if ( xuiInternalPointerOwnerIgnores(&pData->tPointerOwner, pEvent) ) return XUI_OK;
 	switch ( pEvent->iType ) {
 	case XUI_EVENT_FOCUS:
 		if ( pBehavior != NULL && pBehavior->bSelectAllOnFocus ) {
@@ -7100,7 +7091,7 @@ static int __xuiCodeEditEvent(xui_widget pWidget, const xui_event_t* pEvent, voi
 		if ( mode != XUI_CODE_DRAG_MINIMAP ) (void)__xuiCodeEditInlineCompletionClearData(pData);
 		return XUI_EVENT_DISPATCH_STOP;
 	case XUI_EVENT_POINTER_MOVE:
-		if ( pData->tPointerOwner.bActive && !(pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) ) {
+		if ( pData->tPointerOwner.bActive && xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			iRet = __xuiCodeEditCancelPointer(pWidget, pData);
 			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}

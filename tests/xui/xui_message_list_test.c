@@ -535,7 +535,7 @@ int main(int argc, char** argv)
 	iRet = xuiInputPointerMoveEx(pContext, 1501u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tWorld.fX + tContent.fX + tRect.fX + 110.0f),
 		(int)(tWorld.fY + tContent.fY + tRect.fY + 10.0f),
-		XUI_POINTER_BUTTON_LEFT);
+		0u);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK && xuiMessageListGetSelectedText(pDialog, NULL, 0) > 1,
 		"message owner touch extends text selection");

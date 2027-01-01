@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_INVENTORY_GRID
 #include "xui_internal.h"
+#include "xui_pointer_press_internal.h"
 #include "xui_native_accessibility_internal.h"
 
 #include <limits.h>
@@ -2330,14 +2331,13 @@ static int __xuiInventoryPointerMove(xui_widget pWidget, xui_inventory_grid_data
 		iRet = __xuiInventoryCancelPointer(pWidget, pData, 0);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
-	if ( pData->bPointerDown && (pData->iActivePointerType == XUI_POINTER_TYPE_MOUSE) &&
-	     ((pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u) ) {
+	if ( pData->bPointerDown && xuiInternalPointerMissedMouseRelease(pEvent) ) {
 		iRet = __xuiInventoryCancelPointer(pWidget, pData, 1);
 		return (iRet == XUI_OK) ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 	}
 	iRet = __xuiInventoryHitWorld(pWidget, pData, pEvent->fX, pEvent->fY, true, &tHit);
 	if ( iRet != XUI_OK ) return iRet;
-	if ( pData->bPointerDown && (pData->iActiveSlot >= 0) && ((pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) != 0u) ) {
+	if ( pData->bPointerDown && (pData->iActiveSlot >= 0) ) {
 		__xuiInventoryResolve(pWidget, pData, &tResolved);
 		fDX = pEvent->fX - pData->fPressX;
 		fDY = pEvent->fY - pData->fPressY;

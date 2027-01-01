@@ -1165,7 +1165,7 @@ int main(int argc, char** argv)
 		xuiGetPointerCaptureEx(pContext, 1202u, XUI_POINTER_TYPE_TOUCH) == NULL,
 		"unrelated touch cannot change codeedit gutter selection or release owner");
 	iRet = xuiInputPointerMoveEx(pContext, 1201u, XUI_POINTER_TYPE_TOUCH,
-		(int)fLineNumberX, 57, XUI_POINTER_BUTTON_LEFT);
+		(int)fLineNumberX, 57, 0u);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	if ( iRet == XUI_OK ) iRet = xuiCodeDocumentGetLineRange(
 		xuiCodeEditGetDocument(pCodeEdit), 2, &iLine, NULL);

@@ -2080,6 +2080,7 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tPointer) == XUI_OK && xuiInventoryGridGetActiveSlot(pGrid) == 0, "unrelated capture loss ignored");
 	tPointer.iType = XUI_EVENT_POINTER_MOVE;
 	tPointer.iPointerId = 1001;
+	tPointer.iButtons = 0;
 	tPointer.fX = tWorld.fX + tSlot5.fX + 18.0f;
 	tPointer.fY = tWorld.fY + tSlot5.fY + 18.0f;
 	XUI_TEST_CHECK(xuiDispatchEvent(pContext, &tPointer) == XUI_OK && xuiInventoryGridGetDragSource(pGrid) == 0, "owning touch continues drag");

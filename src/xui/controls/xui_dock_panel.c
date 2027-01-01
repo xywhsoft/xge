@@ -5326,7 +5326,7 @@ static int __xuiDockPanelEvent(xui_widget pWidget, const xui_event_t* pEvent, vo
 		if ( pData->iDragType != XUI_DOCK_DRAG_NONE &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) &&
 		     pData->pPointerCaptureWidget == pWidget &&
-		     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
+		     xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			int ret = __xuiDockCancelPointerInteraction(pWidget, pData);
 			return ret == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : ret;
 		}
@@ -5864,7 +5864,7 @@ static int __xuiDockHostEvent(xui_widget pHost, const xui_event_t* pEvent, void*
 		     pData->iDragWindow == w->iWindow &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) &&
 		     pData->pPointerCaptureWidget == pHost &&
-		     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
+		     xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			int ret = __xuiDockCancelPointerInteraction(w->pPanelWidget, pData);
 			return ret == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : ret;
 		}
@@ -6111,7 +6111,7 @@ static int __xuiDockHostButtonEvent(xui_widget pButton, const xui_event_t* pEven
 	case XUI_EVENT_POINTER_MOVE:
 		if ( pData->pPressedHostButton == pButton &&
 		     xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) &&
-		     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
+		     xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			iRet = __xuiDockCancelPointerInteraction(pWin->pPanelWidget, pData);
 			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}

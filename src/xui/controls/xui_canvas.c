@@ -1,6 +1,7 @@
 #include "xui_config.h"
 #if XUI_ENABLE_CANVAS
 #include "xui_internal.h"
+#include "xui_pointer_press_internal.h"
 
 #include <math.h>
 #include <string.h>
@@ -701,7 +702,7 @@ static int __xuiCanvasViewportEvent(xui_widget pViewport, const xui_event_t* pEv
 			__xuiCanvasCancelPen(pWidget, pData);
 			return XUI_OK;
 		}
-		if ( (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0u ) {
+		if ( xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			__xuiCanvasCancelPen(pWidget, pData);
 			return XUI_EVENT_DISPATCH_STOP;
 		}

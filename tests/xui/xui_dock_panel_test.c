@@ -936,7 +936,7 @@ int main(void)
 	iRet = xuiInputPointerMoveEx(pContext, 1801u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tDockWorld.fX + tExtremeHit.tRect.fX + tExtremeHit.tRect.fW * 0.5f + 24.0f),
 		(int)(tDockWorld.fY + tExtremeHit.tRect.fY + tExtremeHit.tRect.fH * 0.5f),
-		XUI_POINTER_BUTTON_LEFT);
+		0u);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	if ( iRet == XUI_OK ) iRet = xuiLayout(pContext);
 	pDragOverlay = xuiOverlayTop(pContext);
@@ -1892,7 +1892,7 @@ int main(void)
 		"unrelated touch cannot release floating title owner");
 	iRet = xuiInputPointerMoveEx(pContext, 1901u, XUI_POINTER_TYPE_TOUCH,
 		(int)(tClientWorld.fX + 98.0f), (int)(tClientWorld.fY + 34.0f),
-		XUI_POINTER_BUTTON_LEFT);
+		0u);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	if ( iRet == XUI_OK ) iRet = xuiInputPointerUpEx(pContext, 1901u,
 		XUI_POINTER_TYPE_TOUCH, (int)(tClientWorld.fX + 98.0f),

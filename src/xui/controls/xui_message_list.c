@@ -4129,25 +4129,14 @@ static int __xuiMessageEvent(xui_widget pWidget, const xui_event_t* pEvent, void
 	pData = __xuiMessageListGetData(pWidget);
 	if ( (pData == NULL) || (pEvent == NULL) ) return XUI_ERROR_INVALID_ARGUMENT;
 	pContext = xuiWidgetGetContext(pWidget);
-	if ( pData->tPointerOwner.bActive &&
-	     (pEvent->iType == XUI_EVENT_POINTER_MOVE ||
-	      pEvent->iType == XUI_EVENT_POINTER_LEAVE ||
-	      pEvent->iType == XUI_EVENT_POINTER_DOWN ||
-	      pEvent->iType == XUI_EVENT_POINTER_UP ||
-	      pEvent->iType == XUI_EVENT_POINTER_CLICK ||
-	      pEvent->iType == XUI_EVENT_POINTER_DOUBLE_CLICK ||
-	      (pEvent->iType == XUI_EVENT_CONTEXT_MENU && pEvent->iKey != XUI_KEY_CONTEXT_MENU)) &&
-	     !xuiInternalPointerOwnerMatches(&pData->tPointerOwner, pEvent) ) {
-		return XUI_OK;
-	}
+	if ( xuiInternalPointerOwnerIgnores(&pData->tPointerOwner, pEvent) ) return XUI_OK;
 	if ( pEvent->iType == XUI_EVENT_CONTEXT_MENU && pEvent->iKey == XUI_KEY_CONTEXT_MENU ) {
 		int iRet = __xuiMessageLayoutNodes(pWidget, pData);
 		if ( iRet != XUI_OK ) return iRet;
 	}
 	if ( pEvent->iType == XUI_EVENT_POINTER_MOVE ) {
 		if ( pData->bRendering ) return XUI_OK;
-		if ( pData->tPointerOwner.bActive &&
-		     (pEvent->iButtons & XUI_POINTER_BUTTON_LEFT) == 0 ) {
+		if ( pData->tPointerOwner.bActive && xuiInternalPointerMissedMouseRelease(pEvent) ) {
 			int iRet = __xuiMessageCancelPointer(pWidget, pData);
 			return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 		}

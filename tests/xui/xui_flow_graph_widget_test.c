@@ -307,7 +307,7 @@ int main(void)
 		xuiGetPointerCaptureEx(pContext, 2002u, XUI_POINTER_TYPE_TOUCH) == NULL,
 		"unrelated touch cannot move flow node or release owner");
 	iRet = xuiInputPointerMoveEx(pContext, 2001u, XUI_POINTER_TYPE_TOUCH,
-		354, 168, XUI_POINTER_BUTTON_LEFT);
+		354, 168, 0u);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	if ( iRet == XUI_OK ) iRet = xuiFlowGraphGetNode(pGraph, iTool, &tNodeInfo);
 	XUI_TEST_CHECK(iRet == XUI_OK && tNodeInfo.fX == 300.0f && tNodeInfo.fY == 80.0f,
