@@ -198,6 +198,13 @@ static void chrome_sliders(pixel_fixture_t* f)
 	chrome_inline(scroll, "scrollbar.disabled.color", 0);
 	chrome_paint(f, scroll, disabled);
 	PIXEL_CHECK(chrome_count(88) == 0);
+	/* An active-only asset must not hide the idle outline of a hollow knob. */
+	chrome_inline(joystick, "virtual_joystick.knob.color", 0);
+	PIXEL_CHECK(xuiVirtualJoystickSetSurface(joystick, XUI_VIRTUAL_JOYSTICK_PART_KNOB_ACTIVE,
+		f->target, (xui_rect_t){0}) == XUI_OK);
+	chrome_expect(f, joystick, 0, XUI_COLOR_RGBA(255, 255, 255, 170));
+	PIXEL_CHECK(xuiVirtualJoystickSetSurface(joystick, XUI_VIRTUAL_JOYSTICK_PART_KNOB_ACTIVE,
+		NULL, (xui_rect_t){0}) == XUI_OK);
 	chrome_inline(joystick, "virtual_joystick.disabled.color", 0);
 	chrome_paint(f, joystick, disabled);
 	PIXEL_CHECK(chrome_count(86) == 0 && chrome_count(130) == 0 && chrome_count(180) == 0);
