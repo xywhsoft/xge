@@ -10,6 +10,7 @@ extern void xgeAndroidPrepareV1(ANativeActivity*) __attribute__((weak));
 extern int xgeAndroidStartV1(ANativeActivity*) __attribute__((weak));
 extern void xgeAndroidSuspendV1(void) __attribute__((weak));
 extern void xgeAndroidResumeV1(void) __attribute__((weak));
+extern void xgeAndroidDrainV1(void) __attribute__((weak));
 extern void xgeAndroidStopV1(void) __attribute__((weak));
 extern void xgeAndroidFinalizeV1(void) __attribute__((weak));
 
@@ -31,7 +32,11 @@ static void start(void)
 
 static void frame(void)
 {
-	if (ready) engine.frame_cb();
+	if (!ready) return;
+	engine.frame_cb();
+	/* Owned resources closed inside a language callback can only be
+	 * destroyed once the callback has returned on this thread. */
+	if (xgeAndroidDrainV1) xgeAndroidDrainV1();
 }
 
 static void event(const sapp_event* e)
@@ -51,6 +56,7 @@ static void event(const sapp_event* e)
 static void stop(void)
 {
 	if (started && xgeAndroidStopV1) xgeAndroidStopV1();
+	if (started && xgeAndroidDrainV1) xgeAndroidDrainV1();
 	if (ready) engine.cleanup_cb();
 	if (started) {
 		xgeUnit();

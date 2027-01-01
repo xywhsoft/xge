@@ -22,7 +22,7 @@ Windows 可运行 `platform\android\build_android_ndk.bat`。要构建调试 APK
 
 默认配置启用 miniaudio。初始化 XGE 后在引擎线程调用 `xgeAudioInit()`，检查返回值再创建音效。Android 可用时优先使用 AAudio，随后尝试 OpenSL ES。Android 和 Linux 上没有可用输出时返回 `XGE_ERROR_AUDIO_FAILED`，不会用空设备冒充成功。需要静音运行的项目可以跳过初始化，仍可离线解码音频。
 
-NativeActivity 的 SUSPENDED 和 RESUMED 事件分别停止、重启输出设备，保留循环位置和手动暂停状态。单独失去窗口焦点不会暂停。后台首次初始化时设备保持停止，恢复到前台后才开始渲染音频。自定义 Sokol 宿主也要转发这两个事件。关闭所有音频资源后再调用 `xgeAudioUnitChecked()`。精简构建可以显式设置 `XGE_NO_AUDIO`。
+NativeActivity 的 SUSPENDED 和 RESUMED 事件分别停止、重启输出设备，保留循环位置和手动暂停状态。单独失去窗口焦点不会暂停。后台首次初始化时设备保持停止，恢复到前台后才开始渲染音频。自定义 Sokol 宿主也要转发这两个事件。关闭所有音频资源后再调用 `xgeAudioUnitChecked()`。静态宿主会在帧回调返回后以及停机时调用可选的 `xgeAndroidDrainV1`，供语言运行时在创建线程上处理延迟释放。精简构建可以显式设置 `XGE_NO_AUDIO`。
 
 ## OpenGL ES 版本
 
