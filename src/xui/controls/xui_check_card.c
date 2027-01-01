@@ -536,6 +536,7 @@ XUI_API xui_widget_type xuiCheckCardGetType(xui_context pContext)
 	if ( iRet != XUI_OK ) return NULL;
 	__xuiCheckCardRegisterStyleProperties(pContext, pType);
 	pType->pAccessibleAdapter = &g_xuiCheckCardAccessible;
+	pType->bCachedInputStates = true;
 #if XUI_ENABLE_RADIO_GROUP
 	pType->onParentChanged = xuiInternalRadioGroupOptionParentChanged;
 #endif

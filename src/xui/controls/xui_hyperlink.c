@@ -648,6 +648,7 @@ XUI_API xui_widget_type xuiHyperlinkGetType(xui_context pContext)
 	    static const size_t fontOffsets[]={offsetof(xui_hyperlink_data_t,pFont)};
     pType->pFontOffsets=fontOffsets;pType->iFontSlotCount=sizeof(fontOffsets)/sizeof(fontOffsets[0]);
 	pType->iDefaultFontSlot = 1;
+	pType->bCachedInputStates = true;
     pType->onTraceOwnership=__xuiHyperlinkTrace;pType->onDestroyReady=__xuiHyperlinkReady;pType->onDestroyPrepare=__xuiHyperlinkPrepare;
     return pType;
 }

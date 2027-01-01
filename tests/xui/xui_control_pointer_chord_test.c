@@ -289,6 +289,8 @@ static void keyboard_focus(const control_t* control)
 		goto done;
 	}
 	xui_context ctx = fixture.context;
+	if (control->create == create_Hyperlink)
+		PIXEL_CHECK(xuiHyperlinkSetText(widget, "Cached link") == XUI_OK);
 	int count = xuiWidgetGetCacheStateCount(widget);
 	int lazy = control->create != create_CheckCard && control->create != create_Hyperlink;
 	PIXEL_CHECK(xuiLayout(ctx) == XUI_OK && xuiInputPointerMove(ctx, START, Y, 0) == XUI_OK &&
@@ -297,6 +299,15 @@ static void keyboard_focus(const control_t* control)
 		xuiDispatchPendingEvents(ctx) == XUI_OK && xuiGetFocusWidget(ctx) == widget);
 	PIXEL_CHECK(xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | XUI_WIDGET_STATE_HOVER));
 	PIXEL_CHECK(xuiRenderPrepare(ctx) == XUI_OK && xuiWidgetGetCacheStateCount(widget) == count + lazy);
+	xui_render_stats_t stats = {.iSize = sizeof(stats)};
+	xuiTestRecorderResetTextCounters(&fixture.proxy);
+	for (int i = 0; i < 2; ++i) {
+		PIXEL_CHECK(xuiInputPointerMove(ctx, i ? START : SIBLING, Y, 0) == XUI_OK &&
+			xuiDispatchPendingEvents(ctx) == XUI_OK && xuiRenderPrepare(ctx) == XUI_OK);
+		PIXEL_CHECK(xuiWidgetGetStateId(widget) == (XUI_WIDGET_STATE_FOCUS | (i ? XUI_WIDGET_STATE_HOVER : 0)));
+		PIXEL_CHECK(xuiGetRenderStats(ctx, &stats) == XUI_OK && !stats.iUpdatedCaches &&
+			!xuiTestRecorderGetTextShapeCount(&fixture.proxy));
+	}
 	int calls = 0;
 	const int keys[] = {XUI_KEY_SPACE, XUI_KEY_ENTER};
 	for (int i = 0; i < 2; ++i) {
