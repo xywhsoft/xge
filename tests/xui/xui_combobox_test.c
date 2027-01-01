@@ -211,6 +211,13 @@ static int __xuiComboBoxSendKey(xui_context pContext, int iKey, uint32_t iModifi
 	       xuiDispatchPendingEvents(pContext) == XUI_OK;
 }
 
+static int passShortcut(xui_context context, int key, uint32_t modifiers)
+{
+	uint32_t result;
+	return xuiInputKeyDownEx(context, key, modifiers, &result) == XUI_OK &&
+	       !(result & XUI_INPUT_RESULT_CONSUMED) && xuiDispatchPendingEvents(context) == XUI_OK;
+}
+
 static int __xuiComboBoxCheckRejectedReplacement(xui_context pContext, xui_widget pRoot)
 {
 	const char* arrItems[] = {"First", "Second", "Third"};
@@ -421,12 +428,22 @@ static int __xuiComboBoxCheckInteractions(xui_context pContext, xui_widget pRoot
 		                     "set custom text before cancel");
 	}
 	iBefore = xuiComboBoxGetChangeCount(pCombo);
+	XUI_COMBO_AUDIT_CHECK(xuiSetFocusWidget(pContext, pReturn) == XUI_OK &&
+	                     passShortcut(pContext, XUI_KEY_F4, XUI_MOD_ALT) &&
+	                     passShortcut(pContext, XUI_KEY_F4, XUI_MOD_CTRL) &&
+	                     passShortcut(pContext, XUI_KEY_DOWN, XUI_MOD_CTRL | XUI_MOD_ALT) &&
+	                     !xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pReturn,
+	                     "window shortcuts leave the owner and editor alone");
 	for ( i = 0; i < 3; ++i ) {
 		uint32_t iModifiers = i == 0 ? 0u : XUI_MOD_ALT;
 		XUI_COMBO_AUDIT_CHECK(xuiSetFocusWidget(pContext, pReturn) == XUI_OK &&
 		                     __xuiComboBoxSendKey(pContext, arrKeys[i], iModifiers) &&
 		                     xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pMenu,
 		                     "shortcut opens and focuses menu");
+		XUI_COMBO_AUDIT_CHECK(passShortcut(pContext, XUI_KEY_F4, XUI_MOD_ALT) &&
+		                     passShortcut(pContext, XUI_KEY_UP, XUI_MOD_CTRL | XUI_MOD_ALT) &&
+		                     xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pMenu,
+		                     "window shortcuts preserve the active menu");
 		XUI_COMBO_AUDIT_CHECK(__xuiComboBoxSendKey(pContext, arrKeys[i], iModifiers) &&
 		                     !xuiComboBoxIsOpen(pCombo) && xuiGetFocusWidget(pContext) == pReturn,
 		                     i == 0 ? "F4 closes from menu" :

@@ -1234,8 +1234,8 @@ static int __xuiComboBoxPointerDown(xui_widget pWidget, xui_combobox_data_t* pDa
 
 static int __xuiComboBoxToggleKey(const xui_event_t* pEvent)
 {
-	return pEvent->iKey == XUI_KEY_F4 ||
-	       ((pEvent->iModifiers & XUI_MOD_ALT) != 0u &&
+	return (pEvent->iKey == XUI_KEY_F4 && pEvent->iModifiers == 0u) ||
+	       (pEvent->iModifiers == XUI_MOD_ALT &&
 	        (pEvent->iKey == XUI_KEY_UP || pEvent->iKey == XUI_KEY_DOWN));
 }
 
@@ -1406,64 +1406,31 @@ static int __xuiComboBoxMenuKeyDown(xui_widget pMenu, const xui_event_t* pEvent,
 
 static int __xuiComboBoxKeyDown(xui_widget pWidget, xui_combobox_data_t* pData, const xui_event_t* pEvent)
 {
-	int iHover;
-	int iRet;
-	int bInputBubble;
-	int bToggle;
-
-	bInputBubble = pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE && pEvent->pTarget == pData->pInput;
-	if ( (pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE && !bInputBubble) ||
-	     !xuiWidgetGetEffectiveEnabled(pWidget) || !xuiWidgetGetEffectiveVisible(pWidget) ) {
-		return XUI_OK;
-	}
-	bToggle = __xuiComboBoxToggleKey(pEvent);
-	if ( bInputBubble && !bToggle && pEvent->iKey != XUI_KEY_ESCAPE ) return XUI_OK;
+	bool bBubble = pEvent->iPhase == XUI_EVENT_PHASE_BUBBLE;
+	if ( (bBubble && pEvent->pTarget != pData->pInput) || !xuiWidgetGetEffectiveEnabled(pWidget) ||
+	     !xuiWidgetGetEffectiveVisible(pWidget) ) return XUI_OK;
 	if ( pEvent->iPhase == XUI_EVENT_PHASE_TARGET && __xuiComboBoxConsumeHeldMenuKey(pData, pEvent) )
 		return XUI_EVENT_DISPATCH_STOP;
-	if ( bToggle ) {
+
+	int iKey = pEvent->iKey;
+	bool bToggle = __xuiComboBoxToggleKey(pEvent);
+	if ( !bToggle && ((bBubble && iKey != XUI_KEY_ESCAPE) ||
+	     (pEvent->iModifiers & (XUI_MOD_CTRL | XUI_MOD_ALT | XUI_MOD_SUPER))) ) return XUI_OK;
+
+	int iRet;
+	if ( bToggle || iKey == XUI_KEY_ENTER || iKey == XUI_KEY_SPACE ) {
 		if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
-		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
-			iRet = xuiComboBoxClose(pWidget);
-		} else {
-			iRet = __xuiComboBoxOpenWithHover(pWidget, pData, pData->iSelected);
-		}
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	}
-	switch ( pEvent->iKey ) {
-	case XUI_KEY_ENTER:
-	case XUI_KEY_SPACE:
-		if ( pEvent->iFlags & XUI_INTERNAL_EVENT_KEY_REPEAT ) return XUI_EVENT_DISPATCH_STOP;
-		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
-			iRet = xuiComboBoxClose(pWidget);
-		} else {
-			iRet = __xuiComboBoxOpenWithHover(pWidget, pData, pData->iSelected);
-		}
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_DOWN:
-		iHover = __xuiComboBoxItemEnabled(pData, pData->iSelected) ? pData->iSelected : -1;
-		iHover = __xuiComboBoxFindEnabled(pData, iHover, 1);
-		iRet = __xuiComboBoxOpenWithHover(pWidget, pData, iHover);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_UP:
-		iHover = __xuiComboBoxItemEnabled(pData, pData->iSelected) ? pData->iSelected : pData->iItemCount;
-		iHover = __xuiComboBoxFindEnabled(pData, iHover, -1);
-		iRet = __xuiComboBoxOpenWithHover(pWidget, pData, iHover);
-		if ( iRet != XUI_OK ) return iRet;
-		return XUI_EVENT_DISPATCH_STOP;
-	case XUI_KEY_ESCAPE:
-		if ( (pData->pMenu != NULL) && xuiMenuIsOpen(pData->pMenu) ) {
-			iRet = xuiComboBoxClose(pWidget);
-			if ( iRet != XUI_OK ) return iRet;
-			return XUI_EVENT_DISPATCH_STOP;
-		}
-		break;
-	default:
-		break;
-	}
-	return XUI_OK;
+		iRet = xuiMenuIsOpen(pData->pMenu) ? xuiComboBoxClose(pWidget) :
+			__xuiComboBoxOpenWithHover(pWidget, pData, pData->iSelected);
+	} else if ( iKey == XUI_KEY_DOWN || iKey == XUI_KEY_UP ) {
+		int iStep = iKey == XUI_KEY_DOWN ? 1 : -1;
+		int iStart = __xuiComboBoxItemEnabled(pData, pData->iSelected) ? pData->iSelected :
+			(iStep > 0 ? -1 : pData->iItemCount);
+		iRet = __xuiComboBoxOpenWithHover(pWidget, pData, __xuiComboBoxFindEnabled(pData, iStart, iStep));
+	} else if ( iKey == XUI_KEY_ESCAPE && xuiMenuIsOpen(pData->pMenu) ) {
+		iRet = xuiComboBoxClose(pWidget);
+	} else return XUI_OK;
+	return iRet == XUI_OK ? (int)XUI_EVENT_DISPATCH_STOP : iRet;
 }
 
 static int __xuiComboBoxContextMenu(xui_widget pWidget, xui_combobox_data_t* pData, const xui_event_t* pEvent)
