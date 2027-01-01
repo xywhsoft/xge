@@ -126,8 +126,7 @@ static int __xuiSliderSetValueInternal(xui_widget pWidget, xui_slider_data_t* pD
 		return XUI_OK;
 	}
 	iRet = xuiSliderCommonInvalidateValue(pWidget, __xuiSliderCacheRender,
-		false, pData->fKnobSize, pData->iOrientation, 0, 0,
-		__xuiSliderRateFromData(pData), xuiSliderCommonRate(pData->fMin, pData->fMax, fValue));
+		false, pData->fKnobSize, pData->iOrientation, pData->fMin, pData->fMax, 0, 0, pData->fValue, fValue);
 	if ( iRet != XUI_OK ) return iRet;
 	pData->fValue = fValue;
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
@@ -198,31 +197,6 @@ static int __xuiSliderEvent(xui_widget w, const xui_event_t* event, void* user)
 	return xuiSliderCommonAfterChange(w, drag, status);
 }
 
-static int __xuiSliderDrawCircleFill(xui_draw_context pDraw, xui_rect_t tRect, uint32_t iColor)
-{
-	float fRadius;
-
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (xuiSliderCommonColorAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	fRadius = xuiSliderCommonMin(tRect.fW, tRect.fH) * 0.5f;
-	return xuiInternalDrawCircleFill(pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, iColor);
-}
-
-static int __xuiSliderDrawCircleStroke(xui_draw_context pDraw, xui_rect_t tRect, float fWidth, uint32_t iColor)
-{
-	float fRadius;
-
-	if ( (tRect.fW <= 0.0f) || (tRect.fH <= 0.0f) || (fWidth <= 0.0f) || (xuiSliderCommonColorAlpha(iColor) == 0) ) {
-		return XUI_OK;
-	}
-	fRadius = xuiSliderCommonMin(tRect.fW, tRect.fH) * 0.5f - fWidth * 0.5f;
-	if ( fRadius <= 0.0f ) {
-		return XUI_OK;
-	}
-	return xuiInternalDrawCircleStroke(pDraw, tRect.fX + tRect.fW * 0.5f, tRect.fY + tRect.fH * 0.5f, fRadius, fWidth, iColor);
-}
-
 static int __xuiSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, uint32_t iStateId, void* pUser)
 {
 	xui_slider_data_t* pData;
@@ -244,11 +218,15 @@ static int __xuiSliderCacheRender(xui_widget pWidget, xui_draw_context pDraw, ui
 	if ( iRet != XUI_OK ) return iRet;
 	iRet = xuiInternalFillBoxPart(pDraw, tTrack, tFill, fTrackRadius, paint.iFill);
 	if ( iRet != XUI_OK ) return iRet;
-	iRet = __xuiSliderDrawCircleFill(pDraw, tKnob, paint.iKnob);
-	if ( iRet == XUI_OK ) {
-		iRet = __xuiSliderDrawCircleStroke(pDraw, tKnob, 1.0f, paint.iBorder);
+	float radius = xuiSliderCommonMin(tKnob.fW, tKnob.fH) * .5f;
+	if ( radius > 0 ) {
+		float x = tKnob.fX + tKnob.fW * .5f, y = tKnob.fY + tKnob.fH * .5f;
+		if ( xuiSliderCommonColorAlpha(paint.iKnob) )
+			iRet = xuiInternalDrawCircleFill(pDraw, x, y, radius, paint.iKnob);
+		if ( iRet == XUI_OK && radius > .5f && xuiSliderCommonColorAlpha(paint.iBorder) )
+			iRet = xuiInternalDrawCircleStroke(pDraw, x, y, radius - .5f, 1, paint.iBorder);
+		if ( iRet != XUI_OK ) return iRet;
 	}
-	if ( iRet != XUI_OK ) return iRet;
 	if ( ((iStateId & XUI_WIDGET_STATE_FOCUS) != 0) && ((iStateId & XUI_WIDGET_STATE_DISABLED) == 0) ) {
 		xui_rect_t tFocus = xuiInternalInsetRect(layout.content, 1.0f);
 		iRet = xuiSliderCommonDrawRectStroke(pDraw, tFocus, 1.5f, paint.iFocus);
@@ -501,7 +479,6 @@ XUI_API int xuiSliderGetRange(xui_widget pWidget, float* pMin, float* pMax)
 XUI_API int xuiSliderSetValue(xui_widget pWidget, float fValue)
 {
 	xui_slider_data_t* pData = __xuiSliderGetData(pWidget);
-	if ( pData == NULL || !isfinite(fValue) ) return XUI_ERROR_INVALID_ARGUMENT;
 	return __xuiSliderSetValueInternal(pWidget, pData, fValue, 0);
 }
 

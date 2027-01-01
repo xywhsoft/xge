@@ -408,6 +408,17 @@ int main(void)
 	OK(xuiButtonSetRadius(button, 0));
 	REQUIRE(render() == 0 && !memcmp(reference, pixels, sizeof(pixels)));
 #if XUI_ENABLE_SLIDER && XUI_ENABLE_RANGE_SLIDER
+	xui_rect_t knob = xuiRangeSliderGetStartKnobRect(range);
+	int kx = 138 + knob.fX, ky = 80 + knob.fY;
+	REQUIRE(pixels[ky][kx][3] == 255);
+	xui_style_property_t thumb = {.iSize = sizeof(thumb), .sName = "rangeslider.knob.radius",
+		.tValue = {.iSize = sizeof(thumb.tValue), .iType = XUI_STYLE_VALUE_FLOAT, .fFloat = XUI_RADIUS_CAPSULE}};
+	OK(xuiWidgetSetInlineStyle(range, &thumb, 1));
+	REQUIRE(!(xuiWidgetGetDirtyFlags(range) & XUI_WIDGET_DIRTY_LAYOUT));
+	REQUIRE(render() > 0 && !pixels[ky][kx][3] && pixels[ky + knob.fH/2][kx + knob.fW/2][3] == 255);
+	REQUIRE(xuiHitTest(ui, kx, ky, 0) == range && render() == 0);
+	OK(xuiWidgetSetInlineStyle(range, NULL, 0));
+	REQUIRE(render() > 0 && !memcmp(reference, pixels, sizeof(pixels)));
 	OK(xuiSliderSetMetrics(slider, 5, 13, 0));
 	REQUIRE(!(xuiWidgetGetDirtyFlags(slider) & XUI_WIDGET_DIRTY_LAYOUT));
 	OK(xuiSliderSetMetrics(slider, 5, 13, XUI_RADIUS_CAPSULE));

@@ -10,7 +10,7 @@ static xui_rect_t g_marker;
 static int draw_rect(xui_test_hooks proxy, xui_draw_context draw, xui_rect_t rect, uint32_t color)
 {
 	if (color == FOCUS_MARK) g_marker = rect;
-	if (color == TRACK_COLOR) { g_body = rect; g_body_count++; }
+	if (color == TRACK_COLOR || color == TRACK_COLOR - 1) { g_body = rect; g_body_count++; }
 	return XUI_OK;
 }
 
@@ -416,8 +416,15 @@ static void check_slider_focus(xui_context c, xui_widget slider)
 static void check_range_focus(pixel_fixture_t* f, xui_widget slider, xui_widget range)
 {
 	xui_context c = f->context;
-	PIXEL_CHECK(xuiRangeSliderSetColors(range, 0, 0, XUI_COLOR_WHITE, FOCUS_MARK, 0) == XUI_OK);
 	PIXEL_CHECK(xuiRangeSliderSetValues(range, .5f, .5f) == XUI_OK);
+	/* Only an opaque square completely covers the other thumb. */
+	for ( int opaque = 0; opaque < 2; ++opaque ) {
+		PIXEL_CHECK(xuiRangeSliderSetColors(range, 0, 0, opaque ? TRACK_COLOR : TRACK_COLOR - 1, FOCUS_MARK, 0) == XUI_OK);
+		g_body_count = 0;
+		pixel_paint(f, range, 0);
+		PIXEL_CHECK(g_body_count == (opaque ? 1 : 2));
+	}
+	PIXEL_CHECK(xuiRangeSliderSetColors(range, 0, 0, XUI_COLOR_WHITE, FOCUS_MARK, 0) == XUI_OK);
 	int changes = xuiRangeSliderGetChangeCount(range);
 	for (int vertical = 0; vertical <= 1; ++vertical) {
 		PIXEL_CHECK(xuiRangeSliderSetOrientation(range, vertical ?

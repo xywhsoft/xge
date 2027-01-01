@@ -382,7 +382,7 @@ static XUI_NOINLINE xui_slider_layout_t xuiSliderCommonLayout(xui_widget w, bool
 		size.fTrackSize, size.fKnobSize, orientation), xuiSliderCommonEffectiveKnobSize(content, size.fKnobSize), orientation};
 }
 
-static XUI_NOINLINE xui_slider_common_rect_t xuiSliderCommonKnobRect(const xui_slider_layout_t* layout, float rate)
+static inline xui_slider_common_rect_t xuiSliderCommonKnobRect(const xui_slider_layout_t* layout, float rate)
 {
 	xui_rect_t content = layout->content;
 	float size = layout->knob;
@@ -570,11 +570,13 @@ static XUI_NOINLINE xui_rect_t xuiSliderCommonOutputRect(xui_slider_common_rect_
 
 /* The fill ends at the snapped knob centers. Adding a separately rounded
  * interval to its start can lose a pixel right at a half-pixel boundary. */
-static XUI_NOINLINE xui_rect_t xuiSliderCommonFillRect(const xui_slider_layout_t* layout,
+static inline xui_rect_t xuiSliderCommonFillRect(const xui_slider_layout_t* layout,
 	xui_rect_t fill, float start, float end)
 {
 	int orientation = layout->orientation;
-	int a = xuiInternalSnapPixel(xuiSliderCommonCenter(layout->track, orientation, start));
+	/* At zero the track already supplies the snapped starting edge. */
+	int a = start == 0 ? (orientation == XUI_ORIENTATION_HORIZONTAL ? fill.fX : fill.fY + fill.fH) :
+		xuiInternalSnapPixel(xuiSliderCommonCenter(layout->track, orientation, start));
 	int b = xuiInternalSnapPixel(xuiSliderCommonCenter(layout->track, orientation, end));
 	if ( orientation == XUI_ORIENTATION_HORIZONTAL ) {
 		fill.fX = a;
@@ -589,7 +591,6 @@ static XUI_NOINLINE xui_rect_t xuiSliderCommonFillRect(const xui_slider_layout_t
 static inline bool xuiSliderCommonSamePixels(xui_rect_t content, xui_slider_common_rect_t track,
 	float knob, int orientation, float before, float after)
 {
-	if ( before == after ) return true;
 	float a = xuiSliderCommonCenter(track, orientation, before);
 	float b = xuiSliderCommonCenter(track, orientation, after);
 	if ( xuiInternalSnapPixel(a) != xuiInternalSnapPixel(b) ) return false;
@@ -601,18 +602,22 @@ static inline bool xuiSliderCommonSamePixels(xui_rect_t content, xui_slider_comm
 }
 
 static inline int xuiSliderCommonInvalidateValue(xui_widget widget, xui_widget_cache_render_proc builtin,
-	bool range, float knob, int orientation, float oldStart, float start, float oldEnd, float end)
+	bool range, float knob, int orientation, float min, float max, float oldStart, float start, float oldEnd, float end)
 {
+	const uint32_t paint = XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER;
+	if ( (widget->iDirtyFlags & paint) == paint ) return XUI_OK;
 	if ( widget->onCacheRender == builtin && !(widget->iDirtyFlags & XUI_WIDGET_DIRTY_CACHE) ) {
 		xui_rect_t content = xuiWidgetGetContentRect(widget);
 		/* Only movement along the track affects value damage. */
 		knob = xuiSliderCommonEffectiveKnobSize(content, xuiSliderCommonStyledKnob(widget, range, knob));
 		xui_slider_common_rect_t track = xuiSliderCommonTrackRect(content, 0, knob, orientation);
-		if ( xuiSliderCommonSamePixels(content, track, knob, orientation, oldStart, start) &&
-		     xuiSliderCommonSamePixels(content, track, knob, orientation, oldEnd, end) &&
+		if ( (oldStart == start || xuiSliderCommonSamePixels(content, track, knob, orientation,
+				xuiSliderCommonRate(min, max, oldStart), xuiSliderCommonRate(min, max, start))) &&
+		     (oldEnd == end || xuiSliderCommonSamePixels(content, track, knob, orientation,
+				xuiSliderCommonRate(min, max, oldEnd), xuiSliderCommonRate(min, max, end))) &&
 		     !xuiLeafHasAncestorPainter(widget) ) return XUI_OK;
 	}
-	return xuiInternalWidgetInvalidatePaintIfNeeded(widget);
+	return xuiLeafDirty(widget);
 }
 
 static inline float xuiSliderCommonDragValue(xui_widget pWidget, const xui_event_t* pEvent,

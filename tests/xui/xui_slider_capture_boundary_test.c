@@ -254,6 +254,68 @@ static int __xuiSliderQueuedTransfer(xui_context c, xui_widget w, xui_widget oth
 	return !kept || __xuiCaptureActive(w, range);
 }
 
+static void countRangeChange(xui_widget w, float start, float end, void* user)
+{
+	++*(int*)user;
+}
+
+static int __xuiRangeFractionalLimits(xui_context c, xui_widget w)
+{
+	int failed = 0, calls = 0;
+	XUI_TEST_OK(xuiRangeSliderSetChange(w, countRangeChange, &calls));
+	XUI_TEST_OK(xuiRangeSliderSetOrientation(w, XUI_ORIENTATION_HORIZONTAL));
+	XUI_TEST_OK(xuiWidgetSetRect(w, (xui_rect_t){20, 70, 200, 30}));
+	for ( int start = 0; start <= 1; ++start ) {
+		for ( int limit = 0; limit < 3; ++limit ) {
+			/* The nearest float to anchor + gap lies just outside the allowed interval. */
+			float gap = (float[]){.3f, .2f, 10000000.f}[limit];
+			float far = limit == 2 ? 20000000.f : 1.f;
+			float moving = limit == 1 ? .2f : far;
+			float expected = nextafterf(.1f + gap, limit == 1 ? 0 : far);
+			int high = start != (limit == 1);
+			int index = start ? 1 : 2;
+			XUI_TEST_OK(xuiRangeSliderSetIntervalLimits(w, 0, 0));
+			XUI_TEST_OK(xuiRangeSliderSetRange(w, -far, far));
+			XUI_TEST_OK(xuiRangeSliderSetValues(w, start ? -moving : .1f, start ? -.1f : moving));
+			XUI_TEST_OK(xuiRangeSliderSetIntervalLimits(w, limit == 1 ? 0 : gap, limit == 1 ? gap : 0));
+			XUI_TEST_OK(xuiWidgetPerformAccessibleAction(w, index + 1, XUI_ACCESSIBLE_ACTION_FOCUS, NULL));
+			calls = 0;
+			int before = xuiRangeSliderGetChangeCount(w);
+			XUI_TEST_OK(xuiInputKeyDown(c, high ? XUI_KEY_END : XUI_KEY_HOME, 0));
+			XUI_TEST_OK(xuiInputKeyUp(c, high ? XUI_KEY_END : XUI_KEY_HOME, 0));
+			XUI_TEST_OK(xuiDispatchPendingEvents(c));
+			xui_accessible_node_t node = {.iSize = sizeof(node)};
+			XUI_TEST_OK(xuiWidgetGetAccessibleNode(w, index, &node));
+			XUI_TEST_OK(xuiWidgetPerformAccessibleAction(w, node.iId, high ?
+				XUI_ACCESSIBLE_ACTION_INCREMENT : XUI_ACCESSIBLE_ACTION_DECREMENT, NULL));
+			xui_rect_t knob = start ? xuiRangeSliderGetStartKnobRect(w) : xuiRangeSliderGetEndKnobRect(w);
+			XUI_TEST_OK(xuiInputPointerDown(c, 20 + knob.fX + knob.fW / 2, 85,
+				XUI_POINTER_BUTTON_LEFT, XUI_POINTER_BUTTON_LEFT));
+			XUI_TEST_OK(xuiInputPointerUp(c, high ? 240 : 0, 85, XUI_POINTER_BUTTON_LEFT, 0));
+			XUI_TEST_OK(xuiDispatchPendingEvents(c));
+			float a = xuiRangeSliderGetStart(w), b = xuiRangeSliderGetEnd(w);
+			int count = xuiRangeSliderGetChangeCount(w) - before;
+			if ( a != (start ? -expected : .1f) || b != (start ? -.1f : expected) || count != 1 || calls != 1 ||
+			     node.tRange.fValue != (high ? node.tRange.fMax : node.tRange.fMin) ||
+			     node.tRange.fValue != (start ? a : b) ) {
+				printf("fractional limits: start=%d gap=%g values=%.9g,%.9g changes=%d\n", start, gap, a, b, count);
+				failed++;
+			}
+		}
+	}
+	/* A fixed fractional gap may have no exactly representable pair near the requested center. */
+	XUI_TEST_OK(xuiRangeSliderSetIntervalLimits(w, .3f, .3f));
+	XUI_TEST_OK(xuiRangeSliderSetValues(w, .1f, .4f));
+	float a = xuiRangeSliderGetStart(w), b = xuiRangeSliderGetEnd(w);
+	int count = xuiRangeSliderGetChangeCount(w);
+	XUI_TEST_OK(xuiRangeSliderSetValues(w, a, b));
+	XUI_TEST_OK(xuiWidgetPerformAccessibleAction(w, 2, XUI_ACCESSIBLE_ACTION_DECREMENT, NULL));
+	XUI_TEST_OK(xuiWidgetPerformAccessibleAction(w, 3, XUI_ACCESSIBLE_ACTION_INCREMENT, NULL));
+	failed += xuiRangeSliderGetChangeCount(w) != count;
+	XUI_TEST_OK(xuiRangeSliderSetChange(w, NULL, NULL));
+	return failed;
+}
+
 static int __xuiCaptureRun(xui_context pContext, xui_test_hooks hooks)
 {
 	xui_widget pRoot = NULL;
@@ -308,6 +370,7 @@ static int __xuiCaptureRun(xui_context pContext, xui_test_hooks hooks)
 	iFailed |= __xuiSliderPrecision(pContext, pRange, 1);
 	iFailed |= __xuiSliderEndpoints(pContext, pSlider, pRange);
 	iFailed |= __xuiRangeTrackSides(pContext, pRange);
+	iFailed |= __xuiRangeFractionalLimits(pContext, pRange);
 	return iFailed;
 }
 
