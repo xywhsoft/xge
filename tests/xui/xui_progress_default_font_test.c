@@ -61,6 +61,39 @@ static int add_progress(xui_context context, xui_widget root, xui_widget* progre
 		xuiWidgetAddChild(root, *progress) == XUI_OK;
 }
 
+#if XUI_ENABLE_CIRCULAR_PROGRESS
+static void ring_label(xui_context ctx, xui_widget root, xui_test_recorder_t* state, xui_font small)
+{
+	xui_widget ring = NULL;
+	xui_circular_progress_desc_t desc = {.fValue=100, .sText="%.0f%%"};
+	CHECK(xuiCircularProgressCreate(ctx, &ring, &desc) == XUI_OK);
+	CHECK(xuiWidgetAddChild(root, ring) == XUI_OK);
+	CHECK(xuiWidgetSetRect(ring, (xui_rect_t){232, 8, 60, 60}) == XUI_OK);
+	CHECK(xuiCircularProgressSetColors(ring, XUI_COLOR_WHITE, 0) == XUI_OK && frame(ctx));
+	xui_surface cache = xuiWidgetGetCacheSurface(ring, xuiWidgetGetStateId(ring));
+	/* The 48-pixel hole fits 100% at size 16 but only shorter labels at size 26. */
+	CHECK(cache && !xuiTestSurfaceGetTextDrawCount(cache));
+	CHECK(xuiCircularProgressSetFont(ring, small) == XUI_OK && frame(ctx));
+	CHECK(!strcmp(xuiTestSurfaceGetLastText(cache), "100%"));
+	xuiTestRecorderResetTextCounters(state);
+	CHECK(xuiCircularProgressSetTextColor(ring, XUI_COLOR_WHITE) == XUI_OK && frame(ctx));
+	CHECK(!xuiTestRecorderGetTextMeasureCount(state));
+	CHECK(xuiCircularProgressSetFont(ring, NULL) == XUI_OK && frame(ctx));
+	CHECK(xuiCircularProgressSetValue(ring, 5) == XUI_OK && frame(ctx));
+	CHECK(!strcmp(xuiTestSurfaceGetLastText(cache), "5%"));
+	unsigned revision = xuiWidgetGetAccessibilityRevision(ring);
+	CHECK(xuiCircularProgressSetValue(ring, 5.1f) == XUI_OK);
+	CHECK(!(xuiWidgetGetDirtyFlags(ring) & XUI_WIDGET_DIRTY_CACHE));
+	CHECK(frame(ctx) && xuiWidgetGetAccessibilityRevision(ring) == revision + 1);
+	CHECK(xuiCircularProgressGetValue(ring) == 5.1f);
+	xuiTestSurfaceReset(cache);
+	CHECK(xuiCircularProgressSetValue(ring, 100) == XUI_OK && frame(ctx));
+	CHECK(!xuiTestSurfaceGetTextDrawCount(cache));
+	CHECK(xuiCircularProgressSetTextTemplate(ring, "A") == XUI_OK && frame(ctx));
+	CHECK(!strcmp(xuiTestSurfaceGetLastText(cache), "A"));
+}
+#endif
+
 int main(void)
 {
 	xui_test_recorder_t state;
@@ -127,6 +160,15 @@ int main(void)
 	CHECK(frame(context) && inherited.draws == 0 && fixed.draws == 0 &&
 		xuiWidgetGetAccessibilityRevision(progress) == revision);
 
+	CHECK(xuiProgressSetFont(progress, first) == XUI_OK && frame(context) && inherited.font == first);
+	CHECK(xuiProgressSetFont(progress, NULL) == XUI_OK && frame(context) && inherited.font == second);
+	CHECK(xuiProgressSetTextFlags(progress, XUI_TEXT_ALIGN_RIGHT) == XUI_OK &&
+		xuiProgressGetTextFlags(progress) == (XUI_TEXT_ALIGN_RIGHT | XUI_TEXT_CLIP));
+	CHECK(xuiProgressSetFillTextColor(progress, 0x12345678) == XUI_OK &&
+		xuiProgressGetFillTextColor(progress) == 0x12345678);
+#if XUI_ENABLE_CIRCULAR_PROGRESS
+	ring_label(context, root, &state, first);
+#endif
 done:
 	if (context != NULL) xuiDestroy(context);
 	if (second != NULL) state.hooks.fontDestroy(&state.hooks, second);

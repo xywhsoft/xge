@@ -6,7 +6,9 @@
 
 typedef struct circular_progress_data_t {
 	xui_progress_value_t value;
-	xui_font font;
+	xui_font font, measuredFont;
+	uint32_t dpi;
+	float textDiameter;
 	float width, angle;
 	int mode, cap, clockwise;
 	uint32_t track, fill, text;
@@ -79,9 +81,16 @@ static int paint(xui_widget w, xui_draw_context draw, uint32_t state, void* user
 	if (d->value.sPaintingText) return XUI_ERROR_BUSY;
 	char* text = d->value.sPaintingText = d->value.sDisplayText;
 	xui_text_item_t item = xuiLeafText(font, text);
-	xui_vec2_t size = {0};
-	rc = xuiTextMeasure(&item, &size);
-	if (rc == XUI_OK && hypotf(size.fX, size.fY) <= diameter)
+	if (font != d->measuredFont || d->dpi != w->pContext->iDpiGeneration) {
+		xui_vec2_t size;
+		rc = xuiInternalXgeTextMeasure(&item, &size);
+		if (rc == XUI_OK && text == d->value.sDisplayText) {
+			d->textDiameter = hypotf(size.fX, size.fY);
+			d->measuredFont = font;
+			d->dpi = w->pContext->iDpiGeneration;
+		}
+	}
+	if (rc == XUI_OK && text == d->value.sDisplayText && d->textDiameter <= diameter)
 		rc = xuiInternalDrawText(draw, &item, bounds, xuiLeafColor(w, "text.color", d->text),
 			XUI_TEXT_ALIGN_CENTER | XUI_TEXT_ALIGN_MIDDLE | XUI_TEXT_CLIP);
 	d->value.sPaintingText = NULL;
@@ -139,8 +148,9 @@ static void trackValue(xui_widget w, const xui_progress_value_t* current)
 #endif
 }
 
-static int changeValue(xui_widget w, xui_progress_value_t* current, float lo, float hi, float value)
+static int changeValue(xui_widget w, circular_progress_data_t* d, float lo, float hi, float value)
 {
+	xui_progress_value_t* current = &d->value;
 	value = xuiInternalProgressClampFloat(value, lo, hi);
 	if (lo == current->fMin && hi == current->fMax && value == current->fValue) return XUI_OK;
 	xui_progress_value_t next = *current;
@@ -150,13 +160,18 @@ static int changeValue(xui_widget w, xui_progress_value_t* current, float lo, fl
 	xui_progress_prepared_text_t prepared;
 	int rc = xuiInternalProgressPrepareNumeric(&next, &prepared);
 	if (rc != XUI_OK) return rc;
-	rc = xuiLeafDirty(w);
-	if (rc != XUI_OK) {
-		xuiInternalProgressPreparedTextClear(&prepared);
-		return rc;
+	/* A transparent fill leaves a fixed track. Custom painters may use the raw value. */
+	if (prepared.bDisplayChanged || w->onCacheRender != paint ||
+	    (xuiLeafColor(w, "circular.progress.fill.color", d->fill) & 255u) || xuiLeafHasAncestorPainter(w)) {
+		rc = xuiLeafDirty(w);
+		if (rc != XUI_OK) {
+			xuiInternalProgressPreparedTextClear(&prepared);
+			return rc;
+		}
 	}
 	trackValue(w, current);
 	rc = xuiInternalProgressCommitNumeric(current, &next, &prepared);
+	if (prepared.bDisplayChanged) d->measuredFont = NULL;
 	if (rc != XUI_OK) return rc;
 	xuiInternalAccessibilityQueue(w, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	return XUI_OK;
@@ -167,7 +182,7 @@ XUI_API int xuiCircularProgressSetRange(xui_widget w, float min, float max)
 	circular_progress_data_t* d = getData(w);
 	if (!d || !isfinite(min) || !isfinite(max)) return XUI_ERROR_INVALID_ARGUMENT;
 	xuiInternalProgressNormalizeRange(&min, &max);
-	return changeValue(w, &d->value, min, max, d->value.fValue);
+	return changeValue(w, d, min, max, d->value.fValue);
 }
 
 XUI_API int xuiCircularProgressGetRange(xui_widget w, float* min, float* max)
@@ -183,7 +198,7 @@ XUI_API int xuiCircularProgressSetValue(xui_widget w, float value)
 {
 	circular_progress_data_t* d = getData(w);
 	if (!d || !isfinite(value)) return XUI_ERROR_INVALID_ARGUMENT;
-	return changeValue(w, &d->value, d->value.fMin, d->value.fMax, value);
+	return changeValue(w, d, d->value.fMin, d->value.fMax, value);
 }
 
 XUI_API float xuiCircularProgressGetValue(xui_widget w)
@@ -214,7 +229,10 @@ XUI_API int xuiCircularProgressSetTextTemplate(xui_widget w, const char* text)
 	}
 	const char* before = d->value.sDisplayText;
 	bool changed = strcmp(before ? before : "", prepared.sDisplay ? prepared.sDisplay : "") != 0;
-	if (changed) trackValue(w, &d->value);
+	if (changed) {
+		trackValue(w, &d->value);
+		d->measuredFont = NULL;
+	}
 	xuiInternalProgressCommitPreparedText(&d->value, &prepared);
 	if (changed) xuiInternalAccessibilityQueue(w, XUI_ACCESSIBLE_EVENT_VALUE_CHANGED);
 	return XUI_OK;
@@ -269,11 +287,7 @@ XUI_API uint32_t xuiCircularProgressGetFillColor(xui_widget w)
 XUI_API int xuiCircularProgressSetTextColor(xui_widget widget, uint32_t value)
 {
 	circular_progress_data_t* d = getData(widget);
-	if (!d) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->text == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->text = value;
-	return rc;
+	return xuiLeafSetU32(widget, d ? &d->text : NULL, value);
 }
 
 XUI_API uint32_t xuiCircularProgressGetTextColor(xui_widget widget)
@@ -285,11 +299,7 @@ XUI_API uint32_t xuiCircularProgressGetTextColor(xui_widget widget)
 XUI_API int xuiCircularProgressSetMode(xui_widget widget, int value)
 {
 	circular_progress_data_t* d = getData(widget);
-	if (!d || !((unsigned)value <= 1)) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->mode == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->mode = value;
-	return rc;
+	return xuiLeafSetInt(widget, d && (unsigned)value <= 1 ? &d->mode : NULL, value);
 }
 
 XUI_API int xuiCircularProgressGetMode(xui_widget widget)
@@ -301,11 +311,7 @@ XUI_API int xuiCircularProgressGetMode(xui_widget widget)
 XUI_API int xuiCircularProgressSetCap(xui_widget widget, int value)
 {
 	circular_progress_data_t* d = getData(widget);
-	if (!d || !((unsigned)value <= 1)) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->cap == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->cap = value;
-	return rc;
+	return xuiLeafSetInt(widget, d && (unsigned)value <= 1 ? &d->cap : NULL, value);
 }
 
 XUI_API int xuiCircularProgressGetCap(xui_widget widget)
@@ -317,11 +323,7 @@ XUI_API int xuiCircularProgressGetCap(xui_widget widget)
 XUI_API int xuiCircularProgressSetThickness(xui_widget widget, float value)
 {
 	circular_progress_data_t* d = getData(widget);
-	if (!d || !(isfinite(value) && value > 0)) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->width == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->width = value;
-	return rc;
+	return xuiLeafSetFloat(widget, d && value > 0 ? &d->width : NULL, value);
 }
 
 XUI_API float xuiCircularProgressGetThickness(xui_widget widget)
@@ -333,11 +335,7 @@ XUI_API float xuiCircularProgressGetThickness(xui_widget widget)
 XUI_API int xuiCircularProgressSetStartAngle(xui_widget widget, float value)
 {
 	circular_progress_data_t* d = getData(widget);
-	if (!d || !(isfinite(value))) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->angle == value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->angle = value;
-	return rc;
+	return xuiLeafSetFloat(widget, d ? &d->angle : NULL, value);
 }
 
 XUI_API float xuiCircularProgressGetStartAngle(xui_widget widget)
@@ -349,11 +347,7 @@ XUI_API float xuiCircularProgressGetStartAngle(xui_widget widget)
 XUI_API int xuiCircularProgressSetClockwise(xui_widget widget, int value)
 {
 	circular_progress_data_t* d = getData(widget);
-	if (!d) return XUI_ERROR_INVALID_ARGUMENT;
-	if (d->clockwise == !!value) return XUI_OK;
-	int rc = xuiLeafDirty(widget);
-	if (rc == XUI_OK) d->clockwise = !!value;
-	return rc;
+	return xuiLeafSetInt(widget, d ? &d->clockwise : NULL, !!value);
 }
 
 XUI_API int xuiCircularProgressGetClockwise(xui_widget widget)
