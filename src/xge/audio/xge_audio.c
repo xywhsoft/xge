@@ -231,6 +231,10 @@ static int __xgeAudioLoad(void* pObject, const char* sPath, int iType, uint32_t 
 	return iRet;
 }
 
+#if defined(__ANDROID__)
+#include "xge_audio_suspend.inl"
+#endif
+
 int xgeAudioInit(void)
 {
 	ma_allocation_callbacks tAlloc;
@@ -254,6 +258,9 @@ int xgeAudioInit(void)
 	tAlloc.onFree = __xgeMaFree;
 	tConfig = ma_engine_config_init();
 	tConfig.allocationCallbacks = tAlloc;
+#if defined(__ANDROID__)
+	tConfig.noAutoStart = g_xge.bAudioSuspended;
+#endif
 	g_xgeAudioTransition=true;
 	ma_result initialized=ma_engine_init(&tConfig, pEngine);
 	if ( initialized != MA_SUCCESS ) {
@@ -262,6 +269,9 @@ int xgeAudioInit(void)
 		__xgeLogError("audio", "audio engine init failed.");
 		return initialized==MA_OUT_OF_MEMORY ? XGE_ERROR_OUT_OF_MEMORY:XGE_ERROR_AUDIO_FAILED;
 	}
+#if defined(__ANDROID__)
+	g_xge.bAudioStoppedForSuspend = g_xge.bAudioSuspended;
+#endif
 	g_xge.pAudioEngine = pEngine;
 	g_xge.bAudioInitialized = 1;
 	g_xgeAudioTransition=false;

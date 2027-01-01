@@ -16,13 +16,14 @@ endforeach()
 
 target_compile_definitions(xge_android PRIVATE
 	SOKOL_GLES3
-	XGE_NO_AUDIO
 )
 
 target_link_libraries(xge_android
 	GLESv3
 	EGL
 	android
+	OpenSLES
+	dl
 	log
 	m
 )

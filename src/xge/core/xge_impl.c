@@ -203,6 +203,11 @@ static unsigned char* __xgePngZlibCompress(unsigned char* pData, int iSize,
 #ifndef XGE_NO_AUDIO
 	/* Compile the bundled C Vorbis backend before miniaudio detects codecs. */
 	#include "extlibs/stb/stb_vorbis.c"
+	/* A silent timer is not a playback device. Keep miniaudio's native
+	 * fallback order, but fail audioInit if all output backends fail. */
+	#if (defined(__ANDROID__) || defined(__linux__)) && !defined(MA_NO_NULL)
+		#define MA_NO_NULL
+	#endif
 	#ifndef MINIAUDIO_IMPLEMENTATION
 		#define MINIAUDIO_IMPLEMENTATION
 	#endif
@@ -341,6 +346,10 @@ typedef struct xge_context_t {
 	xge_camera_t tCamera;
 #ifndef XGE_NO_AUDIO
 	int bAudioInitialized;
+#if defined(__ANDROID__)
+	int bAudioSuspended;
+	int bAudioStoppedForSuspend;
+#endif
 	void* pAudioEngine;
 	xge_audio_listener_t tAudioListener;
 #endif
@@ -1917,6 +1926,10 @@ static void __xgeSokolDispatchSceneEvent(const sapp_event* pEvent)
 	}
 }
 
+#if defined(__ANDROID__) && XGE_ENABLE_AUDIO
+static void __xgeAudioSetSuspended(int suspended);
+#endif
+
 // Sokol 事件回调
 static void __xgeSokolEvent(const sapp_event* pEvent)
 {
@@ -1929,6 +1942,12 @@ static void __xgeSokolEvent(const sapp_event* pEvent)
 
 	/* Sokol pointer positions are already in framebuffer pixels. */
 	switch ( pEvent->type ) {
+#if defined(__ANDROID__) && XGE_ENABLE_AUDIO
+		case SAPP_EVENTTYPE_SUSPENDED:
+		case SAPP_EVENTTYPE_RESUMED:
+			__xgeAudioSetSuspended(pEvent->type == SAPP_EVENTTYPE_SUSPENDED);
+			break;
+#endif
 		case SAPP_EVENTTYPE_KEY_DOWN:
 			__xgeRenderRequestInternal();
 			g_xge.tPlatformRuntime.iKeyEventCount++;

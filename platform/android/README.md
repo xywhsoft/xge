@@ -1,6 +1,6 @@
 # XGE Android
 
-此目录提供 XGE 的 Android NativeActivity 接入文件。它通过 Sokol Android 入口构建 `libxge_android.so`，使用 OpenGL ES 3；当前 Android 接入以 `XGE_NO_AUDIO` 构建。
+此目录提供 XGE 的 Android NativeActivity 接入文件。它通过 Sokol Android 入口构建 `libxge_android.so`，使用 OpenGL ES 3。
 
 完整的发布前验证要求见根目录 [平台说明](../../docs/guide/PLATFORM.md)。
 
@@ -17,6 +17,12 @@ cmake --build build/android
 ```
 
 Windows 可运行 `platform\android\build_android_ndk.bat`。要构建调试 APK，运行 `platform\android\build_android_apk.bat`；再用 `platform\android\run_android_apk.bat` 安装并启动。需要已配置 Android NDK、SDK、Gradle 和设备或模拟器。
+
+## 音频输出
+
+默认配置启用 miniaudio。初始化 XGE 后在引擎线程调用 `xgeAudioInit()`，检查返回值再创建音效。Android 可用时优先使用 AAudio，随后尝试 OpenSL ES。Android 和 Linux 上没有可用输出时返回 `XGE_ERROR_AUDIO_FAILED`，不会用空设备冒充成功。需要静音运行的项目可以跳过初始化，仍可离线解码音频。
+
+NativeActivity 的 SUSPENDED 和 RESUMED 事件分别停止、重启输出设备，保留循环位置和手动暂停状态。单独失去窗口焦点不会暂停。后台首次初始化时设备保持停止，恢复到前台后才开始渲染音频。自定义 Sokol 宿主也要转发这两个事件。关闭所有音频资源后再调用 `xgeAudioUnitChecked()`。精简构建可以显式设置 `XGE_NO_AUDIO`。
 
 ## OpenGL ES 版本
 
