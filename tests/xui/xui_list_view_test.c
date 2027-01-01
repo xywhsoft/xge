@@ -692,6 +692,18 @@ int main(int argc, char** argv)
 	tItem = xuiListViewGetItemRect(pList, 15);
 	XUI_TEST_CHECK(tItem.fY + tItem.fH <= xuiListViewGetViewportRect(pList).fY + xuiListViewGetViewportRect(pList).fH + 0.01f, "item visible");
 
+	xui_list_selection_buffer owned = NULL;
+	XUI_TEST_CHECK(xuiListSelectionBufferCreate(&owned, 16) == XUI_OK, "managed single selection");
+	iRet = xuiListViewSetSelectionBufferOwned(pList, owned);
+	xuiListSelectionBufferRelease(owned);
+	XUI_TEST_CHECK(iRet == XUI_OK && xuiListViewSetSelected(pList, 6) == XUI_OK &&
+		!xuiListSelectionBufferGet(owned, 4) && xuiListSelectionBufferGet(owned, 6) == 1 &&
+		xuiListViewSetSelected(pList, -1) == XUI_OK && !xuiListSelectionBufferGet(owned, 6),
+		"moving and clearing a managed single selection");
+	XUI_TEST_CHECK(xuiListViewSetSelectionBuffer(pList, arrOversized, 20) == XUI_OK, "borrow raw flags");
+	arrOversized[3] = 7;
+	XUI_TEST_CHECK(xuiListViewSetSelected(pList, 4) == XUI_OK && !arrOversized[3] && arrOversized[4] &&
+		xuiListViewSetSelectionBuffer(pList, NULL, 0) == XUI_OK, "repair caller edits on single selection");
 	iRet = xuiListViewSetSelectionMode(pList, XUI_SELECTION_RANGE);
 	XUI_TEST_CHECK(iRet == XUI_OK, "range mode");
 	memset(&tAccessible, 0, sizeof(tAccessible));

@@ -4,7 +4,7 @@
 #include <string.h>
 
 enum { ROW_COUNT = 32, A = 5, B = 6, TOUCH = 42 };
-enum { SAME_SELECTION, CHANGE_SELECTION, SHIFT_SWAP, CTRL_SWAP };
+enum { SAME_SELECTION, CHANGE_SELECTION, SHIFT_SWAP, CTRL_SWAP, SHIFT_MODE, SHIFT_SELECT };
 
 typedef struct test_state {
 	xui_context context;
@@ -36,6 +36,14 @@ static void cancel_thumb(xui_widget bar, void *user)
 	state->cancel_result = xuiReleasePointerCaptureEx(state->context, TOUCH,
 		XUI_POINTER_TYPE_TOUCH, bar);
 	if ( state->cancel_result != XUI_OK || state->mutate == SAME_SELECTION ) return;
+	if ( state->mutate == SHIFT_MODE ) {
+		state->cancel_result = xuiListViewSetSelectionMode(state->list, XUI_SELECTION_SINGLE);
+		return;
+	}
+	if ( state->mutate == SHIFT_SELECT ) {
+		state->cancel_result = xuiListViewSetItemSelected(state->list, B, 1);
+		return;
+	}
 	if ( state->mutate >= SHIFT_SWAP ) {
 		state->cancel_result = xuiListViewSetVirtualItems(state->list, ROW_COUNT, virtual_row, state);
 		return;
@@ -76,7 +84,8 @@ static int key(xui_context context, uint32_t modifiers)
 
 static int run_case(int mutate)
 {
-	const char *labels[] = {"unchanged-selection", "changed-selection", "Shift+End source swap", "Ctrl+End source swap"};
+	const char *labels[] = {"unchanged-selection", "changed-selection", "Shift+End source swap", "Ctrl+End source swap",
+		"Shift+End mode change", "Shift+End selection change"};
 	const char *label = labels[mutate];
 	const int swap = mutate >= SHIFT_SWAP;
 	const char *rows[ROW_COUNT];
@@ -133,7 +142,7 @@ static int run_case(int mutate)
 
 	if (swap) {
 		int last = ROW_COUNT - 1;
-		int shift = mutate == SHIFT_SWAP;
+		int shift = mutate != CTRL_SWAP;
 		uint32_t mods = shift ? XUI_MOD_SHIFT : XUI_MOD_CTRL;
 		state.triggering = 1;
 		dispatch_result = key(state.context, mods);
@@ -143,16 +152,17 @@ static int run_case(int mutate)
 			xuiListViewGetFocusIndex(state.list), xuiListViewIsItemSelected(state.list, last), state.select_count);
 		CHECK(dispatch_result == XUI_OK && state.cancel_count == 1 && state.cancel_result == XUI_OK &&
 			xuiGetPointerCaptureEx(state.context, TOUCH, XUI_POINTER_TYPE_TOUCH) == NULL &&
-			strcmp(xuiListViewGetItemText(state.list, last), "Replacement row") == 0,
-			"replace the same-size virtual source during reveal");
+			!strcmp(xuiListViewGetItemText(state.list, last), mutate >= SHIFT_MODE ? "Original row" : "Replacement row"),
+			"cancel during reveal");
 		result = 1;
-		CHECK(xuiListViewGetSelected(state.list) == A && xuiListViewGetFocusIndex(state.list) == A &&
+		int lead = mutate == SHIFT_SELECT ? B : A;
+		CHECK(xuiListViewGetSelected(state.list) == lead && xuiListViewGetFocusIndex(state.list) == lead &&
 			xuiListViewIsItemSelected(state.list, A) && !xuiListViewIsItemSelected(state.list, last) &&
-			state.select_count == 0, "the interrupted key must not commit against the replacement source");
+			state.select_count == 0, "the interrupted key must preserve the callback's selection");
 		CHECK(key(state.context, mods) == XUI_OK && xuiListViewGetFocusIndex(state.list) == last &&
 			xuiListViewGetSelected(state.list) == (shift ? last : A) &&
 			xuiListViewIsItemSelected(state.list, last) == shift && state.select_count == shift,
-			"a fresh key can navigate the replacement source");
+			"a fresh key can navigate the updated list");
 		printf("PASS: %s\n", label);
 		result = 0;
 		goto cleanup;
@@ -212,7 +222,7 @@ cleanup:
 int main(void)
 {
 	int result = 0;
-	for (int i = SAME_SELECTION; i <= CTRL_SWAP; ++i) {
+	for (int i = SAME_SELECTION; i <= SHIFT_SELECT; ++i) {
 		int status = run_case(i);
 		if (status > result) result = status;
 	}

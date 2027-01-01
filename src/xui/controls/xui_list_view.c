@@ -78,6 +78,7 @@ typedef struct xui_list_view_data_t {
 	int iFocus;
 	int iAnchor;
 	int iChangeCount;
+	uint32_t iSelectionRevision;
 	int iSelectCount;
 	int bNotifyRepeatSelect;
 #if XUI_ENABLE_MULTI_SELECT || XUI_ENABLE_TRANSFER
@@ -461,47 +462,29 @@ static int __xuiListViewFirstSelected(xui_list_view_data_t* pData)
 	return -1;
 }
 
-static int __xuiListViewSelectionMatchesOnly(xui_list_view_data_t* pData, int iIndex)
+/* Owned single selection has at most one set bit. Borrowed flags can
+ * also be edited by the caller, so they still need a full reset. */
+static void __xuiListViewReplaceSelection(xui_list_view_data_t* pData, int iIndex)
 {
-	int* arrSelection;
-	int iCount;
-	int i;
-
-	if ( (pData == NULL) || (pData->iSelected != iIndex) ||
-	     (pData->iFocus != iIndex) || (pData->iAnchor != iIndex) ) {
-		return 0;
-	}
-	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
-	if ( (arrSelection == NULL) || (iCount < pData->iItemCount) ) {
-		return 0;
-	}
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		if ( (arrSelection[i] != 0) != (i == iIndex) ) {
-			return 0;
-		}
-	}
-	return 1;
+	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE &&
+	     (!pData->arrExternalSelected || pData->pSelectionBuffer) )
+		__xuiListViewSetSelectionFlag(pData, pData->iSelected, 0);
+	else
+		__xuiListViewClearSelectionArray(pData);
+	pData->iSelected = iIndex;
+	__xuiListViewSetSelectionFlag(pData, iIndex, 1);
 }
 
 static int __xuiListViewSelectionMatchesRange(xui_list_view_data_t* pData,
 	int iStart, int iEnd, int iFocus)
 {
-	int* arrSelection;
-	int iCount;
-	int i;
-
-	if ( (pData == NULL) || (pData->iSelected != iFocus) || (pData->iFocus != iFocus) ) {
-		return 0;
-	}
-	arrSelection = __xuiListViewSelectionArray(pData, &iCount);
-	if ( (arrSelection == NULL) || (iCount < pData->iItemCount) ) {
-		return 0;
-	}
-	for ( i = 0; i < pData->iItemCount; i++ ) {
-		int bExpected = (i >= iStart) && (i <= iEnd) && __xuiListViewItemEnabledData(pData, i);
-		if ( (arrSelection[i] != 0) != bExpected ) {
-			return 0;
-		}
+	if ( !pData || pData->iSelected != iFocus || pData->iFocus != iFocus ) return 0;
+	int count;
+	const int* flags = __xuiListViewSelectionArray(pData, &count);
+	if ( !flags || count < pData->iItemCount ) return 0;
+	for ( int i = 0; i < count; ++i ) {
+		bool selected = i >= iStart && i <= iEnd && (!pData->arrEnabled || pData->arrEnabled[i]);
+		if ( !!flags[i] != selected ) return 0;
 	}
 	return 1;
 }
@@ -661,12 +644,23 @@ static int __xuiListViewRepeatSelection(xui_widget pWidget, xui_list_view_data_t
 	return iRet;
 }
 
+static void __xuiListViewSelectionChanged(xui_widget pWidget, xui_list_view_data_t* pData, bool focus)
+{
+	++pData->iSelectionRevision;
+	__xuiListViewIncrement(&pData->iChangeCount);
+	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	if ( focus ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+}
+
 static int __xuiListViewRevealForWrite(xui_widget pWidget, xui_list_view_data_t* pData, int iIndex, int* pbCurrent)
 {
-	/* A thumb-cancel callback can replace the rows during the reveal. */
+	/* Revealing a row can cancel a thumb drag. Preserve any selection
+	 * or mode set in the cancel handler, even if the rows did not change. */
 	uint64_t iVersion = pData->iSourceVersion;
+	uint32_t revision = pData->iSelectionRevision;
 	int iRet = xuiListViewEnsureVisible(pWidget, iIndex);
-	*pbCurrent = iRet == XUI_OK && __xuiListViewSourceCurrent(pWidget, pData, iVersion);
+	*pbCurrent = iRet == XUI_OK && __xuiListViewSourceCurrent(pWidget, pData, iVersion) &&
+		pData->iSelectionRevision == revision;
 	return iRet;
 }
 
@@ -694,23 +688,15 @@ static int __xuiListViewSetSelectedInternal(xui_widget pWidget, xui_list_view_da
 	iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
-	pData->iSelected = iIndex;
 	pData->iFocus = iIndex;
-	if ( iIndex >= 0 ) {
-		pData->iAnchor = iIndex;
-	}
-	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE || iIndex < 0 ) {
-		__xuiListViewSyncSingleSelection(pData);
-	} else {
+	if ( iIndex >= 0 ) pData->iAnchor = iIndex;
+	if ( pData->iSelectionMode == XUI_SELECTION_SINGLE || iIndex < 0 )
+		__xuiListViewReplaceSelection(pData, iIndex);
+	else {
+		pData->iSelected = iIndex;
 		__xuiListViewSetSelectionFlag(pData, iIndex, 1);
 	}
-	if ( iOld != iIndex ) {
-		__xuiListViewIncrement(&pData->iChangeCount);
-	}
-	if ( iOld != iIndex ) {
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-		xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
-	}
+	if ( iOld != iIndex ) __xuiListViewSelectionChanged(pWidget, pData, true);
 	if ( bNotify && ((iOld != iIndex) || bRepeat || pData->bNotifyRepeatSelect) ) {
 		__xuiListViewNotifySelect(pWidget, pData, iIndex);
 	}
@@ -744,17 +730,18 @@ static int __xuiListViewSelectRange(xui_widget pWidget, xui_list_view_data_t* pD
 	iRet = __xuiListViewInvalidateSelection(pData);
 	if ( iRet != XUI_OK ) return iRet;
 	if ( !__xuiListViewWidgetAlive(pWidget, pData) ) return XUI_OK;
-	__xuiListViewClearSelectionArray(pData);
-	for ( i = iStart; i <= iEnd; i++ ) {
-		if ( __xuiListViewItemEnabledData(pData, i) ) {
-			__xuiListViewSetSelectionFlag(pData, i, 1);
-		}
-	}
+	int count;
+	int* flags = __xuiListViewSelectionArray(pData, &count);
+	if ( !flags || iEnd >= count ) return XUI_ERROR_INVALID_STATE;
+	memset(flags, 0, (size_t)iStart * sizeof(*flags));
+	if ( pData->arrEnabled )
+		memcpy(flags + iStart, pData->arrEnabled + iStart, (size_t)(iEnd - iStart + 1) * sizeof(*flags));
+	else
+		for ( i = iStart; i <= iEnd; ++i ) flags[i] = 1;
+	memset(flags + iEnd + 1, 0, (size_t)(count - iEnd - 1) * sizeof(*flags));
 	pData->iSelected = iTo;
 	pData->iFocus = iTo;
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	__xuiListViewSelectionChanged(pWidget, pData, true);
 	if ( bNotify ) {
 		__xuiListViewNotifySelect(pWidget, pData, iTo);
 	}
@@ -784,7 +771,8 @@ static int __xuiListViewSelectIndexChecked(xui_widget pWidget, xui_list_view_dat
 	if ( (pData->iSelectionMode == XUI_SELECTION_RANGE) && bShift && (pData->iAnchor >= 0) ) {
 		return __xuiListViewSelectRange(pWidget, pData, pData->iAnchor, iIndex, bNotify);
 	}
-	if ( !bCtrl && __xuiListViewSelectionMatchesOnly(pData, iIndex) ) {
+	if ( !bCtrl && pData->iAnchor == iIndex &&
+	     __xuiListViewSelectionMatchesRange(pData, iIndex, iIndex, iIndex) ) {
 		return __xuiListViewRepeatSelection(pWidget, pData, iIndex, bNotify, 0, iIndex, iIndex, iStaleResult);
 	}
 	iRet = __xuiListViewRevealForWrite(pWidget, pData, iIndex, &bCurrent);
@@ -796,18 +784,11 @@ static int __xuiListViewSelectIndexChecked(xui_widget pWidget, xui_list_view_dat
 		bSelected = __xuiListViewItemSelectedData(pData, iIndex);
 		__xuiListViewSetSelectionFlag(pData, iIndex, !bSelected);
 		pData->iSelected = bSelected ? __xuiListViewFirstSelected(pData) : iIndex;
-		pData->iFocus = iIndex;
-		pData->iAnchor = iIndex;
 	} else {
-		__xuiListViewClearSelectionArray(pData);
-		__xuiListViewSetSelectionFlag(pData, iIndex, 1);
-		pData->iSelected = iIndex;
-		pData->iFocus = iIndex;
-		pData->iAnchor = iIndex;
+		__xuiListViewReplaceSelection(pData, iIndex);
 	}
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	pData->iFocus = pData->iAnchor = iIndex;
+	__xuiListViewSelectionChanged(pWidget, pData, true);
 	if ( bNotify ) {
 		__xuiListViewNotifySelect(pWidget, pData, iIndex);
 	}
@@ -863,9 +844,7 @@ static int __xuiListViewSelectAll(xui_widget pWidget, xui_list_view_data_t* pDat
 	if ( row < 0 ) return XUI_OK;
 	pData->iSelected = pData->iFocus = row;
 	if ( pData->iAnchor < 0 ) pData->iAnchor = row;
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	__xuiListViewSelectionChanged(pWidget, pData, true);
 	__xuiListViewNotifySelect(pWidget, pData, row);
 	return XUI_OK;
 }
@@ -2217,11 +2196,9 @@ XUI_API int xuiListViewSetEnabledItems(xui_widget pWidget, const int* arrEnabled
 	if ( !__xuiListViewItemEnabledData(pData, pData->iAnchor) ) {
 		pData->iAnchor = pData->iSelected;
 	}
-	__xuiListViewIncrement(&pData->iChangeCount);
-	if ( arrOldEnabled != NULL ) xrtFree(arrOldEnabled);
+	xrtFree(arrOldEnabled);
 	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_NODE_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	__xuiListViewSelectionChanged(pWidget, pData, true);
 	return XUI_OK;
 }
 
@@ -2421,9 +2398,7 @@ XUI_API int xuiListViewSetSelectionMode(xui_widget pWidget, int iMode)
 	} else if ( __xuiListViewItemEnabledData(pData, pData->iSelected) ) {
 		__xuiListViewSetSelectionFlag(pData, pData->iSelected, 1);
 	}
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	__xuiListViewSelectionChanged(pWidget, pData, true);
 	return XUI_OK;
 }
 
@@ -2513,9 +2488,7 @@ static void __xuiListViewPublishSelectionBuffer(xui_widget pWidget, xui_list_vie
 	} else {
 		pData->iSelected = __xuiListViewFirstSelected(pData);
 	}
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	__xuiListViewSelectionChanged(pWidget, pData, true);
 	if ( pOldBuffer != NULL ) {
 		pOldBuffer->bInUse = false;
 		xuiListSelectionBufferRelease(pOldBuffer);
@@ -2592,9 +2565,7 @@ XUI_API int xuiListViewClearSelection(xui_widget pWidget)
 	pData->iSelected = -1;
 	pData->iFocus = -1;
 	pData->iAnchor = -1;
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	__xuiListViewSelectionChanged(pWidget, pData, true);
 	return XUI_OK;
 }
 
@@ -2614,17 +2585,14 @@ static int __xuiListViewSetItemSelectionFlag(xui_widget pWidget, xui_list_view_d
 	if ( !!__xuiListViewItemSelectedData(pData, iIndex) == bSelected ) return XUI_OK;
 	if ( iMode == XUI_SELECTION_SINGLE ) {
 		if ( bSelected && pData->iSelected >= 0 ) return XUI_ERROR_INVALID_STATE;
-		pData->iSelected = bSelected ? iIndex : -1;
-		__xuiListViewSyncSingleSelection(pData);
+		__xuiListViewReplaceSelection(pData, bSelected ? iIndex : -1);
 	} else {
 		__xuiListViewSetSelectionFlag(pData, iIndex, bSelected);
 		if ( bSelected ) pData->iSelected = iIndex;
 		else if ( bUpdateNavigation || pData->iSelected == iIndex ) pData->iSelected = __xuiListViewFirstSelected(pData);
 	}
 	if ( bUpdateNavigation ) pData->iFocus = pData->iAnchor = pData->iSelected;
-	__xuiListViewIncrement(&pData->iChangeCount);
-	xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
-	if ( bUpdateNavigation ) xuiInternalAccessibilityQueue(pWidget, XUI_ACCESSIBLE_EVENT_FOCUS_CHANGED);
+	__xuiListViewSelectionChanged(pWidget, pData, bUpdateNavigation);
 	if ( pbChanged != NULL ) *pbChanged = true;
 	return XUI_OK;
 }
@@ -2705,8 +2673,7 @@ int xuiInternalListViewApplyChecks(xui_widget view, const int* flags, int count,
 	}
 	data->iSelected = __xuiListViewFirstSelected(data);
 	if ( !changed ) return XUI_OK;
-	__xuiListViewIncrement(&data->iChangeCount);
-	xuiInternalAccessibilityQueue(view, XUI_ACCESSIBLE_EVENT_SELECTION_CHANGED);
+	__xuiListViewSelectionChanged(view, data, false);
 	return __xuiListViewInvalidateSelection(data);
 }
 #endif
