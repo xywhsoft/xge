@@ -172,7 +172,7 @@ int xgeInitWithCode(const xge_desc_t* pDesc,const xge_callback_owner_t* codeOwne
 	g_xge.iFPS = objDesc.iTargetFPS;
 	g_xge.tPlatformBackend = xgePlatformBackendDefault();
 	g_xge.tGraphicsBackend = xgeGraphicsBackendDefault();
-	g_xge.tGpuCaps.iBackend = XGE_GPU_BACKEND_OPENGL33;
+	g_xge.tGpuCaps.iBackend = g_xge.tGraphicsBackend.iType;
 	g_xge.iSceneUpdateMode = XGE_UPDATE_VARIABLE;
 	g_xge.iSceneMaxUpdates = 1;
 	g_xge.fSceneFixedStep = 1.0f / 60.0f;
@@ -948,8 +948,13 @@ xge_graphics_backend_t xgeGraphicsBackendDefault(void)
 	xge_graphics_backend_t tBackend;
 
 	memset(&tBackend, 0, sizeof(tBackend));
+#if defined(__ANDROID__)
+	tBackend.iType = XGE_GPU_BACKEND_GLES30;
+	tBackend.sName = "gles30";
+#else
 	tBackend.iType = XGE_GPU_BACKEND_OPENGL33;
 	tBackend.sName = "opengl33";
+#endif
 	return tBackend;
 }
 
@@ -1072,7 +1077,7 @@ int xgeGpuCapsGet(xge_gpu_caps_t* pCaps)
 		return XGE_ERROR_INVALID_ARGUMENT;
 	}
 	memset(pCaps, 0, sizeof(*pCaps));
-	iBackend = g_xge.tGpuCaps.iBackend != XGE_GPU_BACKEND_NONE ? g_xge.tGpuCaps.iBackend : XGE_GPU_BACKEND_OPENGL33;
+	iBackend = g_xge.tGpuCaps.iBackend != XGE_GPU_BACKEND_NONE ? g_xge.tGpuCaps.iBackend : xgeGraphicsBackendDefault().iType;
 	pCaps->iBackend = iBackend;
 	if ( iBackend == XGE_GPU_BACKEND_WEBGL2 ) {
 		pCaps->iMajorVersion = 2;

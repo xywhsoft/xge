@@ -3,10 +3,9 @@
  * run on Sokol's rendering thread, including shutdown with a current GL context. */
 #include <android/native_activity.h>
 #include <android/log.h>
-#include "../../extlibs/sokol/sokol_app.h"
+#include "xge_android_desc.h"
 #include "xge.h"
 
-extern sapp_desc __xgeMakeSokolDesc(void);
 extern int xgeAndroidStartV1(ANativeActivity*) __attribute__((weak));
 extern void xgeAndroidSuspendV1(void) __attribute__((weak));
 extern void xgeAndroidResumeV1(void) __attribute__((weak));
@@ -63,7 +62,7 @@ sapp_desc sokol_main(int argc, char** argv)
 {
 	(void)argc;
 	(void)argv;
-	engine = __xgeMakeSokolDesc();
+	engine = __xgeMakeAndroidSokolDesc();
 	sapp_desc desc = engine;
 	desc.init_cb = start;
 	desc.frame_cb = frame;

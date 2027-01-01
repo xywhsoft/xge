@@ -849,7 +849,11 @@ static void* __xgeGLSystemProc(const char* name,void* raw)
 static const char* __xgeGraphicsLibraryName(int backend,int index)
 {
     int es=backend==XGE_GPU_BACKEND_GLES30 || backend==XGE_GPU_BACKEND_WEBGL2;
-#if defined(__APPLE__)
+#if defined(__ANDROID__)
+    /* Android exposes GLES through unversioned NDK libraries. */
+    if(!es)return NULL;
+    return index==0 ? "libGLESv3.so":index==1 ? "libGLESv2.so":NULL;
+#elif defined(__APPLE__)
     if(index)return NULL;
     return es ? "/System/Library/Frameworks/OpenGLES.framework/Versions/Current/OpenGLES":
         "/System/Library/Frameworks/OpenGL.framework/Versions/Current/OpenGL";

@@ -2,10 +2,8 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../extlibs/sokol/sokol_app.h"
+#include "xge_android_desc.h"
 #include "xge.h"
-
-extern sapp_desc __xgeMakeSokolDesc(void);
 
 static int __xgeAndroidFrame(void* pUser)
 {
@@ -68,5 +66,5 @@ sapp_desc sokol_main(int argc, char* argv[])
 	tDesc.iTargetFPS = 60;
 	(void)xgeInit(&tDesc);
 	(void)xgeRun(__xgeAndroidFrame, NULL);
-	return __xgeMakeSokolDesc();
+	return __xgeMakeAndroidSokolDesc();
 }
