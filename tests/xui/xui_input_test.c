@@ -1069,6 +1069,19 @@ int main(int argc, char** argv)
 	XUI_TEST_CHECK(xuiWidgetSetEnabled(pB, 1) == XUI_OK, "restore former capture owner");
 
 	xuiClearEvents(pContext);
+	XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, 71, XUI_POINTER_TYPE_PEN, 12, 12, 0) == XUI_OK &&
+		__xuiTestPoll(pContext, XUI_EVENT_POINTER_ENTER, pA, &tEvent) && tEvent.iPointerType == XUI_POINTER_TYPE_PEN &&
+		__xuiTestPoll(pContext, XUI_EVENT_POINTER_MOVE, pA, &tEvent), "pen joins mouse over A");
+	XUI_TEST_CHECK(xuiInputPointerLeave(pContext) == XUI_OK &&
+		__xuiTestPoll(pContext, XUI_EVENT_POINTER_LEAVE, pA, &tEvent) && tEvent.iPointerType == XUI_POINTER_TYPE_MOUSE &&
+		(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_HOVER), "mouse leaves without clearing pen hover");
+	XUI_TEST_CHECK(xuiInputPointerMoveEx(pContext, 71, XUI_POINTER_TYPE_TOUCH, 65, 55, 0) == XUI_OK &&
+		xuiInputPointerCancelEx(pContext, 71, XUI_POINTER_TYPE_PEN) == XUI_OK &&
+		!(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_HOVER) && (xuiWidgetGetInputState(pB) & XUI_WIDGET_STATE_HOVER),
+		"a second pointer cannot recycle a hovering pen with the same id");
+	XUI_TEST_CHECK(xuiInputPointerCancelEx(pContext, 71, XUI_POINTER_TYPE_TOUCH) == XUI_OK &&
+		!(xuiWidgetGetInputState(pB) & XUI_WIDGET_STATE_HOVER), "last hover leaves independently");
+	xuiClearEvents(pContext);
 	memset(&tMulti, 0, sizeof(tMulti));
 	tMulti.pA = pA;
 	tMulti.pB = pB;
@@ -1138,14 +1151,15 @@ int main(int argc, char** argv)
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK &&
 		(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_ACTIVE) != 0 &&
+		(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_HOVER) != 0 &&
 		xuiGetPointerCaptureEx(pContext, 303, XUI_POINTER_TYPE_TOUCH) == pA,
 		"releasing one touch preserves other touch active state");
 	iRet = xuiInputPointerUpEx(pContext, 303, XUI_POINTER_TYPE_TOUCH,
 		12.0f, 12.0f, XUI_POINTER_BUTTON_LEFT, 0);
 	if ( iRet == XUI_OK ) iRet = xuiDispatchPendingEvents(pContext);
 	XUI_TEST_CHECK(iRet == XUI_OK &&
-		(xuiWidgetGetInputState(pA) & XUI_WIDGET_STATE_ACTIVE) == 0,
-		"last touch release clears shared target active state");
+		(xuiWidgetGetInputState(pA) & (XUI_WIDGET_STATE_ACTIVE | XUI_WIDGET_STATE_HOVER)) == 0,
+		"last touch release clears shared target active and hover states");
 	{
 		int iDown = 0, iUp = 0, iClick = 0, iDoubleClick = 0, iMove = 0, iPenDown = 0, iLaterDown = 0;
 		const uint64_t iBatchedId = 707;

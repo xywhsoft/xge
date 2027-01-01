@@ -877,10 +877,10 @@ static int __xuiPopupProtectsDismissal(const xui_popup_data_t* pData, int bOwner
 	xui_context pContext = pPopup->pContext;
 	if ( bOwner ? (pData->iOwnerPolicy != XUI_POPUP_OWNER_CLOSE && pData->iOwnerPolicy != XUI_POPUP_OWNER_TOGGLE) :
 	     pData->iOutsidePolicy != XUI_POPUP_OUTSIDE_CLOSE ) return 0;
-	for ( int i = 0; i < XUI_POINTER_MAX; ++i ) {
+	for ( int i = 0; i < pContext->iPointerStateCount; ++i ) {
 		const xui_pointer_state_t* pState = &pContext->arrPointerStates[i];
 		/* Keep the gesture through the queued release, but ignore buttonless capture. */
-		if ( !pState->bAllocated || pState->iCaptureButton == 0 ) continue;
+		if ( pState->iCaptureButton == 0 ) continue;
 		xui_widget pCapture = pState == pContext->pInputPointerState ? pContext->pPointerCaptureWidget :
 			pState->pPointerCaptureWidget;
 		if ( xuiInternalInputFocusContains(pPopup, pCapture) ) return 1;

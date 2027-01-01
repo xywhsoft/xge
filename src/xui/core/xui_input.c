@@ -270,63 +270,35 @@ static uint64_t __xuiInputPointerIdNormalize(uint64_t iPointerId, int iPointerTy
 	return (iPointerType == XUI_POINTER_TYPE_MOUSE) ? XUI_POINTER_ID_MOUSE : iPointerId;
 }
 
-static void __xuiInputPointerStateInit(xui_pointer_state_t* pState, uint64_t iPointerId, int iPointerType)
-{
-	if ( pState == NULL ) {
-		return;
-	}
-	memset(pState, 0, sizeof(*pState));
-	pState->bAllocated = 1;
-	pState->iPointerType = __xuiInputPointerTypeNormalize(iPointerType);
-	pState->iPointerId = __xuiInputPointerIdNormalize(iPointerId, pState->iPointerType);
-}
-
-static int __xuiInputPointerStateReusable(const xui_pointer_state_t* pState)
-{
-	return (pState != NULL) &&
-	       (pState->iPointerType != XUI_POINTER_TYPE_MOUSE) &&
-	       (pState->bDown == 0) &&
-	       (pState->pPointerCaptureWidget == NULL) &&
-	       (pState->iPrimaryButton == 0) &&
-	       (pState->pDragWidget == NULL) &&
-	       (pState->bContextPressActive == 0);
-}
-
+/* Slots form a dense prefix. A hovering pen can have no buttons down and
+ * still needs its own leave event, even if another pointer shares its target. */
 static xui_pointer_state_t* __xuiInputPointerStateFind(xui_context pContext, uint64_t iPointerId, int iPointerType, int bCreate)
 {
-	xui_pointer_state_t* pReusable;
 	xui_pointer_state_t* pState;
-	int bWasAllocated;
 	int i;
 
-	if ( pContext == NULL ) {
-		return NULL;
-	}
+	if ( pContext == NULL ) return NULL;
 	iPointerType = __xuiInputPointerTypeNormalize(iPointerType);
 	iPointerId = __xuiInputPointerIdNormalize(iPointerId, iPointerType);
-	pReusable = NULL;
-	for ( i = 0; i < XUI_POINTER_MAX; i++ ) {
+	pState = pContext->pInputPointerState;
+	if ( pState && pState->iPointerId == iPointerId && pState->iPointerType == iPointerType ) return pState;
+	for ( i = 0; i < pContext->iPointerStateCount; ++i ) {
 		pState = &pContext->arrPointerStates[i];
-		if ( pState->bAllocated ) {
-			if ( (pState->iPointerId == iPointerId) && (pState->iPointerType == iPointerType) ) {
-				return pState;
-			}
-			if ( (pReusable == NULL) && __xuiInputPointerStateReusable(pState) ) {
-				pReusable = pState;
-			}
-		} else if ( pReusable == NULL ) {
-			pReusable = pState;
-		}
+		if ( pState->iPointerId == iPointerId && pState->iPointerType == iPointerType ) return pState;
 	}
-	if ( !bCreate || (pReusable == NULL) ) {
-		return NULL;
+	if ( !bCreate ) return NULL;
+
+	for ( i = 0; i < pContext->iPointerStateCount; ++i ) {
+		pState = &pContext->arrPointerStates[i];
+		if ( pState->iPointerType != XUI_POINTER_TYPE_MOUSE && !pState->iPointerButtons &&
+		     !pState->pHoverWidget && !pState->pPointerCaptureWidget && !pState->iPrimaryButton &&
+		     !pState->pDragWidget && !pState->bContextPressActive ) break;
 	}
-	bWasAllocated = pReusable->bAllocated;
-	__xuiInputPointerStateInit(pReusable, iPointerId, iPointerType);
-	if ( !bWasAllocated && (pContext->iPointerStateCount < XUI_POINTER_MAX) ) {
-		pContext->iPointerStateCount++;
-	}
-	return pReusable;
+	if ( i == XUI_POINTER_MAX ) return NULL;
+	if ( i == pContext->iPointerStateCount ) ++pContext->iPointerStateCount;
+	pState = &pContext->arrPointerStates[i];
+	*pState = (xui_pointer_state_t){.iPointerId = iPointerId, .iPointerType = iPointerType};
+	return pState;
 }
 
 static void __xuiInputPointerStateLoad(xui_context pContext, xui_pointer_state_t* pState)
@@ -382,7 +354,6 @@ static void __xuiInputPointerStateStore(xui_context pContext, xui_pointer_state_
 	pState->bContextPressMoved = pContext->bContextPressMoved;
 	pState->bContextPressFired = pContext->bContextPressFired;
 	pState->bDragActive = pContext->bDragActive;
-	pState->bDown = (pContext->iPointerButtons != 0) ? 1 : 0;
 }
 
 static int __xuiInputRestoreEventPointer(xui_context pContext, xui_pointer_state_t* pState,
@@ -503,6 +474,16 @@ static int __xuiInputSetWidgetFlag(xui_widget pWidget, uint32_t iFlag, int bEnab
 	return xuiWidgetInvalidate(pWidget, XUI_WIDGET_DIRTY_STYLE | XUI_WIDGET_DIRTY_CACHE | XUI_WIDGET_DIRTY_RENDER);
 }
 
+/* Leave is per pointer. The visual hover flag belongs to the widget. */
+static int __xuiInputLeaveHover(xui_context pContext, xui_widget pWidget)
+{
+	for ( int i = 0; i < pContext->iPointerStateCount; ++i ) {
+		xui_pointer_state_t* pOther = &pContext->arrPointerStates[i];
+		if ( pOther != pContext->pInputPointerState && pOther->pHoverWidget == pWidget ) return XUI_OK;
+	}
+	return __xuiInputSetWidgetFlag(pWidget, XUI_WIDGET_STATE_HOVER, 0);
+}
+
 static int __xuiInputSetHoverWidget(xui_context pContext, xui_widget pWidget)
 {
 	xui_widget pOldWidget;
@@ -513,7 +494,7 @@ static int __xuiInputSetHoverWidget(xui_context pContext, xui_widget pWidget)
 		return XUI_OK;
 	}
 	if ( pOldWidget != NULL ) {
-		iRet = __xuiInputSetWidgetFlag(pOldWidget, XUI_WIDGET_STATE_HOVER, 0);
+		iRet = __xuiInputLeaveHover(pContext, pOldWidget);
 		if ( iRet != XUI_OK ) {
 			return iRet;
 		}
@@ -538,9 +519,9 @@ static int __xuiInputSetHoverWidget(xui_context pContext, xui_widget pWidget)
 
 static int __xuiInputWidgetHasPress(xui_context pContext, xui_widget pWidget)
 {
-	for ( int i = 0; i < XUI_POINTER_MAX; i++ ) {
+	for ( int i = 0; i < pContext->iPointerStateCount; i++ ) {
 		const xui_pointer_state_t* pState = &pContext->arrPointerStates[i];
-		if ( !pState->bAllocated || pState->iPrimaryButton == 0 ) continue;
+		if ( pState->iPrimaryButton == 0 ) continue;
 		for ( int j = 0; j < XUI_INPUT_BUTTON_COUNT; j++ ) {
 			if ( pState->arrPresses[j].pWidget == pWidget ) return 1;
 		}
@@ -665,7 +646,6 @@ static int __xuiInputSetPointer(xui_context pContext, int fX, int fY, uint32_t i
 	pContext->fPointerX = pState->fPointerX = fX;
 	pContext->fPointerY = pState->fPointerY = fY;
 	pContext->iPointerButtons = pState->iPointerButtons = iButtons;
-	pState->bDown = iButtons != 0;
 	return XUI_OK;
 }
 
@@ -1006,9 +986,9 @@ int xuiInternalContextPressUpdate(xui_context pContext, float fDelta)
 	if ( fDelta != fDelta ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	for ( i = 0; i < XUI_POINTER_MAX; i++ ) {
+	for ( i = 0; i < pContext->iPointerStateCount; i++ ) {
 		pState = &pContext->arrPointerStates[i];
-		if ( !pState->bAllocated || (pState->bContextPressActive == 0) ) {
+		if ( !pState->bContextPressActive ) {
 			continue;
 		}
 		__xuiInputPointerStateLoad(pContext, pState);
@@ -1152,9 +1132,8 @@ int xuiInternalInputCancelSubtree(xui_context pContext, xui_widget pWidget, int 
 		pContext->onPopupSubtreeUnavailable(pContext, pWidget);
 		if ( xuiInternalContextDestroyPending(pContext) ) return XUI_OK;
 	}
-	for ( i = 0; i < XUI_POINTER_MAX; i++ ) {
+	for ( i = 0; i < pContext->iPointerStateCount; i++ ) {
 		pState = &pContext->arrPointerStates[i];
-		if ( !pState->bAllocated ) continue;
 		__xuiInputPointerStateLoad(pContext, pState);
 		if ( __xuiInputSubtreeContains(pWidget, pContext->pDragWidget) ) {
 			pTarget = pContext->pDragWidget;
@@ -1403,23 +1382,12 @@ static int __xuiInputPointerMoveCurrent(xui_context pContext, int fX, int fY, ui
 
 static int __xuiInputPointerCanChangeFocus(xui_context pContext)
 {
-	xui_pointer_state_t* pState;
-	int i;
-
-	if ( pContext == NULL ) {
-		return 0;
-	}
-	if ( pContext->iInputPointerType != XUI_POINTER_TYPE_TOUCH ) {
-		return 1;
-	}
-	for ( i = 0; i < XUI_POINTER_MAX; i++ ) {
-		pState = &pContext->arrPointerStates[i];
-		if ( !pState->bAllocated || !pState->bDown || (pState->iPointerType != XUI_POINTER_TYPE_TOUCH) ) {
-			continue;
-		}
-		if ( pState->iPointerId != pContext->iInputPointerId ) {
-			return 0;
-		}
+	if ( pContext->iInputPointerType != XUI_POINTER_TYPE_TOUCH ) return 1;
+	for ( int i = 0; i < pContext->iPointerStateCount; ++i ) {
+		const xui_pointer_state_t* pState = &pContext->arrPointerStates[i];
+		/* A touch move can omit the button mask without ending its press. */
+		if ( pState != pContext->pInputPointerState && pState->iPointerType == XUI_POINTER_TYPE_TOUCH &&
+		     (pState->iPrimaryButton || pState->iPointerButtons) ) return 0;
 	}
 	return 1;
 }
@@ -1816,10 +1784,7 @@ static int __xuiInputCancelAllPointersOperation(xui_context pContext)
 	if ( !xuiInternalContextIsValid(pContext) ) {
 		return XUI_ERROR_INVALID_ARGUMENT;
 	}
-	for ( i = 0; i < XUI_POINTER_MAX; i++ ) {
-		if ( !pContext->arrPointerStates[i].bAllocated ) {
-			continue;
-		}
+	for ( i = 0; i < pContext->iPointerStateCount; i++ ) {
 		iPointerId = pContext->arrPointerStates[i].iPointerId;
 		iPointerType = pContext->arrPointerStates[i].iPointerType;
 		iRet = xuiInputPointerCancelEx(pContext, iPointerId, iPointerType);

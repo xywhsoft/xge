@@ -561,11 +561,11 @@ static int __xuiToastInvalidateActive(xui_toast_model_t* pToast)
 static bool __xuiToastRefreshHover(xui_toast_model_t* pToast, bool bInvalidate, bool bRetest)
 {
 	unsigned iHover = 0, iClose = 0;
-	for ( int i = 0; i < XUI_POINTER_MAX; ++i ) {
+	for ( int i = 0; i < pToast->pContext->iPointerStateCount; ++i ) {
 		const xui_pointer_state_t* pPointer = &pToast->pContext->arrPointerStates[i];
 		xui_widget pWidget = pPointer->pHoverWidget;
 		/* Leave and contact cancellation clear hover but retain the coordinates. */
-		if ( !pPointer->bAllocated || !pWidget ) continue;
+		if ( !pWidget ) continue;
 		int iX = pPointer->fPointerX, iY = pPointer->fPointerY;
 		if ( bRetest ) {
 			/* Reflow can move a different slot under a tracked pointer. Use the

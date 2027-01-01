@@ -420,10 +420,9 @@ typedef struct xui_pointer_press_state_t {
 } xui_pointer_press_state_t;
 
 struct xui_pointer_state_t {
-	int bAllocated;
-	int bDown;
 	uint64_t iPointerId;
 	int iPointerType;
+	uint32_t iPointerButtons;
 	xui_widget pHoverWidget;
 	xui_widget pPointerCaptureWidget;
 	xui_widget pDragWidget;
@@ -437,7 +436,6 @@ struct xui_pointer_state_t {
 	int fContextPressLastY;
 	int fDragStartX;
 	int fDragStartY;
-	uint32_t iPointerButtons;
 	int iPrimaryButton;
 	int iCaptureButton;
 	int iDragButton;
@@ -580,7 +578,7 @@ struct xui_context_t {
 	int bTransferDropping;
 	xui_widget pContextPressWidget;
 	xui_pointer_state_t arrPointerStates[XUI_POINTER_MAX];
-	int iPointerStateCount;
+	int iPointerStateCount; /* Allocated prefix, including idle slots available for reuse. */
 	uint64_t iInputPointerId;
 	int iInputPointerType;
 	xui_widget pDeferredDestroyHead;

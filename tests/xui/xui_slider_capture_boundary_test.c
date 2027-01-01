@@ -215,6 +215,9 @@ static int __xuiTwoSliderTouches(xui_context c, xui_widget first, xui_widget sec
 	XUI_TEST_OK(xuiRangeSliderSetValues(range ? first : second, 25, 75));
 	XUI_TEST_OK(xuiInputPointerDownEx(c, 41, touch, 75, y, left, left));
 	XUI_TEST_OK(xuiDispatchPendingEvents(c));
+	/* Contact survives a move without a button mask. A second touch must not steal focus. */
+	XUI_TEST_OK(xuiInputPointerMoveEx(c, 41, touch, 75, y, 0));
+	XUI_TEST_OK(xuiDispatchPendingEvents(c));
 	XUI_TEST_OK(xuiInputPointerDownEx(c, 42, touch, 75, otherY, left, left));
 	XUI_TEST_OK(xuiDispatchPendingEvents(c));
 	int both = xuiGetPointerCaptureEx(c, 41, touch) == first &&
@@ -230,6 +233,25 @@ static int __xuiTwoSliderTouches(xui_context c, xui_widget first, xui_widget sec
 	XUI_TEST_OK(xuiDispatchPendingEvents(c));
 	printf("two sliders range first=%d: both=%d first=%g second=%g remaining=%d\n", range, both, a, b, single);
 	return !both || !single || a <= 25 || b <= a || __xuiCaptureActive(first, range);
+}
+
+/* The new down is already queued when the old capture is transferred away. */
+static int __xuiSliderQueuedTransfer(xui_context c, xui_widget w, xui_widget other, int range)
+{
+	int y = range ? 85 : 35;
+	const int touch = XUI_POINTER_TYPE_TOUCH, left = XUI_POINTER_BUTTON_LEFT;
+	XUI_TEST_OK(xuiInputPointerDownEx(c, 61, touch, 75, y, left, left));
+	XUI_TEST_OK(xuiDispatchPendingEvents(c));
+	XUI_TEST_OK(xuiInputPointerDownEx(c, 62, touch, 95, y, left, left));
+	XUI_TEST_OK(xuiSetPointerCaptureEx(c, 61, touch, other));
+	XUI_TEST_OK(xuiDispatchPendingEvents(c));
+	int kept = xuiGetPointerCaptureEx(c, 61, touch) == other &&
+		xuiGetPointerCaptureEx(c, 62, touch) == w && __xuiCaptureActive(w, range);
+	XUI_TEST_OK(xuiInputPointerCancelEx(c, 61, touch));
+	XUI_TEST_OK(xuiInputPointerCancelEx(c, 62, touch));
+	XUI_TEST_OK(xuiDispatchPendingEvents(c));
+	printf("queued capture transfer range=%d: second grab=%d\n", range, kept);
+	return !kept || __xuiCaptureActive(w, range);
 }
 
 static int __xuiCaptureRun(xui_context pContext, xui_test_hooks hooks)
@@ -266,6 +288,8 @@ static int __xuiCaptureRun(xui_context pContext, xui_test_hooks hooks)
 			iFailed |= __xuiNonMouseCaptureCase(pContext, pRange, 1, 85, arrPointerTypes[i], bCancel);
 		}
 	}
+	iFailed |= __xuiSliderQueuedTransfer(pContext, pSlider, pRange, 0);
+	iFailed |= __xuiSliderQueuedTransfer(pContext, pRange, pSlider, 1);
 	iFailed |= __xuiTwoSliderTouches(pContext, pSlider, pRange, 0);
 	iFailed |= __xuiTwoSliderTouches(pContext, pRange, pSlider, 1);
 	XUI_TEST_OK(xuiRenderPrepare(pContext));

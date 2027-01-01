@@ -1230,9 +1230,8 @@ static void __xuiFileDialogRetireRowClicks(xui_file_dialog pDialog)
 
 	/* The viewport survives relisting, but its rows do not. A held press must
 	 * not establish new click history when it is released over a new row. */
-	for ( int i = 0; i < XUI_POINTER_MAX; ++i ) {
+	for ( int i = 0; i < pDialog->pContext->iPointerStateCount; ++i ) {
 		xui_pointer_state_t* pState = &pDialog->pContext->arrPointerStates[i];
-		if ( !pState->bAllocated ) continue;
 		xui_pointer_press_state_t* pPress = __xuiFileDialogLeftPress(pState);
 		if ( pPress->pLastClickWidget == pViewport ) pPress->pLastClickWidget = NULL;
 		if ( pPress->pWidget == pViewport ) pPress->bCanceled = true;

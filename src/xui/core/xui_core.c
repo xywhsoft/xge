@@ -1623,11 +1623,8 @@ void xuiInternalContextDeactivateWidget(xui_context pContext, xui_widget pWidget
 	if ( __xuiContextWidgetContains(pWidget, pContext->pContextPressWidget) ) {
 		xuiInternalContextPressCancel(pContext);
 	}
-	for ( i = 0; i < XUI_POINTER_MAX; i++ ) {
+	for ( i = 0; i < pContext->iPointerStateCount; i++ ) {
 		xui_pointer_state_t* pState = &pContext->arrPointerStates[i];
-		if ( !pState->bAllocated ) {
-			continue;
-		}
 		xuiInternalInputForgetSubtreePresses(pState, pWidget);
 		if ( __xuiContextWidgetContains(pWidget, pState->pHoverWidget) ) {
 			pState->pHoverWidget = NULL;

@@ -302,9 +302,9 @@ static int __xuiScrollFrameBarHasActiveCapture(xui_context pContext, xui_widget 
 {
 	int bPressed = xuiScrollBarGetActivePart(pBar) != XUI_SCROLLBAR_PART_NONE;
 	if ( !bPressed && !xuiDragIsActive(pContext) ) return 0;
-	for ( int i = 0; i < XUI_POINTER_MAX; ++i ) {
+	for ( int i = 0; i < pContext->iPointerStateCount; ++i ) {
 		const xui_pointer_state_t* pPointer = &pContext->arrPointerStates[i];
-		if ( pPointer->bAllocated && pPointer->pPointerCaptureWidget == pBar &&
+		if ( pPointer->pPointerCaptureWidget == pBar &&
 		     (bPressed || (pPointer->bDragActive && pPointer->pDragWidget == pBar)) ) return 1;
 	}
 	return 0;

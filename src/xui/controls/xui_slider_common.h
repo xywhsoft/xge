@@ -458,9 +458,18 @@ static inline int xuiSliderCommonAxis(const xui_event_t* event, int orientation)
 static int xuiSliderCommonGrab(xui_widget w, const xui_event_t* event, xui_slider_drag_t* drag,
 	int orientation, int thumb, float offset)
 {
-	int status = xuiInternalPointerOwnerBegin(w->pContext, w, event, &drag->owner);
+	xui_context context = w->pContext;
+	xui_pointer_owner_t next = {0};
+	int status = xuiInternalPointerOwnerBegin(context, w, event, &next);
 	if ( status != XUI_OK ) return status;
-	if ( !xuiSliderCommonAlive(w) ) return XUI_EVENT_DISPATCH_STOP;
+	/* Cancelling the previous drag can synchronously transfer capture again. */
+	if ( !xuiSliderCommonAlive(w) || xuiGetPointerCaptureEx(context, next.iPointerId, next.iPointerType) != w )
+		return XUI_EVENT_DISPATCH_STOP;
+	if ( drag->owner.bActive ) {
+		if ( !xuiInternalPointerOwnerMatches(&drag->owner, event) ) xuiInternalPointerOwnerCancel(context, w, &next);
+		return XUI_EVENT_DISPATCH_STOP;
+	}
+	drag->owner = next;
 	drag->point = xuiSliderCommonAxis(event, orientation);
 	drag->focusGeneration = w->pContext->iFocusGeneration;
 	drag->thumb = (uint8_t)thumb;
@@ -487,7 +496,13 @@ static inline int xuiSliderCommonRoute(xui_widget w, const xui_event_t* event,
 	case XUI_EVENT_POINTER_DOWN:
 		if ( event->iButton != XUI_POINTER_BUTTON_LEFT || !xuiSliderCommonCanInteract(w) ||
 		     !xuiSliderCommonPointerInside(w, event) ) return XUI_OK;
-		if ( active ) return xuiInternalPointerOwnerMatches(owner, event) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+		if ( active ) {
+			if ( xuiGetPointerCaptureEx(context, owner->iPointerId, owner->iPointerType) == w )
+				return xuiInternalPointerOwnerMatches(owner, event) ? XUI_EVENT_DISPATCH_STOP : XUI_OK;
+			/* A new down can precede the queued loss of the old pointer. */
+			int status = xuiSliderCommonCancel(w, drag);
+			if ( status != XUI_OK ) return status;
+		}
 		*project = true;
 		return XUI_OK;
 	case XUI_EVENT_POINTER_MOVE:
