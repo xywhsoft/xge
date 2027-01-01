@@ -245,12 +245,15 @@ cleanup:
 typedef struct AFontMatcher AFontMatcher;
 typedef struct AFont AFont;
 
+#include "xge_android_font.inl"
+
 static int __xgeSystemFontAndroid(xge_font font,const xge_system_font_desc_t* desc)
 {
 	void* library=dlopen("libandroid.so",RTLD_LAZY|RTLD_LOCAL);
 	AFontMatcher* matcher=NULL;
 	AFont* selected=NULL;
-	uint16_t sample=0x0041u;
+	int face=__xgeAndroidChineseFace(desc->sLanguage);
+	uint16_t sample=face>=0 ? 0x4e2du:0x0041u;
 	uint32_t runLength=0;
 	int status=XGE_ERROR_UNSUPPORTED;
 	AFontMatcher* (*matcherCreate)(void);
@@ -262,7 +265,7 @@ static int __xgeSystemFontAndroid(xge_font font,const xge_system_font_desc_t* de
 	size_t (*fontIndex)(const AFont*);
 	void (*fontClose)(AFont*);
 	const char* family=desc->iRole==XGE_SYSTEM_FONT_MONOSPACE ? "monospace":"sans-serif";
-	if(!library)return XGE_ERROR_UNSUPPORTED;
+	if(!library)return __xgeAndroidLegacyFont(font,desc,face);
 #define XGE_AF_LOAD(target,name) do{*(void**)(&target)=dlsym(library,name);if(!(target))goto cleanup;}while(0)
 	XGE_AF_LOAD(matcherCreate,"AFontMatcher_create");
 	XGE_AF_LOAD(matcherDestroy,"AFontMatcher_destroy");
@@ -278,12 +281,14 @@ static int __xgeSystemFontAndroid(xge_font font,const xge_system_font_desc_t* de
 	if(desc->sLanguage && desc->sLanguage[0])matcherSetLocales(matcher,desc->sLanguage);
 	matcherSetStyle(matcher,(uint16_t)(desc->iWeight ? desc->iWeight:XGE_FONT_WEIGHT_NORMAL),desc->iSlant!=XGE_FONT_SLANT_NORMAL);
 	selected=matcherMatch(matcher,family,&sample,1,&runLength);
-	if(!selected){status=XGE_ERROR_RESOURCE_FAILED;goto cleanup;}
+	if(!selected || !runLength){status=XGE_ERROR_RESOURCE_FAILED;goto cleanup;}
 	status=__xgeSystemFontLoadPath(font,fontPath(selected),(int)fontIndex(selected),desc->fPixelSize>0.0f ? desc->fPixelSize:14.0f);
 cleanup:
 	if(selected && fontClose)fontClose(selected);
 	if(matcher && matcherDestroy)matcherDestroy(matcher);
 	dlclose(library);
+	if(status==XGE_ERROR_UNSUPPORTED || status==XGE_ERROR_RESOURCE_FAILED)
+		return __xgeAndroidLegacyFont(font,desc,face);
 	return status;
 }
 
