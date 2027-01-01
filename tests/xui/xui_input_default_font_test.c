@@ -141,6 +141,17 @@ static void input_inheritance(bool late)
 		xuiTestRecorderGetTextShapeRangeDrawCount(&backend) == 0);
 	if (late) goto done;
 
+	phase = "Named font lays out the badge and placeholder together";
+	const xui_style_property_t named = {.iSize = sizeof(named), .sName = "font.name",
+		.tValue = {.iSize = sizeof(xui_style_value_t), .iType = XUI_STYLE_VALUE_STRING, .sText = "small"}};
+	REQUIRE(xuiRegisterFont(context, "small", a) == XUI_OK &&
+		xuiWidgetSetInlineStyle(empty, &named, 1) == XUI_OK && prepare(context, &backend));
+	xuiTestRecorderResetTextCounters(&backend);
+	CHECK(seen.placeholder == a && seen.decoration == a && xuiInputDecorationGetRect(empty, badge).fW == decoration_a);
+	CHECK(xuiTestRecorderGetTextMeasureCount(&backend) == 1);
+	REQUIRE(xuiWidgetSetInlineStyle(empty, NULL, 0) == XUI_OK && prepare(context, &backend));
+	CHECK(seen.placeholder == b && seen.decoration == b && xuiInputDecorationGetRect(empty, badge).fW > decoration_a);
+
 	phase = "Explicit B pins an Input already displaying B";
 	REQUIRE(xuiInputSetFont(input, b) == XUI_OK && prepare(context, &backend));
 	CHECK(xuiTestRecorderGetTextShapeRangeDrawCount(&backend) == 0);

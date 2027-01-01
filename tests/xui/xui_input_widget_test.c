@@ -715,11 +715,13 @@ int main(void)
 	XUI_TEST_CHECK(iRet == XUI_OK, "drag move update");
 	tWorldRect = xuiWidgetGetWorldRect(pInput);
 	tTextRect = xuiInputGetTextRect(pInput);
-	iRet = __xuiInputWidgetDrag(pContext,
-		tWorldRect.fX + tTextRect.fX + 12.0f,
-		tWorldRect.fY + tTextRect.fY + tTextRect.fH * 0.5f,
-		tWorldRect.fX + tTextRect.fX + 60.0f,
-		tWorldRect.fY + tTextRect.fY + tTextRect.fH * 0.5f);
+	float press_x = tWorldRect.fX + tTextRect.fX + 12.0f;
+	float press_y = tWorldRect.fY + tTextRect.fY + tTextRect.fH * 0.5f;
+	iRet = __xuiInputWidgetDrag(pContext, press_x, press_y, press_x + 6.0f, press_y);
+	XUI_TEST_CHECK(iRet == XUI_OK && !xuiInputHasSelection(pInput) && strcmp(xuiInputGetText(pInput), "abcd") == 0,
+		"motion at the drag threshold collapses the selection without moving text");
+	XUI_TEST_CHECK(xuiInputSetSelection(pInput, 1, 3) == XUI_OK, "restore drag move range");
+	iRet = __xuiInputWidgetDrag(pContext, press_x, press_y, press_x + 48.0f, press_y);
 	XUI_TEST_CHECK(iRet == XUI_OK && strcmp(xuiInputGetText(pInput), "adbc") == 0, "selection drag moves text");
 	iRet = xuiInputGetSelection(pInput, &iStart, &iEnd);
 	XUI_TEST_CHECK(iRet == XUI_OK && iStart == 2 && iEnd == 4, "selection follows moved text");
