@@ -156,6 +156,8 @@ static int __xgeShapeAutoBatchFlush(void)
 	return XGE_OK;
 }
 
+#include "xge_draw_order.inl"
+
 static int __xgeShapeAutoBatchCircleFill(float fX, float fY, float fRadius, uint32_t iColor, int bScreenSpace)
 {
 	float* pVertices;
@@ -167,6 +169,10 @@ static int __xgeShapeAutoBatchCircleFill(float fX, float fY, float fRadius, uint
 
 	if ( (fRadius <= 0.0f) || (XGE_COLOR_GET_A(iColor) == 0) ) {
 		return XGE_OK;
+	}
+	iRet = __xgePrepareGeometryDraw(true);
+	if ( iRet != XGE_OK ) {
+		return iRet;
 	}
 	iRet = __xgeShapeAutoBatchReserveVertices(g_xge.iShapeAutoVertexCount + XGE_SHAPE_CIRCLE_SEGMENTS + 1);
 	if ( iRet != XGE_OK ) {
@@ -870,7 +876,10 @@ static int __xgeShapeRoundRectSdfDraw(xge_rect_t tRect, xge_shape_round_rect_t t
 	arrVertices[7] = tDrawRect.fY + tDrawRect.fH;
 	__xgeColorToFloat(iFillColor, &fFillR, &fFillG, &fFillB, &fFillA);
 	__xgeColorToFloat(iStrokeColor, &fStrokeR, &fStrokeG, &fStrokeB, &fStrokeA);
-	(void)__xgeShapeAutoBatchFlush();
+	int iOrder = __xgePrepareGeometryDraw(false);
+	if ( iOrder != XGE_OK ) {
+		return iOrder;
+	}
 	xge_glUseProgram(g_xgeShapeRenderer.iSdfRoundRectProgram);
 	xge_glUniform2f(g_xgeShapeRenderer.iSdfRoundRectLocResolution, (float)g_xge.iWidth, (float)g_xge.iHeight);
 	xge_glUniform4f(g_xgeShapeRenderer.iSdfRoundRectLocRect, tScreenRect.fX, tScreenRect.fY, tScreenRect.fW, tScreenRect.fH);
@@ -1122,7 +1131,9 @@ static void __xgeShapeRectFill(xge_rect_t tRect, uint32_t iColor, int bScreenSpa
 	if ( __xgeShapeRendererInit() != XGE_OK ) {
 		return;
 	}
-	(void)__xgeShapeAutoBatchFlush();
+	if ( __xgePrepareGeometryDraw(false) != XGE_OK ) {
+		return;
+	}
 
 	if ( bScreenSpace ) {
 		arrVertices[0] = tRect.fX;
@@ -1190,7 +1201,9 @@ static void __xgeShapeQuadFill(const xge_vec2_t* pPoints, uint32_t iColor, int b
 	if ( __xgeShapeRendererInit() != XGE_OK ) {
 		return;
 	}
-	(void)__xgeShapeAutoBatchFlush();
+	if ( __xgePrepareGeometryDraw(false) != XGE_OK ) {
+		return;
+	}
 	for ( i = 0; i < 4; i++ ) {
 		tPoint = pPoints[i];
 		if ( bScreenSpace == 0 ) {
@@ -1233,7 +1246,9 @@ static void __xgeShapePointsFill(const xge_vec2_t* pPoints, int iCount, uint32_t
 	if ( __xgeShapeRendererInit() != XGE_OK ) {
 		return;
 	}
-	(void)__xgeShapeAutoBatchFlush();
+	if ( __xgePrepareGeometryDraw(false) != XGE_OK ) {
+		return;
+	}
 	pVertices = (float*)xrtMalloc(sizeof(float) * 2 * (size_t)iCount);
 	if ( pVertices == NULL ) {
 		return;
@@ -1777,6 +1792,10 @@ static int __xgeShapeMeshFill(const xge_shape_vertex_t* pVertices, int iVertexCo
 			return XGE_ERROR_INVALID_ARGUMENT;
 		}
 	}
+	iRet = __xgePrepareGeometryDraw(true);
+	if ( iRet != XGE_OK ) {
+		return iRet;
+	}
 	iRet = __xgeShapeAutoBatchReserveVertices(g_xge.iShapeAutoVertexCount + iVertexCount);
 	if ( iRet != XGE_OK ) {
 		return iRet;
@@ -1935,6 +1954,10 @@ int xgeShapeBatchFlush(xge_shape_batch pBatch)
 	}
 	if ( __xgeShapeRendererInit() != XGE_OK ) {
 		return XGE_ERROR_GPU_FAILED;
+	}
+	int iOrder = __xgePrepareGeometryDraw(false);
+	if ( iOrder != XGE_OK ) {
+		return iOrder;
 	}
 	iVertexCount = pBatch->iTriangleCount * 3;
 	__xgeColorToFloat(pBatch->iColor, &fR, &fG, &fB, &fA);

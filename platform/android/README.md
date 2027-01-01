@@ -26,6 +26,12 @@ Android 默认使用 GLES 3.0 后端。初始化、能力查询和着色器使�
 
 更改入口后，可单独编译运行 `tests/xge/android_sokol_desc_test.c`，检查版本号和其他宿主参数。设备验收还需在仅报告 ES 3.0 的 Android 环境中核对首帧、触摸和后台恢复后的画面。
 
+## 交错绘制 XUI 与 XGE
+
+在同一个渲染目标上，可以依次调用 XUI 的表面绘制、`xgeDrawQuad3D`、文字绘制和 `xgeShapeRectFill`。引擎按调用顺序合成这些图层。四边形、网格和基本形状直接绘制前会提交早先的精灵命令。自动合批的形状遇到中间插入的精灵时先结束上一批，再处理精灵。连续形状仍可合批。这条路径不会额外调用驱动的 `glFlush`。
+
+在仓库根目录用 C11 编译器加 `-I.` 运行 `tests/xge/xge_draw_order_test.c`，可检查提交顺序、保留合批、失败短路和无图形上下文时的队列。Android 联调可使用 xlang 的 `tools/check_android_widgets.py` 检查合成像素、触摸和前后台恢复。应用需要链接更新后的静态库。
+
 ## 应用入口
 
 `xge_android_main.c` 提供 `sokol_main`。应用应以自身的初始化与帧回调替换或扩展该入口，并在目标设备或模拟器上完成启动、绘制和输入验证。

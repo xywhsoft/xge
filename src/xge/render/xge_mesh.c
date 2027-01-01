@@ -16,6 +16,9 @@ void xgeDrawQuad3D(xge_texture pTexture, const xge_vertex_t* pVertices, uint32_t
 	if ( g_xge.bGraphicsRunning == 0 ) {
 		return;
 	}
+	if ( __xgePrepareGeometryDraw(false) != XGE_OK ) {
+		return;
+	}
 	if ( __xgeQuad3DRendererInit() != XGE_OK ) {
 		return;
 	}
@@ -190,6 +193,9 @@ void xgeMeshDraw(xge_mesh pMesh, xge_texture pTexture, uint32_t iFlags)
 		return;
 	}
 	if ( g_xge.bGraphicsRunning == 0 ) {
+		return;
+	}
+	if ( __xgePrepareGeometryDraw(false) != XGE_OK ) {
 		return;
 	}
 	if ( __xgeQuad3DRendererInit() != XGE_OK ) {
